@@ -299,6 +299,16 @@ pub enum ChooserTarget {
     IntervalEditor,
 }
 
+impl ChooserTarget {
+    /// The sounds its bell chooser lists.
+    pub fn category(self) -> meditate_core::db::BellSoundCategory {
+        match self {
+            Self::Bell(slot) => slot.category(),
+            Self::IntervalEditor => meditate_core::db::BellSoundCategory::General,
+        }
+    }
+}
+
 impl Default for ChooserTarget {
     fn default() -> Self {
         Self::Bell(meditate_core::bell_volume::BellSlot::Starting)
@@ -2108,6 +2118,14 @@ mod tests {
         for tap in ["ui.on_stop_tap(end_tap(", "ui.on_save_end_tap(end_tap(", "ui.on_add_tap(end_tap("] {
             assert!(code.contains(tap), "{tap}");
         }
+    }
+
+    #[test]
+    fn the_interval_editor_chooses_among_the_bells() {
+        use meditate_core::bell_volume::BellSlot;
+        use meditate_core::db::{BellSoundCategory, Phase};
+        assert_eq!(ChooserTarget::IntervalEditor.category(), BellSoundCategory::General);
+        assert_eq!(ChooserTarget::Bell(BellSlot::BoxBreathCue(Phase::Out)).category(), BellSoundCategory::BoxBreath);
     }
 
     #[test]
@@ -5605,7 +5623,12 @@ mod tests {
         assert!(pull.contains("guided_follow_due.set(true)") && pull.contains("if guided_follow_due.get() && state.borrow().is_idle()") && pull.contains("follow_guided_sel(&ui, &guided_sel)"), "a pull during a session is followed once idle");
         assert!(ui_fn(&code, "fn refresh_after_pull(").contains("bell_names_changed(ui);"), "the choosers refill");
         let names = ui_fn(&code, "fn bell_names_changed(");
-        assert!(names.contains("repopulate_bell_chooser(ui, BELL_CHOOSER_CATEGORY.get(), &ticked_uuid(ui.get_bell_chooser_items()))"), "keeps its category and tick");
+        let refill = ui_fn(&code, "fn refill_bell_chooser(");
+        assert!(refill.contains("setup_slot_bell(slot).cue.sound_uuid.0") && refill.contains("ui.get_ie_sound_uuid()") && refill.contains("populate_bell_chooser(ui, &uuid, target.category())"), "keeps its category and ticks the bell's own sound");
+        assert!(ui_fn(&code, "fn open_bell_chooser(").contains("BELL_CHOOSER_TARGET.set(target);\n    refill_bell_chooser(ui);"), "opening fills the same way, for the new target");
+        assert!(names.contains("refill_bell_chooser(ui);"));
+        let import = ui_fn(&code, "fn finish_import(");
+        assert!(import.contains("refill_bell_chooser(ui);") && import.contains("import_bell_sound(uuid, name, dest, \"audio/ogg\", BELL_CHOOSER_TARGET.get().category())"), "an import lands in the open chooser's list");
         assert!(names.contains("populate_pattern_chooser("));
         let at = code.find("fn follow_guided_sel(").expect("one rule for rename and delete");
         let follow = &code[at..at + code[at..].find("\n}\n").unwrap()];

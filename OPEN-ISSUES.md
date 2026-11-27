@@ -93,6 +93,11 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 - Scenario: a locked database; the user flips Keep Screen Awake; the switch springs back and "Save failed" waits on the main page.
 - Fix: anchor each on its own row, as the Bells page handlers do.
 
+### #527 Android choosers after a failed read
+- Where: `ui.rs` `populate_bell_chooser` returns early without a database and turns a failed list read into an empty list (`unwrap_or_default`); `populate_pattern_chooser` the same; `bell_names_changed` refills the pattern chooser from its on-screen tick. Found in one-chooser-category (2026-11-27).
+- Scenario: the database lock fails and the user opens the Starting Bell's sounds: the chooser shows the rows of the chooser opened before (maybe the Box Breath cues). A failed list read after an import shows an empty chooser and no message. A pull that changes a bell's pattern while its pattern chooser is open keeps the old tick.
+- Fix: on a failed read, an empty list plus the failure snackbar; the pattern chooser's target as a thread-local like `BELL_CHOOSER_TARGET`, refilled from the stored or staged pattern as `refill_bell_chooser` does. Related: #528 (one target's cue for the choosers).
+
 ### #366 A bell's switch stays flipped when saving it fails
 - Where: `bells.rs:262-275`: a toast, but the switch isn't reverted.
 - Scenario: the toast fades, the switch shows On while the database says Off, and the next session silently doesn't ring that bell. Fix: revert under a guard, or rebuild the row.

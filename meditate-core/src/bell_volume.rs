@@ -193,6 +193,17 @@ pub enum BellSlot {
     BoxBreathCue(crate::db::Phase),
 }
 
+impl BellSlot {
+    /// The sounds its chooser lists.
+    #[must_use]
+    pub fn category(self) -> crate::db::BellSoundCategory {
+        match self {
+            Self::BoxBreathCue(_) => crate::db::BellSoundCategory::BoxBreath,
+            Self::Starting | Self::End(_) => crate::db::BellSoundCategory::General,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,5 +511,18 @@ mod tests {
         assert_eq!(sound_uuid(&db, BellSlot::End(SessionMode::BoxBreath)), "end-sound");
         assert_eq!(sound_uuid(&db, BellSlot::End(SessionMode::Timer)), crate::seeds::BUNDLED_BOWL_UUID);
         assert_eq!(sound_uuid(&db, BellSlot::BoxBreathCue(Phase::Out)), "cue-sound");
+    }
+
+    #[test]
+    fn only_a_box_breath_cue_chooses_among_the_cues() {
+        use crate::db::BellSoundCategory::{BoxBreath, General};
+        assert_eq!(BellSlot::Starting.category(), General);
+        assert_eq!(BellSlot::End(SessionMode::Timer).category(), General);
+        assert_eq!(BellSlot::End(SessionMode::BoxBreath).category(), General);
+        assert_eq!(BellSlot::End(SessionMode::Guided).category(), General);
+        assert_eq!(BellSlot::BoxBreathCue(Phase::In).category(), BoxBreath);
+        assert_eq!(BellSlot::BoxBreathCue(Phase::HoldIn).category(), BoxBreath);
+        assert_eq!(BellSlot::BoxBreathCue(Phase::Out).category(), BoxBreath);
+        assert_eq!(BellSlot::BoxBreathCue(Phase::HoldOut).category(), BoxBreath);
     }
 }

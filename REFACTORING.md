@@ -40,7 +40,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P3. Failure reporting and toasts | done: one-message-path-linux (#320, #357, #373), one-database-type-linux (#328) | EE, FF |
 | [x] | P4. Names and dialogs | done: one-name-dialog (#358, #374, #415, #486), one-dialog-frame (#465) | DD, FF |
 | [x] | P5. Session engine | done: one-session-end (#270, #271, #273, #275, #313, the end half of #430), one-android-session (#429, #394, #395, #272, the rest of #430), bells-that-ring (#269, and OPEN-ISSUES #279, #280, #293), ring-steps (#274, measured on the Librem 5 first, and #289's `rings_before` half) | HH |
-| [ ] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466). Left: the rest of #414 and #289 | HH |
+| [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
 | [ ] | P7. Guided files, Local Folder and imports | #300, #355, #356, #371, #372, #402, #440, #480, #481, #439, #375, #288 | JJ, II; bugs #305, #310 |
 | [ ] | P8. Sync core | #252, #253, #254, #255, #256, #257, #258, #259, #260, #261, #403 | W, Q |
 | [ ] | P9. Stats and Log | #294, #295, #296, #297, #329, #330, #332, #334, #335, #398, #456, #457, #220, #236, #496 | T; bug #308 (the Stats page) |
@@ -49,7 +49,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [ ] | P12. Android screens (Slint) | #453, #454, #458, #459, #460, #461, #464, #467, #469, #471, #404, #417 | GG, T, LL |
 | [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #438, #441, #442 | FF, KK |
 | [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302, #298 | MM, II; bugs #307, #382, #323, #340 |
-| [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504 | bugs #498, #499, #308 (the other reads), the daily goal cap |
+| [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308 (the other reads), the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #87, #157, #167, #171, #175, #197, R12 |  |
 
@@ -271,7 +271,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 - `sound.rs:15` and `vibration.rs:43` re-export `preview::{PreviewAction, PreviewToggle}` "for back-compat"; four gtk files use them, android imports `preview` directly.
 
 #### #289 Smaller ones
-- Done in one-bell-address (2026-11-13) except three, kept on purpose there (a reason each; revisit with P15):
+- Done in one-bell-address (2026-11-13) except three, kept on purpose there (a reason each); moved to P15 when P6 closed (2026-11-27):
   - `ModeSetupVisibility` (`preset_config.rs`) has eight fields from three booleans; each names one Setup row's decision, three booleans would move the row rules into both apps.
   - `edit_interval_bell` clones `old` and `bell` into `PresetIntervalBell`; converting by reference moves the clones to the two list paths.
   - `bells_summary` and `session_summary` each read the stopwatch flag and are always called together (gtk `timer/imp.rs`, android `ui.rs` `refresh_setup_summaries`); merging them changes both call sites and the summary tests for one settings read.
@@ -579,7 +579,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 - Fix: use `input.best_streak`/`session_count`; the `_since` read; cache the maps until a label or guided change. Related: #332, #297.
 
 #### #399 Settings read and written by hand
-- Related: #414 (one address per bell), #85 (the same helpers listed earlier: `read_signal_mode_for_mode`, `read_global_setting`).
+- Related: #85 (the same helpers listed earlier: `read_signal_mode_for_mode`, `read_global_setting`).
 - Where: `refresh_bell_rows` reads `"starting_bell_active"`, `"starting_bell_sound"`, `"starting_bell_pattern"`, `"preparation_time_secs"` and others with literal keys and defaults (3710-3800) that core's `preset_config.rs:548-611` and `bells.rs:710, 729` already read into typed structs (they return `None` when the bell is off, which is why they aren't reused); `read_global_setting(k, "false") == "true"` four times (3712, 3765, 3790, 3890) next to `settings_keys::read_bool`; `read_global_setting` is `settings_keys::read_str` (3573-3577); `read_signal_mode_for_mode` is `bells::signal_mode_override_from_db` (632-640); `read_stopwatch_for_mode` is `display_mode_from_db(..).is_stopwatch()` (603-607); `write_stopwatch/keep_awake/auto_finish/signal_mode_for_mode` repeat the `RELOADING` guard (609-630, 3432-3440) that `write_global_setting` (3580) has.
 - Fix: a core "bell config regardless of active" reader under the cue readers; the core readers; one-line writers over `write_global_setting`. Related: #299.
 
@@ -618,9 +618,6 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 ### Slice 13: android `ui.rs` lines 5628-10584 (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), the connection test as a `u8` (#403), page booleans (#404), the bell category `u8` (#402), the `SyncSettingsError` mapping twice (#359), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
-
-#### #414 One bell, one address
-- Done in one-bell-address (2026-11-13) except: `BELL_CHOOSER_CATEGORY` and `bell_chooser_current` (android `ui.rs`) follow from the chooser's target and the ticked row, as `ticked_pattern_uuid` does for patterns; the import path and `finish_import` read them. GTK decides the same category in `SetupBell::category` (`timer/imp.rs`, one-bell-block): one core function from `BellSlot` to the category serves both. Related: #431.
 
 #### #416 Previews
 - Where: the pattern and bell preview toggles (7701-7772, 7773-7833) run the same `PreviewToggle` steps by hand (request, stop and start, a failure notice, a generation-guarded revert); `if dur_ms > 0` (7746) can't be false there; the guided preview stop is written three times (5762-5770, 5833-5839, `stop_all_previews` 10359), the bell delete stops the bell preview inline (6916-6923) while the pattern delete calls `stop_all_previews`; `VOLUME_PREVIEW_GEN` is a second hand counter next to `VE_PREVIEW_GEN`; the editor preview and the chooser preview each do `haptics::cancel`, `build_master_envelope`, `vibrate_waveform` and a revert timer (7665-7695, 7703-7745).
@@ -665,7 +662,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 #### #431 Typed values instead of index and string codes
 - Related: #456 (insight icon id), #459 (`setup-mode` codes).
 - Where: four two-way index maps written as match pairs (75-95 end buttons, 267-284 bell kind, 332-346 signal mode chips, 360-384 `TimerMode` chips), each order twice with its own round-trip test; GTK uses one const table (`MODE_NAMES`, `timer/imp.rs:56`); the bell-kind order is also inline in GTK (`bells.rs:590-594, 768-772`) with another fallback (#354). End buttons travel as bare `i32` codes inside Rust and Slint decodes `kind == 0`/`kind == 4` (main.slint 176, 687). Volume rows are named by strings ("start", "holdin" ..) kept in step with main.slint by a source-grep test (845-860, test at 2421), unknown strings falling to the interval-editor case. `TimerMode` is `SessionMode` with one variant renamed (17-53), converted back and forth 22 times in ui.rs.
-- Fix: `const ORDER: [T; N]` for each; keep `EndButton` typed to the Kotlin boundary, a Slint `export enum` for buttons and volume slots (main.slint already has `Modal`, `LabelTarget`); use `SessionMode`. Related: #414.
+- Fix: `const ORDER: [T; N]` for each; keep `EndButton` typed to the Kotlin boundary, a Slint `export enum` for buttons and volume slots (main.slint already has `Modal`, `LabelTarget`); use `SessionMode`.
 
 #### #432 Tests
 - Related: #438 (the JNI table and its source parser), #441 (`alarm_volume.rs` source tests).
@@ -927,6 +924,7 @@ Only together with other work in the same area; none has a bug behind it.
 - **#523, Box Breath cues by phase** (2026-11-27, /simplify of change one-breath-rule): `BoxBreathCueConfig` (`bells.rs`) keeps four named fields, a four-arm `cue_for` and four `load(Phase::X)` calls; with one `Phase` enum, `[Option<BellCue>; 4]` indexed by the phase's position removes the match and the calls. Touches the session tests that build the config.
 - **#524, GTK bell subtitles from the bell already read** (2026-11-27, /simplify of change one-breath-rule; widened by one-bell-block): `refresh_bell` (`timer/imp.rs`) reads a Setup bell's slot once for its Type and again inside `slot_sound_name` and `slot_pattern_name`, three reads per bell, eighteen per Bells-page show. Naming the sound and pattern from the slot in hand (`resolve_sound_name`, `resolve_pattern_name`), as Android's `refresh_boxbreath_cues` does, removes twelve; the failed-read toast must stay. Page refresh only, never per tick.
 - **#526, Android bell volume range as a global** (2026-11-27, /simplify of change one-bell-block): the four `SignalBody` users (`main.slint` Starting Bell, End Bell, the phase `for`, the interval editor) each pass `volume-min/max/step: root.bell-volume-*` and the same stop callback; `RevealVolume` is now used only inside `SignalBody`. An `export global BellVolume { min, max, step }` set once in `ui.rs` drops 3 properties from `SignalBody`, 3 from `MainWindow` and 12 binding lines. Keep the per-tag `volume-changed`/`volume-released` call sites: `the_ui_uses_only_known_volume_slots` reads them.
+- **#528, Android: one "target's cue" for the choosers** (2026-11-27, /simplify of change one-chooser-category): `refill_bell_chooser`, `open_pattern_chooser` and `chooser_bell_volume` (`ui.rs`) each match `ChooserTarget` into "the Setup slot's stored cue" (`setup_slot_bell(slot).cue`) or "the editor's staged `ie_*` property". One `chooser_cue(ui, target)` returning sound, pattern and volume folds the three matches, so a new editor field or slot read changes one place. Related: #527 (the pattern chooser's target and refill, the natural moment for it).
 - **R12, one blob routine for sounds and guided files** (the runner half moved to core in batch F): about -90 in the orchestrator; the remote paths must stay byte-identical.
 
 ## Considered and rejected

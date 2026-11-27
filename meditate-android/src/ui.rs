@@ -1221,24 +1221,18 @@ fn finish_import(
     kind: u8,
     (uuid, name, dest, secs): (&str, &str, &str, u32),
     guided_sel: &RefCell<Option<GuidedSel>>,
-    bell_chooser_current: &RefCell<String>,
 ) -> Option<Result<(), meditate_core::db::DbError>> {
     let result = lock_db().map(|db| {
         if kind == 1 {
             // The Android transcode is Opus-in-Ogg.
-            let category = if BELL_CHOOSER_CATEGORY.get() == 1 {
-                meditate_core::db::BellSoundCategory::BoxBreath
-            } else {
-                meditate_core::db::BellSoundCategory::General
-            };
-            db.import_bell_sound(uuid, name, dest, "audio/ogg", category).map(drop)
+            db.import_bell_sound(uuid, name, dest, "audio/ogg", BELL_CHOOSER_TARGET.get().category()).map(drop)
         } else {
             db.import_guided_file(uuid, name, dest, secs).map(drop)
         }
     });
     if matches!(result, Some(Ok(()))) {
         if kind == 1 {
-            repopulate_bell_chooser(ui, BELL_CHOOSER_CATEGORY.get(), &bell_chooser_current.borrow());
+            refill_bell_chooser(ui);
             refresh_bell_rows(ui);
         } else {
             *guided_sel.borrow_mut() = Some(GuidedSel {
@@ -3676,23 +3670,10 @@ fn setup_slot_bell(slot: BellSlot) -> meditate_core::bells::SlotBell {
     lock_db().map_or_else(|| meditate_core::bells::SlotBell::default_for(slot), |db| meditate_core::bells::slot_bell_or_default(&db, slot))
 }
 
-/// Open the sound chooser for `target`, its sound ticked: a Setup
-/// bell's stored one, the editor's staged one. Box Breath phases open
-/// on the Box Breath sounds.
-fn open_bell_chooser(ui: &MainWindow, target: ChooserTarget, at: &Cell<ChooserTarget>, current: &RefCell<String>) {
-    use meditate_core::db::BellSoundCategory as C;
-    let (uuid, category) = match target {
-        ChooserTarget::Bell(slot) => {
-            let uuid = setup_slot_bell(slot).cue.sound_uuid.0;
-            let breath = matches!(slot, meditate_core::bell_volume::BellSlot::BoxBreathCue(_));
-            (uuid, if breath { C::BoxBreath } else { C::General })
-        }
-        ChooserTarget::IntervalEditor => (ui.get_ie_sound_uuid().to_string(), C::General),
-    };
-    at.set(target);
-    BELL_CHOOSER_CATEGORY.set(u8::from(category == C::BoxBreath));
-    current.borrow_mut().clone_from(&uuid);
-    populate_bell_chooser(ui, &uuid, category);
+/// Open the sound chooser for `target`.
+fn open_bell_chooser(ui: &MainWindow, target: ChooserTarget) {
+    BELL_CHOOSER_TARGET.set(target);
+    refill_bell_chooser(ui);
     ui.set_bell_chooser_page(true);
 }
 
@@ -3874,16 +3855,16 @@ fn populate_bell_chooser(
     );
 }
 
-/// Re-fill the open bell chooser after a rename / delete, keeping
-/// its category (`BELL_CHOOSER_CATEGORY`: 1 = Box Breath) and the
-/// check-marked pick.
-fn repopulate_bell_chooser(ui: &MainWindow, category: u8, current_uuid: &str) {
-    let category = if category == 1 {
-        meditate_core::db::BellSoundCategory::BoxBreath
-    } else {
-        meditate_core::db::BellSoundCategory::General
+/// Fill the bell chooser for its target: that bell's category, its
+/// sound ticked (a Setup bell's stored one, the editor's staged one).
+/// Also after an import, rename, delete or pull.
+fn refill_bell_chooser(ui: &MainWindow) {
+    let target = BELL_CHOOSER_TARGET.get();
+    let uuid = match target {
+        ChooserTarget::Bell(slot) => setup_slot_bell(slot).cue.sound_uuid.0,
+        ChooserTarget::IntervalEditor => ui.get_ie_sound_uuid().to_string(),
     };
-    populate_bell_chooser(ui, current_uuid, category);
+    populate_bell_chooser(ui, &uuid, target.category());
 }
 
 /// The uuid of a chooser's ticked row, or empty.
@@ -3893,8 +3874,9 @@ fn ticked_uuid(items: slint::ModelRc<SoundChoice>) -> String {
 }
 
 thread_local! {
-    /// The bell chooser's category while open: 0 = General, 1 = Box Breath.
-    static BELL_CHOOSER_CATEGORY: Cell<u8> = const { Cell::new(0) };
+    /// Who opened the bell chooser, so a pick, a preview, an import
+    /// and a refill serve that bell.
+    static BELL_CHOOSER_TARGET: Cell<ChooserTarget> = Cell::new(ChooserTarget::default());
 }
 
 /// Fill the pattern-chooser overlay from
@@ -3928,7 +3910,7 @@ fn populate_pattern_chooser(ui: &MainWindow, current_uuid: &str) {
 /// bell whose sound or pattern is gone shows "Missing".
 fn bell_names_changed(ui: &MainWindow) {
     if ui.get_bell_chooser_page() {
-        repopulate_bell_chooser(ui, BELL_CHOOSER_CATEGORY.get(), &ticked_uuid(ui.get_bell_chooser_items()));
+        refill_bell_chooser(ui);
     }
     if ui.get_pattern_chooser_page() {
         populate_pattern_chooser(ui, &ticked_uuid(ui.get_pattern_chooser_items()));
@@ -4170,14 +4152,8 @@ fn build_ui() -> MainWindow {
     // calling `import_picked_file` directly.
     let guided_create_import: Rc<Cell<bool>> =
         Rc::new(Cell::new(false));
-    // BI import context: the open chooser's selected uuid (its
-    // category is `BELL_CHOOSER_CATEGORY`), stashed at every
-    // chooser-open site so the Import sound flow repopulates with
-    // the highlight intact.
-    let bell_chooser_current: Rc<RefCell<String>> =
-        Rc::new(RefCell::new(String::new()));
     // Which flow the shared import dialog serves: 0 = guided,
-    // 1 = bell (category from BELL_CHOOSER_CATEGORY at finalize).
+    // 1 = bell (category from BELL_CHOOSER_TARGET at finalize).
     let guided_import_kind: Rc<Cell<u8>> = Rc::new(Cell::new(0));
     let guided_import_converted: Slot<ImportConverted> = Rc::new(RefCell::new(None));
 
@@ -4357,7 +4333,6 @@ fn build_ui() -> MainWindow {
         let guided_import_src_tick = guided_import_src.clone();
         let guided_import_kind_tick = guided_import_kind.clone();
         let guided_import_converted_tick = guided_import_converted.clone();
-        let bell_chooser_current_tick = bell_chooser_current.clone();
         let loaded_log_sessions_tick = loaded_log_sessions.clone();
         let pending_deletes_tick = pending_deletes.clone();
         let label_conflict_tick = label_conflict_slot.clone();
@@ -4625,7 +4600,6 @@ fn build_ui() -> MainWindow {
                                         kind,
                                         (&uuid, &name, &dest, secs),
                                         &guided_sel,
-                                        &bell_chooser_current_tick,
                                     );
                                     if !name_saved(&ui, tag, stored) {
                                         *guided_import_converted_tick.borrow_mut() = Some((uuid, dest, secs));
@@ -5019,7 +4993,6 @@ fn build_ui() -> MainWindow {
         let guided_import_src = guided_import_src.clone();
         let guided_import_finalize = guided_import_finalize.clone();
         let guided_import_converted = guided_import_converted.clone();
-        let bell_chooser_current = bell_chooser_current.clone();
         ui.on_name_dialog_confirm(move || {
             let Some(ui) = weak.upgrade() else { return; };
             // Save is off (a stale Enter): nothing to do.
@@ -5092,7 +5065,7 @@ fn build_ui() -> MainWindow {
                     // Converted already, its store failed: store it again.
                     let converted = guided_import_converted.borrow_mut().take();
                     if let Some((uuid, dest, secs)) = converted {
-                        let stored = finish_import(&ui, kind, (&uuid, &name, &dest, secs), &guided_sel, &bell_chooser_current);
+                        let stored = finish_import(&ui, kind, (&uuid, &name, &dest, secs), &guided_sel);
                         if !name_saved(&ui, if kind == 1 { "sound.import" } else { "guided" }, stored) {
                             *guided_import_converted.borrow_mut() = Some((uuid, dest, secs));
                         }
@@ -5870,12 +5843,6 @@ fn build_ui() -> MainWindow {
     }
 
     // ── Bells group (B-5a) ──────────────────────────────────────
-    // Starting / End bell enable + sound-pick wiring. Settings
-    // are global (not per-mode). `bell_chooser_target` records
-    // which caller opened the chooser so the pick routes back.
-    let bell_chooser_target: Rc<Cell<ChooserTarget>> = Rc::default();
-
-
     // Interval-bell editor mode (B-5c-3): `Some(original)` when
     // editing an existing bell (Save → `edit_interval_bell`, which
     // copies a bell a preset rings, else edits it in place),
@@ -5932,24 +5899,20 @@ fn build_ui() -> MainWindow {
     }
     {
         let weak = ui.as_weak();
-        let bell_chooser_target = bell_chooser_target.clone();
-        let bell_chooser_current = bell_chooser_current.clone();
         ui.on_starting_bell_sound_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                open_bell_chooser(&ui, ChooserTarget::Bell(BellSlot::Starting), &bell_chooser_target, &bell_chooser_current);
+                open_bell_chooser(&ui, ChooserTarget::Bell(BellSlot::Starting));
             }
             let _ = weak.clone();
         });
     }
     {
         let weak = ui.as_weak();
-        let bell_chooser_target = bell_chooser_target.clone();
-        let bell_chooser_current = bell_chooser_current.clone();
         ui.on_end_bell_sound_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                open_bell_chooser(&ui, ChooserTarget::Bell(BellSlot::End(setup_session_mode(&ui))), &bell_chooser_target, &bell_chooser_current);
+                open_bell_chooser(&ui, ChooserTarget::Bell(BellSlot::End(setup_session_mode(&ui))));
             }
             let _ = weak.clone();
         });
@@ -6052,11 +6015,9 @@ fn build_ui() -> MainWindow {
     }
     {
         let weak = ui.as_weak();
-        let bell_chooser_target = bell_chooser_target.clone();
-        let bell_chooser_current = bell_chooser_current.clone();
         ui.on_bbc_sound_tap(move |i| {
             let (Some(ui), Some(slot)) = (weak.upgrade(), cue_slot(i)) else { return; };
-            open_bell_chooser(&ui, ChooserTarget::Bell(slot), &bell_chooser_target, &bell_chooser_current);
+            open_bell_chooser(&ui, ChooserTarget::Bell(slot));
         });
     }
     {
@@ -6070,13 +6031,12 @@ fn build_ui() -> MainWindow {
 
     {
         let weak = ui.as_weak();
-        let bell_chooser_target = bell_chooser_target.clone();
         ui.on_bell_chooser_pick(move |uuid| {
             {
                 let Some(ui) = weak.upgrade() else { return; };
                 // Leaving the overlay always silences a preview.
                 stop_all_previews(&ui);
-                match bell_chooser_target.get() {
+                match BELL_CHOOSER_TARGET.get() {
                     ChooserTarget::IntervalEditor => {
                         // Interval-bell editor: just stage the
                         // pick into the editor fields; it's
@@ -6936,7 +6896,6 @@ fn build_ui() -> MainWindow {
     }
     {
         let weak = ui.as_weak();
-        let bell_chooser_target = bell_chooser_target.clone();
         ui.on_bell_preview_toggle(move |uuid| {
             {
                 let Some(ui) = weak.upgrade() else { return; };
@@ -6954,7 +6913,7 @@ fn build_ui() -> MainWindow {
                             audio::stop(app);
                             let path = bell_sound_path(&id);
                             // At the volume of the bell being chosen for.
-                            let volume = chooser_bell_volume(&ui, bell_chooser_target.get());
+                            let volume = chooser_bell_volume(&ui);
                             dur_ms = audio::play(app, &path, &bell_levels(volume), &lead_in());
                         }
                         // Nothing plays (its file hasn't arrived, say):
@@ -7163,12 +7122,10 @@ fn build_ui() -> MainWindow {
     }
     {
         let weak = ui.as_weak();
-        let bell_chooser_target = bell_chooser_target.clone();
-        let bell_chooser_current = bell_chooser_current.clone();
         ui.on_interval_editor_sound_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                open_bell_chooser(&ui, ChooserTarget::IntervalEditor, &bell_chooser_target, &bell_chooser_current);
+                open_bell_chooser(&ui, ChooserTarget::IntervalEditor);
             }
             let _ = weak.clone();
         });
@@ -9430,8 +9387,8 @@ fn when_preview_ends(left_ms: i64, done: impl FnOnce() + 'static) {
 
 /// The volume of the bell the sound chooser is open for: a Setup
 /// bell's stored one, the editor's staged one.
-fn chooser_bell_volume(ui: &MainWindow, target: ChooserTarget) -> meditate_core::bell_volume::BellVolume {
-    match target {
+fn chooser_bell_volume(ui: &MainWindow) -> meditate_core::bell_volume::BellVolume {
+    match BELL_CHOOSER_TARGET.get() {
         ChooserTarget::Bell(slot) => setup_slot_bell(slot).cue.volume,
         ChooserTarget::IntervalEditor => meditate_core::bell_volume::BellVolume::from_percent(ui.get_ie_volume().into()),
     }

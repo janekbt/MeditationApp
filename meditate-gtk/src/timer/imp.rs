@@ -108,14 +108,6 @@ impl SetupBell {
         }
     }
 
-    /// Phases choose among the Box Breath cues, the bells among bells.
-    fn category(self) -> crate::db::BellSoundCategory {
-        match self {
-            Self::Cue(_) => crate::db::BellSoundCategory::BoxBreath,
-            _ => crate::db::BellSoundCategory::General,
-        }
-    }
-
     fn expander(self, view: &TimerView) -> &adw::ExpanderRow {
         match self {
             Self::Starting => &view.starting_bell_row,
@@ -1041,7 +1033,7 @@ impl TimerView {
             view.imp().refresh_bell(key);
         };
         match what {
-            Choose::Sound => window.push_sound_chooser(&app, key.category(), Some(cue.sound_uuid.0), cue.volume, move |uuid| {
+            Choose::Sound => window.push_sound_chooser(&app, slot.category(), Some(cue.sound_uuid.0), cue.volume, move |uuid| {
                 // The row as stored now: a volume dragged since stays (#325).
                 picked(SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() });
             }),
