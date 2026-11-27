@@ -8,7 +8,7 @@ use rusqlite::{params, OptionalExtension};
 
 use super::{
     conflict_suffixed_name, is_unique_constraint_error, strip_conflict_suffix,
-    target_id_is_well_formed_for, BoxBreathPhaseId, Database, DbError, Result,
+    target_id_is_well_formed_for, Phase, Database, DbError, Result,
     CACHE_SCHEMA_VERSION, CACHE_SCHEMA_VERSION_KEY,
 };
 
@@ -472,7 +472,7 @@ impl Database {
         tx.execute("DELETE FROM guided_files", [])?;
         tx.execute("DELETE FROM vibration_patterns WHERE is_bundled = 0", [])?;
         tx.execute("DELETE FROM box_breath_phases", [])?;
-        for phase in BoxBreathPhaseId::all() {
+        for phase in Phase::all() {
             tx.execute(
                 "INSERT OR IGNORE INTO box_breath_phases (phase) VALUES (?1)",
                 params![phase.as_db_str()],
@@ -901,7 +901,7 @@ impl Database {
 mod tests {
     use super::*;
     use crate::db::{
-        test_helpers::*, BellSoundCategory, BoxBreathPhaseId, ChartKind,
+        test_helpers::*, BellSoundCategory, Phase, ChartKind,
         IntervalBellKind, Known, Session, SessionMode, SignalMode,
     };
     use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
@@ -1265,7 +1265,7 @@ mod tests {
         db.insert_vibration_pattern("Custom Pulse", 200, &[1.0, 0.0], ChartKind::Bar, false).unwrap();
         db.insert_bell_sound("Bundled", "/p/b.wav", true, "audio/wav", BellSoundCategory::General).unwrap();
         db.insert_vibration_pattern("Bundled Pulse", 200, &[1.0, 0.0], ChartKind::Bar, true).unwrap();
-        db.set_box_breath_phase(BoxBreathPhaseId::In, false, SignalMode::Sound, "x", "y", crate::bell_volume::BellVolume::default()).unwrap();
+        db.set_box_breath_phase(Phase::In, false, SignalMode::Sound, "x", "y", crate::bell_volume::BellVolume::default()).unwrap();
         db.record_known_remote(Known::Files, "a").unwrap();
         db.record_known_remote(Known::Sounds, "bs-1").unwrap();
         // Sanity: rows present before wipe.
@@ -1315,7 +1315,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.seed_box_breath_phases().unwrap();
         db.set_box_breath_phase(
-            BoxBreathPhaseId::In, true, SignalMode::Vibration, "u-x", "u-y",
+            Phase::In, true, SignalMode::Vibration, "u-x", "u-y",
             crate::bell_volume::BellVolume::default(),
         ).unwrap();
 
@@ -1325,7 +1325,7 @@ mod tests {
         assert_eq!(phases.len(), 4,
             "all four phases re-seeded with defaults after wipe");
         let in_phase = phases.iter()
-            .find(|p| p.phase == BoxBreathPhaseId::In).unwrap();
+            .find(|p| p.phase == Phase::In).unwrap();
         assert!(!in_phase.enabled,
             "default enabled=false overwrote user's customised enabled=true");
         assert_eq!(in_phase.signal_mode, SignalMode::Sound,
@@ -2018,7 +2018,7 @@ mod tests {
         let bell = a.list_interval_bells().unwrap().into_iter().find(|b| b.uuid == bell).unwrap();
         a.update_interval_bell(&crate::db::IntervalBell { volume: BellVolume::from_percent(40.0), ..bell.clone() }).unwrap();
         a.copy_interval_bell(&bell, &bell, "b0000000-0000-4000-8000-00000000000b").unwrap();
-        a.set_box_breath_phase(BoxBreathPhaseId::HoldIn, true, SignalMode::Vibration,
+        a.set_box_breath_phase(Phase::HoldIn, true, SignalMode::Vibration,
             BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, BellVolume::from_percent(70.0)).unwrap();
         let pattern = a.insert_vibration_pattern("Wave", 1200, &[0.25, 0.5, 1.0], ChartKind::Bar, false).unwrap();
         a.update_vibration_pattern(&pattern, "Tide", 1200, &[0.25, 0.5, 1.0], ChartKind::Bar).unwrap();

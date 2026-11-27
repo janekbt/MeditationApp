@@ -310,6 +310,20 @@ export struct LabelItem {
     selected: bool,
 }
 
+// One Box Breath phase on Setup: its tile and its cue row, in cycle
+// order (In, HoldIn, Out, HoldOut). Rust fills the four rows; `tag`
+// is the phase's stored word, the volume rows' slot name.
+export struct BbPhaseRow {
+    seconds: int,
+    min-seconds: int,
+    active: bool,
+    signal-mode: int,
+    sound-name: string,
+    pattern-name: string,
+    volume: float,
+    tag: string,
+}
+
 // One row in the bell-sound chooser (B-5a). `uuid` is the
 // `bell_sounds` row key persisted into `starting_bell_sound` /
 // `end_bell_sound`; `selected` check-marks the active pick.
@@ -2263,6 +2277,7 @@ component PhaseTile inherits Rectangle {
     in property <image> icon;
     in property <int> seconds;
     in property <int> min-seconds;
+    in property <int> max-seconds;
     in property <int> index;
     callback adjust(int, int);
 
@@ -2332,11 +2347,8 @@ component PhaseTile inherits Rectangle {
                 width: 36px;
                 height: 36px;
                 TonalButton {
-                    // PHASE_MAX_SECS = 20 in meditate_core::breath;
-                    // the shell-side max stays as a literal here
-                    // (Slint can't import const values from Rust).
                     text: "+";
-                    enabled: root.seconds < 20;
+                    enabled: root.seconds < root.max-seconds;
                     clicked => { root.adjust(root.index, 1); }
                 }
             }
@@ -2689,10 +2701,6 @@ export component MainWindow inherits Window {
     in-out property <float> starting-bell-volume: 50;
     in-out property <float> end-bell-volume: 50;
     in-out property <float> ie-volume: 50;
-    in-out property <float> bbc-in-volume: 50;
-    in-out property <float> bbc-holdin-volume: 50;
-    in-out property <float> bbc-out-volume: 50;
-    in-out property <float> bbc-holdout-volume: 50;
     callback bell-volume-changed(string, float);
     callback bell-volume-released(string, float);
     // The slot whose preview is ringing ("" = none): its row shows a
@@ -2840,63 +2848,19 @@ export component MainWindow inherits Window {
     // Who opened the shared label chooser, so a pick goes back there.
     in-out property <LabelTarget> label-target;
 
-    // Box Breath phase pattern (in / hold-in / out / hold-out, in
-    // seconds). Mirrors `meditate-gtk/src/timer/imp.rs::breathing_pattern`
-    // (a `Cell<BreathPattern>` with the four fields). Rust seeds
-    // these on launch from the DB settings (`breathing_in`,
-    // `breathing_hold_in`, `breathing_out`, `breathing_hold_out`)
-    // and writes back via `bb-adjust`. Defaults match
-    // `BreathPattern::box_breath()` = 4-4-4-4.
-    in property <int> bb-in: 4;
-    in property <int> bb-hold-in: 4;
-    in property <int> bb-out: 4;
-    in property <int> bb-hold-out: 4;
-
-    // Box-Breath per-phase cues (B-7). Master toggle =
-    // `boxbreath_cues_active`; each phase has its own enable
-    // flag, Type (0 Sound / 1 Vibration / 2 Both — SignalMode
-    // order), and resolved sound / pattern names. Rust seeds
-    // these from `db.list_box_breath_phases()` on Setup load and
-    // persists via `db.set_box_breath_phase`. Phase order matches
-    // `BoxBreathPhaseId::all()`: In, HoldIn, Out, HoldOut.
+    // Box Breath's four phases (tiles and cue rows) and the phase
+    // limit, from core. The master toggle is `boxbreath_cues_active`;
+    // a row's Type is 0 Sound / 1 Vibration / 2 Both (SignalMode
+    // order). Callbacks carry the phase's index.
+    in-out property <[BbPhaseRow]> bb-phases;
+    in property <int> bb-phase-max;
+    private property <[string]> bb-phase-titles: [@tr("Inhale"), @tr("Hold (full)"), @tr("Exhale"), @tr("Hold (empty)")];
     in-out property <bool> boxbreath-cues-active: false;
     callback boxbreath-cues-toggled(bool);
-
-    in-out property <bool> bbc-in-active: false;
-    in-out property <int> bbc-in-signal-mode: 0;
-    in property <string> bbc-in-sound-name: "";
-    in property <string> bbc-in-pattern-name: "";
-    callback bbc-in-toggled(bool);
-    callback bbc-in-signal-mode-changed(int);
-    callback bbc-in-sound-tap();
-    callback bbc-in-pattern-tap();
-
-    in-out property <bool> bbc-holdin-active: false;
-    in-out property <int> bbc-holdin-signal-mode: 0;
-    in property <string> bbc-holdin-sound-name: "";
-    in property <string> bbc-holdin-pattern-name: "";
-    callback bbc-holdin-toggled(bool);
-    callback bbc-holdin-signal-mode-changed(int);
-    callback bbc-holdin-sound-tap();
-    callback bbc-holdin-pattern-tap();
-
-    in-out property <bool> bbc-out-active: false;
-    in-out property <int> bbc-out-signal-mode: 0;
-    in property <string> bbc-out-sound-name: "";
-    in property <string> bbc-out-pattern-name: "";
-    callback bbc-out-toggled(bool);
-    callback bbc-out-signal-mode-changed(int);
-    callback bbc-out-sound-tap();
-    callback bbc-out-pattern-tap();
-
-    in-out property <bool> bbc-holdout-active: false;
-    in-out property <int> bbc-holdout-signal-mode: 0;
-    in property <string> bbc-holdout-sound-name: "";
-    in property <string> bbc-holdout-pattern-name: "";
-    callback bbc-holdout-toggled(bool);
-    callback bbc-holdout-signal-mode-changed(int);
-    callback bbc-holdout-sound-tap();
-    callback bbc-holdout-pattern-tap();
+    callback bbc-toggled(int, bool);
+    callback bbc-signal-mode-changed(int, int);
+    callback bbc-sound-tap(int);
+    callback bbc-pattern-tap(int);
 
     // Box Breath running-view properties. Rust updates them
     // every tick when the active session is a BoxBreathCountdown
@@ -3294,10 +3258,8 @@ export component MainWindow inherits Window {
     callback rename-label-tap(int);
     callback delete-label-tap(int);
     callback delete-label-confirm();
-    // Per-phase stepper. `index` is 0=In, 1=HoldIn, 2=Out, 3=HoldOut
-    // (matches `BreathPattern::phase_min_secs(index)` + the GTK
-    // shell's `adjust_phase(index, delta, min_val)` signature).
-    // `delta` is -1 or +1.
+    // Per-phase stepper: `index` 0=In, 1=HoldIn, 2=Out, 3=HoldOut,
+    // `delta` -1 or +1; core keeps the phase within its limits.
     callback bb-adjust(int, int);
     // Hardware back button + Android predictive back gesture.
     // Wired through a root-level FocusScope so the key event
@@ -4204,53 +4166,22 @@ export component MainWindow inherits Window {
                     horizontal-alignment: left;
                 }
 
-                GridLayout {
+                // Two columns of two tiles (a column takes its widest
+                // title, as a grid would; GridLayout can't repeat). Icons mirror GTK's
+                // `build_phase_tiles`: Inhale go-up, Exhale go-down,
+                // the holds pause; Material's arrow-drop-up/down are the
+                // closest analogue, pause is the shell's own SVG.
+                HorizontalLayout {
                     spacing: 8px;
-
-                    // Per-phase icons mirror GTK's
-                    // `build_phase_tiles` spec at `imp.rs:4059`:
-                    //   Inhale       → go-up-symbolic
-                    //   Hold (full)  → media-playback-pause
-                    //   Exhale       → go-down-symbolic
-                    //   Hold (empty) → media-playback-pause
-                    // Material's bundled Icons set covers
-                    // arrow_drop_up / arrow_drop_down (filled
-                    // triangles, the closest analogue to GNOME's
-                    // outline chevrons); pause has no Material
-                    // equivalent so the shell ships its own SVG.
-                    Row {
-                        PhaseTile {
-                            title: @tr("Inhale");
-                            icon: Icons.arrow-drop-up;
-                            index: 0;
-                            seconds: root.bb-in;
-                            min-seconds: 1;
-                            adjust(i, d) => { root.bb-adjust(i, d); }
-                        }
-                        PhaseTile {
-                            title: @tr("Hold (full)");
-                            icon: @image-url("assets/pause.svg");
-                            index: 1;
-                            seconds: root.bb-hold-in;
-                            min-seconds: 0;
-                            adjust(i, d) => { root.bb-adjust(i, d); }
-                        }
-                    }
-                    Row {
-                        PhaseTile {
-                            title: @tr("Exhale");
-                            icon: Icons.arrow-drop-down;
-                            index: 2;
-                            seconds: root.bb-out;
-                            min-seconds: 1;
-                            adjust(i, d) => { root.bb-adjust(i, d); }
-                        }
-                        PhaseTile {
-                            title: @tr("Hold (empty)");
-                            icon: @image-url("assets/pause.svg");
-                            index: 3;
-                            seconds: root.bb-hold-out;
-                            min-seconds: 0;
+                    for c in 2 : VerticalLayout {
+                        spacing: 8px;
+                        for r in 2 : PhaseTile {
+                            index: r * 2 + c;
+                            title: root.bb-phase-titles[self.index];
+                            icon: [Icons.arrow-drop-up, @image-url("assets/pause.svg"), Icons.arrow-drop-down, @image-url("assets/pause.svg")][self.index];
+                            seconds: root.bb-phases[self.index].seconds;
+                            min-seconds: root.bb-phases[self.index].min-seconds;
+                            max-seconds: root.bb-phase-max;
                             adjust(i, d) => { root.bb-adjust(i, d); }
                         }
                     }
@@ -5928,93 +5859,30 @@ export component MainWindow inherits Window {
                         active <=> root.boxbreath-cues-active;
                         toggled(v) => { root.boxbreath-cues-toggled(v); }
 
-                        PhaseCue {
-                            title: @tr("Inhale");
-                            active <=> root.bbc-in-active;
-                            signal-mode <=> root.bbc-in-signal-mode;
-                            sound-name: root.bbc-in-sound-name;
-                            pattern-name: root.bbc-in-pattern-name;
-                            toggled(v) => { root.bbc-in-toggled(v); }
-                            signal-mode-changed(i) => { root.bbc-in-signal-mode-changed(i); }
-                            sound-tap => { root.bbc-in-sound-tap(); }
-                            pattern-tap => { root.bbc-in-pattern-tap(); }
-                            volume <=> root.bbc-in-volume;
-                            volume-min: root.bell-volume-min;
-                            volume-max: root.bell-volume-max;
-                            volume-step: root.bell-volume-step;
-                            previewing: root.volume-previewing == "in";
-                            volume-changed(v) => { root.bell-volume-changed("in", v); }
-                            volume-released(v) => { root.bell-volume-released("in", v); }
-                            volume-stop-tap => { root.bell-volume-stop-tap(); }
-                        }
-                        Rectangle {
-                            height: 1px;
-                            background: MaterialPalette.outline-variant;
-                        }
-                        PhaseCue {
-                            title: @tr("Hold (full)");
-                            active <=> root.bbc-holdin-active;
-                            signal-mode <=> root.bbc-holdin-signal-mode;
-                            sound-name: root.bbc-holdin-sound-name;
-                            pattern-name: root.bbc-holdin-pattern-name;
-                            toggled(v) => { root.bbc-holdin-toggled(v); }
-                            signal-mode-changed(i) => { root.bbc-holdin-signal-mode-changed(i); }
-                            sound-tap => { root.bbc-holdin-sound-tap(); }
-                            pattern-tap => { root.bbc-holdin-pattern-tap(); }
-                            volume <=> root.bbc-holdin-volume;
-                            volume-min: root.bell-volume-min;
-                            volume-max: root.bell-volume-max;
-                            volume-step: root.bell-volume-step;
-                            previewing: root.volume-previewing == "holdin";
-                            volume-changed(v) => { root.bell-volume-changed("holdin", v); }
-                            volume-released(v) => { root.bell-volume-released("holdin", v); }
-                            volume-stop-tap => { root.bell-volume-stop-tap(); }
-                        }
-                        Rectangle {
-                            height: 1px;
-                            background: MaterialPalette.outline-variant;
-                        }
-                        PhaseCue {
-                            title: @tr("Exhale");
-                            active <=> root.bbc-out-active;
-                            signal-mode <=> root.bbc-out-signal-mode;
-                            sound-name: root.bbc-out-sound-name;
-                            pattern-name: root.bbc-out-pattern-name;
-                            toggled(v) => { root.bbc-out-toggled(v); }
-                            signal-mode-changed(i) => { root.bbc-out-signal-mode-changed(i); }
-                            sound-tap => { root.bbc-out-sound-tap(); }
-                            pattern-tap => { root.bbc-out-pattern-tap(); }
-                            volume <=> root.bbc-out-volume;
-                            volume-min: root.bell-volume-min;
-                            volume-max: root.bell-volume-max;
-                            volume-step: root.bell-volume-step;
-                            previewing: root.volume-previewing == "out";
-                            volume-changed(v) => { root.bell-volume-changed("out", v); }
-                            volume-released(v) => { root.bell-volume-released("out", v); }
-                            volume-stop-tap => { root.bell-volume-stop-tap(); }
-                        }
-                        Rectangle {
-                            height: 1px;
-                            background: MaterialPalette.outline-variant;
-                        }
-                        PhaseCue {
-                            title: @tr("Hold (empty)");
-                            active <=> root.bbc-holdout-active;
-                            signal-mode <=> root.bbc-holdout-signal-mode;
-                            sound-name: root.bbc-holdout-sound-name;
-                            pattern-name: root.bbc-holdout-pattern-name;
-                            toggled(v) => { root.bbc-holdout-toggled(v); }
-                            signal-mode-changed(i) => { root.bbc-holdout-signal-mode-changed(i); }
-                            sound-tap => { root.bbc-holdout-sound-tap(); }
-                            pattern-tap => { root.bbc-holdout-pattern-tap(); }
-                            volume <=> root.bbc-holdout-volume;
-                            volume-min: root.bell-volume-min;
-                            volume-max: root.bell-volume-max;
-                            volume-step: root.bell-volume-step;
-                            previewing: root.volume-previewing == "holdout";
-                            volume-changed(v) => { root.bell-volume-changed("holdout", v); }
-                            volume-released(v) => { root.bell-volume-released("holdout", v); }
-                            volume-stop-tap => { root.bell-volume-stop-tap(); }
+                        for phase[i] in root.bb-phases : VerticalLayout {
+                            if i > 0 : Rectangle {
+                                height: 1px;
+                                background: MaterialPalette.outline-variant;
+                            }
+                            PhaseCue {
+                                title: root.bb-phase-titles[i];
+                                active <=> phase.active;
+                                signal-mode <=> phase.signal-mode;
+                                sound-name: phase.sound-name;
+                                pattern-name: phase.pattern-name;
+                                toggled(v) => { root.bbc-toggled(i, v); }
+                                signal-mode-changed(m) => { root.bbc-signal-mode-changed(i, m); }
+                                sound-tap => { root.bbc-sound-tap(i); }
+                                pattern-tap => { root.bbc-pattern-tap(i); }
+                                volume <=> phase.volume;
+                                volume-min: root.bell-volume-min;
+                                volume-max: root.bell-volume-max;
+                                volume-step: root.bell-volume-step;
+                                previewing: root.volume-previewing == phase.tag;
+                                volume-changed(v) => { root.bell-volume-changed(phase.tag, v); }
+                                volume-released(v) => { root.bell-volume-released(phase.tag, v); }
+                                volume-stop-tap => { root.bell-volume-stop-tap(); }
+                            }
                         }
                     }
                 }

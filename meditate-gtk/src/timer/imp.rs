@@ -6,7 +6,7 @@ use gtk::{glib, CompositeTemplate};
 use glib::subclass::Signal;
 use std::sync::OnceLock;
 
-use crate::db::{BoxBreathPhaseId, Label, SessionData, SessionMode};
+use crate::db::{Phase, Label, SessionData, SessionMode};
 use crate::i18n::{gettext, ngettext};
 use glib::clone;
 
@@ -87,7 +87,7 @@ pub struct RunningControls {
 enum SetupVolume {
     Starting,
     End,
-    Cue(BoxBreathPhaseId),
+    Cue(Phase),
 }
 
 impl SetupVolume {
@@ -323,9 +323,6 @@ pub struct TimerView {
     /// Out, HoldOut). Kept so `refresh_phase_tiles` can update the displayed
     /// values without rebuilding the DOM.
     phase_value_labels: RefCell<[Option<gtk::Label>; 4]>,
-    /// Suppress persistence side-effects while `load_breathing_settings`
-    /// is setting initial values from the DB.
-    breathing_populating: Cell<bool>,
     /// Suppress persistence side-effects while `load_timer_settings`
     /// is restoring the countdown target from the DB.
     timer_populating: Cell<bool>,
@@ -379,9 +376,7 @@ impl ObjectImpl for TimerView {
         // constants pin them across shells; `load_*_settings`
         // overrides from the DB in a moment.
         self.countdown_target_secs.set(meditate_core::session::TIMER_DEFAULT_SECS);
-        self.breathing_pattern.set(BreathPattern {
-            in_secs: 4, hold_in: 4, out_secs: 4, hold_out: 4,
-        });
+        self.breathing_pattern.set(BreathPattern::box_breath());
         self.breathing_session_secs.set(meditate_core::session::BREATHING_DEFAULT_SECS);
         self.setup_buttons();
         // Back from a chooser: the bells' sound or pattern may be renamed
@@ -1187,29 +1182,14 @@ impl TimerView {
         self.screen_awake_cookie.set(0);
     }
 
-    /// Throwaway: build the Sound / Vibration / Both AdwToggleGroup
-    /// Box Breath phase-vibrations prototype only — Start / End bell
-    /// prototypes graduated in step 6. The outer expander's
-    /// show-enable-switch handles reveal/hide of the four nested
-    /// phase rows for free; nothing here actually wires up — these
-    /// `let _` markers just signal that the template children are
-    /// Wire all Box Breath phase-cue widgetry: master expander +
-    /// four phase expanders + the per-phase Sound/Vibration/Both
-    /// toggle groups, Bell Sound and Pattern click handlers, and the
-    /// click-gesture workarounds for the Revealer-wrapped rows. State
-    /// load + capability gating run later from
-    /// `refresh_boxbreath_phase_state`.
     /// Build every Setup-view bell's Volume row: save the level when
     /// its slider rests, then play the bell at it.
     fn setup_volume_rows(&self) {
         let rows = [
             (SetupVolume::Starting, &*self.starting_bell_volume_row),
             (SetupVolume::End, &*self.end_bell_volume_row),
-            (SetupVolume::Cue(BoxBreathPhaseId::In), &*self.boxbreath_phase_in_volume_row),
-            (SetupVolume::Cue(BoxBreathPhaseId::HoldIn), &*self.boxbreath_phase_holdin_volume_row),
-            (SetupVolume::Cue(BoxBreathPhaseId::Out), &*self.boxbreath_phase_out_volume_row),
-            (SetupVolume::Cue(BoxBreathPhaseId::HoldOut), &*self.boxbreath_phase_holdout_volume_row),
         ];
+        let rows = rows.into_iter().chain(Phase::all().iter().map(|&p| (SetupVolume::Cue(p), self.phase_widgets(p).volume_row)));
         let obj = self.obj();
         let mut installed = Vec::new();
         for (key, row) in rows {
@@ -1261,6 +1241,8 @@ impl TimerView {
         }
     }
 
+    /// Wire the master "Cues during phases" switch and the four phase
+    /// rows; their stored state loads in `refresh_boxbreath_phase_state`.
     fn setup_boxbreath_phase_cues(&self) {
         let obj = self.obj();
 
@@ -1283,44 +1265,9 @@ impl TimerView {
             }
         ));
 
-        // Per-phase wiring. Each phase has identical structure but
-        // distinct template-children — call a small helper four times.
-        self.wire_boxbreath_phase(
-            BoxBreathPhaseId::In,
-            &self.boxbreath_phase_in_row,
-            &self.boxbreath_phase_in_signal_toggle_host,
-            &self.boxbreath_phase_in_sound_revealer,
-            &self.boxbreath_phase_in_sound_row,
-            &self.boxbreath_phase_in_pattern_revealer,
-            &self.boxbreath_phase_in_pattern_row,
-        );
-        self.wire_boxbreath_phase(
-            BoxBreathPhaseId::HoldIn,
-            &self.boxbreath_phase_holdin_row,
-            &self.boxbreath_phase_holdin_signal_toggle_host,
-            &self.boxbreath_phase_holdin_sound_revealer,
-            &self.boxbreath_phase_holdin_sound_row,
-            &self.boxbreath_phase_holdin_pattern_revealer,
-            &self.boxbreath_phase_holdin_pattern_row,
-        );
-        self.wire_boxbreath_phase(
-            BoxBreathPhaseId::Out,
-            &self.boxbreath_phase_out_row,
-            &self.boxbreath_phase_out_signal_toggle_host,
-            &self.boxbreath_phase_out_sound_revealer,
-            &self.boxbreath_phase_out_sound_row,
-            &self.boxbreath_phase_out_pattern_revealer,
-            &self.boxbreath_phase_out_pattern_row,
-        );
-        self.wire_boxbreath_phase(
-            BoxBreathPhaseId::HoldOut,
-            &self.boxbreath_phase_holdout_row,
-            &self.boxbreath_phase_holdout_signal_toggle_host,
-            &self.boxbreath_phase_holdout_sound_revealer,
-            &self.boxbreath_phase_holdout_sound_row,
-            &self.boxbreath_phase_holdout_pattern_revealer,
-            &self.boxbreath_phase_holdout_pattern_row,
-        );
+        for &phase in Phase::all() {
+            self.wire_boxbreath_phase(phase);
+        }
     }
 
     /// Wire one Box Breath phase row's interactive widgets:
@@ -1335,17 +1282,9 @@ impl TimerView {
     ///     persists `pattern_uuid` and refreshes subtitles.
     ///   * GestureClicks on the wrapped rows re-fire `activated` so
     ///     the listbox-row-activated chain works through the Revealer.
-    fn wire_boxbreath_phase(
-        &self,
-        phase: crate::db::BoxBreathPhaseId,
-        phase_row: &adw::ExpanderRow,
-        toggle_host: &gtk::Box,
-        sound_revealer: &gtk::Revealer,
-        sound_row: &adw::ActionRow,
-        pattern_revealer: &gtk::Revealer,
-        pattern_row: &adw::ActionRow,
-    ) {
+    fn wire_boxbreath_phase(&self, phase: Phase) {
         let obj = self.obj();
+        let PhaseWidgets { row: phase_row, toggle_host, sound_revealer, sound_row, pattern_revealer, pattern_row, .. } = self.phase_widgets(phase);
 
         // Phase enable-switch persists to the row's enabled column.
         phase_row.connect_enable_expansion_notify(clone!(
@@ -1466,85 +1405,58 @@ impl TimerView {
         self.boxbreath_master_row.set_enable_expansion(master_on);
         self.boxbreath_master_row.set_expanded(master_on);
 
-        // Per-phase: enable + toggle + revealers + subtitles.
-        self.refresh_boxbreath_phase_row(
-            BoxBreathPhaseId::In,
-            &self.boxbreath_phase_in_row,
-            &self.boxbreath_phase_in_signal_toggle_host,
-            &self.boxbreath_phase_in_sound_revealer,
-            &self.boxbreath_phase_in_pattern_revealer,
-            &app,
-        );
-        self.refresh_boxbreath_phase_row(
-            BoxBreathPhaseId::HoldIn,
-            &self.boxbreath_phase_holdin_row,
-            &self.boxbreath_phase_holdin_signal_toggle_host,
-            &self.boxbreath_phase_holdin_sound_revealer,
-            &self.boxbreath_phase_holdin_pattern_revealer,
-            &app,
-        );
-        self.refresh_boxbreath_phase_row(
-            BoxBreathPhaseId::Out,
-            &self.boxbreath_phase_out_row,
-            &self.boxbreath_phase_out_signal_toggle_host,
-            &self.boxbreath_phase_out_sound_revealer,
-            &self.boxbreath_phase_out_pattern_revealer,
-            &app,
-        );
-        self.refresh_boxbreath_phase_row(
-            BoxBreathPhaseId::HoldOut,
-            &self.boxbreath_phase_holdout_row,
-            &self.boxbreath_phase_holdout_signal_toggle_host,
-            &self.boxbreath_phase_holdout_sound_revealer,
-            &self.boxbreath_phase_holdout_pattern_revealer,
-            &app,
-        );
-        for phase in BoxBreathPhaseId::all() {
+        // Per-phase: enable + toggle + revealers, from one read.
+        // ponytail: a failed read leaves the rows as they are, as before (#502).
+        let stored = app.with_db(|db| db.list_box_breath_phases()).and_then(std::result::Result::ok).unwrap_or_default();
+        for p in &stored {
+            let w = self.phase_widgets(p.phase);
+            w.row.set_enable_expansion(p.enabled);
+            w.row.set_expanded(p.enabled);
+            apply_phase_signal_mode_state(w.toggle_host, w.sound_revealer, w.pattern_revealer, p.signal_mode);
+        }
+        for phase in Phase::all() {
             self.refresh_boxbreath_phase_subtitles(*phase);
         }
 
         self.bells_loading.set(false);
     }
 
-    fn refresh_boxbreath_phase_row(
-        &self,
-        phase: crate::db::BoxBreathPhaseId,
-        phase_row: &adw::ExpanderRow,
-        toggle_host: &gtk::Box,
-        sound_revealer: &gtk::Revealer,
-        pattern_revealer: &gtk::Revealer,
-        app: &crate::application::MeditateApplication,
-    ) {
-        let p = match app
-            .with_db(|db| db.get_box_breath_phase(phase))
-            .and_then(std::result::Result::ok)
-            .flatten()
-        {
-            Some(p) => p,
-            None => return,
-        };
-        phase_row.set_enable_expansion(p.enabled);
-        phase_row.set_expanded(p.enabled);
-        apply_phase_signal_mode_state(
-            toggle_host, sound_revealer, pattern_revealer, p.signal_mode,
-        );
+    /// One phase's widgets on the Bells page.
+    fn phase_widgets(&self, phase: Phase) -> PhaseWidgets<'_> {
+        macro_rules! widgets {
+            ($row:ident, $host:ident, $sr:ident, $s:ident, $v:ident, $pr:ident, $p:ident) => {
+                PhaseWidgets { row: &self.$row, toggle_host: &self.$host, sound_revealer: &self.$sr, sound_row: &self.$s, volume_row: &self.$v, pattern_revealer: &self.$pr, pattern_row: &self.$p }
+            };
+        }
+        match phase {
+            Phase::In => widgets!(boxbreath_phase_in_row, boxbreath_phase_in_signal_toggle_host, boxbreath_phase_in_sound_revealer, boxbreath_phase_in_sound_row, boxbreath_phase_in_volume_row, boxbreath_phase_in_pattern_revealer, boxbreath_phase_in_pattern_row),
+            Phase::HoldIn => widgets!(boxbreath_phase_holdin_row, boxbreath_phase_holdin_signal_toggle_host, boxbreath_phase_holdin_sound_revealer, boxbreath_phase_holdin_sound_row, boxbreath_phase_holdin_volume_row, boxbreath_phase_holdin_pattern_revealer, boxbreath_phase_holdin_pattern_row),
+            Phase::Out => widgets!(boxbreath_phase_out_row, boxbreath_phase_out_signal_toggle_host, boxbreath_phase_out_sound_revealer, boxbreath_phase_out_sound_row, boxbreath_phase_out_volume_row, boxbreath_phase_out_pattern_revealer, boxbreath_phase_out_pattern_row),
+            Phase::HoldOut => widgets!(boxbreath_phase_holdout_row, boxbreath_phase_holdout_signal_toggle_host, boxbreath_phase_holdout_sound_revealer, boxbreath_phase_holdout_sound_row, boxbreath_phase_holdout_volume_row, boxbreath_phase_holdout_pattern_revealer, boxbreath_phase_holdout_pattern_row),
+        }
     }
 
     pub(crate) fn refresh_boxbreath_phase_subtitles(
         &self,
-        phase: crate::db::BoxBreathPhaseId,
+        phase: crate::db::Phase,
     ) {
         let slot = BellSlot::BoxBreathCue(phase);
         let (sound_subtitle, pattern_subtitle) = (self.slot_sound_name(slot), self.slot_pattern_name(slot));
-        let (sound_row, pattern_row): (&adw::ActionRow, &adw::ActionRow) = match phase {
-            BoxBreathPhaseId::In      => (&self.boxbreath_phase_in_sound_row,      &self.boxbreath_phase_in_pattern_row),
-            BoxBreathPhaseId::HoldIn  => (&self.boxbreath_phase_holdin_sound_row,  &self.boxbreath_phase_holdin_pattern_row),
-            BoxBreathPhaseId::Out     => (&self.boxbreath_phase_out_sound_row,     &self.boxbreath_phase_out_pattern_row),
-            BoxBreathPhaseId::HoldOut => (&self.boxbreath_phase_holdout_sound_row, &self.boxbreath_phase_holdout_pattern_row),
-        };
-        sound_row.set_subtitle(&sound_subtitle);
-        pattern_row.set_subtitle(&pattern_subtitle);
+        let w = self.phase_widgets(phase);
+        w.sound_row.set_subtitle(&sound_subtitle);
+        w.pattern_row.set_subtitle(&pattern_subtitle);
     }
+}
+
+/// One Box Breath phase's rows on the Bells page.
+struct PhaseWidgets<'a> {
+    row: &'a adw::ExpanderRow,
+    toggle_host: &'a gtk::Box,
+    sound_revealer: &'a gtk::Revealer,
+    sound_row: &'a adw::ActionRow,
+    volume_row: &'a adw::PreferencesRow,
+    pattern_revealer: &'a gtk::Revealer,
+    pattern_row: &'a adw::ActionRow,
 }
 
 /// Build the AdwToggleGroup for a Sound / Vibration / Both selector
@@ -1632,7 +1544,7 @@ pub(crate) fn build_phase_signal_mode_toggle_widget(
     host: &gtk::Box,
     sound_revealer: &gtk::Revealer,
     pattern_revealer: &gtk::Revealer,
-    phase: crate::db::BoxBreathPhaseId,
+    phase: crate::db::Phase,
     get_app: impl Fn() -> Option<crate::application::MeditateApplication> + 'static,
 ) {
     let toggle_group = adw::ToggleGroup::builder()
@@ -3452,17 +3364,14 @@ impl TimerView {
                 stopwatch: self.stopwatch_toggle_on.get(),
                 duration_secs: self.countdown_target_secs.get(),
             },
-            TimerMode::Breathing => {
-                let p = self.breathing_pattern.get();
-                PresetTiming::BoxBreath {
-                    stopwatch:      self.stopwatch_toggle_on.get(),
-                    inhale_secs:    p.in_secs,
-                    hold_full_secs: p.hold_in,
-                    exhale_secs:    p.out_secs,
-                    hold_empty_secs:p.hold_out,
-                    duration_secs:  self.breathing_session_secs.get(),
+            // The pattern as stored, not the page's copy.
+            TimerMode::Breathing => match self.get_app().and_then(|app| app.with_db(|db| PresetTiming::box_breath_from_db(db, self.stopwatch_toggle_on.get()))) {
+                Some(Ok(timing)) => timing,
+                failed => {
+                    setting_saved(&*self.obj(), "preset.snapshot", failed);
+                    return None;
                 }
-            }
+            },
             // Guided has no presets (its buttons are hidden); a
             // snapshot there would carry no length to apply.
             TimerMode::Guided => return None,
@@ -3755,7 +3664,7 @@ impl TimerView {
         self.refresh_end_bell_sound_subtitle();
         self.refresh_starting_bell_pattern_subtitle();
         self.refresh_end_bell_pattern_subtitle();
-        for phase in BoxBreathPhaseId::all() {
+        for phase in Phase::all() {
             self.refresh_boxbreath_phase_subtitles(*phase);
         }
     }
@@ -3820,7 +3729,7 @@ impl TimerView {
         &self,
         app_cache: &mut Option<Option<crate::application::MeditateApplication>>,
         channel: FireChannel,
-        phase: Option<meditate_core::db::BoxBreathPhaseId>,
+        phase: Option<meditate_core::db::Phase>,
         cue: &meditate_core::bells::BellCue,
     ) {
         let app = app_cache.get_or_insert_with(|| self.get_app());
@@ -3971,7 +3880,6 @@ use meditate_core::time::unix_now;
 // ── Breathing (Box Breath) setup wiring ───────────────────────────────────────
 
 // Per-phase + cycle invariants live in meditate_core::breath.
-use meditate_core::breath::{clamp_session_secs, CYCLE_MIN_SECS, PHASE_MAX_SECS};
 use meditate_core::format::StreakKey;
 
 impl TimerView {
@@ -3991,7 +3899,7 @@ impl TimerView {
         let obj = self.obj();
         let mut value_labels = self.phase_value_labels.borrow_mut();
         for (i, (title, icon_name)) in specs.iter().enumerate() {
-            let tile = self.build_phase_tile(i as u8, title, icon_name, &obj);
+            let tile = self.build_phase_tile(Phase::all()[i], title, icon_name, &obj);
             value_labels[i] = Some(tile.1);
             // 2×2 layout: (col, row) = (i%2, i/2).
             let col = (i % 2) as i32;
@@ -4005,7 +3913,7 @@ impl TimerView {
     /// update it on state change.
     fn build_phase_tile(
         &self,
-        index: u8,
+        phase: Phase,
         title: &str,
         icon_name: &str,
         timer_obj: &super::TimerView,
@@ -4066,75 +3974,54 @@ impl TimerView {
         stepper.append(&plus);
         tile.append(&stepper);
 
-        // Hold phases (index 1, 3) accept 0s (no hold); inhale/exhale must
-        // be at least 1s or the cycle would degenerate.
-        let min_val: u32 = BreathPattern::phase_min_secs(index);
-
         let tv = timer_obj.clone();
-        minus.connect_clicked(move |_| tv.imp().adjust_phase(index, -1, min_val));
+        minus.connect_clicked(move |_| tv.imp().adjust_phase(phase, -1));
         let tv = timer_obj.clone();
-        plus.connect_clicked(move |_| tv.imp().adjust_phase(index, 1, min_val));
+        plus.connect_clicked(move |_| tv.imp().adjust_phase(phase, 1));
 
         (tile, value_label)
     }
 
-    /// Set the Box-Breath session-length cell, persist, refresh the
-    /// hero label and the shared Duration row's value label. Used by
-    /// both `load_breathing_settings` (initial visit) and the H:M
-    /// dialog. Stored as seconds (future-proof for sub-minute UI);
-    /// clamps to 60..=23h59m * 60 — same effective upper bound as
-    /// Timer mode for consistency.
-    fn set_breathing_duration_secs(&self, secs: u32) -> bool {
-        let secs = clamp_session_secs(secs);
-        self.breathing_session_secs.set(secs);
-        let saved = self.save_breathing_settings();
-        // Duration row label is shared between modes; reflect the new
-        // value here so a Box-Breath edit shows up immediately.
-        self.refresh_duration_value_label();
-        if self.current_mode() == TimerMode::Breathing {
-            self.refresh_hero_for_idle();
-        }
-        saved
+    /// The Box Breath length from the H:M dialog, stored through core
+    /// (which clamps it to 1 min..23 h 59 min).
+    fn set_breathing_duration_secs(&self, secs: u32) {
+        self.edit_breathing(|_, stored| *stored = secs);
     }
 
-    fn adjust_phase(&self, index: u8, delta: i32, min_val: u32) {
-        let mut p = self.breathing_pattern.get();
-        let slot: &mut u32 = match index {
-            0 => &mut p.in_secs,
-            1 => &mut p.hold_in,
-            2 => &mut p.out_secs,
-            3 => &mut p.hold_out,
-            _ => return,
-        };
-        let new_val = (*slot as i32 + delta).clamp(min_val as i32, PHASE_MAX_SECS as i32) as u32;
-        if new_val == *slot {
-            return;
+    fn adjust_phase(&self, phase: Phase, delta: i32) {
+        self.edit_breathing(|p, _| if let Some(next) = p.adjusted(phase, delta) { *p = next; });
+    }
+
+    /// Change the pattern or length as stored now (not the page's copy,
+    /// which holds the defaults after a failed read); the page shows
+    /// what was stored, and a failed read or write says "Save failed".
+    fn edit_breathing(&self, edit: impl Fn(&mut BreathPattern, &mut u32)) {
+        let Some(app) = self.get_app() else { return; };
+        let result = app.with_db(|db| meditate_core::settings_keys::edit_breathing(db, edit));
+        if let Some(Ok((p, secs))) = &result {
+            self.breathing_pattern.set(*p);
+            self.breathing_session_secs.set(*secs);
+            self.refresh_phase_tiles();
+            self.refresh_duration_value_label();
+            if self.current_mode() == TimerMode::Breathing {
+                self.refresh_hero_for_idle();
+            }
         }
-        *slot = new_val;
-        if p.cycle().as_secs() < u64::from(CYCLE_MIN_SECS) {
-            // Defence in depth; shouldn't fire given the per-slot minimums
-            // above enforce at least inhale=1 + exhale=1.
-            return;
-        }
-        self.breathing_pattern.set(p);
-        self.refresh_phase_tiles();
-        self.save_breathing_settings();
+        setting_saved(&*self.obj(), "timer.setting", result);
     }
 
     fn refresh_phase_tiles(&self) {
         let p = self.breathing_pattern.get();
-        let vals = [p.in_secs, p.hold_in, p.out_secs, p.hold_out];
         let labels = self.phase_value_labels.borrow();
-        for (i, val) in vals.iter().enumerate() {
-            if let Some(l) = labels[i].as_ref() {
-                l.set_label(&crate::format::secs_text(&val.to_string()));
+        for (label, &phase) in labels.iter().zip(Phase::all()) {
+            if let Some(l) = label {
+                l.set_label(&crate::format::secs_text(&p.secs(phase).to_string()));
             }
         }
     }
 
     fn load_breathing_settings(&self) {
         let Some(app) = self.get_app() else { return; };
-        self.breathing_populating.set(true);
         let (p, secs) = app.with_db(|db| {
             meditate_core::settings_keys::breathing_from_db(db)
         }).unwrap_or((
@@ -4144,15 +4031,6 @@ impl TimerView {
         self.breathing_pattern.set(p);
         self.breathing_session_secs.set(secs);
         self.refresh_duration_value_label();
-        self.breathing_populating.set(false);
-    }
-
-    fn save_breathing_settings(&self) -> bool {
-        if self.breathing_populating.get() { return true; }
-        let Some(app) = self.get_app() else { return true; };
-        let p = self.breathing_pattern.get();
-        let secs = self.breathing_session_secs.get();
-        setting_saved(&*self.obj(), "timer.setting", app.with_db(|db| meditate_core::settings_keys::set_breathing(db, p, secs)))
     }
 
     /// Apply the user's persisted label state for `mode` to the

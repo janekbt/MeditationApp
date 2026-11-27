@@ -12,7 +12,11 @@
 
 use std::time::Duration;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One of the four breath phases, in cycle order. Also the identity
+/// of a phase's cue row; its stored words ("in", "holdin", "out",
+/// "holdout") appear in presets and sync events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Phase {
     In,
     HoldIn,
@@ -20,48 +24,32 @@ pub enum Phase {
     HoldOut,
 }
 
-/// Persisted-row variant of [`Phase`] used as the primary key of the
-/// `box_breath_phases` table. Same four variants as `Phase` but with
-/// a different role (storage identity vs in-cycle state); the
-/// `crate::session` layer carries an explicit conversion between
-/// them. A consolidation pass would fold these into a single enum
-/// once the conversion's ergonomic cost is judged worth the
-/// untyping; tracked in the backlog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BoxBreathPhaseId {
-    In,
-    HoldIn,
-    Out,
-    HoldOut,
-}
-
-impl BoxBreathPhaseId {
+impl Phase {
     pub fn as_db_str(self) -> &'static str {
         match self {
-            BoxBreathPhaseId::In      => "in",
-            BoxBreathPhaseId::HoldIn  => "holdin",
-            BoxBreathPhaseId::Out     => "out",
-            BoxBreathPhaseId::HoldOut => "holdout",
+            Phase::In      => "in",
+            Phase::HoldIn  => "holdin",
+            Phase::Out     => "out",
+            Phase::HoldOut => "holdout",
         }
     }
     pub fn from_db_str(s: &str) -> Option<Self> {
         match s {
-            "in"      => Some(BoxBreathPhaseId::In),
-            "holdin"  => Some(BoxBreathPhaseId::HoldIn),
-            "out"     => Some(BoxBreathPhaseId::Out),
-            "holdout" => Some(BoxBreathPhaseId::HoldOut),
+            "in"      => Some(Phase::In),
+            "holdin"  => Some(Phase::HoldIn),
+            "out"     => Some(Phase::Out),
+            "holdout" => Some(Phase::HoldOut),
             _         => None,
         }
     }
     /// Iteration order for the seed + the UI list — matches the
     /// natural Box Breath cycle (in → hold → out → hold).
-    pub fn all() -> &'static [BoxBreathPhaseId] {
+    pub fn all() -> &'static [Phase] {
         &[
-            BoxBreathPhaseId::In,
-            BoxBreathPhaseId::HoldIn,
-            BoxBreathPhaseId::Out,
-            BoxBreathPhaseId::HoldOut,
+            Phase::In,
+            Phase::HoldIn,
+            Phase::Out,
+            Phase::HoldOut,
         ]
     }
 }
@@ -71,10 +59,10 @@ impl BoxBreathPhaseId {
 /// Identified by `phase` (PK); persistence shape matches the
 /// per-bell config in `IntervalBell`. The four rows are fixed
 /// (no insert/delete) so the table acts as a tiny typed K/V store
-/// keyed on `BoxBreathPhaseId`.
+/// keyed on `Phase`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoxBreathPhase {
-    pub phase: BoxBreathPhaseId,
+    pub phase: Phase,
     pub enabled: bool,
     pub signal_mode: crate::bells::SignalMode,
     pub sound_uuid: crate::db::BellSoundUuid,
@@ -94,6 +82,15 @@ pub enum PhaseRunningLabelKey {
 }
 
 impl Phase {
+    /// Inhale and exhale need a second so the cycle is never empty;
+    /// a hold may be skipped.
+    pub fn min_secs(self) -> u32 {
+        match self {
+            Phase::In | Phase::Out => 1,
+            Phase::HoldIn | Phase::HoldOut => 0,
+        }
+    }
+
     pub fn running_label_key(self) -> PhaseRunningLabelKey {
         match self {
             Phase::In => PhaseRunningLabelKey::BreatheIn,
@@ -130,14 +127,6 @@ impl Phase {
 /// SpinRow upper bound and the runtime sampler's expectation that
 /// no single phase runs longer than ~20s.
 pub const PHASE_MAX_SECS: u32 = 20;
-
-/// Minimum legal cycle length. `phase_at` divides by the cycle
-/// length (`elapsed % cycle`) so a 0-0-0-0 pattern would panic.
-/// `clamp_from_raw` guarantees `in_secs ≥ 1` and `out_secs ≥ 1`
-/// which keeps the cycle ≥ 2; shell callers building patterns from
-/// untrusted data (preset JSON, settings, sync payloads) MUST go
-/// through `clamp_from_raw` rather than the struct literal.
-pub const CYCLE_MIN_SECS: u32 = 1;
 
 /// Lower bound on a Box-Breath session duration, in seconds.
 /// Anything less and the cycle-aligned rounding produces an
@@ -195,60 +184,57 @@ impl BreathPattern {
     /// Round a requested session duration UP to the next full cycle
     /// boundary, so a Box-Breath session always ends on an exhale
     /// or hold-out boundary rather than mid-phase. `cycle().max(1)`
-    /// is the divisor so degenerate zero-cycle patterns (which can
-    /// only happen mid-edit) don't divide by zero.
+    /// is the divisor so a zero-cycle pattern (only a struct literal
+    /// builds one) doesn't divide by zero.
     pub fn cycle_aligned_target_secs(&self, raw_secs: u64) -> u64 {
         let cycle = self.cycle().as_secs().max(1);
         raw_secs.div_ceil(cycle) * cycle
     }
 
-    /// Clamp + min-policy applied to raw per-phase values (e.g. read
-    /// from settings, typed into a spinner). Active phases
-    /// (`in`/`out`) require at least 1 second; hold phases may be
-    /// zero (4-7-8 with `hold_out=0` is valid). All four cap at
-    /// `PHASE_MAX_SECS`.
+    /// Raw per-phase values (from settings, a preset, a sync) within
+    /// each phase's limits: `Phase::min_secs` to `PHASE_MAX_SECS`.
     pub fn clamp_from_raw(in_secs: u32, hold_in: u32, out_secs: u32, hold_out: u32) -> Self {
-        Self {
-            in_secs: in_secs.clamp(1, PHASE_MAX_SECS),
-            hold_in: hold_in.clamp(0, PHASE_MAX_SECS),
-            out_secs: out_secs.clamp(1, PHASE_MAX_SECS),
-            hold_out: hold_out.clamp(0, PHASE_MAX_SECS),
+        let mut p = Self { in_secs, hold_in, out_secs, hold_out };
+        for &phase in Phase::all() {
+            let slot = p.slot(phase);
+            *slot = (*slot).clamp(phase.min_secs(), PHASE_MAX_SECS);
+        }
+        p
+    }
+
+    /// The pattern with `phase` stepped by `delta` seconds within its
+    /// limits; `None` when that changes nothing.
+    pub fn adjusted(self, phase: Phase, delta: i32) -> Option<Self> {
+        let mut p = self;
+        let slot = p.slot(phase);
+        *slot = slot.saturating_add_signed(delta).clamp(phase.min_secs(), PHASE_MAX_SECS);
+        (p != self).then_some(p)
+    }
+
+    fn slot(&mut self, phase: Phase) -> &mut u32 {
+        match phase {
+            Phase::In => &mut self.in_secs,
+            Phase::HoldIn => &mut self.hold_in,
+            Phase::Out => &mut self.out_secs,
+            Phase::HoldOut => &mut self.hold_out,
         }
     }
 
-    /// Minimum allowed value for phase `index` (0=In, 1=HoldIn,
-    /// 2=Out, 3=HoldOut). Active phases need 1 second to keep the
-    /// cycle non-degenerate; hold phases may be zero.
-    pub fn phase_min_secs(index: u8) -> u32 {
-        match index {
-            0 | 2 => 1,
-            _ => 0,
-        }
+    /// Seconds of one phase; a hold may be zero (e.g. 4-7-8).
+    pub fn secs(&self, phase: Phase) -> u32 {
+        let mut p = *self;
+        *p.slot(phase)
     }
 
-    /// Duration of one named phase. `Phase::HoldIn` / `HoldOut` may
-    /// be zero (e.g. 4-7-8); `Phase::In` / `Out` are always ≥1 in a
-    /// well-formed pattern.
     pub fn duration_for(&self, phase: Phase) -> Duration {
-        let secs = match phase {
-            Phase::In => self.in_secs,
-            Phase::HoldIn => self.hold_in,
-            Phase::Out => self.out_secs,
-            Phase::HoldOut => self.hold_out,
-        };
-        Duration::from_secs(u64::from(secs))
+        Duration::from_secs(u64::from(self.secs(phase)))
     }
 
     /// The four phases paired with their durations, in cycle order.
     /// Zero-duration phases stay in the array so callers can iterate
     /// positionally (`phase_at` is what skips them).
     pub fn phases(&self) -> [(Phase, u32); 4] {
-        [
-            (Phase::In, self.in_secs),
-            (Phase::HoldIn, self.hold_in),
-            (Phase::Out, self.out_secs),
-            (Phase::HoldOut, self.hold_out),
-        ]
+        std::array::from_fn(|i| (Phase::all()[i], self.secs(Phase::all()[i])))
     }
 
     /// The active phase + how far into it we are at `elapsed`. Wraps
@@ -257,14 +243,10 @@ impl BreathPattern {
     /// are skipped — a 4-7-8-0 pattern's `phase_at` never returns
     /// `Phase::HoldOut`.
     ///
-    /// Panics in debug builds if the pattern has a zero cycle (every
-    /// phase is 0). That's user-input validation territory; the
-    /// editor / setup screen must enforce a non-zero cycle before
-    /// starting a session.
+    /// Panics on a zero cycle (every phase 0), which `clamp_from_raw`
+    /// rules out: inhale and exhale are at least 1 s.
     pub fn phase_at(&self, elapsed: Duration) -> PhaseInfo {
         let cycle = self.cycle();
-        debug_assert!(!cycle.is_zero(), "phase_at: zero-length cycle");
-
         let cycle_nanos = cycle.as_nanos();
         let t_nanos = elapsed.as_nanos() % cycle_nanos;
 
@@ -286,22 +268,7 @@ impl BreathPattern {
             }
             acc = next;
         }
-        // After `% cycle_nanos` the loop above always returns. Defensive
-        // tail in case of a pattern with zero-duration trailing phases —
-        // return the last non-zero phase at its end.
-        let last = self
-            .phases()
-            .into_iter()
-            .rev()
-            .find(|(_, d)| *d > 0)
-            .expect("phase_at: zero-length cycle");
-        let dur = Duration::from_secs(u64::from(last.1));
-        PhaseInfo {
-            phase: last.0,
-            elapsed_in_phase: dur,
-            total: dur,
-            remaining: Duration::ZERO,
-        }
+        unreachable!("t_nanos < cycle_nanos, the sum of the phases")
     }
 
 }
@@ -360,12 +327,34 @@ mod tests {
     }
 
     #[test]
-    fn phase_min_secs_per_phase() {
+    fn a_step_past_a_limit_changes_nothing() {
+        let low = BreathPattern { in_secs: 1, hold_in: 0, out_secs: 1, hold_out: 0 };
+        assert_eq!(low.adjusted(Phase::In, -1), None);
+        assert_eq!(low.adjusted(Phase::HoldIn, -1), None);
+        assert_eq!(low.adjusted(Phase::Out, -1), None);
+        assert_eq!(low.adjusted(Phase::HoldOut, -1), None);
+        let high = BreathPattern { in_secs: 20, hold_in: 20, out_secs: 20, hold_out: 20 };
+        for &phase in Phase::all() {
+            assert_eq!(high.adjusted(phase, 1), None, "{phase:?}");
+        }
+        // Inside the limits the one phase moves.
+        assert_eq!(
+            low.adjusted(Phase::HoldIn, 1),
+            Some(BreathPattern { in_secs: 1, hold_in: 1, out_secs: 1, hold_out: 0 })
+        );
+        assert_eq!(
+            high.adjusted(Phase::Out, -1),
+            Some(BreathPattern { in_secs: 20, hold_in: 20, out_secs: 19, hold_out: 20 })
+        );
+    }
+
+    #[test]
+    fn min_secs_per_phase() {
         // Active phases (in / out) need 1; hold phases may be zero.
-        assert_eq!(BreathPattern::phase_min_secs(0), 1);
-        assert_eq!(BreathPattern::phase_min_secs(1), 0);
-        assert_eq!(BreathPattern::phase_min_secs(2), 1);
-        assert_eq!(BreathPattern::phase_min_secs(3), 0);
+        assert_eq!(Phase::In.min_secs(), 1);
+        assert_eq!(Phase::HoldIn.min_secs(), 0);
+        assert_eq!(Phase::Out.min_secs(), 1);
+        assert_eq!(Phase::HoldOut.min_secs(), 0);
     }
 
     #[test]

@@ -171,7 +171,7 @@ fn show_on(overlay: &adw::ToastOverlay, slot: Option<&str>, toast: adw::Toast) {
 
 /// Core types the Linux code imports from `crate::db`.
 pub use meditate_core::db::{
-    mint_uuid, BellSound, BellSoundCategory, BoxBreathPhaseId, ChartKind, GuidedFile, IntervalBell, IntervalBellKind, Label, Preset, SessionMode, SignalMode, VibrationPattern,
+    mint_uuid, BellSound, BellSoundCategory, Phase, ChartKind, GuidedFile, IntervalBell, IntervalBellKind, Label, Preset, SessionMode, SignalMode, VibrationPattern,
 };
 
 /// The GResource path of a bundled bell this build ships, by uuid.

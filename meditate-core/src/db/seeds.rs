@@ -8,7 +8,7 @@
 
 use rusqlite::params;
 
-use super::{BellSoundCategory, BoxBreathPhaseId, Database, DbError, Result};
+use super::{BellSoundCategory, Phase, Database, DbError, Result};
 
 impl Database {
     /// Seed-once bundled bell-sound orchestration: gated on
@@ -42,12 +42,12 @@ impl Database {
     pub fn seed_box_breath_phases(&self) -> Result<()> {
         // Seeded: a read, so a sync write elsewhere doesn't hold up the open.
         let have: i64 = self.conn.query_row("SELECT COUNT(*) FROM box_breath_phases", [], |r| r.get(0))?;
-        if have as usize == BoxBreathPhaseId::all().len() {
+        if have as usize == Phase::all().len() {
             return Ok(());
         }
         let tx = self.tx()?;
         let mut new_rows = 0;
-        for phase in BoxBreathPhaseId::all() {
+        for phase in Phase::all() {
             new_rows += self.conn.execute(
                 "INSERT OR IGNORE INTO box_breath_phases (phase) VALUES (?1)",
                 params![phase.as_db_str()],

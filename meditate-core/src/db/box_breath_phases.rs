@@ -1,6 +1,6 @@
 //! `box_breath_phases` table — per-phase cue config (enabled +
 //! signal_mode + sound_uuid + pattern_uuid). Always exactly four
-//! rows (one per BoxBreathPhaseId), seeded on first open. No
+//! rows (one per Phase), seeded on first open. No
 //! insert/delete entry points — only the `box_breath_phase_update`
 //! event mutates fields.
 
@@ -10,7 +10,7 @@ use super::events::EventKind;
 use super::{Database, DbError, Result};
 use crate::bell_volume::BellVolume;
 use crate::bells::SignalMode;
-use crate::breath::{BoxBreathPhase, BoxBreathPhaseId};
+use crate::breath::{BoxBreathPhase, Phase};
 
 const COLUMNS: &str = "phase, enabled, signal_mode, sound_uuid, pattern_uuid, volume_pct";
 
@@ -18,7 +18,7 @@ fn from_row(row: &rusqlite::Row) -> rusqlite::Result<BoxBreathPhase> {
     let phase: String = row.get(0)?;
     let signal_mode: String = row.get(2)?;
     Ok(BoxBreathPhase {
-        phase: BoxBreathPhaseId::from_db_str(&phase).expect("box_breath_phases.phase violates CHECK constraint"),
+        phase: Phase::from_db_str(&phase).expect("box_breath_phases.phase violates CHECK constraint"),
         enabled: row.get::<_, i64>(1)? != 0,
         signal_mode: SignalMode::from_db_str(&signal_mode)
             .expect("box_breath_phases.signal_mode violates CHECK constraint"),
@@ -33,13 +33,13 @@ impl Database {
     /// hold-out). Always returns exactly four rows after the seed.
     pub fn list_box_breath_phases(&self) -> Result<Vec<BoxBreathPhase>> {
         let mut phases: Vec<BoxBreathPhase> = self.query_rows(&format!("SELECT {COLUMNS} FROM box_breath_phases"), [], from_row)?;
-        phases.sort_by_key(|p| BoxBreathPhaseId::all().iter().position(|&id| id == p.phase));
+        phases.sort_by_key(|p| Phase::all().iter().position(|&id| id == p.phase));
         Ok(phases)
     }
 
     /// Read a single phase row. Returns `None` if the phase hasn't
     /// been seeded yet (only happens during the seed cycle itself).
-    pub fn get_box_breath_phase(&self, phase: BoxBreathPhaseId) -> Result<Option<BoxBreathPhase>> {
+    pub fn get_box_breath_phase(&self, phase: Phase) -> Result<Option<BoxBreathPhase>> {
         self.query_one(&format!("SELECT {COLUMNS} FROM box_breath_phases WHERE phase = ?1"), params![phase.as_db_str()], from_row)
     }
 
@@ -50,7 +50,7 @@ impl Database {
     /// nothing: a fresh event would undo an edit another device made in
     /// the meantime. A row not seeded yet is made first, as the seed
     /// makes it, so the change lands.
-    pub fn edit_box_breath_phase(&self, phase: BoxBreathPhaseId, edit: impl Fn(&mut BoxBreathPhase)) -> Result<()> {
+    pub fn edit_box_breath_phase(&self, phase: Phase, edit: impl Fn(&mut BoxBreathPhase)) -> Result<()> {
         // The edited row, or none when `edit` changes nothing.
         let edited = |stored: &BoxBreathPhase| {
             let mut row = stored.clone();
@@ -86,7 +86,7 @@ impl Database {
     #[cfg(test)]
     pub fn set_box_breath_phase(
         &self,
-        phase: BoxBreathPhaseId,
+        phase: Phase,
         enabled: bool,
         signal_mode: SignalMode,
         sound_uuid: &str,
@@ -165,9 +165,9 @@ mod tests {
         db.seed_box_breath_phases().unwrap();
         let louder = crate::bell_volume::BellVolume::parse("80");
         let edit = crate::bells::SlotEdit { volume: Some(louder), ..Default::default() };
-        crate::bells::edit_slot_bell(&db, crate::bell_volume::BellSlot::BoxBreathCue(BoxBreathPhaseId::In), &edit).unwrap();
-        db.edit_box_breath_phase(BoxBreathPhaseId::In, |p| p.sound_uuid = "gong".into()).unwrap();
-        let p = db.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap();
+        crate::bells::edit_slot_bell(&db, crate::bell_volume::BellSlot::BoxBreathCue(Phase::In), &edit).unwrap();
+        db.edit_box_breath_phase(Phase::In, |p| p.sound_uuid = "gong".into()).unwrap();
+        let p = db.get_box_breath_phase(Phase::In).unwrap().unwrap();
         assert_eq!(p.sound_uuid.as_str(), "gong");
         assert_eq!(p.volume, louder);
     }
@@ -180,11 +180,11 @@ mod tests {
         let path = dir.path().join("phase.db");
         let app = Database::open(&path).unwrap();
         app.seed_box_breath_phases().unwrap();
-        let stored = app.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap();
+        let stored = app.get_box_breath_phase(Phase::In).unwrap().unwrap();
         let sync = Database::open(&path).unwrap();
         sql(&sync, "BEGIN IMMEDIATE; INSERT INTO sync_state (key, value) VALUES ('busy', '1');");
         app.set_busy_timeout(std::time::Duration::ZERO).unwrap();
-        app.edit_box_breath_phase(BoxBreathPhaseId::In, |p| p.signal_mode = stored.signal_mode)
+        app.edit_box_breath_phase(Phase::In, |p| p.signal_mode = stored.signal_mode)
             .expect("nothing to write takes no lock");
         sql(&sync, "COMMIT;");
     }
@@ -195,8 +195,8 @@ mod tests {
         // the next echo is a read again.
         let db = Database::open_in_memory().unwrap();
         sql(&db, "DELETE FROM box_breath_phases");
-        db.edit_box_breath_phase(BoxBreathPhaseId::In, |_| {}).unwrap();
-        assert!(db.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().is_some());
+        db.edit_box_breath_phase(Phase::In, |_| {}).unwrap();
+        assert!(db.get_box_breath_phase(Phase::In).unwrap().is_some());
         assert_eq!(sent(&db), 0, "a seeded row is no change to send");
     }
 
@@ -206,8 +206,8 @@ mod tests {
         // row the seed would have made.
         let db = Database::open_in_memory().unwrap();
         sql(&db, "DELETE FROM box_breath_phases");
-        db.edit_box_breath_phase(BoxBreathPhaseId::In, |p| p.enabled = true).unwrap();
-        assert!(db.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap().enabled);
+        db.edit_box_breath_phase(Phase::In, |p| p.enabled = true).unwrap();
+        assert!(db.get_box_breath_phase(Phase::In).unwrap().unwrap().enabled);
         assert_eq!(sent(&db), 1, "the change goes to other devices");
     }
 
@@ -216,26 +216,26 @@ mod tests {
         let laptop = Database::open_in_memory().unwrap();
         let phone = Database::open_in_memory().unwrap();
         for db in [&laptop, &phone] { db.seed_box_breath_phases().unwrap(); }
-        let old = laptop.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap();
-        phone.set_box_breath_phase(BoxBreathPhaseId::In, old.enabled, old.signal_mode,
+        let old = laptop.get_box_breath_phase(Phase::In).unwrap().unwrap();
+        phone.set_box_breath_phase(Phase::In, old.enabled, old.signal_mode,
             crate::seeds::BUNDLED_GONG_UUID, old.pattern_uuid.as_str(), old.volume).unwrap();
         let before = sent(&laptop);
-        laptop.set_box_breath_phase(BoxBreathPhaseId::In, old.enabled, old.signal_mode,
+        laptop.set_box_breath_phase(Phase::In, old.enabled, old.signal_mode,
             old.sound_uuid.as_str(), old.pattern_uuid.as_str(), old.volume).unwrap();
         assert_eq!(sent(&laptop), before, "an unchanged phase write sends nothing");
         exchange(&laptop, &phone);
         for db in [&laptop, &phone] {
-            assert_eq!(db.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap().sound_uuid.as_str(),
+            assert_eq!(db.get_box_breath_phase(Phase::In).unwrap().unwrap().sound_uuid.as_str(),
                 crate::seeds::BUNDLED_GONG_UUID);
         }
     }
 
     #[test]
     fn box_breath_phase_id_round_trips_through_db_str() {
-        for p in BoxBreathPhaseId::all() {
-            assert_eq!(BoxBreathPhaseId::from_db_str(p.as_db_str()), Some(*p));
+        for p in Phase::all() {
+            assert_eq!(Phase::from_db_str(p.as_db_str()), Some(*p));
         }
-        assert_eq!(BoxBreathPhaseId::from_db_str("typo"), None);
+        assert_eq!(Phase::from_db_str("typo"), None);
     }
 
     #[test]
@@ -262,10 +262,10 @@ mod tests {
         let rows = db.list_box_breath_phases().unwrap();
         assert_eq!(rows.len(), 4);
         let expected_order = [
-            BoxBreathPhaseId::In,
-            BoxBreathPhaseId::HoldIn,
-            BoxBreathPhaseId::Out,
-            BoxBreathPhaseId::HoldOut,
+            Phase::In,
+            Phase::HoldIn,
+            Phase::Out,
+            Phase::HoldOut,
         ];
         for (got, want) in rows.iter().zip(expected_order.iter()) {
             assert_eq!(got.phase, *want);
@@ -289,19 +289,19 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.seed_box_breath_phases().unwrap();
         db.set_box_breath_phase(
-            BoxBreathPhaseId::In,
+            Phase::In,
             true,
             SignalMode::Both,
             "sound-uuid-x",
             "pattern-uuid-y",
             crate::bell_volume::BellVolume::default(),
         ).unwrap();
-        let row = db.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap();
+        let row = db.get_box_breath_phase(Phase::In).unwrap().unwrap();
         assert!(row.enabled);
         assert_eq!(row.signal_mode, SignalMode::Both);
         assert_eq!(row.sound_uuid, "sound-uuid-x");
         assert_eq!(row.pattern_uuid, "pattern-uuid-y");
-        let other = db.get_box_breath_phase(BoxBreathPhaseId::HoldIn).unwrap().unwrap();
+        let other = db.get_box_breath_phase(Phase::HoldIn).unwrap().unwrap();
         assert!(!other.enabled);
     }
 
@@ -310,7 +310,7 @@ mod tests {
         let dev_a = Database::open_in_memory().unwrap();
         dev_a.seed_box_breath_phases().unwrap();
         dev_a.set_box_breath_phase(
-            BoxBreathPhaseId::Out,
+            Phase::Out,
             true, SignalMode::Both, "s-uuid", "p-uuid",
             crate::bell_volume::BellVolume::default(),
         ).unwrap();
@@ -321,7 +321,7 @@ mod tests {
         dev_b.seed_box_breath_phases().unwrap();
         dev_b.replay_events(&events).unwrap();
 
-        let row = dev_b.get_box_breath_phase(BoxBreathPhaseId::Out)
+        let row = dev_b.get_box_breath_phase(Phase::Out)
             .unwrap().unwrap();
         assert!(row.enabled);
         assert_eq!(row.signal_mode, SignalMode::Both);
@@ -344,7 +344,7 @@ mod tests {
                 "pattern_uuid": "y",
             }),
         )).unwrap();
-        let row = peer.get_box_breath_phase(BoxBreathPhaseId::In)
+        let row = peer.get_box_breath_phase(Phase::In)
             .unwrap().unwrap();
         assert!(row.enabled);
         assert_eq!(row.signal_mode, SignalMode::Vibration);
@@ -355,7 +355,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.seed_box_breath_phases().unwrap();
         db.set_box_breath_phase(
-            BoxBreathPhaseId::Out,
+            Phase::Out,
             true, SignalMode::Vibration, "s-uuid", "p-uuid",
             crate::bell_volume::BellVolume::default(),
         ).unwrap();
@@ -378,7 +378,7 @@ mod tests {
     use crate::bell_volume::BellVolume;
 
     fn phase_in(db: &Database) -> BoxBreathPhase {
-        db.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap()
+        db.get_box_breath_phase(Phase::In).unwrap().unwrap()
     }
 
     #[test]
@@ -396,14 +396,14 @@ mod tests {
         db.seed_box_breath_phases().unwrap();
         let volume = BellVolume::from_percent(25.0);
         db.set_box_breath_phase(
-            BoxBreathPhaseId::In, true, SignalMode::Sound,
+            Phase::In, true, SignalMode::Sound,
             "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0001", "7e9c4d2f-5a8b-4f1d-9e3c-2d6f7a8b0001",
             volume,
         )
         .unwrap();
         assert_eq!(phase_in(&db).volume, volume);
         let listed = db.list_box_breath_phases().unwrap();
-        assert_eq!(listed.iter().find(|p| p.phase == BoxBreathPhaseId::In).unwrap().volume, volume);
+        assert_eq!(listed.iter().find(|p| p.phase == Phase::In).unwrap().volume, volume);
         let update = db.pending_events().unwrap().into_iter().map(|(_, e)| e)
             .find(|e| e.kind == "box_breath_phase_update").unwrap();
         let payload: serde_json::Value = serde_json::from_str(&update.payload).unwrap();

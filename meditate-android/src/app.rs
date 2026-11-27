@@ -604,7 +604,7 @@ impl AppState {
 }
 
 /// The Setup bell a row's controls edit, by its slot name in
-/// `main.slint` ("start", "end", "in", "holdin", "out", "holdout").
+/// `main.slint`: "start", "end", or a Box Breath phase's stored word.
 /// `mode` is the Setup view's mode, whose end bell "end" means.
 /// `None` for "interval": the bell editor stages that volume and saves
 /// it with the bell.
@@ -613,15 +613,10 @@ pub fn bell_slot(
     mode: meditate_core::SessionMode,
 ) -> Option<meditate_core::bell_volume::BellSlot> {
     use meditate_core::bell_volume::BellSlot;
-    use meditate_core::db::BoxBreathPhaseId as P;
     Some(match name {
         "start" => BellSlot::Starting,
         "end" => BellSlot::End(mode),
-        "in" => BellSlot::BoxBreathCue(P::In),
-        "holdin" => BellSlot::BoxBreathCue(P::HoldIn),
-        "out" => BellSlot::BoxBreathCue(P::Out),
-        "holdout" => BellSlot::BoxBreathCue(P::HoldOut),
-        _ => return None,
+        _ => BellSlot::BoxBreathCue(meditate_core::db::Phase::from_db_str(name)?),
     })
 }
 
@@ -2223,7 +2218,7 @@ mod tests {
     #[test]
     fn every_volume_row_edits_its_own_bell() {
         use meditate_core::bell_volume::BellSlot;
-        use meditate_core::db::BoxBreathPhaseId as P;
+        use meditate_core::db::Phase as P;
         use meditate_core::SessionMode;
         assert_eq!(bell_slot("start", SessionMode::Timer), Some(BellSlot::Starting));
         for mode in [SessionMode::Timer, SessionMode::Guided, SessionMode::BoxBreath] {
@@ -2253,7 +2248,10 @@ mod tests {
             .collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names, ["end", "holdin", "holdout", "in", "interval", "out", "start"]);
+        assert_eq!(names, ["end", "interval", "start"]);
+        // The phase rows name their slot by the row's stored word.
+        assert!(slint.contains("root.bell-volume-released(phase.tag, v)"));
+        names.extend(meditate_core::db::Phase::all().iter().map(|p| p.as_db_str()));
         for name in names {
             assert!(
                 name == "interval" || bell_slot(name, meditate_core::SessionMode::Timer).is_some(),
@@ -2544,8 +2542,8 @@ mod tests {
     #[test]
     fn a_breath_pattern_that_cannot_be_read_is_never_written_back_as_the_default() {
         // #291 / #306: the snapshot and the two writes that start from
-        // the stored pattern read it with the error passed on, never
-        // through the reader that falls back to 4-4-4-4.
+        // the stored pattern read it inside core, with the error passed
+        // on, never through the reader that falls back to 4-4-4-4.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
@@ -2553,19 +2551,32 @@ mod tests {
             let at = code.find(sig).unwrap_or_else(|| panic!("{sig}"));
             &code[at..at + code[at..].find("\n}\n").unwrap()]
         };
-        assert!(body("fn snapshot_setup_json(").contains("try_breathing_from_db("));
-        let change = body("fn breathing_to_change(");
-        assert!(change.contains("read_or_say(") && change.contains("try_breathing_from_db("), "a failed read says so and gives nothing");
-        let say = body("fn read_or_say<");
-        let failed = &say[say.find("setting_saved(").expect("says Save failed")..];
-        assert!(failed[..failed.find('}').unwrap()].trim_end().ends_with("None"), "a failed read gives nothing to write");
-        for default in ["box_breath()", "BREATHING_DEFAULT_SECS", "read_breathing(", "::breathing_from_db("] {
-            assert!(!change.contains(default), "no default to write back: {default}");
+        assert!(body("fn snapshot_setup_json(").contains("PresetTiming::box_breath_from_db("));
+        let write = body("fn write_breathing(");
+        assert!(write.contains("RELOADING.get()") && write.contains("settings_keys::edit_breathing("));
+        assert!(write.contains("setting_saved("), "a failed read or write says so");
+        assert!(!code.contains("settings_keys::set_breathing("), "no write from the screen's copy");
+        for handler in ["ui.on_bb_adjust(", "ui.on_duration_committed("] {
+            let at = &code[code.find(handler).unwrap()..];
+            let at = &at[..at.find("\n    }\n").unwrap()];
+            assert!(at.contains("write_breathing("), "{handler}");
+            assert!(!at.contains("get_bb_") && !at.contains("read_breathing("), "{handler}: from the stored pattern");
         }
-        let adjust = &code[code.find("ui.on_bb_adjust(").unwrap()..];
-        assert!(adjust[..adjust.find("write_breathing(").unwrap()].contains("breathing_to_change(&ui)"));
-        let commit = &code[code.find("ui.on_duration_committed(").unwrap()..];
-        assert!(commit[..commit.find("write_breathing(").unwrap()].contains("breathing_to_change(&ui)"));
+    }
+
+    /// The phase tiles' limits are core's: Slint wrote 20 and the
+    /// minima by hand.
+    #[test]
+    fn the_phase_limits_come_from_core() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        let tile = &slint[slint.find("component PhaseTile").unwrap()..];
+        let tile = &tile[..tile.find("\n}\n").unwrap()];
+        assert!(!tile.contains("< 20") && tile.contains("root.seconds < root.max-seconds"));
+        assert!(!slint.contains("min-seconds: 1;") && !slint.contains("min-seconds: 0;"));
+        let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
+        assert!(ui.contains("ui.set_bb_phase_max(meditate_core::breath::PHASE_MAX_SECS as i32)"));
+        assert!(ui.contains("min_seconds: phase.min_secs() as i32"));
     }
 
     /// Settings sync, so a pull must reload the per-mode Setup values

@@ -234,7 +234,14 @@ mod tests {
                 blp[volume..].contains(&format!("reveal-child: bind {bell}_sound_revealer.reveal-child;")),
                 "{bell}: shown with the sound row",
             );
-            assert!(imp.contains(&format!("&*self.{bell}_volume_row)")), "{bell}: slider installed");
+            let rows = method(&imp, "    fn setup_volume_rows(&self) {");
+            let installed = if bell.starts_with("boxbreath_phase_") {
+                rows.contains("Phase::all().iter().map(|&p| (SetupVolume::Cue(p), self.phase_widgets(p).volume_row))")
+                    && method(&imp, "    fn phase_widgets(").contains(&format!(" {bell}_volume_row,"))
+            } else {
+                rows.contains(&format!("&*self.{bell}_volume_row)"))
+            };
+            assert!(installed, "{bell}: slider installed");
         }
     }
 
@@ -436,6 +443,24 @@ mod tests {
     fn method<'a>(source: &'a str, signature: &str) -> &'a str {
         let at = source.find(signature).unwrap_or_else(|| panic!("{signature} not found"));
         &source[at..at + source[at..].find("\n    }\n").unwrap()]
+    }
+
+    /// A phase step, a new length or "Save current setup" started from
+    /// the page's copy of the pattern: after a failed read at load it
+    /// held 4-4-4-4, which the next step stored and synced.
+    #[test]
+    fn a_breath_change_starts_from_the_stored_pattern() {
+        let imp = read("src/timer/imp.rs");
+        for sig in ["    fn adjust_phase(", "    fn set_breathing_duration_secs("] {
+            let body = method(&imp, sig);
+            assert!(body.contains("self.edit_breathing("), "{sig}");
+            assert!(!body.contains("breathing_pattern.get()") && !body.contains("set_breathing("), "{sig}");
+        }
+        let edit = method(&imp, "    fn edit_breathing(");
+        assert!(edit.contains("settings_keys::edit_breathing(") && edit.contains("setting_saved("), "a failed read says Save failed");
+        assert!(!imp.contains("settings_keys::set_breathing("), "no write from the page's copy");
+        let snapshot = method(&imp, "    fn snapshot_current_setup(");
+        assert!(snapshot.contains("PresetTiming::box_breath_from_db(") && !snapshot.contains("breathing_pattern.get()"));
     }
 
     /// Coming back from Stats in Box Breath, the Duration row showed

@@ -190,7 +190,7 @@ impl AlarmCurve {
 pub enum BellSlot {
     Starting,
     End(crate::db::SessionMode),
-    BoxBreathCue(crate::db::BoxBreathPhaseId),
+    BoxBreathCue(crate::db::Phase),
 }
 
 #[cfg(test)]
@@ -407,12 +407,12 @@ mod tests {
 
     // ── Slots ──────────────────────────────────────────────────────
 
-    use crate::db::{BoxBreathPhaseId, Database, SessionMode};
+    use crate::db::{Phase, Database, SessionMode};
 
     fn every_slot() -> Vec<BellSlot> {
         let mut slots = vec![BellSlot::Starting];
         slots.extend([SessionMode::Timer, SessionMode::Guided, SessionMode::BoxBreath].map(BellSlot::End));
-        slots.extend(BoxBreathPhaseId::all().iter().map(|p| BellSlot::BoxBreathCue(*p)));
+        slots.extend(Phase::all().iter().map(|p| BellSlot::BoxBreathCue(*p)));
         slots
     }
 
@@ -450,12 +450,12 @@ mod tests {
         write(&db, BellSlot::Starting, BellVolume::from_percent(20.0)).unwrap();
         write(&db, BellSlot::End(SessionMode::Guided), BellVolume::from_percent(70.0)).unwrap();
         db.set_box_breath_phase(
-            BoxBreathPhaseId::HoldOut, true, crate::bells::SignalMode::Sound,
+            Phase::HoldOut, true, crate::bells::SignalMode::Sound,
             crate::seeds::BUNDLED_BOWL_UUID, crate::seeds::BUNDLED_PATTERN_PULSE_UUID,
             BellVolume::default(),
         )
         .unwrap();
-        write(&db, BellSlot::BoxBreathCue(BoxBreathPhaseId::HoldOut), BellVolume::from_percent(90.0)).unwrap();
+        write(&db, BellSlot::BoxBreathCue(Phase::HoldOut), BellVolume::from_percent(90.0)).unwrap();
         assert_eq!(starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().volume.percent(), 20);
         assert_eq!(
             end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Guided).unwrap().volume.percent(),
@@ -468,12 +468,12 @@ mod tests {
     fn writing_a_cues_volume_keeps_its_other_settings() {
         let db = seeded();
         db.set_box_breath_phase(
-            BoxBreathPhaseId::In, true, crate::bells::SignalMode::Both, "sound-x", "pattern-y",
+            Phase::In, true, crate::bells::SignalMode::Both, "sound-x", "pattern-y",
             BellVolume::default(),
         )
         .unwrap();
-        write(&db, BellSlot::BoxBreathCue(BoxBreathPhaseId::In), BellVolume::from_percent(35.0)).unwrap();
-        let p = db.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap();
+        write(&db, BellSlot::BoxBreathCue(Phase::In), BellVolume::from_percent(35.0)).unwrap();
+        let p = db.get_box_breath_phase(Phase::In).unwrap().unwrap();
         assert!(p.enabled);
         assert_eq!(p.signal_mode, crate::bells::SignalMode::Both);
         assert_eq!(p.sound_uuid, "sound-x");
@@ -492,13 +492,13 @@ mod tests {
         )
         .unwrap();
         db.set_box_breath_phase(
-            BoxBreathPhaseId::Out, true, crate::bells::SignalMode::Sound, "cue-sound",
+            Phase::Out, true, crate::bells::SignalMode::Sound, "cue-sound",
             crate::seeds::BUNDLED_PATTERN_PULSE_UUID, BellVolume::default(),
         )
         .unwrap();
         assert_eq!(sound_uuid(&db, BellSlot::Starting), "start-sound");
         assert_eq!(sound_uuid(&db, BellSlot::End(SessionMode::BoxBreath)), "end-sound");
         assert_eq!(sound_uuid(&db, BellSlot::End(SessionMode::Timer)), crate::seeds::BUNDLED_BOWL_UUID);
-        assert_eq!(sound_uuid(&db, BellSlot::BoxBreathCue(BoxBreathPhaseId::Out)), "cue-sound");
+        assert_eq!(sound_uuid(&db, BellSlot::BoxBreathCue(Phase::Out)), "cue-sound");
     }
 }

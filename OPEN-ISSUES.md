@@ -115,10 +115,6 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 
 Each is fixed in the REFACTORING package that rewrites its code, not before (2026-11-11). Under each package, the refactor item that covers it.
 
-### P6. Bells, presets and breath
-
-- #308, the Box Breath part: with #500 (see #308 under P9).
-
 ### P7. Guided files, Local Folder and imports
 
 With #300:
@@ -141,9 +137,9 @@ With #297:
 - Fix: return the error and show it; do with #297. Same class as #291 and #251.
 - From K3 (2026-11-10, maintainer: with #308), the same class at other reads:
   - Session start (#291's other half): `bells.rs` `session_bells_from_db` reads the interval bells with `unwrap_or_default`, so a failed read starts a session with no interval bells, silently; `SessionSettings::from_db` reads every other setting the same way.
-  - Setup's loaded values: a failed read at a page load puts defaults into the shell's state, and the next write starts from them. Linux: `load_breathing_settings` (4-4-4-4 and the default length into the Cells), then a phase step (`adjust_phase`), a length commit (`set_breathing_duration_secs`) or "Save current setup" (`snapshot_current_setup` takes its Box Breath timing from the Cells) stores and syncs the defaults without a word. Both apps: a failed read of the Timer length leaves 10 minutes in the length cell, which "Save current setup" and a preset tap's Undo snapshot then store. Android's Box Breath step and length commit already start from `try_breathing_from_db` (`breathing_to_change`). A core `edit_breathing(db, |pattern, secs|)` would serve both apps (Related: REFACTORING #500).
+  - Setup's loaded values: a failed read at a page load puts defaults into the shell's state, and the next write starts from them. (Box Breath: a step, a length and "Save current setup" start from the stored pattern in both apps since one-breath-rule, 2026-11-27; the tiles still show 4-4-4-4 after a failed load.) Both apps: a failed read of the Timer length leaves 10 minutes in the length cell, which "Save current setup" and a preset tap's Undo snapshot then store.
   - The active-preset check: `preset_config::active_presets` logs an unreadable setup (`preset.active`) and shows no preset active, with no message.
-- Package split: the Stats page with #297 (P9); the K3 sub-bullets (session start, Setup's loaded values, the active-preset check) with #502, readers that return `Result` (P15), the Box Breath part with #500 (P6).
+- Package split: the Stats page with #297 (P9); the K3 sub-bullets (session start, Setup's loaded values, the active-preset check) with #502, readers that return `Result` (P15).
 
 ### P11. Startup
 
@@ -683,7 +679,7 @@ Findings of the 2026-11-10 sweep that turned out wrong, or that the maintainer c
 - Two connections minting two device ids (`device.rs:14-31`): the startup seeds mint the row before any sync connection exists.
 - Presets' name check without `COLLATE NOCASE` (`presets.rs:129`): the column itself is `COLLATE NOCASE` (`schema.rs:192`).
 - "Box Breath's first cue is lost when the first phase is short": `In` is at least 1 s and Box Breath ticks every 200 ms in both apps.
-- "`phase_at` crashes on a zero cycle in release": only test code builds that pattern; the wrong doc is in REFACTORING #286.
+- "`phase_at` crashes on a zero cycle in release": only test code builds that pattern; the doc was corrected in one-breath-rule.
 - "GTK's `d[5..7]` can panic on a short date": core always writes ten characters (goes away with REFACTORING #294).
 - "Every Guided refresh writes the remembered file": `remember_guided` skips unchanged values; only the read remains (REFACTORING #321).
 - "Syncing with Nextcloud…", "Testing…", "Converting… {}%": a progress ellipsis is fine when nothing is cut (maintainer, 2026-11-10).

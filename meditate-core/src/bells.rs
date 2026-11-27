@@ -13,7 +13,7 @@
 //! free to pick its own deterministic source for tests / replay.
 
 use crate::db::{
-    BellSound, BoxBreathPhaseId, Database, IntervalBell, IntervalBellKind, SessionMode,
+    BellSound, Phase, Database, IntervalBell, IntervalBellKind, SessionMode,
     VibrationPattern,
 };
 use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
@@ -733,18 +733,18 @@ pub struct BoxBreathCueConfig {
 }
 
 impl BoxBreathCueConfig {
-    /// Resolve a `BoxBreathPhaseId` to the configured cue, or
+    /// Resolve a `Phase` to the configured cue, or
     /// `None` when the master toggle is off or the phase has no
     /// row configured.
-    pub fn cue_for(&self, phase: BoxBreathPhaseId) -> Option<&BellCue> {
+    pub fn cue_for(&self, phase: Phase) -> Option<&BellCue> {
         if !self.master_enabled {
             return None;
         }
         match phase {
-            BoxBreathPhaseId::In => self.in_phase.as_ref(),
-            BoxBreathPhaseId::HoldIn => self.hold_in.as_ref(),
-            BoxBreathPhaseId::Out => self.out_phase.as_ref(),
-            BoxBreathPhaseId::HoldOut => self.hold_out.as_ref(),
+            Phase::In => self.in_phase.as_ref(),
+            Phase::HoldIn => self.hold_in.as_ref(),
+            Phase::Out => self.out_phase.as_ref(),
+            Phase::HoldOut => self.hold_out.as_ref(),
         }
     }
 }
@@ -971,24 +971,23 @@ pub fn bell_row_switch_state(bell: &IntervalBell, limits: RingLimits) -> BellRow
 /// `Option<BellCue>` internally before emitting a phase cue.
 pub fn box_breath_cues_from_db(db: &Database) -> BoxBreathCueConfig {
     let master_enabled = read_bool(db, crate::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, false);
-    let load = |phase: BoxBreathPhaseId| -> Option<BellCue> {
-        let row = db.get_box_breath_phase(phase).ok().flatten()?;
-        if !row.enabled {
-            return None;
-        }
+    // ponytail: a failed read gives no cues, silently, as before (#502).
+    let rows = db.list_box_breath_phases().unwrap_or_default();
+    let load = |phase: Phase| -> Option<BellCue> {
+        let row = rows.iter().find(|r| r.phase == phase && r.enabled)?;
         Some(BellCue {
-            sound_uuid: row.sound_uuid,
-            vibration_pattern_uuid: row.pattern_uuid,
+            sound_uuid: row.sound_uuid.clone(),
+            vibration_pattern_uuid: row.pattern_uuid.clone(),
             signal_mode: row.signal_mode,
             volume: row.volume,
         })
     };
     BoxBreathCueConfig {
         master_enabled,
-        in_phase: load(BoxBreathPhaseId::In),
-        hold_in: load(BoxBreathPhaseId::HoldIn),
-        out_phase: load(BoxBreathPhaseId::Out),
-        hold_out: load(BoxBreathPhaseId::HoldOut),
+        in_phase: load(Phase::In),
+        hold_in: load(Phase::HoldIn),
+        out_phase: load(Phase::Out),
+        hold_out: load(Phase::HoldOut),
     }
 }
 
@@ -1370,7 +1369,7 @@ mod tests {
             out_phase: Some(cue("c")),
             hold_out: Some(cue("d")),
         };
-        for phase in crate::db::BoxBreathPhaseId::all() {
+        for phase in crate::db::Phase::all() {
             assert!(cfg.cue_for(*phase).is_none());
         }
     }
@@ -1385,15 +1384,15 @@ mod tests {
             hold_out: None,
         };
         assert_eq!(
-            cfg.cue_for(crate::db::BoxBreathPhaseId::In).map(|c| c.sound_uuid.as_str()),
+            cfg.cue_for(crate::db::Phase::In).map(|c| c.sound_uuid.as_str()),
             Some("in"),
         );
-        assert!(cfg.cue_for(crate::db::BoxBreathPhaseId::HoldIn).is_none());
+        assert!(cfg.cue_for(crate::db::Phase::HoldIn).is_none());
         assert_eq!(
-            cfg.cue_for(crate::db::BoxBreathPhaseId::Out).map(|c| c.sound_uuid.as_str()),
+            cfg.cue_for(crate::db::Phase::Out).map(|c| c.sound_uuid.as_str()),
             Some("out"),
         );
-        assert!(cfg.cue_for(crate::db::BoxBreathPhaseId::HoldOut).is_none());
+        assert!(cfg.cue_for(crate::db::Phase::HoldOut).is_none());
     }
 
     // ── build_active_bells ─────────────────────────────────────────────
@@ -1523,13 +1522,13 @@ mod tests {
 
     #[test]
     fn every_slot_reads_what_it_writes() {
-        use crate::breath::BoxBreathPhaseId;
+        use crate::breath::Phase;
         let db = Database::open_in_memory().unwrap();
         let slots = [
             BellSlot::Starting,
             BellSlot::End(SessionMode::Timer),
             BellSlot::End(SessionMode::Guided),
-            BellSlot::BoxBreathCue(BoxBreathPhaseId::HoldOut),
+            BellSlot::BoxBreathCue(Phase::HoldOut),
         ];
         for slot in slots {
             let bell = SlotBell {
@@ -1578,7 +1577,7 @@ mod tests {
 
     #[test]
     fn an_unset_slot_reads_the_defaults() {
-        use crate::breath::BoxBreathPhaseId;
+        use crate::breath::Phase;
         let db = Database::open_in_memory().unwrap();
         let default = |on| SlotBell {
             on,
@@ -1596,7 +1595,7 @@ mod tests {
         assert_eq!(slot_bell(&db, BellSlot::Starting).unwrap(), default(false));
         // A Box Breath phase whose row is missing reads as off.
         crate::db::test_helpers::sql(&db, "DELETE FROM box_breath_phases");
-        assert_eq!(slot_bell(&db, BellSlot::BoxBreathCue(BoxBreathPhaseId::In)).unwrap(), default(false));
+        assert_eq!(slot_bell(&db, BellSlot::BoxBreathCue(Phase::In)).unwrap(), default(false));
     }
 
     // ── *_cue_from_db loaders ───────────────────────────────────────
@@ -1784,6 +1783,17 @@ mod tests {
     }
 
     #[test]
+    fn a_box_breath_phase_without_a_row_gives_no_cue() {
+        let db = Database::open_in_memory().unwrap();
+        db.seed_box_breath_phases().unwrap();
+        db.edit_box_breath_phase(Phase::Out, |p| p.enabled = true).unwrap();
+        crate::db::test_helpers::sql(&db, "DELETE FROM box_breath_phases WHERE phase = 'in'");
+        let cfg = box_breath_cues_from_db(&db);
+        assert!(cfg.in_phase.is_none() && cfg.hold_in.is_none() && cfg.hold_out.is_none());
+        assert!(cfg.out_phase.is_some(), "the others are read as stored");
+    }
+
+    #[test]
     fn box_breath_cues_from_db_reflects_master_toggle() {
         let db = Database::open_in_memory().unwrap();
         let off = box_breath_cues_from_db(&db);
@@ -1866,7 +1876,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.seed_box_breath_phases().unwrap();
         db.set_setting("boxbreath_cues_active", "true").unwrap();
-        for (phase, volume) in [(BoxBreathPhaseId::In, 40.0), (BoxBreathPhaseId::Out, 90.0)] {
+        for (phase, volume) in [(Phase::In, 40.0), (Phase::Out, 90.0)] {
             db.set_box_breath_phase(
                 phase, true, SignalMode::Sound, BUNDLED_BOWL_UUID,
                 BUNDLED_PATTERN_PULSE_UUID, pct(volume),

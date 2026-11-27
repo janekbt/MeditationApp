@@ -914,7 +914,7 @@ fn label_from_a_reaches_c_via_b_through_the_shared_remote() {
 #[test]
 fn every_bells_volume_reaches_the_other_device() {
     use meditate_core::bell_volume::BellVolume;
-    use meditate_core::db::BoxBreathPhaseId;
+    use meditate_core::db::Phase;
     use meditate_core::settings_keys::{end_bell_volume_key_for_mode, STARTING_BELL_VOLUME_KEY};
 
     let tempdir = tempfile::tempdir().expect("tempdir");
@@ -933,7 +933,7 @@ fn every_bells_volume_reaches_the_other_device() {
     .unwrap();
     meditate_core::bells::edit_slot_bell(
         &a,
-        meditate_core::bell_volume::BellSlot::BoxBreathCue(BoxBreathPhaseId::Out),
+        meditate_core::bell_volume::BellSlot::BoxBreathCue(Phase::Out),
         &meditate_core::bells::SlotEdit { on: Some(true), volume: Some(BellVolume::from_percent(95.0)), ..Default::default() },
     )
     .unwrap();
@@ -946,6 +946,6 @@ fn every_bells_volume_reaches_the_other_device() {
     let bells = b.list_interval_bells().unwrap();
     assert_eq!(bells.len(), 1);
     assert_eq!(bells[0].volume.percent(), 35);
-    let out = b.get_box_breath_phase(BoxBreathPhaseId::Out).unwrap().unwrap();
+    let out = b.get_box_breath_phase(Phase::Out).unwrap().unwrap();
     assert_eq!(out.volume.percent(), 95);
 }

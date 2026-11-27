@@ -259,6 +259,34 @@ pub fn try_breathing_from_db(db: &Database) -> crate::db::Result<(crate::breath:
     Ok((pattern, crate::breath::clamp_session_secs(secs)))
 }
 
+/// Change Box Breath's pattern or length as `edit` says, on the values
+/// as stored now, in one write; nothing is written, and no lock taken,
+/// when they stay as they were. The result is kept in range. A failed
+/// read writes nothing. Gives what is stored.
+pub fn edit_breathing(
+    db: &Database,
+    edit: impl Fn(&mut crate::breath::BreathPattern, &mut u32),
+) -> crate::db::Result<(crate::breath::BreathPattern, u32)> {
+    let edited = |(mut p, mut secs): (crate::breath::BreathPattern, u32)| {
+        edit(&mut p, &mut secs);
+        (crate::breath::BreathPattern::clamp_from_raw(p.in_secs, p.hold_in, p.out_secs, p.hold_out), crate::breath::clamp_session_secs(secs))
+    };
+    // Nothing to change: a read, no lock (a step at a limit, the same length).
+    let stored = try_breathing_from_db(db)?;
+    if edited(stored) == stored {
+        return Ok(stored);
+    }
+    // Read again under the lock: a sync may have landed in between.
+    let tx = db.tx()?;
+    let stored = try_breathing_from_db(db)?;
+    let next = edited(stored);
+    if next != stored {
+        set_breathing(db, next.0, next.1)?;
+    }
+    tx.commit()?;
+    Ok(next)
+}
+
 pub fn set_breathing(
     db: &Database,
     pattern: crate::breath::BreathPattern,
@@ -690,6 +718,57 @@ mod tests {
             DEFAULT_GUIDED_LABEL_UUID
         );
     }
+    #[test]
+    fn a_breath_edit_starts_from_the_stored_pattern() {
+        use crate::breath::{BreathPattern, Phase};
+        let db = Database::open_in_memory().unwrap();
+        set_breathing(&db, BreathPattern::clamp_from_raw(5, 7, 8, 0), 600).unwrap();
+        let before = crate::db::test_helpers::sent(&db);
+        let stored = edit_breathing(&db, |p, _| *p = p.adjusted(Phase::In, 1).unwrap()).unwrap();
+        assert_eq!(stored, (BreathPattern { in_secs: 6, hold_in: 7, out_secs: 8, hold_out: 0 }, 600));
+        assert_eq!(db.get_setting("breathing_in", "").unwrap(), "6");
+        assert_eq!(db.get_setting("breathing_hold_in", "").unwrap(), "7");
+        assert_eq!(crate::db::test_helpers::sent(&db), before + 1, "only the inhale goes out");
+        // The same length again writes nothing.
+        edit_breathing(&db, |_, secs| *secs = 600).unwrap();
+        assert_eq!(crate::db::test_helpers::sent(&db), before + 1);
+        // A length below the minimum is stored as the minimum.
+        assert_eq!(edit_breathing(&db, |_, secs| *secs = 0).unwrap().1, 60);
+        assert_eq!(db.get_setting("breathing_session_secs", "").unwrap(), "60");
+        // A phase below its minimum is stored as the minimum.
+        assert_eq!(edit_breathing(&db, |p, _| p.in_secs = 0).unwrap().0.in_secs, 1);
+    }
+
+    #[test]
+    fn a_breath_step_at_a_limit_takes_no_lock() {
+        // + on a 20 s phase while a sync writes must neither wait nor
+        // say "Save failed".
+        use crate::breath::{BreathPattern, Phase};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("breath.db");
+        let app = Database::open(&path).unwrap();
+        set_breathing(&app, BreathPattern::clamp_from_raw(20, 4, 4, 4), 600).unwrap();
+        let sync = Database::open(&path).unwrap();
+        crate::db::test_helpers::sql(&sync, "BEGIN IMMEDIATE; INSERT INTO sync_state (key, value) VALUES ('busy', '1');");
+        app.set_busy_timeout(std::time::Duration::ZERO).unwrap();
+        edit_breathing(&app, |p, _| if let Some(n) = p.adjusted(Phase::In, 1) { *p = n; }).expect("nothing to write takes no lock");
+        edit_breathing(&app, |_, secs| *secs = 600).expect("the same length takes no lock");
+        crate::db::test_helpers::sql(&sync, "COMMIT;");
+    }
+
+    #[test]
+    fn a_breath_edit_that_cannot_read_writes_nothing() {
+        let db = Database::open_in_memory().unwrap();
+        set_breathing(&db, crate::breath::BreathPattern::clamp_from_raw(5, 7, 8, 0), 600).unwrap();
+        let before = crate::db::test_helpers::sent(&db);
+        crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
+        assert!(edit_breathing(&db, |p, secs| { p.in_secs = 9; *secs = 900; }).is_err());
+        crate::db::test_helpers::sql(&db, "ALTER TABLE gone RENAME TO settings");
+        assert_eq!(db.get_setting("breathing_in", "").unwrap(), "5");
+        assert_eq!(db.get_setting("breathing_session_secs", "").unwrap(), "600");
+        assert_eq!(crate::db::test_helpers::sent(&db), before, "nothing goes to other devices");
+    }
+
     #[test]
     fn a_breath_pattern_that_fails_halfway_stores_nothing() {
         let db = Database::open_in_memory().unwrap();

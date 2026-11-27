@@ -59,6 +59,22 @@ pub enum PresetTiming {
     },
 }
 
+impl PresetTiming {
+    /// Box Breath's timing as stored, for a preset; a failed read is
+    /// passed on, never the 4-4-4-4 default.
+    pub fn box_breath_from_db(db: &Database, stopwatch: bool) -> crate::db::Result<Self> {
+        let (p, duration_secs) = crate::settings_keys::try_breathing_from_db(db)?;
+        Ok(Self::BoxBreath {
+            stopwatch,
+            inhale_secs: p.in_secs,
+            hold_full_secs: p.hold_in,
+            exhale_secs: p.out_secs,
+            hold_empty_secs: p.hold_out,
+            duration_secs,
+        })
+    }
+}
+
 impl Default for PresetTiming {
     /// Timer + countdown, 10 minutes. Mirrors the bundled "Sitting"
     /// preset's default mode/duration.
@@ -271,7 +287,7 @@ pub struct PresetBoxBreathCues {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresetBoxBreathPhase {
-    pub phase: BoxBreathPhaseId,
+    pub phase: Phase,
     pub enabled: bool,
     pub signal_mode: crate::bells::SignalMode,
     pub sound_uuid: crate::db::BellSoundUuid,
@@ -323,7 +339,7 @@ impl PresetConfig {
 // none; the shell then reloads its Setup from the DB.
 
 use crate::db::{
-    BoxBreathPhaseId, Database, IntervalBell, IntervalBellKind, SessionMode,
+    Phase, Database, IntervalBell, IntervalBellKind, SessionMode,
 };
 use crate::bell_volume::BellSlot;
 use crate::format::PREP_SECS_DEFAULT;
@@ -440,7 +456,7 @@ pub fn bells_summary(db: &Database, mode: SessionMode) -> Vec<BellsSummaryPart> 
     }
     if setup_visibility(mode).boxbreath_phase {
         let cues = box_breath_cues_from_db(db);
-        if BoxBreathPhaseId::all().iter().any(|&p| rings(cues.cue_for(p))) {
+        if Phase::all().iter().any(|&p| rings(cues.cue_for(p))) {
             parts.push(BellsSummaryPart::PhaseCues);
         }
     }
@@ -453,23 +469,15 @@ pub fn bells_summary(db: &Database, mode: SessionMode) -> Vec<BellsSummaryPart> 
 /// Derived, never stored, so it follows every change, local or synced.
 /// `starred` is the caller's list of the mode's starred presets.
 pub fn active_presets(db: &Database, mode: SessionMode, starred: &[crate::db::Preset]) -> std::collections::HashSet<String> {
-    use crate::settings_keys::{breathing_from_db, read_bool, stopwatch_key_for_mode, timer_session_secs_from_db};
+    use crate::settings_keys::{read_bool, stopwatch_key_for_mode, timer_session_secs_from_db};
     let stopwatch = read_bool(db, stopwatch_key_for_mode(mode), false);
     let timing = if mode == SessionMode::BoxBreath {
-        let (p, duration_secs) = breathing_from_db(db);
-        PresetTiming::BoxBreath {
-            stopwatch,
-            inhale_secs: p.in_secs,
-            hold_full_secs: p.hold_in,
-            exhale_secs: p.out_secs,
-            hold_empty_secs: p.hold_out,
-            duration_secs,
-        }
+        PresetTiming::box_breath_from_db(db, stopwatch)
     } else {
-        PresetTiming::Timer { stopwatch, duration_secs: timer_session_secs_from_db(db) }
+        Ok(PresetTiming::Timer { stopwatch, duration_secs: timer_session_secs_from_db(db) })
     };
     // Unreadable: no preset shows as active; a message for it is #308.
-    let current = match snapshot(db, mode, timing) {
+    let current = match timing.and_then(|timing| snapshot(db, mode, timing)) {
         Ok(c) => c,
         Err(e) => {
             crate::diag::log("preset.active", &format!("setup unreadable: {e:?}"));
@@ -953,7 +961,7 @@ mod tests {
                 master_enabled: true,
                 phases: vec![
                     PresetBoxBreathPhase {
-                        phase: BoxBreathPhaseId::In,
+                        phase: Phase::In,
                         enabled: true,
                         signal_mode: crate::bells::SignalMode::Vibration,
                         sound_uuid: crate::db::BellSoundUuid::default(),
@@ -961,7 +969,7 @@ mod tests {
                         volume: Default::default(),
                     },
                     PresetBoxBreathPhase {
-                        phase: BoxBreathPhaseId::HoldIn,
+                        phase: Phase::HoldIn,
                         enabled: false,
                         signal_mode: crate::bells::SignalMode::Sound,
                         sound_uuid: "voice-uuid".into(),
@@ -969,7 +977,7 @@ mod tests {
                         volume: Default::default(),
                     },
                     PresetBoxBreathPhase {
-                        phase: BoxBreathPhaseId::Out,
+                        phase: Phase::Out,
                         enabled: true,
                         signal_mode: crate::bells::SignalMode::Both,
                         sound_uuid: "voice-uuid".into(),
@@ -977,7 +985,7 @@ mod tests {
                         volume: Default::default(),
                     },
                     PresetBoxBreathPhase {
-                        phase: BoxBreathPhaseId::HoldOut,
+                        phase: Phase::HoldOut,
                         enabled: false,
                         signal_mode: crate::bells::SignalMode::Sound,
                         sound_uuid: crate::db::BellSoundUuid::default(),
@@ -1199,7 +1207,7 @@ mod tests {
         let (db, sound, pattern) = fresh_db();
         // Pre-set a known phase state so we can verify it survives the apply.
         db.set_box_breath_phase(
-            BoxBreathPhaseId::In,
+            Phase::In,
             true,
             SignalMode::Sound,
             &sound,
@@ -1216,7 +1224,7 @@ mod tests {
 
         // The phase row must still hold our pre-applied state. Apply
         // wrote no box-breath phases because cfg.timing is Timer.
-        let phase = db.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap();
+        let phase = db.get_box_breath_phase(Phase::In).unwrap().unwrap();
         assert!(phase.enabled);
         assert_eq!(phase.signal_mode, SignalMode::Sound);
         assert_eq!(phase.sound_uuid, sound);
@@ -1245,7 +1253,7 @@ mod tests {
             box_breath_cues: PresetBoxBreathCues {
                 master_enabled: true,
                 phases: vec![PresetBoxBreathPhase {
-                    phase: BoxBreathPhaseId::In,
+                    phase: Phase::In,
                     enabled: true,
                     signal_mode: crate::bells::SignalMode::Sound,
                     sound_uuid: sound.clone().into(),
@@ -1257,7 +1265,7 @@ mod tests {
 
         apply(&db, &cfg, SessionMode::BoxBreath).expect("apply succeeds");
 
-        let phase = db.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap();
+        let phase = db.get_box_breath_phase(Phase::In).unwrap().unwrap();
         assert!(phase.enabled);
         assert_eq!(phase.sound_uuid, sound);
         assert_eq!(phase.pattern_uuid, pattern);
@@ -1625,7 +1633,7 @@ mod tests {
         breath.box_breath_cues.phases.clear();
         db.insert_preset("Box", SessionMode::BoxBreath, &breath.to_json()).unwrap();
         db.set_box_breath_phase(
-            crate::db::BoxBreathPhaseId::In, false, SignalMode::Vibration, &sound, &pattern, Default::default(),
+            crate::db::Phase::In, false, SignalMode::Vibration, &sound, &pattern, Default::default(),
         )
         .unwrap();
         db.set_setting("interval_bells_active", if timer.interval_bells.enabled { "false" } else { "true" }).unwrap();
@@ -1726,7 +1734,7 @@ mod tests {
             enabled: true,
             bells: vec![bell(5, 25.0), bell(10, 70.0)],
         };
-        let phase = |name: BoxBreathPhaseId, volume| PresetBoxBreathPhase {
+        let phase = |name: Phase, volume| PresetBoxBreathPhase {
             phase: name,
             enabled: true,
             signal_mode: crate::bells::SignalMode::Sound,
@@ -1747,10 +1755,10 @@ mod tests {
             box_breath_cues: PresetBoxBreathCues {
                 master_enabled: true,
                 phases: vec![
-                    phase(BoxBreathPhaseId::In, 10.0),
-                    phase(BoxBreathPhaseId::HoldIn, 30.0),
-                    phase(BoxBreathPhaseId::Out, 60.0),
-                    phase(BoxBreathPhaseId::HoldOut, 90.0),
+                    phase(Phase::In, 10.0),
+                    phase(Phase::HoldIn, 30.0),
+                    phase(Phase::Out, 60.0),
+                    phase(Phase::HoldOut, 90.0),
                 ],
             },
             ..timer.clone()
@@ -1952,7 +1960,7 @@ mod tests {
 
     fn set_phases(db: &Database, enabled: bool) {
         db.seed_box_breath_phases().unwrap();
-        for phase in [BoxBreathPhaseId::In, BoxBreathPhaseId::HoldIn, BoxBreathPhaseId::Out, BoxBreathPhaseId::HoldOut] {
+        for phase in [Phase::In, Phase::HoldIn, Phase::Out, Phase::HoldOut] {
             db.set_box_breath_phase(
                 phase, enabled, SignalMode::Sound, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID,
                 crate::bell_volume::BellVolume::default(),
@@ -2019,7 +2027,7 @@ mod tests {
         assert_eq!(bells_summary(&db, SessionMode::Timer), vec![]);
         // Box Breath: sound-only phase cues under a vibration-only setting.
         db.set_setting("boxbreath_cues_active", "true").unwrap();
-        for phase in BoxBreathPhaseId::all() {
+        for phase in Phase::all() {
             db.set_box_breath_phase(*phase, true, SignalMode::Sound, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, Default::default()).unwrap();
         }
         db.set_setting(crate::settings_keys::signal_mode_key_for_mode(SessionMode::BoxBreath), "vibration").unwrap();
@@ -2193,6 +2201,20 @@ mod tests {
         assert_eq!(db.get_setting(label_active_key_for_mode(SessionMode::Timer), "").unwrap(), "false");
         assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).as_deref(), Some("walking-uuid"));
     }
+    #[test]
+    fn a_box_breath_preset_takes_the_stored_pattern() {
+        let db = Database::open_in_memory().unwrap();
+        crate::settings_keys::set_breathing(&db, crate::breath::BreathPattern::clamp_from_raw(5, 7, 8, 0), 900).unwrap();
+        assert_eq!(
+            PresetTiming::box_breath_from_db(&db, true).unwrap(),
+            PresetTiming::BoxBreath {
+                stopwatch: true, inhale_secs: 5, hold_full_secs: 7, exhale_secs: 8, hold_empty_secs: 0, duration_secs: 900,
+            }
+        );
+        crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
+        assert!(PresetTiming::box_breath_from_db(&db, true).is_err(), "no preset with the defaults");
+    }
+
     #[test]
     fn a_setup_whose_bells_cannot_be_read_is_not_saved() {
         let timing = PresetTiming::Timer { stopwatch: false, duration_secs: 600 };

@@ -64,7 +64,7 @@ mod vibration_patterns;
 pub(crate) mod test_helpers;
 
 pub use bell_sounds::{is_bell_sound_name_taken_from_db, BellSound, BellSoundCategory};
-pub use crate::breath::{BoxBreathPhase, BoxBreathPhaseId};
+pub use crate::breath::{BoxBreathPhase, Phase};
 pub use events::{Event, Refresh};
 pub use guided_files::{
     find_guided_file_by_uuid_from_db, guided_file_name_for, guided_file_names_from_db,

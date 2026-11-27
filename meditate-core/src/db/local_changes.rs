@@ -54,7 +54,7 @@ impl LocalChangeWatch {
 mod tests {
     use super::*;
     use crate::db::{
-        BellSoundCategory, BoxBreathPhaseId, ChartKind, Database, IntervalBellKind, Session,
+        BellSoundCategory, Phase, ChartKind, Database, IntervalBellKind, Session,
         SessionInProgress, SessionMode, SessionUuid, SignalMode, StarredState,
     };
     use crate::seeds::{BUNDLED_BELL_UUID, BUNDLED_PATTERN_PULSE_UUID};
@@ -213,7 +213,7 @@ mod tests {
 
         check("box breath phase", &|db| {
             db.set_box_breath_phase(
-                BoxBreathPhaseId::In, true, SignalMode::Both, BUNDLED_BELL_UUID,
+                Phase::In, true, SignalMode::Both, BUNDLED_BELL_UUID,
                 BUNDLED_PATTERN_PULSE_UUID, crate::bell_volume::BellVolume::default(),
             ).unwrap();
         });

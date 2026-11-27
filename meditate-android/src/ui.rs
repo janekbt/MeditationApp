@@ -1844,17 +1844,7 @@ fn snapshot_setup_json(
     // A setup that can't be read is no preset: "Save failed" (#291).
     let outcome = lock_db().map(|db| {
         let timing = match mode {
-            meditate_core::SessionMode::BoxBreath => {
-                let (p, duration_secs) = meditate_core::settings_keys::try_breathing_from_db(&db)?;
-                PresetTiming::BoxBreath {
-                    stopwatch: ui.get_stopwatch_on(),
-                    inhale_secs: p.in_secs,
-                    hold_full_secs: p.hold_in,
-                    exhale_secs: p.out_secs,
-                    hold_empty_secs: p.hold_out,
-                    duration_secs,
-                }
-            }
+            meditate_core::SessionMode::BoxBreath => PresetTiming::box_breath_from_db(&db, ui.get_stopwatch_on())?,
             _ => PresetTiming::Timer {
                 stopwatch: ui.get_stopwatch_on(),
                 duration_secs: timer_session_secs,
@@ -2503,13 +2493,6 @@ fn refresh_label_users(ui: &MainWindow, mode: meditate_core::SessionMode) {
     refresh_chooser_items(ui, current_id);
 }
 
-/// The stored pattern and length a change starts from; a failed read
-/// says "Save failed" and gives none, so the defaults are never
-/// written back over the real pattern.
-fn breathing_to_change(ui: &MainWindow) -> Option<(meditate_core::breath::BreathPattern, u32)> {
-    read_or_say(ui, "settings.breathing", lock_db().map(|db| meditate_core::settings_keys::try_breathing_from_db(&db)))
-}
-
 /// Box Breath's pattern and session length (core clamps both and
 /// owns the synced keys). Defaults when the DB is unavailable.
 fn read_breathing() -> (meditate_core::breath::BreathPattern, u32) {
@@ -2522,10 +2505,18 @@ fn read_breathing() -> (meditate_core::breath::BreathPattern, u32) {
     )
 }
 
-/// False when it could not be saved (the user was told).
-fn write_breathing(ui: &MainWindow, pattern: meditate_core::breath::BreathPattern, secs: u32) -> bool {
-    if RELOADING.get() { return true; }
-    setting_saved(ui, "settings.breathing", lock_db().map(|db| meditate_core::settings_keys::set_breathing(&db, pattern, secs)))
+/// Change Box Breath's pattern or length as stored now (a failed read
+/// writes nothing, never the defaults); gives what is stored, `None`
+/// when it could not be saved (the user was told) or during a reload.
+fn write_breathing(
+    ui: &MainWindow,
+    edit: impl Fn(&mut meditate_core::breath::BreathPattern, &mut u32),
+) -> Option<(meditate_core::breath::BreathPattern, u32)> {
+    if RELOADING.get() { return None; }
+    let result = lock_db().map(|db| meditate_core::settings_keys::edit_breathing(&db, edit));
+    let stored = result.as_ref().and_then(|r| r.as_ref().ok()).copied();
+    setting_saved(ui, "settings.breathing", result);
+    stored
 }
 
 /// Timer mode's countdown length; every duration commit writes it,
@@ -2555,14 +2546,42 @@ fn push_session_length_to_ui(ui: &MainWindow, total_secs: u32) {
     ui.set_setup_minutes(((total_secs % 3600) / 60) as i32);
 }
 
-/// Push the four phase seconds into the Slint `bb-*` properties.
-/// Called on launch + after every stepper-driven mutation so the
-/// tiles stay in sync with the in-memory pattern.
+/// Show the stored pattern's seconds on Setup's phase tiles.
 fn refresh_breathing_tiles(ui: &MainWindow, pattern: meditate_core::breath::BreathPattern) {
-    ui.set_bb_in(pattern.in_secs as i32);
-    ui.set_bb_hold_in(pattern.hold_in as i32);
-    ui.set_bb_out(pattern.out_secs as i32);
-    ui.set_bb_hold_out(pattern.hold_out as i32);
+    edit_bb_phases(ui, |phase, row| row.seconds = pattern.secs(phase) as i32);
+}
+
+/// Setup's four Box Breath phase rows as they are, with `edit` applied
+/// to each; the limits and the volume slot name come with the first fill.
+fn edit_bb_phases(ui: &MainWindow, mut edit: impl FnMut(meditate_core::breath::Phase, &mut BbPhaseRow)) {
+    use slint::Model;
+    let model = ui.get_bb_phases();
+    let rows = meditate_core::breath::Phase::all().iter().enumerate().map(|(i, &phase)| {
+        let mut row = model.row_data(i).unwrap_or_else(|| BbPhaseRow {
+            seconds: meditate_core::breath::BreathPattern::box_breath().secs(phase) as i32,
+            min_seconds: phase.min_secs() as i32,
+            volume: meditate_core::bell_volume::BellVolume::default().percent().into(),
+            tag: phase.as_db_str().into(),
+            ..Default::default()
+        });
+        edit(phase, &mut row);
+        row
+    }).collect();
+    put_rows(model, rows, |m| ui.set_bb_phases(m));
+}
+
+/// The Box Breath phase a Setup row's index names.
+fn bb_phase(index: i32) -> Option<meditate_core::breath::Phase> {
+    usize::try_from(index).ok().and_then(|i| meditate_core::breath::Phase::all().get(i)).copied()
+}
+
+/// Box Breath's pattern as Setup shows it, for a session start (the
+/// rows are filled at startup).
+fn shown_breath_pattern(ui: &MainWindow) -> meditate_core::breath::BreathPattern {
+    use slint::Model;
+    let rows = ui.get_bb_phases();
+    let secs = |i| rows.row_data(i).map_or(0, |r| r.seconds.max(0) as u32);
+    meditate_core::breath::BreathPattern::clamp_from_raw(secs(0), secs(1), secs(2), secs(3))
 }
 
 /// Build the row list for the label chooser overlay. Each row
@@ -3688,61 +3707,31 @@ fn open_pattern_chooser(ui: &MainWindow, target: ChooserTarget, at: &Cell<Choose
     ui.set_pattern_chooser_page(true);
 }
 
-/// Push every Box-Breath phase's persisted cue state into the
-/// Setup props (master toggle, per-phase enable / Type / sound
-/// and pattern names). Names are resolved through the *locked* db
-/// (`resolve_*_name`) — calling `bell_sound_name` / `pattern_name`
-/// here would re-lock the same Mutex and deadlock.
+/// Push every Box-Breath phase's stored cue (switch, Type, sound and
+/// pattern names, volume) into Setup's phase rows, from one read.
+/// Names go through the *locked* db (`resolve_*_name`): `bell_sound_name`
+/// / `pattern_name` here would lock the same Mutex again and deadlock.
 fn refresh_boxbreath_cues(ui: &MainWindow) {
-    use meditate_core::bells::ResolvedName;
-    use meditate_core::db::BoxBreathPhaseId as P;
     ui.set_boxbreath_cues_active(
         read_global_setting(meditate_core::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, "false") == "true",
     );
     let Some(db) = lock_db() else { return; };
-    let name = |n: meditate_core::db::Result<ResolvedName>| name_or_unreadable(ui, n);
-    for p in [P::In, P::HoldIn, P::Out, P::HoldOut] {
-        let Ok(Some(r)) = db.get_box_breath_phase(p) else { continue; };
-        let si = signal_mode_to_chip_index(r.signal_mode);
-        let sn = name(meditate_core::bells::resolve_sound_name(
-            &db,
-            r.sound_uuid.as_ref(),
-        ));
-        let pn = name(meditate_core::bells::resolve_pattern_name(
-            &db,
-            r.pattern_uuid.as_ref(),
-        ));
-        match p {
-            P::In => {
-                ui.set_bbc_in_active(r.enabled);
-                ui.set_bbc_in_signal_mode(si);
-                ui.set_bbc_in_sound_name(sn.into());
-                ui.set_bbc_in_pattern_name(pn.into());
-                ui.set_bbc_in_volume(r.volume.percent().into());
-            }
-            P::HoldIn => {
-                ui.set_bbc_holdin_active(r.enabled);
-                ui.set_bbc_holdin_signal_mode(si);
-                ui.set_bbc_holdin_sound_name(sn.into());
-                ui.set_bbc_holdin_pattern_name(pn.into());
-                ui.set_bbc_holdin_volume(r.volume.percent().into());
-            }
-            P::Out => {
-                ui.set_bbc_out_active(r.enabled);
-                ui.set_bbc_out_signal_mode(si);
-                ui.set_bbc_out_sound_name(sn.into());
-                ui.set_bbc_out_pattern_name(pn.into());
-                ui.set_bbc_out_volume(r.volume.percent().into());
-            }
-            P::HoldOut => {
-                ui.set_bbc_holdout_active(r.enabled);
-                ui.set_bbc_holdout_signal_mode(si);
-                ui.set_bbc_holdout_sound_name(sn.into());
-                ui.set_bbc_holdout_pattern_name(pn.into());
-                ui.set_bbc_holdout_volume(r.volume.percent().into());
-            }
-        }
-    }
+    // ponytail: a failed read leaves the rows as they are, as before (#502).
+    let Ok(stored) = db.list_box_breath_phases() else { return; };
+    let cues: Vec<_> = stored.iter().map(|r| (
+        r,
+        name_or_unreadable(ui, meditate_core::bells::resolve_sound_name(&db, r.sound_uuid.as_ref())),
+        name_or_unreadable(ui, meditate_core::bells::resolve_pattern_name(&db, r.pattern_uuid.as_ref())),
+    )).collect();
+    drop(db);
+    edit_bb_phases(ui, |phase, row| {
+        let Some((r, sound, pattern)) = cues.iter().find(|(r, ..)| r.phase == phase) else { return; };
+        row.active = r.enabled;
+        row.signal_mode = signal_mode_to_chip_index(r.signal_mode);
+        row.sound_name = sound.as_str().into();
+        row.pattern_name = pattern.as_str().into();
+        row.volume = r.volume.percent().into();
+    });
 }
 
 /// "N enabled" / "1 enabled" / "None enabled" for the Manage
@@ -4079,6 +4068,8 @@ fn build_ui() -> MainWindow {
     // "Minutes (min–max)" label both read these, so the limits
     // stay defined in meditate-core alone.
     ui.set_goal_min_mins(meditate_core::goal::DAILY_GOAL_MIN as i32);
+    ui.set_bb_phase_max(meditate_core::breath::PHASE_MAX_SECS as i32);
+    edit_bb_phases(&ui, |_, _| {});
     ui.set_goal_max_mins(meditate_core::goal::DAILY_GOAL_MAX as i32);
 
     // Interval-bell editor ranges come from core (GTK's SpinRow
@@ -4235,12 +4226,7 @@ fn build_ui() -> MainWindow {
                 Some(g) => g.duration_secs,
                 None => u32::try_from(configured_duration(&ui).as_secs()).unwrap_or(u32::MAX),
             };
-            let pattern = meditate_core::breath::BreathPattern::clamp_from_raw(
-                ui.get_bb_in().max(0) as u32,
-                ui.get_bb_hold_in().max(0) as u32,
-                ui.get_bb_out().max(0) as u32,
-                ui.get_bb_hold_out().max(0) as u32,
-            );
+            let pattern = shown_breath_pattern(&ui);
             // Start is disabled for a 0 s Timer or Box Breath.
             let Some(shape) = meditate_core::session::SessionShape::new(
                 mode.into(),
@@ -4835,36 +4821,14 @@ fn build_ui() -> MainWindow {
         });
     }
 
-    // Per-phase stepper. Mirrors GTK's `adjust_phase(index, delta,
-    // min_val)` at `meditate-gtk/src/timer/imp.rs:4175`: read the
-    // current pattern, mutate the addressed phase, clamp into
-    // [min, PHASE_MAX_SECS], skip on no-op, persist + push back
-    // to the Slint tiles. min-policy lives in
-    // `BreathPattern::phase_min_secs(index)` so the same rule
-    // (inhale/exhale ≥ 1, holds ≥ 0) applies across both shells.
+    // Per-phase stepper, as GTK's `adjust_phase`: core steps the
+    // stored phase within its limits; the tiles show what was stored.
     {
         let weak = ui.as_weak();
         ui.on_bb_adjust(move |index, delta| {
-            {
-                let Some(ui) = weak.upgrade() else { return; };
-                let Some((mut pattern, secs)) = breathing_to_change(&ui) else { return; };
-                let min = meditate_core::breath::BreathPattern::phase_min_secs(
-                    index.max(0) as u8,
-                );
-                let slot: &mut u32 = match index {
-                    0 => &mut pattern.in_secs,
-                    1 => &mut pattern.hold_in,
-                    2 => &mut pattern.out_secs,
-                    3 => &mut pattern.hold_out,
-                    _ => return,
-                };
-                let new_val = ((*slot as i32) + delta).clamp(
-                    min as i32,
-                    meditate_core::breath::PHASE_MAX_SECS as i32,
-                ) as u32;
-                if new_val == *slot { return; }
-                *slot = new_val;
-                write_breathing(&ui, pattern, secs);
+            let Some(ui) = weak.upgrade() else { return; };
+            let Some(phase) = bb_phase(index) else { return; };
+            if let Some((pattern, _)) = write_breathing(&ui, |p, _| if let Some(next) = p.adjusted(phase, delta) { *p = next; }) {
                 refresh_breathing_tiles(&ui, pattern);
             }
         });
@@ -5809,8 +5773,8 @@ fn build_ui() -> MainWindow {
                 + (ui.get_setup_minutes().max(0) as u32) * 60;
             match current_mode.get() {
                 TimerMode::Breathing => {
-                    if let Some((pattern, _)) = breathing_to_change(&ui) {
-                        write_breathing(&ui, pattern, total_secs);
+                    if let Some((_, secs)) = write_breathing(&ui, |_, stored| *stored = total_secs) {
+                        push_session_length_to_ui(&ui, secs);
                     }
                 }
                 _ => {
@@ -6070,68 +6034,39 @@ fn build_ui() -> MainWindow {
         });
     }
     // Per-phase handlers.
-    macro_rules! bbc_phase_handlers {
-        ($phase:expr,
-         $on_tog:ident, $on_sm:ident, $on_snd:ident, $on_pat:ident) => {
-            {
-                let weak = ui.as_weak();
-                ui.$on_tog(move |v| {
-                    let Some(ui) = weak.upgrade() else { return; };
-                    write_slot(&ui, BellSlot::BoxBreathCue($phase), &SlotEdit { on: Some(v), ..Default::default() });
-                });
-            }
-            {
-                let weak = ui.as_weak();
-                ui.$on_sm(move |i| {
-                    let Some(ui) = weak.upgrade() else { return; };
-                    write_slot(&ui, BellSlot::BoxBreathCue($phase), &SlotEdit { signal_mode: Some(signal_mode_from_chip_index(i)), ..Default::default() });
-                });
-            }
-            {
-                let weak = ui.as_weak();
-                let bell_chooser_target = bell_chooser_target.clone();
-                let bell_chooser_current = bell_chooser_current.clone();
-                ui.$on_snd(move || {
-                    {
-                        let Some(ui) = weak.upgrade() else { return; };
-                        open_bell_chooser(&ui, ChooserTarget::Bell(BellSlot::BoxBreathCue($phase)), &bell_chooser_target, &bell_chooser_current);
-                    }
-                    let _ = weak.clone();
-                });
-            }
-            {
-                let weak = ui.as_weak();
-                let pattern_chooser_target = pattern_chooser_target.clone();
-                ui.$on_pat(move || {
-                    {
-                        let Some(ui) = weak.upgrade() else { return; };
-                        open_pattern_chooser(&ui, ChooserTarget::Bell(BellSlot::BoxBreathCue($phase)), &pattern_chooser_target);
-                    }
-                    let _ = weak.clone();
-                });
-            }
-        };
+    // A Box Breath phase row's controls, by the phase's index.
+    let cue_slot = |i: i32| bb_phase(i).map(BellSlot::BoxBreathCue);
+    {
+        let weak = ui.as_weak();
+        ui.on_bbc_toggled(move |i, v| {
+            let (Some(ui), Some(slot)) = (weak.upgrade(), cue_slot(i)) else { return; };
+            write_slot(&ui, slot, &SlotEdit { on: Some(v), ..Default::default() });
+        });
     }
-    bbc_phase_handlers!(
-        meditate_core::db::BoxBreathPhaseId::In,
-        on_bbc_in_toggled, on_bbc_in_signal_mode_changed,
-        on_bbc_in_sound_tap, on_bbc_in_pattern_tap
-    );
-    bbc_phase_handlers!(
-        meditate_core::db::BoxBreathPhaseId::HoldIn,
-        on_bbc_holdin_toggled, on_bbc_holdin_signal_mode_changed,
-        on_bbc_holdin_sound_tap, on_bbc_holdin_pattern_tap
-    );
-    bbc_phase_handlers!(
-        meditate_core::db::BoxBreathPhaseId::Out,
-        on_bbc_out_toggled, on_bbc_out_signal_mode_changed,
-        on_bbc_out_sound_tap, on_bbc_out_pattern_tap
-    );
-    bbc_phase_handlers!(
-        meditate_core::db::BoxBreathPhaseId::HoldOut,
-        on_bbc_holdout_toggled, on_bbc_holdout_signal_mode_changed,
-        on_bbc_holdout_sound_tap, on_bbc_holdout_pattern_tap
-    );
+    {
+        let weak = ui.as_weak();
+        ui.on_bbc_signal_mode_changed(move |i, m| {
+            let (Some(ui), Some(slot)) = (weak.upgrade(), cue_slot(i)) else { return; };
+            write_slot(&ui, slot, &SlotEdit { signal_mode: Some(signal_mode_from_chip_index(m)), ..Default::default() });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let bell_chooser_target = bell_chooser_target.clone();
+        let bell_chooser_current = bell_chooser_current.clone();
+        ui.on_bbc_sound_tap(move |i| {
+            let (Some(ui), Some(slot)) = (weak.upgrade(), cue_slot(i)) else { return; };
+            open_bell_chooser(&ui, ChooserTarget::Bell(slot), &bell_chooser_target, &bell_chooser_current);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let pattern_chooser_target = pattern_chooser_target.clone();
+        ui.on_bbc_pattern_tap(move |i| {
+            let (Some(ui), Some(slot)) = (weak.upgrade(), cue_slot(i)) else { return; };
+            open_pattern_chooser(&ui, ChooserTarget::Bell(slot), &pattern_chooser_target);
+        });
+    }
 
     {
         let weak = ui.as_weak();
