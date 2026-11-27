@@ -270,7 +270,7 @@ pub fn bell_channel_slot(channel: meditate_core::session::FireChannel) -> i32 {
 
 /// Helpers for the per-mode Cues SegmentedButton — bridge the
 /// Slint `current-index: int` to core's `SignalMode`. Index order
-/// matches GTK's `cues_signal_toggle_host` toggle list (Sound /
+/// matches GTK's `cues_signal_toggle` and `bell_rows.blp` toggles (Sound /
 /// Vibration / Both); changing the order here breaks the index
 /// encoding shared with the .blp.
 pub fn signal_mode_from_chip_index(idx: i32) -> meditate_core::SignalMode {

@@ -121,7 +121,7 @@ pub fn post_toast(anchor: &impl gtk::glib::object::IsA<gtk::Widget>, slot: Optio
     let anchor = anchor.as_ref();
     // A popped page keeps its overlay, out of the window. A dialog's own
     // overlay (Preferences has one) sits below the dialog itself.
-    let own = anchor.root().and_then(|_| {
+    let own = anchor.root().filter(|_| in_stack(anchor)).and_then(|_| {
         anchor.ancestor(adw::ToastOverlay::static_type()).and_downcast::<adw::ToastOverlay>()
             .or_else(|| first_overlay(&anchor.ancestor(adw::Dialog::static_type())?))
     });
@@ -129,6 +129,17 @@ pub fn post_toast(anchor: &impl gtk::glib::object::IsA<gtk::Widget>, slot: Optio
         Some(overlay) => show_on(&overlay, slot, toast),
         None => post_in_view(slot, toast),
     }
+}
+
+/// `anchor`'s page is still in its navigation view's stack: shown, or
+/// under a page pushed over it (it shows the toast on the way back). A
+/// popped page is out of the stack at once but stays in the window for
+/// its slide, so a save as it closes goes to the page in view.
+fn in_stack(anchor: &gtk::Widget) -> bool {
+    let Some(page) = anchor.ancestor(adw::NavigationPage::static_type()) else { return true };
+    // A page out of its view altogether is popped too.
+    let Some(nav) = page.ancestor(adw::NavigationView::static_type()).and_downcast::<adw::NavigationView>() else { return false };
+    nav.navigation_stack().iter::<gtk::glib::Object>().flatten().any(|p| p == *page.upcast_ref::<gtk::glib::Object>())
 }
 
 /// `post_toast` for a toast with no page of its own.
@@ -374,6 +385,27 @@ pub fn update_session(db: &Database, id: i64, data: &SessionData) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A save as a page closes toasted on the leaving page; one under a
+    /// chooser must still go to that page, and the rest stay as they were.
+    #[test]
+    fn a_toast_follows_its_page_only_while_the_page_is_open() {
+        crate::gtk_test::run(|| {
+            let nav = adw::NavigationView::new();
+            let row = gtk::Label::new(None);
+            let page = |tag: &str, child: &gtk::Widget| adw::NavigationPage::builder().tag(tag).title(tag).child(child).build();
+            nav.add(&page("main", gtk::Label::new(None).upcast_ref()));
+            let bells = page("bells", row.upcast_ref());
+            assert!(in_stack(gtk::Label::new(None).upcast_ref()), "not on a page");
+            nav.push(&bells);
+            assert!(in_stack(row.upcast_ref()), "shown");
+            nav.push(&page("chooser", gtk::Label::new(None).upcast_ref()));
+            assert!(in_stack(row.upcast_ref()), "under a chooser");
+            nav.pop();
+            nav.pop();
+            assert!(!in_stack(row.upcast_ref()), "popped");
+        });
+    }
 
     /// #52, #191: a failed write must reach the user. `#[must_use]` on
     /// `with_db` catches a bare statement; this catches the rest.

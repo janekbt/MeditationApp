@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-13 08:26+0100\n"
+"POT-Creation-Date: 2026-11-27 21:38+0100\n"
 "PO-Revision-Date: 2026-04-20 18:32+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: Simplified Chinese\n"
@@ -61,7 +61,7 @@ msgid "Recovered 1 min session"
 msgid_plural "Recovered {n} min session"
 msgstr[0] "已恢复 {n} 分钟的会话"
 
-#: src/bells.rs:54 data/ui/timer_view.blp:595
+#: src/bells.rs:54 data/ui/timer_view.blp:557
 msgid "Interval Bells"
 msgstr "间隔铃"
 
@@ -89,7 +89,7 @@ msgstr "此铃声将不再在会话期间响起。"
 #: src/name_dialog.rs:154 src/preferences.rs:657 src/preferences.rs:730
 #: src/presets.rs:480 src/presets.rs:529 src/recovery_dialog.rs:42
 #: src/recovery_dialog.rs:103 src/sounds.rs:510 src/sounds.rs:865
-#: src/timer/imp.rs:2545 src/timer/imp.rs:4332 src/vibration_editor.rs:139
+#: src/timer/imp.rs:1904 src/timer/imp.rs:3620 src/vibration_editor.rs:139
 #: src/vibrations.rs:481
 msgid "Cancel"
 msgstr "取消"
@@ -165,7 +165,7 @@ msgstr "无法读取声音和模式"
 msgid "s"
 msgstr "秒"
 
-#: src/bells.rs:459 src/vibration_editor.rs:193 data/ui/timer_view.blp:583
+#: src/bells.rs:459 src/vibration_editor.rs:193 data/ui/timer_view.blp:545
 msgid "Seconds"
 msgstr "秒"
 
@@ -175,7 +175,7 @@ msgstr "秒"
 msgid "min"
 msgstr "分钟"
 
-#: src/bells.rs:460 src/log/imp.rs:803 src/timer/imp.rs:4306
+#: src/bells.rs:460 src/log/imp.rs:803 src/timer/imp.rs:3594
 msgid "Minutes"
 msgstr "分钟"
 
@@ -183,78 +183,55 @@ msgstr "分钟"
 msgid "Saved as a new bell, your presets keep the old one"
 msgstr "已另存为新铃声，你的预设保留原来的铃声"
 
-#: src/bells.rs:555
+#: src/bells.rs:560
 msgid "Repeating"
 msgstr "重复"
 
-#: src/bells.rs:556
+#: src/bells.rs:561
 msgid "At time from start"
 msgstr "从开始起的时间点"
 
-#: src/bells.rs:557
+#: src/bells.rs:562
 msgid "Before end"
 msgstr "结束前"
 
-#: src/bells.rs:561
+#: src/bells.rs:566
 msgid "Kind"
 msgstr "类型"
 
 #. Time — common to all kinds; its meaning shifts with kind.
-#: src/bells.rs:568
+#: src/bells.rs:573
 msgid "Time"
 msgstr "时间"
 
-#: src/bells.rs:574
+#: src/bells.rs:579
 msgid "Jitter"
 msgstr "随机幅度"
 
-#: src/bells.rs:575
+#: src/bells.rs:580
 msgid "Random shift of each ring"
 msgstr "每次响铃的随机偏移"
 
-#: src/bells.rs:582
+#: src/bells.rs:587
 msgid "Step"
 msgstr "步长"
 
-#: src/bells.rs:583
+#: src/bells.rs:588
 msgid "Added to the gap after each ring"
 msgstr "每次响铃后加到间隔上"
 
-#: src/bells.rs:593 data/ui/timer_view.blp:523 data/ui/timer_view.blp:625
-#: data/ui/timer_view.blp:713 data/ui/timer_view.blp:761
-#: data/ui/timer_view.blp:809 data/ui/timer_view.blp:857
-msgid "Type"
-msgstr "类型"
-
-#: src/bells.rs:608 src/bells.rs:628 src/timer/imp.rs:1584
-#: src/timer/imp.rs:1658 src/timer/imp.rs:1746 data/ui/timer_view.blp:726
-#: data/ui/timer_view.blp:774 data/ui/timer_view.blp:822
-#: data/ui/timer_view.blp:870
+#. Type, Sound, Volume and Pattern: the Setup bells' rows. The
+#. Volume row is wired below once the snapshot exists.
+#: src/bells.rs:597 src/timer/imp.rs:983 data/ui/bell_rows.blp:18
+#: data/ui/timer_view.blp:507
 msgid "Sound"
 msgstr "声音"
 
-#: src/bells.rs:612 src/timer/imp.rs:1588 src/timer/imp.rs:1660
-#: src/timer/imp.rs:1748
-msgid "Vibration"
-msgstr "振动"
-
-#: src/bells.rs:616 src/timer/imp.rs:1592 src/timer/imp.rs:1662
-#: src/timer/imp.rs:1750
-msgid "Both"
-msgstr "两者"
-
-#: src/bells.rs:646 src/vibration_editor.rs:250 data/ui/timer_view.blp:564
-#: data/ui/timer_view.blp:666 data/ui/timer_view.blp:747
-#: data/ui/timer_view.blp:795 data/ui/timer_view.blp:843
-#: data/ui/timer_view.blp:891
-msgid "Pattern"
-msgstr "模式"
-
-#: src/bells.rs:667
+#: src/bells.rs:611
 msgid "Delete Bell"
 msgstr "删除铃声"
 
-#: src/bells.rs:685
+#: src/bells.rs:629
 msgid "Edit Bell"
 msgstr "编辑铃声"
 
@@ -572,7 +549,7 @@ msgstr[0] "{n} 个文件"
 msgid "{n}%"
 msgstr "{n}%"
 
-#: src/local_folder.rs:255 src/timer/imp.rs:3262
+#: src/local_folder.rs:255 src/timer/imp.rs:2610
 msgid "Unstar"
 msgstr "取消星标"
 
@@ -684,7 +661,7 @@ msgid "Session deleted"
 msgid_plural "{n} sessions deleted"
 msgstr[0] "已删除 {n} 个会话"
 
-#: src/log/imp.rs:790 src/timer/imp.rs:4299
+#: src/log/imp.rs:790 src/timer/imp.rs:3587
 msgid "Hours"
 msgstr "小时"
 
@@ -720,9 +697,9 @@ msgstr "为此会话加标签"
 msgid "Note (optional)"
 msgstr "笔记（可选）"
 
-#: src/log/imp.rs:978 src/timer/imp.rs:4245 src/vibration_editor.rs:192
+#: src/log/imp.rs:978 src/timer/imp.rs:3533 src/vibration_editor.rs:192
 #: data/ui/timer_view.blp:42 data/ui/timer_view.blp:385
-#: data/ui/timer_view.blp:582
+#: data/ui/timer_view.blp:544
 msgid "Duration"
 msgstr "时长"
 
@@ -751,15 +728,15 @@ msgstr "编辑会话"
 msgid "Add Session"
 msgstr "添加会话"
 
-#: src/log/imp.rs:1089 src/timer/imp.rs:3685
+#: src/log/imp.rs:1089 src/timer/imp.rs:3030
 msgid "(none, pick one)"
 msgstr "（无，请选择）"
 
-#: src/log/imp.rs:1188 src/timer/imp.rs:2484
+#: src/log/imp.rs:1188 src/timer/imp.rs:1843
 msgid "Couldn't save session: storage error"
 msgstr "无法保存会话：存储错误"
 
-#: src/log/imp.rs:1193 src/timer/imp.rs:2495
+#: src/log/imp.rs:1193 src/timer/imp.rs:1854
 msgid "Couldn't save session: storage unavailable"
 msgstr "无法保存会话：存储不可用"
 
@@ -1115,7 +1092,7 @@ msgid "1 min"
 msgid_plural "{n} min"
 msgstr[0] "{n} 分钟"
 
-#: src/preset_subtitle.rs:33 src/preset_subtitle.rs:46 src/timer/imp.rs:3963
+#: src/preset_subtitle.rs:33 src/preset_subtitle.rs:46 src/timer/imp.rs:3282
 msgid "Stopwatch"
 msgstr "秒表"
 
@@ -1462,144 +1439,148 @@ msgid "{duration} · 1 session"
 msgid_plural "{duration} · {n} sessions"
 msgstr[0] "{duration} · {n} 个会话"
 
-#: src/timer/imp.rs:1174
+#: src/timer/imp.rs:900
 msgid "Meditation session running"
 msgstr "冥想会话进行中"
 
-#: src/timer/imp.rs:1177
+#: src/timer/imp.rs:903
 msgid "Couldn't keep the computer awake for the bells"
 msgstr "无法让电脑保持唤醒以按时响铃"
 
-#: src/timer/imp.rs:1783
+#: src/timer/imp.rs:984
+msgid "Bell Sound"
+msgstr "铃声"
+
+#: src/timer/imp.rs:1181
 msgid "This device can't vibrate, so nothing plays"
 msgstr "此设备无法振动，因此不会播放任何提示"
 
-#: src/timer/imp.rs:1784
+#: src/timer/imp.rs:1182
 msgid "This device can't vibrate, so only the sound plays"
 msgstr "此设备无法振动，因此只会播放声音"
 
-#: src/timer/imp.rs:2005
+#: src/timer/imp.rs:1364
 msgid "Paused"
 msgstr "已暂停"
 
-#: src/timer/imp.rs:2032 data/ui/timer_view.blp:57
+#: src/timer/imp.rs:1391 data/ui/timer_view.blp:57
 msgid "Hours · Minutes"
 msgstr "小时 · 分钟"
 
-#: src/timer/imp.rs:2161
+#: src/timer/imp.rs:1520
 #, rust-format
 msgid "Couldn't start playback: {error}"
 msgstr "无法开始播放：{error}"
 
-#: src/timer/imp.rs:2357
+#: src/timer/imp.rs:1716
 msgid "Pause"
 msgstr "暂停"
 
-#: src/timer/imp.rs:2358
+#: src/timer/imp.rs:1717
 msgid "Resume"
 msgstr "继续"
 
-#: src/timer/imp.rs:2359 src/vibration_editor.rs:140
+#: src/timer/imp.rs:1718 src/vibration_editor.rs:140
 msgid "Save"
 msgstr "保存"
 
-#: src/timer/imp.rs:2403
+#: src/timer/imp.rs:1762
 msgid "Meditation Complete"
 msgstr "冥想完成"
 
-#: src/timer/imp.rs:2404
+#: src/timer/imp.rs:1763
 #, rust-format
 msgid "Session: {duration}"
 msgstr "会话：{duration}"
 
-#: src/timer/imp.rs:2510
+#: src/timer/imp.rs:1869
 msgid "Session saved"
 msgstr "会话已保存"
 
-#: src/timer/imp.rs:2536
+#: src/timer/imp.rs:1895
 msgid "Discard Session?"
 msgstr "放弃会话？"
 
-#: src/timer/imp.rs:2537
+#: src/timer/imp.rs:1896
 msgid "Your note will be lost."
 msgstr "您的笔记将会丢失。"
 
-#: src/timer/imp.rs:2546 src/window/imp.rs:523
+#: src/timer/imp.rs:1905 src/window/imp.rs:523
 msgid "Discard"
 msgstr "放弃"
 
-#: src/timer/imp.rs:2844
+#: src/timer/imp.rs:2203
 msgid "Start your streak today"
 msgstr "今天开始连续打卡"
 
-#: src/timer/imp.rs:2845 src/timer/imp.rs:2847
+#: src/timer/imp.rs:2204 src/timer/imp.rs:2206
 #, rust-format
 msgid "1 day streak"
 msgid_plural "{n} day streak"
 msgstr[0] "连续 {n} 天"
 
-#: src/timer/imp.rs:3041
+#: src/timer/imp.rs:2389
 msgid "Tap Save Settings to create your first preset"
 msgstr "点按“保存设置”创建你的第一个预设"
 
-#: src/timer/imp.rs:3128
+#: src/timer/imp.rs:2476
 msgid "No starred files"
 msgstr "没有已收藏的文件"
 
-#: src/timer/imp.rs:3130
+#: src/timer/imp.rs:2478
 msgid "Tap Open File then Import File, or star a file in Manage Imports"
 msgstr "点按“打开文件”，再点按“导入文件”，或在“管理导入”中为文件加星标"
 
-#: src/timer/imp.rs:3240
+#: src/timer/imp.rs:2588
 msgid "not found"
 msgstr "找不到"
 
-#: src/timer/imp.rs:3244
+#: src/timer/imp.rs:2592
 msgid "Local file"
 msgstr "本地文件"
 
-#: src/timer/imp.rs:3275
+#: src/timer/imp.rs:2623
 msgid "File not found in the local folder"
 msgstr "在本地文件夹中找不到该文件"
 
-#: src/timer/imp.rs:3291
+#: src/timer/imp.rs:2639
 msgid "Reading length"
 msgstr "正在读取时长"
 
-#: src/timer/imp.rs:3297 src/timer/imp.rs:3298
+#: src/timer/imp.rs:2645 src/timer/imp.rs:2646
 msgid "Local folder"
 msgstr "本地文件夹"
 
-#: src/timer/imp.rs:3304 data/ui/timer_view.blp:246
+#: src/timer/imp.rs:2652 data/ui/timer_view.blp:246
 msgid "No file selected"
 msgstr "未选择文件"
 
-#: src/timer/imp.rs:3306 data/ui/timer_view.blp:247
+#: src/timer/imp.rs:2654 data/ui/timer_view.blp:247
 msgid "Tap Open File or pick from list below"
 msgstr "点按“打开文件”或从下方列表选择"
 
-#: src/timer/imp.rs:3314
+#: src/timer/imp.rs:2662
 msgid "Open New File"
 msgstr "打开新文件"
 
-#: src/timer/imp.rs:3316 data/ui/timer_view.blp:263
+#: src/timer/imp.rs:2664 data/ui/timer_view.blp:263
 msgid "Open File"
 msgstr "打开文件"
 
-#: src/timer/imp.rs:3441
+#: src/timer/imp.rs:2789
 msgid "Couldn't read audio file"
 msgstr "无法读取音频文件"
 
-#: src/timer/imp.rs:3544
+#: src/timer/imp.rs:2889
 msgid "This preset can't be read"
 msgstr "无法读取此预设"
 
-#: src/timer/imp.rs:3573
+#: src/timer/imp.rs:2918
 #, rust-format
 msgid "'{name}' applied"
 msgstr "已应用“{name}”"
 
-#: src/timer/imp.rs:3687
+#: src/timer/imp.rs:3032
 msgid "Off"
 msgstr "关闭"
 
@@ -1608,80 +1589,80 @@ msgstr "关闭"
 #. / position it anywhere in the localised string. Core returns the
 #. / formatted MM:SS via `format_time`; the shell owns word order via
 #. / this gettext template.
-#: src/timer/imp.rs:3955
+#: src/timer/imp.rs:3274
 #, rust-format
 msgid "+ {time} and Save"
 msgstr "+ {time} 并保存"
 
-#: src/timer/imp.rs:3965 data/ui/timer_view.blp:431
+#: src/timer/imp.rs:3284 data/ui/timer_view.blp:431
 msgid "Auto-Finish"
 msgstr "自动结束"
 
-#: src/timer/imp.rs:3972
+#: src/timer/imp.rs:3291
 msgid "No bells"
 msgstr "无铃声"
 
-#: src/timer/imp.rs:3975 data/ui/timer_view.blp:517
+#: src/timer/imp.rs:3294 data/ui/timer_view.blp:532
 msgid "Starting Bell"
 msgstr "起始铃"
 
-#: src/timer/imp.rs:3976
+#: src/timer/imp.rs:3295
 #, rust-format
 msgid "1 interval bell"
 msgid_plural "{n} interval bells"
 msgstr[0] "{n} 个间隔铃"
 
-#: src/timer/imp.rs:3978 data/ui/timer_view.blp:619
+#: src/timer/imp.rs:3297 data/ui/timer_view.blp:577
 msgid "End Bell"
 msgstr "结束铃"
 
-#: src/timer/imp.rs:3979 data/ui/timer_view.blp:702
+#: src/timer/imp.rs:3298 data/ui/timer_view.blp:607
 msgid "Cues during phases"
 msgstr "各阶段的提示音"
 
-#: src/timer/imp.rs:3989
+#: src/timer/imp.rs:3308
 msgid "None enabled"
 msgstr "未启用"
 
-#: src/timer/imp.rs:3990 src/timer/imp.rs:3991
+#: src/timer/imp.rs:3309 src/timer/imp.rs:3310
 #, rust-format
 msgid "1 enabled"
 msgid_plural "{n} enabled"
 msgstr[0] "已启用 {n} 个"
 
-#: src/timer/imp.rs:4015 data/ui/timer_view.blp:708
+#: src/timer/imp.rs:3333 data/ui/timer_view.blp:613
 msgid "Inhale"
 msgstr "吸气"
 
-#: src/timer/imp.rs:4016
+#: src/timer/imp.rs:3334
 msgid "Hold (full)"
 msgstr "屏息（吸气后）"
 
-#: src/timer/imp.rs:4017 data/ui/timer_view.blp:804
+#: src/timer/imp.rs:3335 data/ui/timer_view.blp:625
 msgid "Exhale"
 msgstr "呼气"
 
-#: src/timer/imp.rs:4018
+#: src/timer/imp.rs:3336
 msgid "Hold (empty)"
 msgstr "屏息（呼气后）"
 
-#: src/timer/imp.rs:4080
+#: src/timer/imp.rs:3398
 msgid "Decrease"
 msgstr "减少"
 
-#: src/timer/imp.rs:4091
+#: src/timer/imp.rs:3409
 msgid "Increase"
 msgstr "增加"
 
-#: src/timer/imp.rs:4326
+#: src/timer/imp.rs:3614
 msgid "Custom Time"
 msgstr "自定义时间"
 
-#: src/timer/imp.rs:4327
+#: src/timer/imp.rs:3615
 msgid "Hours : Minutes"
 msgstr "小时 : 分钟"
 
-#: src/timer/imp.rs:4333
+#: src/timer/imp.rs:3621
 msgid "Set"
 msgstr "设置"
 
@@ -1697,6 +1678,10 @@ msgstr "形状"
 #: src/vibration_editor.rs:206
 msgid "Points"
 msgstr "点"
+
+#: src/vibration_editor.rs:250 data/ui/bell_rows.blp:64
+msgid "Pattern"
+msgstr "模式"
 
 #: src/vibration_editor.rs:273
 msgid "Bar"
@@ -1938,6 +1923,18 @@ msgstr "会话"
 msgid "By label"
 msgstr "按标签"
 
+#: data/ui/bell_rows.blp:8
+msgid "Type"
+msgstr "类型"
+
+#: data/ui/bell_rows.blp:23 data/ui/timer_view.blp:512
+msgid "Vibration"
+msgstr "振动"
+
+#: data/ui/bell_rows.blp:28 data/ui/timer_view.blp:517
+msgid "Both"
+msgstr "两者"
+
 #: data/ui/timer_view.blp:80 data/ui/window.blp:135 data/ui/shortcuts.ui:10
 msgid "Timer"
 msgstr "计时器"
@@ -2006,51 +2003,47 @@ msgstr "保持屏幕常亮"
 msgid "Prevent display sleep during a session"
 msgstr "会话期间防止屏幕休眠"
 
-#: data/ui/timer_view.blp:498
+#: data/ui/timer_view.blp:497
 msgid "Cues"
 msgstr "提示音"
 
-#: data/ui/timer_view.blp:518
+#: data/ui/timer_view.blp:533
 msgid "Play a signal when the session begins"
 msgstr "会话开始时发出信号"
 
-#: data/ui/timer_view.blp:538 data/ui/timer_view.blp:640
-msgid "Bell Sound"
-msgstr "铃声"
-
-#: data/ui/timer_view.blp:576
+#: data/ui/timer_view.blp:538
 msgid "Preparation Time"
 msgstr "准备时间"
 
-#: data/ui/timer_view.blp:577
+#: data/ui/timer_view.blp:539
 msgid "Silence before the starting bell"
 msgstr "起始铃前的静默"
 
-#: data/ui/timer_view.blp:596
+#: data/ui/timer_view.blp:558
 msgid "Ring during the session"
 msgstr "会话期间响铃"
 
-#: data/ui/timer_view.blp:601
+#: data/ui/timer_view.blp:563
 msgid "Manage Bells"
 msgstr "管理铃声"
 
-#: data/ui/timer_view.blp:620
+#: data/ui/timer_view.blp:578
 msgid "Play a signal when the session ends"
 msgstr "会话结束时发出信号"
 
-#: data/ui/timer_view.blp:699
+#: data/ui/timer_view.blp:604
 msgid "Box Breath cues"
 msgstr "箱式呼吸提示音"
 
-#: data/ui/timer_view.blp:703
+#: data/ui/timer_view.blp:608
 msgid "Different cue per phase to feel the cycle"
 msgstr "每个阶段使用不同提示音以感受循环"
 
-#: data/ui/timer_view.blp:756
+#: data/ui/timer_view.blp:619
 msgid "Hold (in)"
 msgstr "屏息（吸气后）"
 
-#: data/ui/timer_view.blp:852
+#: data/ui/timer_view.blp:631
 msgid "Hold (out)"
 msgstr "屏息（呼气后）"
 

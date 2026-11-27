@@ -1,6 +1,8 @@
+mod bell_rows;
 mod imp;
 
 pub use imp::{RunningControls, TimerMode};
+pub(crate) use bell_rows::BellRows;
 pub(crate) use imp::show_no_vibration_note;
 
 use gtk::glib;
@@ -207,42 +209,15 @@ mod tests {
         assert_eq!(code.matches("let (session, start_effects) = CoreSession::start(").count(), 1);
     }
 
-    /// Every bell with a Bell Sound row in the Setup view has a Volume
-    /// row right after it, shown and hidden with it, and the view
-    /// installs a slider in each (issue #1).
+    /// Every Setup bell has a Volume row with a slider (issue #1); the
+    /// row shows with the Sound row (`bell_rows` tests).
     #[test]
     fn every_setup_bell_has_a_volume_row() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let blp = std::fs::read_to_string(dir.join("data/ui/timer_view.blp")).unwrap();
-        let imp = std::fs::read_to_string(dir.join("src/timer/imp.rs")).unwrap();
-        let bells: Vec<&str> = blp
-            .match_indices("_sound_revealer {")
-            .map(|(at, _)| {
-                let head = &blp[..at];
-                &head[head.rfind(' ').unwrap() + 1..]
-            })
-            .collect();
-        assert_eq!(bells.len(), 6, "{bells:?}");
-        for bell in bells {
-            let sound = blp.find(&format!("Gtk.Revealer {bell}_sound_revealer {{")).unwrap();
-            let volume = blp
-                .find(&format!("Gtk.Revealer {bell}_volume_revealer {{"))
-                .unwrap_or_else(|| panic!("{bell}: no volume row"));
-            let pattern = blp.find(&format!("Gtk.Revealer {bell}_pattern_revealer {{")).unwrap();
-            assert!(sound < volume && volume < pattern, "{bell}: volume row after the sound row");
-            assert!(
-                blp[volume..].contains(&format!("reveal-child: bind {bell}_sound_revealer.reveal-child;")),
-                "{bell}: shown with the sound row",
-            );
-            let rows = method(&imp, "    fn setup_volume_rows(&self) {");
-            let installed = if bell.starts_with("boxbreath_phase_") {
-                rows.contains("Phase::all().iter().map(|&p| (SetupVolume::Cue(p), self.phase_widgets(p).volume_row))")
-                    && method(&imp, "    fn phase_widgets(").contains(&format!(" {bell}_volume_row,"))
-            } else {
-                rows.contains(&format!("&*self.{bell}_volume_row)"))
-            };
-            assert!(installed, "{bell}: slider installed");
-        }
+        let imp = read("src/timer/imp.rs");
+        let rows = method(&imp, "    fn setup_volume_rows(&self) {");
+        assert!(rows.contains("for key in SetupBell::ALL {") && rows.contains("let row = &self.bell(key).volume_row;"), "{rows}");
+        let bells = method(&imp, "    fn setup_bells(&self) {");
+        assert!(bells.contains("for key in SetupBell::ALL {") && bells.contains("rows.add_to(|row| expander.add_row(row));"), "{bells}");
     }
 
     fn read(rel: &str) -> String {
@@ -275,17 +250,14 @@ mod tests {
             assert!(!code.contains("clamp_signal_mode_for_haptic"), "{file}");
         }
         let imp = read("src/timer/imp.rs");
-        for sig in [
-            "pub(crate) fn build_signal_mode_toggle_widget(",
-            "pub(crate) fn apply_signal_mode_state(",
-            "pub(crate) fn build_phase_signal_mode_toggle_widget(",
-            "pub(crate) fn apply_phase_signal_mode_state(",
-            "pub(crate) fn build_per_mode_signal_toggle_widget(",
-        ] {
-            assert!(top_level_fn(&imp, sig).contains("show_no_vibration_note("), "{sig}");
+        for sig in ["    fn setup_cues_signal_mode_toggle(", "    pub(crate) fn refresh_cues_signal_mode_state("] {
+            assert!(method(&imp, sig).contains("show_no_vibration_note("), "{sig}");
         }
-        assert!(body_of(&imp, "    pub(crate) fn refresh_cues_signal_mode_state(").contains("show_no_vibration_note("));
-        assert_eq!(read("src/bells.rs").matches("show_no_vibration_note(").count(), 2, "when built and on change");
+        let rows = read("src/timer/bell_rows.rs");
+        for sig in ["    pub fn new(", "    pub fn show("] {
+            assert!(method(&rows, sig).contains("super::show_no_vibration_note("), "{sig}");
+        }
+        assert!(read("src/bells.rs").contains("crate::timer::BellRows::new("), "the interval-bell editor");
         // The note's width squeezed the choices until they read "S…".
         assert!(top_level_fn(&imp, "pub(crate) fn show_no_vibration_note(").contains("toggle_group.set_size_request("));
     }

@@ -547,7 +547,12 @@ fn push_edit_page(
     let prefs_page = adw::PreferencesPage::new();
 
     // ── Form group ─────────────────────────────────────────────────
-    let form = adw::PreferencesGroup::new();
+    // A boxed list, not a preferences group: the group puts the Type
+    // block's revealers below its card instead of in it.
+    let form = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
 
     // Kind combo — three entries matching IntervalBellKind. The user-
     // facing strings are gettext'd.
@@ -562,11 +567,11 @@ fn push_edit_page(
         .model(&gtk::StringList::new(&kind_refs))
         .selected(bell.kind.index())
         .build();
-    form.add(&kind_row);
+    form.append(&kind_row);
 
     // Time — common to all kinds; its meaning shifts with kind.
     let time_row = TimeRow::new(&gettext("Time"), None, BellTimeField::Time, bell.time);
-    form.add(&time_row.row);
+    form.append(&time_row.row);
 
     // Jitter and step only mean something for the Repeating kind.
     // Visibility gates on kind below.
@@ -577,7 +582,7 @@ fn push_edit_page(
         bell.jitter,
     );
     jitter_row.row.set_visible(bell.kind == IntervalBellKind::Interval);
-    form.add(&jitter_row.row);
+    form.append(&jitter_row.row);
     let step_row = TimeRow::new(
         &gettext("Step"),
         Some(&gettext("Added to the gap after each ring")),
@@ -585,81 +590,20 @@ fn push_edit_page(
         bell.step,
     );
     step_row.row.set_visible(bell.kind == IntervalBellKind::Interval);
-    form.add(&step_row.row);
+    form.append(&step_row.row);
 
-    // Type — Sound / Vibration / Both AdwToggleGroup. Determines
-    // which of Bell Sound / Pattern rows are shown below.
-    let signal_mode_row = adw::ActionRow::builder()
-        .title(gettext("Type"))
-        .build();
-    let signal_toggle_host = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .valign(gtk::Align::Center)
-        .build();
-    signal_mode_row.add_suffix(&signal_toggle_host);
-    form.add(&signal_mode_row);
+    // Type, Sound, Volume and Pattern: the Setup bells' rows. The
+    // Volume row is wired below once the snapshot exists.
+    let rows = crate::timer::BellRows::new(&gettext("Sound"));
+    rows.add_to(|row| form.append(row));
+    rows.show(bell.signal_mode);
+    rows.sound_row.set_subtitle(&sound_name(app, bell.sound_uuid.as_str()));
+    rows.pattern_row.set_subtitle(&pattern_name(app, bell.vibration_pattern_uuid.as_str()));
+    let (sound_row, volume_row, pattern_row) = (rows.sound_row.clone(), rows.volume_row.clone(), rows.pattern_row.clone());
 
-    let signal_toggle = adw::ToggleGroup::builder()
-        .css_classes(["round"])
-        .valign(gtk::Align::Center)
-        .build();
-    let toggle_sound = adw::Toggle::builder()
-        .name("sound")
-        .label(gettext("Sound"))
-        .build();
-    let toggle_vibration = adw::Toggle::builder()
-        .name("vibration")
-        .label(gettext("Vibration"))
-        .build();
-    let toggle_both = adw::Toggle::builder()
-        .name("both")
-        .label(gettext("Both"))
-        .build();
-    signal_toggle.add(toggle_sound);
-    signal_toggle.add(toggle_vibration);
-    signal_toggle.add(toggle_both);
-    signal_toggle.set_active_name(Some(bell.signal_mode.as_db_str()));
-    signal_toggle_host.append(&signal_toggle);
-    crate::timer::show_no_vibration_note(&signal_toggle);
-
-    // Sound row — taps push the bell-sound chooser. Subtitle shows the
-    // currently-selected sound's name (looked up by uuid).
-    let sound_row = adw::ActionRow::builder()
-        .title(gettext("Sound"))
-        .subtitle(sound_name(app, bell.sound_uuid.as_str()))
-        .activatable(true)
-        .build();
-    {
-        let chevron = gtk::Image::from_icon_name("go-next-symbolic");
-        chevron.add_css_class("dim-label");
-        sound_row.add_suffix(&chevron);
-    }
-    form.add(&sound_row);
-
-    // Volume row (issue #1) — shown with the Sound row; wired below
-    // once the snapshot exists.
-    let volume_row = adw::PreferencesRow::new();
-    form.add(&volume_row);
-
-    // Pattern row — taps push the vibration-pattern chooser.
-    let pattern_row = adw::ActionRow::builder()
-        .title(gettext("Pattern"))
-        .subtitle(pattern_name(app, bell.vibration_pattern_uuid.as_str()))
-        .activatable(true)
-        .build();
-    {
-        let chevron = gtk::Image::from_icon_name("go-next-symbolic");
-        chevron.add_css_class("dim-label");
-        pattern_row.add_suffix(&chevron);
-    }
-    form.add(&pattern_row);
-
-    // Initial visibility based on the saved signal mode.
-    sound_row.set_visible(bell.signal_mode.includes_sound());
-    volume_row.set_visible(bell.signal_mode.includes_sound());
-    pattern_row.set_visible(bell.signal_mode.includes_vibration());
-
-    prefs_page.add(&form);
+    let form_group = adw::PreferencesGroup::new();
+    form_group.add(&form);
+    prefs_page.add(&form_group);
 
     // ── Delete group ───────────────────────────────────────────────
     let delete_group = adw::PreferencesGroup::new();
@@ -821,29 +765,16 @@ fn push_edit_page(
         });
     });
 
-    // Signal-mode toggle: persists into the snap + drives row
-    // visibility. Sound / Both reveals Bell Sound; Vibration / Both
-    // reveals Pattern. On no-haptic devices the Vibration / Both
-    // segments are insensitive (set above) but the persisted value
-    // is preserved so a sync to a phone restores intent.
+    // Type: the rows show what plays; the choice goes into the snap.
     let snap_for_sig = snapshot.clone();
     let app_for_sig = app.clone();
     let on_changed_for_sig = on_changed.clone();
-    let sound_row_for_sig = sound_row.clone();
-    let volume_row_for_sig = volume_row.clone();
-    let pattern_row_for_sig = pattern_row.clone();
-    let populating_for_sig = populating.clone();
-    signal_toggle.connect_active_name_notify(move |tg| {
-        if populating_for_sig.get() { return; }
-        let mode = tg.active_name()
-            .and_then(|n| crate::db::SignalMode::from_db_str(n.as_str()))
-            .unwrap_or(crate::db::SignalMode::Sound);
-        crate::timer::show_no_vibration_note(tg);
+    // Weak: the toggle holds this closure.
+    let toggle = rows.toggle.downgrade();
+    rows.connect_signal(move |mode| {
+        let Some(toggle) = toggle.upgrade() else { return; };
         snap_for_sig.borrow_mut().signal_mode = mode;
-        sound_row_for_sig.set_visible(mode.includes_sound());
-        volume_row_for_sig.set_visible(mode.includes_sound());
-        pattern_row_for_sig.set_visible(mode.includes_vibration());
-        write_back_bell(tg, &app_for_sig, &snap_for_sig, &on_changed_for_sig);
+        write_back_bell(&toggle, &app_for_sig, &snap_for_sig, &on_changed_for_sig);
     });
 
     // ── Delete ────────────────────────────────────────────────────
@@ -976,6 +907,6 @@ mod tests {
         let setup = src.split("#[cfg(test)]\nmod tests").next().unwrap();
         assert!(!setup.contains("resolve_sound_name(db, &uuid)"), "Setup reads names through its slot");
         assert!(setup.contains("crate::bells::name_text(app.with_db(|db| meditate_core::bells::slot_sound_name(db, slot)))"), "Setup's bell rows");
-        assert!(setup.contains("(self.slot_sound_name(slot), self.slot_pattern_name(slot))"), "Box Breath rows, each name on its own");
+        assert!(setup.contains("set_subtitle(&self.slot_sound_name(slot))") && setup.contains("set_subtitle(&self.slot_pattern_name(slot))"), "every bell block, each name on its own");
     }
 }

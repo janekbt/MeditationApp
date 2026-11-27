@@ -81,21 +81,49 @@ pub struct RunningControls {
 
 // ── GObject impl ──────────────────────────────────────────────────────────────
 
-/// A Setup-view bell Volume row. The end bell's row edits the current
-/// mode's end bell.
+/// Which chooser a Setup bell row opens.
+#[derive(Clone, Copy)]
+enum Choose {
+    Sound,
+    Pattern,
+}
+
+/// A Setup-view bell block; the end bell's edits the current mode's
+/// end bell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SetupVolume {
+enum SetupBell {
     Starting,
     End,
     Cue(Phase),
 }
 
-impl SetupVolume {
+impl SetupBell {
+    const ALL: [Self; 6] = [Self::Starting, Self::End, Self::Cue(Phase::In), Self::Cue(Phase::HoldIn), Self::Cue(Phase::Out), Self::Cue(Phase::HoldOut)];
+
     fn slot(self, mode: meditate_core::SessionMode) -> BellSlot {
         match self {
             Self::Starting => BellSlot::Starting,
             Self::End => BellSlot::End(mode),
             Self::Cue(phase) => BellSlot::BoxBreathCue(phase),
+        }
+    }
+
+    /// Phases choose among the Box Breath cues, the bells among bells.
+    fn category(self) -> crate::db::BellSoundCategory {
+        match self {
+            Self::Cue(_) => crate::db::BellSoundCategory::BoxBreath,
+            _ => crate::db::BellSoundCategory::General,
+        }
+    }
+
+    fn expander(self, view: &TimerView) -> &adw::ExpanderRow {
+        match self {
+            Self::Starting => &view.starting_bell_row,
+            Self::End => &view.end_bell_row,
+            Self::Cue(Phase::In) => &view.boxbreath_phase_in_row,
+            Self::Cue(Phase::HoldIn) => &view.boxbreath_phase_holdin_row,
+            Self::Cue(Phase::Out) => &view.boxbreath_phase_out_row,
+            Self::Cue(Phase::HoldOut) => &view.boxbreath_phase_holdout_row,
         }
     }
 }
@@ -130,62 +158,23 @@ pub struct TimerView {
     #[template_child] pub start_btn:             TemplateChild<gtk::Button>,
     #[template_child] pub session_group:          TemplateChild<adw::PreferencesGroup>,
     #[template_child] pub cues_signal_mode_row:    TemplateChild<adw::ActionRow>,
-    #[template_child] pub cues_signal_toggle_host: TemplateChild<gtk::Box>,
+    #[template_child] pub cues_signal_toggle:      TemplateChild<adw::ToggleGroup>,
     #[template_child] pub duration_row:            TemplateChild<adw::ActionRow>,
     #[template_child] pub duration_value_label:    TemplateChild<gtk::Label>,
     #[template_child] pub setup_label_enabled_row: TemplateChild<adw::ExpanderRow>,
     #[template_child] pub setup_label_chooser_row: TemplateChild<adw::ActionRow>,
     #[template_child] pub starting_bell_row:        TemplateChild<adw::ExpanderRow>,
-    #[template_child] pub starting_bell_signal_mode_row:    TemplateChild<adw::ActionRow>,
-    #[template_child] pub starting_bell_signal_toggle_host: TemplateChild<gtk::Box>,
-    #[template_child] pub starting_bell_sound_revealer:     TemplateChild<gtk::Revealer>,
-    #[template_child] pub starting_bell_sound_row:  TemplateChild<adw::ActionRow>,
-    #[template_child] pub starting_bell_volume_row:         TemplateChild<adw::PreferencesRow>,
-    #[template_child] pub starting_bell_pattern_revealer:   TemplateChild<gtk::Revealer>,
-    #[template_child] pub starting_bell_pattern_row:        TemplateChild<adw::ActionRow>,
     #[template_child] pub preparation_time_row:     TemplateChild<adw::ExpanderRow>,
     #[template_child] pub preparation_time_secs_row:TemplateChild<adw::SpinRow>,
     #[template_child] pub interval_bells_enabled_row: TemplateChild<adw::ExpanderRow>,
     #[template_child] pub interval_bells_row:       TemplateChild<adw::ActionRow>,
     #[template_child] pub end_bell_row:            TemplateChild<adw::ExpanderRow>,
-    #[template_child] pub end_bell_signal_mode_row:  TemplateChild<adw::ActionRow>,
-    #[template_child] pub end_bell_signal_toggle_host: TemplateChild<gtk::Box>,
-    #[template_child] pub end_bell_sound_revealer:   TemplateChild<gtk::Revealer>,
-    #[template_child] pub end_bell_sound_row:      TemplateChild<adw::ActionRow>,
-    #[template_child] pub end_bell_volume_row:       TemplateChild<adw::PreferencesRow>,
-    #[template_child] pub end_bell_pattern_revealer: TemplateChild<gtk::Revealer>,
-    #[template_child] pub end_bell_pattern_row:      TemplateChild<adw::ActionRow>,
-    // Vibration UI prototype — see setup_vibration_proto. Throwaway.
     #[template_child] pub boxbreath_phase_section:         TemplateChild<adw::Clamp>,
     #[template_child] pub boxbreath_master_row:           TemplateChild<adw::ExpanderRow>,
     #[template_child] pub boxbreath_phase_in_row:                  TemplateChild<adw::ExpanderRow>,
-    #[template_child] pub boxbreath_phase_in_signal_toggle_host:   TemplateChild<gtk::Box>,
-    #[template_child] pub boxbreath_phase_in_sound_revealer:       TemplateChild<gtk::Revealer>,
-    #[template_child] pub boxbreath_phase_in_sound_row:            TemplateChild<adw::ActionRow>,
-    #[template_child] pub boxbreath_phase_in_volume_row:            TemplateChild<adw::PreferencesRow>,
-    #[template_child] pub boxbreath_phase_in_pattern_revealer:     TemplateChild<gtk::Revealer>,
-    #[template_child] pub boxbreath_phase_in_pattern_row:          TemplateChild<adw::ActionRow>,
     #[template_child] pub boxbreath_phase_holdin_row:                  TemplateChild<adw::ExpanderRow>,
-    #[template_child] pub boxbreath_phase_holdin_signal_toggle_host:   TemplateChild<gtk::Box>,
-    #[template_child] pub boxbreath_phase_holdin_sound_revealer:       TemplateChild<gtk::Revealer>,
-    #[template_child] pub boxbreath_phase_holdin_sound_row:            TemplateChild<adw::ActionRow>,
-    #[template_child] pub boxbreath_phase_holdin_volume_row:            TemplateChild<adw::PreferencesRow>,
-    #[template_child] pub boxbreath_phase_holdin_pattern_revealer:     TemplateChild<gtk::Revealer>,
-    #[template_child] pub boxbreath_phase_holdin_pattern_row:          TemplateChild<adw::ActionRow>,
     #[template_child] pub boxbreath_phase_out_row:                  TemplateChild<adw::ExpanderRow>,
-    #[template_child] pub boxbreath_phase_out_signal_toggle_host:   TemplateChild<gtk::Box>,
-    #[template_child] pub boxbreath_phase_out_sound_revealer:       TemplateChild<gtk::Revealer>,
-    #[template_child] pub boxbreath_phase_out_sound_row:            TemplateChild<adw::ActionRow>,
-    #[template_child] pub boxbreath_phase_out_volume_row:            TemplateChild<adw::PreferencesRow>,
-    #[template_child] pub boxbreath_phase_out_pattern_revealer:     TemplateChild<gtk::Revealer>,
-    #[template_child] pub boxbreath_phase_out_pattern_row:          TemplateChild<adw::ActionRow>,
     #[template_child] pub boxbreath_phase_holdout_row:                  TemplateChild<adw::ExpanderRow>,
-    #[template_child] pub boxbreath_phase_holdout_signal_toggle_host:   TemplateChild<gtk::Box>,
-    #[template_child] pub boxbreath_phase_holdout_sound_revealer:       TemplateChild<gtk::Revealer>,
-    #[template_child] pub boxbreath_phase_holdout_sound_row:            TemplateChild<adw::ActionRow>,
-    #[template_child] pub boxbreath_phase_holdout_volume_row:            TemplateChild<adw::PreferencesRow>,
-    #[template_child] pub boxbreath_phase_holdout_pattern_revealer:     TemplateChild<gtk::Revealer>,
-    #[template_child] pub boxbreath_phase_holdout_pattern_row:          TemplateChild<adw::ActionRow>,
     #[template_child] pub time_unit_label:        TemplateChild<gtk::Label>,
     #[template_child] pub time_btn:               TemplateChild<gtk::Button>,
     #[template_child] pub session_summary_row:    TemplateChild<adw::ActionRow>,
@@ -269,9 +258,11 @@ pub struct TimerView {
     bells_loading: Cell<bool>,
     /// The open Manage Bells list's rebuild, while that page lives.
     pub(crate) manage_bells: RefCell<crate::WeakRebuilder>,
+    /// The Setup view's bell blocks, built in `setup_bells`.
+    bells: std::cell::OnceCell<Vec<(SetupBell, super::bell_rows::BellRows)>>,
     /// The Setup view's bell Volume rows, set from stored state by
     /// `refresh_volume_rows`.
-    volume_rows: RefCell<Vec<(SetupVolume, crate::volume_row::VolumeRow)>>,
+    volume_rows: RefCell<Vec<(SetupBell, crate::volume_row::VolumeRow)>>,
     /// Starred-preset rows currently attached to `presets_group`,
     /// paired with their preset uuid. Tracked so the list can be
     /// rebuilt cleanly on mode switch / sync update without leaking
@@ -378,6 +369,7 @@ impl ObjectImpl for TimerView {
         self.countdown_target_secs.set(meditate_core::session::TIMER_DEFAULT_SECS);
         self.breathing_pattern.set(BreathPattern::box_breath());
         self.breathing_session_secs.set(meditate_core::session::BREATHING_DEFAULT_SECS);
+        self.setup_bells();
         self.setup_buttons();
         // Back from a chooser: the bells' sound or pattern may be renamed
         // or gone. The rows sit on the Bells page (#20), which a pop
@@ -689,95 +681,6 @@ impl TimerView {
             move |_| this.imp().refresh_setup_label_chooser_subtitle()
         ));
 
-        // End Bell master toggle — gates whether the bell plays at the
-        // end of a session. Persists end_bell_active.
-        self.end_bell_row.connect_enable_expansion_notify(clone!(
-            #[weak(rename_to = this)] obj,
-            move |row| {
-                let imp = this.imp();
-                if imp.bells_loading.get() { return; }
-                let on = row.enables_expansion();
-                if let Some(app) = imp.get_app() {
-                    let mode: meditate_core::SessionMode =
-                        imp.current_mode().into();
-                    setting_saved(&this, "timer.setting", app.with_db(|db| edit_slot_bell(db, BellSlot::End(mode), &SlotEdit { on: Some(on), ..Default::default() })));
-                    // Re-warm the preload so the next play_end_bell()
-                    // either has a MediaFile ready (active=true) or
-                    // doesn't waste cycles trying to reuse a stale one.
-                    crate::sound::preload_end_bell(&app, mode);
-                }
-            }
-        ));
-
-        // The Bell Sound + Pattern rows are wrapped in Gtk.Revealers
-        // for the slide-down animation when the user flips Sound /
-        // Vibration / Both. That wrapping breaks the listbox row-
-        // activated signal chain that AdwActionRow.connect_activated
-        // normally hooks — so we re-emit `activated` from an explicit
-        // GestureClick on each wrapped row.
-        attach_revealer_row_click(&self.end_bell_sound_row);
-        attach_revealer_row_click(&self.end_bell_pattern_row);
-        attach_revealer_row_click(&self.starting_bell_sound_row);
-        attach_revealer_row_click(&self.starting_bell_pattern_row);
-
-        // End Bell sound row — tap pushes the bell-sound chooser.
-        self.end_bell_sound_row.connect_activated(clone!(
-            #[weak(rename_to = this)] obj,
-            move |_| {
-                let imp = this.imp();
-                let Some(app) = imp.get_app() else { return; };
-                let Some(window) = this.root()
-                    .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
-                else { return; };
-                let mode: meditate_core::SessionMode = imp.current_mode().into();
-                let bell = setup_slot_bell(&app, BellSlot::End(mode));
-                let (current, volume) = (Some(bell.cue.sound_uuid.0), bell.cue.volume);
-                let app_for_pick = app.clone();
-                let this_for_pick = this.clone();
-                window.push_sound_chooser(
-                    &app,
-                    crate::db::BellSoundCategory::General,
-                    current,
-                    volume,
-                    move |uuid| {
-                        setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
-                            edit_slot_bell(db, BellSlot::End(mode), &SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() })
-                        }));
-                        crate::sound::preload_end_bell(&app_for_pick, mode);
-                        this_for_pick.imp().refresh_end_bell_sound_subtitle();
-                    },
-                );
-            }
-        ));
-
-        // End Bell pattern row — tap pushes the vibration-pattern
-        // chooser. Persists end_bell_pattern setting on pick.
-        self.end_bell_pattern_row.connect_activated(clone!(
-            #[weak(rename_to = this)] obj,
-            move |_| {
-                let imp = this.imp();
-                let Some(app) = imp.get_app() else { return; };
-                let Some(window) = this.root()
-                    .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
-                else { return; };
-                let mode: meditate_core::SessionMode = imp.current_mode().into();
-                let current = Some(setup_slot_bell(&app, BellSlot::End(mode)).cue.vibration_pattern_uuid.0);
-                let app_for_pick = app.clone();
-                let this_for_pick = this.clone();
-                window.push_vibrations_chooser(&app, current, move |uuid| {
-                    setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
-                        edit_slot_bell(db, BellSlot::End(mode), &SlotEdit { pattern_uuid: Some(uuid.as_str().into()), ..Default::default() })
-                    }));
-                    this_for_pick.imp().refresh_end_bell_pattern_subtitle();
-                });
-            }
-        ));
-
-        // End Bell signal-mode AdwToggleGroup — built in Rust because
-        // Adw.Toggle isn't ergonomic from Blueprint without a matching
-        // .ui parser version. Toggle changes persist end_bell_signal_mode
-        // and reveal/hide the Bell Sound + Pattern rows accordingly.
-        self.setup_end_bell_signal_mode_toggle();
         self.setup_cues_signal_mode_toggle();
 
         // ── Setup-page label expander ───────────────────────────────
@@ -819,78 +722,6 @@ impl TimerView {
             }
         ));
 
-        // ── Starting Bell expander ───────────────────────────────────
-        // Adw.ExpanderRow drives the slide-down animation itself when
-        // enable-expansion flips. The bells_loading guard suppresses
-        // persistence while `refresh_streak` is restoring the saved
-        // state on visit, so the read-back can't masquerade as a user
-        // toggle and re-write the same value.
-        self.starting_bell_row.connect_enable_expansion_notify(clone!(
-            #[weak(rename_to = this)] obj,
-            move |row| {
-                let imp = this.imp();
-                if imp.bells_loading.get() { return; }
-                let on = row.enables_expansion();
-                if let Some(app) = imp.get_app() {
-                    setting_saved(&this, "timer.setting", app.with_db(|db| edit_slot_bell(db, BellSlot::Starting, &SlotEdit { on: Some(on), ..Default::default() })));
-                }
-            }
-        ));
-
-        // Starting-Bell sound row — tap pushes the bell-sound chooser.
-        // "No bell" is still handled by the parent ExpanderRow's
-        // master toggle; the chooser only lists real sounds.
-        self.starting_bell_sound_row.connect_activated(clone!(
-            #[weak(rename_to = this)] obj,
-            move |_| {
-                let imp = this.imp();
-                let Some(app) = imp.get_app() else { return; };
-                let Some(window) = this.root()
-                    .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
-                else { return; };
-                let bell = setup_slot_bell(&app, BellSlot::Starting);
-                let (current, volume) = (Some(bell.cue.sound_uuid.0), bell.cue.volume);
-                let app_for_pick = app.clone();
-                let this_for_pick = this.clone();
-                window.push_sound_chooser(
-                    &app,
-                    crate::db::BellSoundCategory::General,
-                    current,
-                    volume,
-                    move |uuid| {
-                        setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
-                            edit_slot_bell(db, BellSlot::Starting, &SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() })
-                        }));
-                        this_for_pick.imp().refresh_starting_bell_sound_subtitle();
-                    },
-                );
-            }
-        ));
-
-        // Starting Bell pattern row — drills into the vibrations chooser.
-        self.starting_bell_pattern_row.connect_activated(clone!(
-            #[weak(rename_to = this)] obj,
-            move |_| {
-                let imp = this.imp();
-                let Some(app) = imp.get_app() else { return; };
-                let Some(window) = this.root()
-                    .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
-                else { return; };
-                let current = Some(setup_slot_bell(&app, BellSlot::Starting).cue.vibration_pattern_uuid.0);
-                let app_for_pick = app.clone();
-                let this_for_pick = this.clone();
-                window.push_vibrations_chooser(&app, current, move |uuid| {
-                    setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
-                        edit_slot_bell(db, BellSlot::Starting, &SlotEdit { pattern_uuid: Some(uuid.as_str().into()), ..Default::default() })
-                    }));
-                    this_for_pick.imp().refresh_starting_bell_pattern_subtitle();
-                });
-            }
-        ));
-
-        // Starting Bell signal-mode AdwToggleGroup.
-        self.setup_starting_bell_signal_mode_toggle();
-
         // Preparation Time expander — nested inside the Starting Bell
         // expander, animates the seconds spin in and out the same way.
         self.preparation_time_row.connect_enable_expansion_notify(clone!(
@@ -900,7 +731,7 @@ impl TimerView {
                 if imp.bells_loading.get() { return; }
                 let on = row.enables_expansion();
                 if let Some(app) = imp.get_app() {
-                    setting_saved(&this, "timer.setting", app.with_db(|db| db.set_setting(
+                    setting_saved(row, "timer.setting", app.with_db(|db| db.set_setting(
                             "preparation_time_active",
                             meditate_core::format_bool(on),
                         )));
@@ -919,7 +750,7 @@ impl TimerView {
                 if imp.bells_loading.get() { return; }
                 let on = row.enables_expansion();
                 if let Some(app) = imp.get_app() {
-                    setting_saved(&this, "timer.setting", app.with_db(|db| db.set_setting(
+                    setting_saved(row, "timer.setting", app.with_db(|db| db.set_setting(
                             meditate_core::settings_keys::INTERVAL_BELLS_ACTIVE_KEY,
                             meditate_core::format_bool(on),
                         )));
@@ -956,7 +787,7 @@ impl TimerView {
                         i64::from(meditate_core::format::PREP_SECS_MAX),
                     );
                     if let Some(app) = imp.get_app() {
-                        setting_saved(&this, "timer.setting", app.with_db(|db| db.set_setting("preparation_time_secs", &v.to_string())));
+                        setting_saved(row, "timer.setting", app.with_db(|db| db.set_setting("preparation_time_secs", &v.to_string())));
                     }
                 }
             ),
@@ -976,136 +807,38 @@ impl TimerView {
         self.preparation_time_secs_row.set_adjustment(Some(&adj));
     }
 
-    /// Build the Starting Bell's Sound / Vibration / Both selector at
-    /// construction time. Mirrors the End Bell setup — see
-    /// `setup_end_bell_signal_mode_toggle` for the construction-time /
-    /// refresh-time split rationale.
-    fn setup_starting_bell_signal_mode_toggle(&self) {
-        let obj = self.obj();
-        build_signal_mode_toggle_widget(
-            &self.starting_bell_signal_toggle_host,
-            &self.starting_bell_sound_revealer,
-            &self.starting_bell_pattern_revealer,
-            || meditate_core::settings_keys::STARTING_BELL_SIGNAL_MODE_KEY,
-            clone!(
-                #[weak] obj,
-                #[upgrade_or] None,
-                // Loading the stored value writes nothing back.
-                move || (!obj.imp().bells_loading.get()).then(|| obj.imp().get_app()).flatten()
-            ),
-        );
-    }
-
-    /// Apply the saved starting_bell_signal_mode + capability gating.
-    pub(crate) fn refresh_starting_bell_signal_mode_state(&self) {
-        let Some(app) = self.get_app() else { return; };
-        // Callers may already be loading; put their flag back after.
-        let was = self.bells_loading.replace(true);
-        apply_signal_mode_state(
-            &self.starting_bell_signal_toggle_host,
-            &self.starting_bell_sound_revealer,
-            &self.starting_bell_pattern_revealer,
-            &app,
-            meditate_core::settings_keys::STARTING_BELL_SIGNAL_MODE_KEY,
-        );
-        self.bells_loading.set(was);
-    }
-
-    /// Build the End Bell's Sound / Vibration / Both selector at
-    /// construction time. The widget structure goes in synchronously;
-    /// the saved-state load + capability gating run later from
-    /// `refresh_end_bell_signal_mode_state` once the widget is
-    /// attached and `get_app()` resolves.
-    fn setup_end_bell_signal_mode_toggle(&self) {
-        let obj = self.obj();
-        build_signal_mode_toggle_widget(
-            &self.end_bell_signal_toggle_host,
-            &self.end_bell_sound_revealer,
-            &self.end_bell_pattern_revealer,
-            clone!(
-                #[weak] obj,
-                #[upgrade_or] "timer_end_bell_signal_mode",
-                move || meditate_core::settings_keys::end_bell_signal_mode_key_for_mode(
-                    obj.imp().current_mode().into(),
-                )
-            ),
-            clone!(
-                #[weak] obj,
-                #[upgrade_or] None,
-                // Loading the stored value writes nothing back.
-                move || (!obj.imp().bells_loading.get()).then(|| obj.imp().get_app()).flatten()
-            ),
-        );
-    }
-
-    /// Apply the saved end_bell_signal_mode + capability gating to
-    /// the toggle group. Called from refresh-on-visit once the
-    /// widget is attached and `get_app()` resolves.
-    pub(crate) fn refresh_end_bell_signal_mode_state(&self) {
-        let Some(app) = self.get_app() else { return; };
-        // Callers may already be loading; put their flag back after.
-        let was = self.bells_loading.replace(true);
-        apply_signal_mode_state(
-            &self.end_bell_signal_toggle_host,
-            &self.end_bell_sound_revealer,
-            &self.end_bell_pattern_revealer,
-            &app,
-            meditate_core::settings_keys::end_bell_signal_mode_key_for_mode(self.current_mode().into()),
-        );
-        self.bells_loading.set(was);
-    }
-
-    /// Build the per-mode Cues toggle (Sound / Vibration / Both) at
-    /// the top of the Session group. Persists to whichever mode's
-    /// signal-mode setting is current at click time. State load +
-    /// capability gating happen later from
-    /// `refresh_cues_signal_mode_state` once the widget is attached.
+    /// The per-mode Cues toggle at the top of the Session group saves
+    /// to the mode on screen; `refresh_cues_signal_mode_state` loads it.
     fn setup_cues_signal_mode_toggle(&self) {
-        let obj = self.obj();
-        build_per_mode_signal_toggle_widget(
-            &self.cues_signal_toggle_host,
-            clone!(
-                #[weak] obj,
-                #[upgrade_or] None,
+        self.cues_signal_toggle.connect_active_name_notify(clone!(
+            #[weak(rename_to = this)] self.obj(),
+            move |tg| {
+                show_no_vibration_note(tg);
+                let imp = this.imp();
                 // Loading the stored value writes nothing back.
-                move || (!obj.imp().bells_loading.get()).then(|| obj.imp().get_app()).flatten()
-            ),
-            clone!(
-                #[weak] obj,
-                #[upgrade_or] TimerMode::Timer,
-                move || obj.imp().current_mode()
-            ),
-            // A muted bell drops out of the counts.
-            clone!(
-                #[weak] obj,
-                move || obj.imp().refresh_setup_summaries()
-            ),
-        );
+                if imp.bells_loading.get() { return; }
+                let Some(app) = imp.get_app() else { return; };
+                let Some(name) = tg.active_name() else { return; };
+                let mode = crate::db::SignalMode::from_db_str(&name).unwrap_or(crate::db::SignalMode::Both);
+                let key = meditate_core::settings_keys::signal_mode_key_for_mode(imp.current_mode().into());
+                if setting_saved(tg, "timer.setting", app.with_db(|db| db.set_setting(key, mode.as_db_str()))) {
+                    // A muted bell drops out of the counts.
+                    imp.refresh_setup_summaries();
+                }
+            }
+        ));
     }
 
-    /// Apply the saved per-mode signal_mode + capability gating to
-    /// the Cues toggle. Reads the setting key matching `current_mode()`,
-    /// so this is also called from `on_mode_switched` to sync the
-    /// displayed value when the user flips between modes.
+    /// Show the current mode's stored Cues choice.
     pub(crate) fn refresh_cues_signal_mode_state(&self) {
         let Some(app) = self.get_app() else { return; };
-        let Some(toggle_group) =
-            first_toggle_group_in(&self.cues_signal_toggle_host)
-        else { return; };
         let saved = app
-            .with_db(|db| {
-                meditate_core::bells::signal_mode_override_from_db(
-                    db,
-                    self.current_mode().into(),
-                )
-            })
+            .with_db(|db| meditate_core::bells::signal_mode_override_from_db(db, self.current_mode().into()))
             .unwrap_or(crate::db::SignalMode::Both);
-        // Set populating flag so the active-name notify handler
-        // doesn't write the just-loaded value back to the DB.
         self.bells_loading.set(true);
-        toggle_group.set_active_name(Some(saved.as_db_str()));
+        self.cues_signal_toggle.set_active_name(Some(saved.as_db_str()));
         self.bells_loading.set(false);
-        show_no_vibration_note(&toggle_group);
+        show_no_vibration_note(&self.cues_signal_toggle);
     }
 
     /// Sync the Keep-Screen-Awake switch row with the current mode's
@@ -1185,14 +918,10 @@ impl TimerView {
     /// Build every Setup-view bell's Volume row: save the level when
     /// its slider rests, then play the bell at it.
     fn setup_volume_rows(&self) {
-        let rows = [
-            (SetupVolume::Starting, &*self.starting_bell_volume_row),
-            (SetupVolume::End, &*self.end_bell_volume_row),
-        ];
-        let rows = rows.into_iter().chain(Phase::all().iter().map(|&p| (SetupVolume::Cue(p), self.phase_widgets(p).volume_row)));
         let obj = self.obj();
         let mut installed = Vec::new();
-        for (key, row) in rows {
+        for key in SetupBell::ALL {
+            let row = &self.bell(key).volume_row;
             let view = obj.downgrade();
             let target = {
                 let view = view.clone();
@@ -1205,11 +934,11 @@ impl TimerView {
                 let app = view.upgrade()?.imp().get_app()?;
                 let this = view.upgrade()?;
                 // No preview of a level that springs back.
-                if !setting_saved(&this, "bell_volume.write", app.with_db(|db| edit_slot_bell(db, slot, &SlotEdit { volume: Some(volume), ..Default::default() }))) {
+                if !setting_saved(key.expander(this.imp()), "bell_volume.write", app.with_db(|db| edit_slot_bell(db, slot, &SlotEdit { volume: Some(volume), ..Default::default() }))) {
                     return None;
                 }
                 let sound = Some(setup_slot_bell(&app, slot).cue.sound_uuid.0);
-                if key == SetupVolume::End {
+                if key == SetupBell::End {
                     // The end bell is preloaded; reload it at the new level.
                     crate::sound::preload_end_bell(&app, mode);
                 }
@@ -1241,8 +970,102 @@ impl TimerView {
         }
     }
 
-    /// Wire the master "Cues during phases" switch and the four phase
-    /// rows; their stored state loads in `refresh_boxbreath_phase_state`.
+    /// Build every Setup bell's Type, Sound, Volume and Pattern rows
+    /// into its expander and wire them, and the expander's switch.
+    fn setup_bells(&self) {
+        let obj = self.obj();
+        let mut bells = Vec::new();
+        for key in SetupBell::ALL {
+            let rows = super::bell_rows::BellRows::new(&match key {
+                SetupBell::Cue(_) => gettext("Sound"),
+                _ => gettext("Bell Sound"),
+            });
+            let expander = key.expander(self);
+            rows.add_to(|row| expander.add_row(row));
+            expander.connect_enable_expansion_notify(clone!(
+                #[weak(rename_to = this)] obj,
+                move |row| this.imp().save_bell(key, &SlotEdit { on: Some(row.enables_expansion()), ..Default::default() })
+            ));
+            rows.connect_signal(clone!(
+                #[weak(rename_to = this)] obj,
+                move |mode| this.imp().save_bell(key, &SlotEdit { signal_mode: Some(mode), ..Default::default() })
+            ));
+            rows.sound_row.connect_activated(clone!(
+                #[weak(rename_to = this)] obj,
+                move |_| this.imp().choose_bell(key, Choose::Sound)
+            ));
+            rows.pattern_row.connect_activated(clone!(
+                #[weak(rename_to = this)] obj,
+                move |_| this.imp().choose_bell(key, Choose::Pattern)
+            ));
+            bells.push((key, rows));
+        }
+        // An expander row only appends: Preparation Time goes back under the bell's rows.
+        self.starting_bell_row.remove(&*self.preparation_time_row);
+        self.starting_bell_row.add_row(&*self.preparation_time_row);
+        let _ = self.bells.set(bells);
+    }
+
+    fn bell(&self, key: SetupBell) -> &super::bell_rows::BellRows {
+        let bells = self.bells.get().expect("setup_bells runs in constructed");
+        &bells.iter().find(|(k, _)| *k == key).expect("every SetupBell is built").1
+    }
+
+    /// Save the user's change to a Setup bell; loading it saves nothing.
+    fn save_bell(&self, key: SetupBell, edit: &SlotEdit) {
+        if self.bells_loading.get() { return; }
+        self.save_slot(key, key.slot(self.current_mode().into()), edit);
+    }
+
+    fn save_slot(&self, key: SetupBell, slot: BellSlot, edit: &SlotEdit) {
+        let Some(app) = self.get_app() else { return; };
+        // On the Bells page, so a failed save says so there.
+        setting_saved(key.expander(self), "timer.setting", app.with_db(|db| edit_slot_bell(db, slot, edit)));
+        if let BellSlot::End(mode) = slot {
+            // The end bell is preloaded; reload what it plays now.
+            crate::sound::preload_end_bell(&app, mode);
+        }
+    }
+
+    /// Open the sound or pattern chooser for a Setup bell; a pick is
+    /// saved for the bell and mode it was opened for.
+    fn choose_bell(&self, key: SetupBell, what: Choose) {
+        let Some(app) = self.get_app() else { return; };
+        let obj = self.obj();
+        let Some(window) = obj.root().and_downcast::<crate::window::MeditateWindow>() else { return; };
+        let slot = key.slot(self.current_mode().into());
+        let cue = setup_slot_bell(&app, slot).cue;
+        let view = obj.clone();
+        let picked = move |edit: SlotEdit| {
+            view.imp().save_slot(key, slot, &edit);
+            view.imp().refresh_bell(key);
+        };
+        match what {
+            Choose::Sound => window.push_sound_chooser(&app, key.category(), Some(cue.sound_uuid.0), cue.volume, move |uuid| {
+                // The row as stored now: a volume dragged since stays (#325).
+                picked(SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() });
+            }),
+            Choose::Pattern => window.push_vibrations_chooser(&app, Some(cue.vibration_pattern_uuid.0), move |uuid| {
+                picked(SlotEdit { pattern_uuid: Some(uuid.as_str().into()), ..Default::default() });
+            }),
+        }
+    }
+
+    /// Show a Setup bell's stored Type, sound and pattern (its defaults
+    /// when the read fails), saving nothing.
+    fn refresh_bell(&self, key: SetupBell) {
+        let Some(app) = self.get_app() else { return; };
+        let slot = key.slot(self.current_mode().into());
+        let rows = self.bell(key);
+        // Its defaults when the read fails, as the session plays it and the Volume row shows.
+        rows.show(setup_slot_bell(&app, slot).cue.signal_mode);
+        rows.sound_row.set_subtitle(&self.slot_sound_name(slot));
+        rows.pattern_row.set_subtitle(&self.slot_pattern_name(slot));
+    }
+
+    /// Wire the master "Cues during phases" switch (the phase rows are
+    /// wired in `setup_bells`); its stored state loads in
+    /// `refresh_boxbreath_phase_state`.
     fn setup_boxbreath_phase_cues(&self) {
         let obj = self.obj();
 
@@ -1257,136 +1080,13 @@ impl TimerView {
                 if imp.bells_loading.get() { return; }
                 let on = row.enables_expansion();
                 if let Some(app) = imp.get_app() {
-                    setting_saved(&this, "timer.setting", app.with_db(|db| db.set_setting(
+                    setting_saved(row, "timer.setting", app.with_db(|db| db.set_setting(
                         meditate_core::settings_keys::BOXBREATH_CUES_ACTIVE_KEY,
                         meditate_core::format_bool(on),
                     )));
                 }
             }
         ));
-
-        for &phase in Phase::all() {
-            self.wire_boxbreath_phase(phase);
-        }
-    }
-
-    /// Wire one Box Breath phase row's interactive widgets:
-    ///   * The phase's enable-switch persists to its row's `enabled`
-    ///     column through core's slot writer.
-    ///   * The Sound/Vibration/Both toggle group persists to the
-    ///     row's `signal_mode` column + reveals the right config rows.
-    ///   * Bell Sound row pushes the bell-sound chooser
-    ///     (BellSoundCategory::BoxBreath); on pick, persists
-    ///     `sound_uuid` and refreshes subtitles.
-    ///   * Pattern row pushes the vibration-pattern chooser; on pick,
-    ///     persists `pattern_uuid` and refreshes subtitles.
-    ///   * GestureClicks on the wrapped rows re-fire `activated` so
-    ///     the listbox-row-activated chain works through the Revealer.
-    fn wire_boxbreath_phase(&self, phase: Phase) {
-        let obj = self.obj();
-        let PhaseWidgets { row: phase_row, toggle_host, sound_revealer, sound_row, pattern_revealer, pattern_row, .. } = self.phase_widgets(phase);
-
-        // Phase enable-switch persists to the row's enabled column.
-        phase_row.connect_enable_expansion_notify(clone!(
-            #[weak(rename_to = this)] obj,
-            move |row| {
-                let imp = this.imp();
-                if imp.bells_loading.get() { return; }
-                let on = row.enables_expansion();
-                if let Some(app) = imp.get_app() {
-                    setting_saved(&this, "timer.setting", app.with_db(|db| edit_slot_bell(db, BellSlot::BoxBreathCue(phase), &SlotEdit { on: Some(on), ..Default::default() })));
-                }
-            }
-        ));
-
-        // Re-emit `activated` on the wrapped rows.
-        attach_revealer_row_click(sound_row);
-        attach_revealer_row_click(pattern_row);
-
-        // Bell Sound row -> push sound chooser (BoxBreath category).
-        let phase_for_sound = phase;
-        sound_row.connect_activated(clone!(
-            #[weak(rename_to = this)] obj,
-            move |_| {
-                let imp = this.imp();
-                let Some(app) = imp.get_app() else { return; };
-                let Some(window) = this.root()
-                    .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
-                else { return; };
-                let p = match app
-                    .with_db(|db| db.get_box_breath_phase(phase_for_sound))
-                    .and_then(std::result::Result::ok)
-                    .flatten()
-                {
-                    Some(p) => p,
-                    None => return,
-                };
-                let app_for_pick = app.clone();
-                let this_for_pick = this.clone();
-                window.push_sound_chooser(
-                    &app,
-                    crate::db::BellSoundCategory::BoxBreath,
-                    Some(p.sound_uuid.0.clone()),
-                    p.volume,
-                    move |uuid| {
-                        // The row as stored now: a volume dragged since stays (#325).
-                        setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
-                            edit_slot_bell(db, BellSlot::BoxBreathCue(phase_for_sound), &SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() })
-                        }));
-                        this_for_pick.imp().refresh_boxbreath_phase_subtitles(phase_for_sound);
-                    },
-                );
-            }
-        ));
-
-        // Pattern row -> push vibration-pattern chooser.
-        let phase_for_pattern = phase;
-        pattern_row.connect_activated(clone!(
-            #[weak(rename_to = this)] obj,
-            move |_| {
-                let imp = this.imp();
-                let Some(app) = imp.get_app() else { return; };
-                let Some(window) = this.root()
-                    .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
-                else { return; };
-                let p = match app
-                    .with_db(|db| db.get_box_breath_phase(phase_for_pattern))
-                    .and_then(std::result::Result::ok)
-                    .flatten()
-                {
-                    Some(p) => p,
-                    None => return,
-                };
-                let app_for_pick = app.clone();
-                let this_for_pick = this.clone();
-                window.push_vibrations_chooser(
-                    &app,
-                    Some(p.pattern_uuid.0.clone()),
-                    move |uuid| {
-                        setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
-                            edit_slot_bell(db, BellSlot::BoxBreathCue(phase_for_pattern), &SlotEdit { pattern_uuid: Some(uuid.as_str().into()), ..Default::default() })
-                        }));
-                        this_for_pick.imp().refresh_boxbreath_phase_subtitles(phase_for_pattern);
-                    },
-                );
-            }
-        ));
-
-        // Sound/Vibration/Both AdwToggleGroup. Built imperatively
-        // (no app at construction time); persistence resolves app
-        // lazily and writes through core's slot writer.
-        build_phase_signal_mode_toggle_widget(
-            toggle_host,
-            sound_revealer,
-            pattern_revealer,
-            phase,
-            clone!(
-                #[weak] obj,
-                #[upgrade_or] None,
-                // Loading the stored value writes nothing back.
-                move || (!obj.imp().bells_loading.get()).then(|| obj.imp().get_app()).flatten()
-            ),
-        );
     }
 
     /// Apply the saved state + capability gating to all four phase
@@ -1405,177 +1105,21 @@ impl TimerView {
         self.boxbreath_master_row.set_enable_expansion(master_on);
         self.boxbreath_master_row.set_expanded(master_on);
 
-        // Per-phase: enable + toggle + revealers, from one read.
-        // ponytail: a failed read leaves the rows as they are, as before (#502).
+        // Per-phase switches, from one read.
+        // ponytail: a failed read leaves the switches as they are, as before (#502).
         let stored = app.with_db(|db| db.list_box_breath_phases()).and_then(std::result::Result::ok).unwrap_or_default();
         for p in &stored {
-            let w = self.phase_widgets(p.phase);
-            w.row.set_enable_expansion(p.enabled);
-            w.row.set_expanded(p.enabled);
-            apply_phase_signal_mode_state(w.toggle_host, w.sound_revealer, w.pattern_revealer, p.signal_mode);
+            let row = SetupBell::Cue(p.phase).expander(self);
+            row.set_enable_expansion(p.enabled);
+            row.set_expanded(p.enabled);
         }
-        for phase in Phase::all() {
-            self.refresh_boxbreath_phase_subtitles(*phase);
+        for &phase in Phase::all() {
+            self.refresh_bell(SetupBell::Cue(phase));
         }
 
         self.bells_loading.set(false);
     }
 
-    /// One phase's widgets on the Bells page.
-    fn phase_widgets(&self, phase: Phase) -> PhaseWidgets<'_> {
-        macro_rules! widgets {
-            ($row:ident, $host:ident, $sr:ident, $s:ident, $v:ident, $pr:ident, $p:ident) => {
-                PhaseWidgets { row: &self.$row, toggle_host: &self.$host, sound_revealer: &self.$sr, sound_row: &self.$s, volume_row: &self.$v, pattern_revealer: &self.$pr, pattern_row: &self.$p }
-            };
-        }
-        match phase {
-            Phase::In => widgets!(boxbreath_phase_in_row, boxbreath_phase_in_signal_toggle_host, boxbreath_phase_in_sound_revealer, boxbreath_phase_in_sound_row, boxbreath_phase_in_volume_row, boxbreath_phase_in_pattern_revealer, boxbreath_phase_in_pattern_row),
-            Phase::HoldIn => widgets!(boxbreath_phase_holdin_row, boxbreath_phase_holdin_signal_toggle_host, boxbreath_phase_holdin_sound_revealer, boxbreath_phase_holdin_sound_row, boxbreath_phase_holdin_volume_row, boxbreath_phase_holdin_pattern_revealer, boxbreath_phase_holdin_pattern_row),
-            Phase::Out => widgets!(boxbreath_phase_out_row, boxbreath_phase_out_signal_toggle_host, boxbreath_phase_out_sound_revealer, boxbreath_phase_out_sound_row, boxbreath_phase_out_volume_row, boxbreath_phase_out_pattern_revealer, boxbreath_phase_out_pattern_row),
-            Phase::HoldOut => widgets!(boxbreath_phase_holdout_row, boxbreath_phase_holdout_signal_toggle_host, boxbreath_phase_holdout_sound_revealer, boxbreath_phase_holdout_sound_row, boxbreath_phase_holdout_volume_row, boxbreath_phase_holdout_pattern_revealer, boxbreath_phase_holdout_pattern_row),
-        }
-    }
-
-    pub(crate) fn refresh_boxbreath_phase_subtitles(
-        &self,
-        phase: crate::db::Phase,
-    ) {
-        let slot = BellSlot::BoxBreathCue(phase);
-        let (sound_subtitle, pattern_subtitle) = (self.slot_sound_name(slot), self.slot_pattern_name(slot));
-        let w = self.phase_widgets(phase);
-        w.sound_row.set_subtitle(&sound_subtitle);
-        w.pattern_row.set_subtitle(&pattern_subtitle);
-    }
-}
-
-/// One Box Breath phase's rows on the Bells page.
-struct PhaseWidgets<'a> {
-    row: &'a adw::ExpanderRow,
-    toggle_host: &'a gtk::Box,
-    sound_revealer: &'a gtk::Revealer,
-    sound_row: &'a adw::ActionRow,
-    volume_row: &'a adw::PreferencesRow,
-    pattern_revealer: &'a gtk::Revealer,
-    pattern_row: &'a adw::ActionRow,
-}
-
-/// Build the AdwToggleGroup for a Sound / Vibration / Both selector
-/// at construction time and append it to `host`. The notify handler
-/// resolves `app` lazily via `get_app` so the widget can be wired
-/// before the timer view has a root. Saved-state load + capability
-/// gating run later via `apply_signal_mode_state`.
-pub(crate) fn build_signal_mode_toggle_widget(
-    host: &gtk::Box,
-    sound_revealer: &gtk::Revealer,
-    pattern_revealer: &gtk::Revealer,
-    key_for_write: impl Fn() -> &'static str + 'static,
-    get_app: impl Fn() -> Option<crate::application::MeditateApplication> + 'static,
-) {
-    let toggle_group = adw::ToggleGroup::builder()
-        .css_classes(["round"])
-        .valign(gtk::Align::Center)
-        .build();
-
-    let sound_toggle = adw::Toggle::builder()
-        .name("sound")
-        .label(gettext("Sound"))
-        .build();
-    let vibration_toggle = adw::Toggle::builder()
-        .name("vibration")
-        .label(gettext("Vibration"))
-        .build();
-    let both_toggle = adw::Toggle::builder()
-        .name("both")
-        .label(gettext("Both"))
-        .build();
-
-    toggle_group.add(sound_toggle);
-    toggle_group.add(vibration_toggle);
-    toggle_group.add(both_toggle);
-    toggle_group.set_active_name(Some("sound"));
-    sound_revealer.set_reveal_child(true);
-    pattern_revealer.set_reveal_child(false);
-
-    host.append(&toggle_group);
-
-    let sound_revealer = sound_revealer.clone();
-    let pattern_revealer = pattern_revealer.clone();
-    toggle_group.connect_active_name_notify(move |tg| {
-        let Some(name) = tg.active_name() else { return; };
-        let mode = crate::db::SignalMode::from_db_str(name.as_str())
-            .unwrap_or(crate::db::SignalMode::Sound);
-        show_no_vibration_note(tg);
-        if let Some(app) = get_app() {
-            setting_saved(tg, "timer.setting", app.with_db(|db| db.set_setting(key_for_write(), mode.as_db_str())));
-        }
-        sound_revealer.set_reveal_child(mode.includes_sound());
-        pattern_revealer.set_reveal_child(mode.includes_vibration());
-    });
-}
-
-/// Apply the saved signal_mode setting to a previously-built toggle
-/// group. A device without vibration keeps every choice selectable
-/// and says under the row what still plays.
-pub(crate) fn apply_signal_mode_state(
-    host: &gtk::Box,
-    sound_revealer: &gtk::Revealer,
-    pattern_revealer: &gtk::Revealer,
-    app: &crate::application::MeditateApplication,
-    setting_key: &'static str,
-) {
-    let Some(toggle_group) = first_toggle_group_in(host) else { return; };
-    let saved = app
-        .with_db(|db| db.get_setting(setting_key, "sound"))
-        .and_then(std::result::Result::ok)
-        .and_then(|s| crate::db::SignalMode::from_db_str(&s))
-        .unwrap_or(crate::db::SignalMode::Sound);
-    toggle_group.set_active_name(Some(saved.as_db_str()));
-    sound_revealer.set_reveal_child(saved.includes_sound());
-    pattern_revealer.set_reveal_child(saved.includes_vibration());
-    show_no_vibration_note(&toggle_group);
-}
-
-/// Phase-config variant of `build_signal_mode_toggle_widget`. The
-/// notify handler resolves app lazily (via `get_app`) and persists
-/// the new mode through core's slot writer instead of writing to a
-/// settings key. Initial state is sound-revealed / pattern-
-/// hidden; refresh-on-visit applies the saved column value.
-pub(crate) fn build_phase_signal_mode_toggle_widget(
-    host: &gtk::Box,
-    sound_revealer: &gtk::Revealer,
-    pattern_revealer: &gtk::Revealer,
-    phase: crate::db::Phase,
-    get_app: impl Fn() -> Option<crate::application::MeditateApplication> + 'static,
-) {
-    let toggle_group = adw::ToggleGroup::builder()
-        .css_classes(["round"])
-        .valign(gtk::Align::Center)
-        .build();
-    toggle_group.add(adw::Toggle::builder()
-        .name("sound").label(gettext("Sound")).build());
-    toggle_group.add(adw::Toggle::builder()
-        .name("vibration").label(gettext("Vibration")).build());
-    toggle_group.add(adw::Toggle::builder()
-        .name("both").label(gettext("Both")).build());
-    toggle_group.set_active_name(Some("sound"));
-    sound_revealer.set_reveal_child(true);
-    pattern_revealer.set_reveal_child(false);
-
-    host.append(&toggle_group);
-
-    let sound_revealer = sound_revealer.clone();
-    let pattern_revealer = pattern_revealer.clone();
-    toggle_group.connect_active_name_notify(move |tg| {
-        let Some(name) = tg.active_name() else { return; };
-        let mode = crate::db::SignalMode::from_db_str(name.as_str())
-            .unwrap_or(crate::db::SignalMode::Sound);
-        show_no_vibration_note(tg);
-        if let Some(app) = get_app() {
-            setting_saved(tg, "timer.setting", app.with_db(|db| edit_slot_bell(db, BellSlot::BoxBreathCue(phase), &SlotEdit { signal_mode: Some(mode), ..Default::default() })));
-        }
-        sound_revealer.set_reveal_child(mode.includes_sound());
-        pattern_revealer.set_reveal_child(mode.includes_vibration());
-    });
 }
 
 /// The name of the row that has the keyboard focus, so a rebuild can
@@ -1609,59 +1153,6 @@ pub(crate) fn setting_saved<T, E: std::fmt::Debug + 'static>(
     false
 }
 
-/// Apply the saved phase-row signal_mode. Called from refresh-on-visit.
-pub(crate) fn apply_phase_signal_mode_state(
-    host: &gtk::Box,
-    sound_revealer: &gtk::Revealer,
-    pattern_revealer: &gtk::Revealer,
-    saved: crate::db::SignalMode,
-) {
-    let Some(toggle_group) = first_toggle_group_in(host) else { return; };
-    toggle_group.set_active_name(Some(saved.as_db_str()));
-    sound_revealer.set_reveal_child(saved.includes_sound());
-    pattern_revealer.set_reveal_child(saved.includes_vibration());
-    show_no_vibration_note(&toggle_group);
-}
-
-/// Per-mode "what plays" Cues toggle. The persistence handler
-/// resolves the active mode + app lazily at click time and writes
-/// to the matching setting key — `timer_signal_mode`,
-/// `guided_signal_mode`, or `boxbreath_signal_mode` — so the same
-/// widget serves all three modes. State load + capability gating
-/// run later via `refresh_cues_signal_mode_state`.
-pub(crate) fn build_per_mode_signal_toggle_widget(
-    host: &gtk::Box,
-    get_app: impl Fn() -> Option<crate::application::MeditateApplication> + 'static,
-    get_mode: impl Fn() -> TimerMode + 'static,
-    on_saved: impl Fn() + 'static,
-) {
-    let toggle_group = adw::ToggleGroup::builder()
-        .css_classes(["round"])
-        .valign(gtk::Align::Center)
-        .build();
-    toggle_group.add(adw::Toggle::builder()
-        .name("sound").label(gettext("Sound")).build());
-    toggle_group.add(adw::Toggle::builder()
-        .name("vibration").label(gettext("Vibration")).build());
-    toggle_group.add(adw::Toggle::builder()
-        .name("both").label(gettext("Both")).build());
-    toggle_group.set_active_name(Some("both"));
-
-    host.append(&toggle_group);
-
-    toggle_group.connect_active_name_notify(move |tg| {
-        let Some(name) = tg.active_name() else { return; };
-        let mode = crate::db::SignalMode::from_db_str(name.as_str())
-            .unwrap_or(crate::db::SignalMode::Both);
-        show_no_vibration_note(tg);
-        let Some(app) = get_app() else { return; };
-        let setting_key = meditate_core::settings_keys::signal_mode_key_for_mode(get_mode().into());
-        if setting_saved(tg, "timer.setting", app.with_db(|db| db.set_setting(setting_key, mode.as_db_str()))) {
-            on_saved();
-        }
-    });
-}
-
 /// On a device that can't vibrate, say under the choice's row what a
 /// Vibration or Both choice still plays.
 pub(crate) fn show_no_vibration_note(toggle_group: &adw::ToggleGroup) {
@@ -1670,11 +1161,7 @@ pub(crate) fn show_no_vibration_note(toggle_group: &adw::ToggleGroup) {
         return;
     };
     let haptic = crate::application::MeditateApplication::get().map_or(true, |app| app.has_haptic());
-    let mode = toggle_group
-        .active_name()
-        .and_then(|n| crate::db::SignalMode::from_db_str(&n))
-        .unwrap_or(crate::db::SignalMode::Sound);
-    let note = no_vibration_note(mode, haptic);
+    let note = no_vibration_note(super::bell_rows::choice(toggle_group), haptic);
     row.set_subtitle(&match note {
         None => String::new(),
         Some(NoVibrationNote::Silent) => gettext("This device can't vibrate, so nothing plays"),
@@ -1686,43 +1173,6 @@ pub(crate) fn show_no_vibration_note(toggle_group: &adw::ToggleGroup) {
     toggle_group.set_size_request(whole, -1);
 }
 
-/// Walk a Gtk.Box and return the first AdwToggleGroup child, or
-/// None if the host doesn't have one yet.
-fn first_toggle_group_in(host: &gtk::Box) -> Option<adw::ToggleGroup> {
-    use gtk::prelude::WidgetExt;
-    let mut child = host.first_child();
-    while let Some(w) = child {
-        if let Ok(tg) = w.clone().downcast::<adw::ToggleGroup>() {
-            return Some(tg);
-        }
-        child = w.next_sibling();
-    }
-    None
-}
-
-/// AdwActionRow's `activated` signal only fires when the row is a
-/// direct GtkListBox child — wrapping it in a Gtk.Revealer breaks
-/// the chain. Attach a primary-button click gesture that calls
-/// `widget.activate()` on the row, re-firing the activated signal
-/// so existing `connect_activated` handlers still work.
-fn attach_revealer_row_click(row: &adw::ActionRow) {
-    use gtk::prelude::WidgetExt;
-    let click = gtk::GestureClick::new();
-    click.set_button(gtk::gdk::BUTTON_PRIMARY);
-    let row_weak = row.downgrade();
-    click.connect_released(move |gesture, _n_press, _x, _y| {
-        if let Some(row) = row_weak.upgrade() {
-            // ActionRowExt::activate (NOT WidgetExt::activate) is what
-            // emits the row's "activated" signal — the listbox-driven
-            // path that connect_activated hooks. WidgetExt::activate
-            // calls the generic activate-default handler instead and
-            // wouldn't reach our listener.
-            adw::prelude::ActionRowExt::activate(&row);
-        }
-        gesture.set_state(gtk::EventSequenceState::Claimed);
-    });
-    row.add_controller(click);
-}
 
 // ── Mode switching ────────────────────────────────────────────────────────────
 
@@ -1820,9 +1270,7 @@ impl TimerView {
         // sound / pattern subtitles + Type toggle for the new
         // mode. The row's active state already reloads inside
         // refresh_stopwatch_dependent_ui via end_bell_row_state.
-        self.refresh_end_bell_sound_subtitle();
-        self.refresh_end_bell_pattern_subtitle();
-        self.refresh_end_bell_signal_mode_state();
+        self.refresh_bell(SetupBell::End);
         self.refresh_volume_rows();
 
         match self.ui_state() {
@@ -2838,9 +2286,7 @@ impl TimerView {
         // Sound-row subtitle: name resolved from the bell_sounds library
         // by uuid. Empty subtitle if the persisted uuid is stale (e.g.,
         // a wiped DB seed) — the user re-picks via the chooser.
-        self.refresh_starting_bell_sound_subtitle();
-        self.refresh_starting_bell_pattern_subtitle();
-        self.refresh_starting_bell_signal_mode_state();
+        self.refresh_bell(SetupBell::Starting);
         self.preparation_time_row.set_enable_expansion(prep_on);
         self.preparation_time_row.set_expanded(prep_on);
         self.preparation_time_secs_row.set_value(f64::from(prep_secs));
@@ -2874,9 +2320,7 @@ impl TimerView {
         // overrides to off when stopwatch mode is on). Just refresh
         // the sound-row subtitle, the pattern-row subtitle, and the
         // signal-mode toggle group's saved state + capability gating.
-        self.refresh_end_bell_sound_subtitle();
-        self.refresh_end_bell_pattern_subtitle();
-        self.refresh_end_bell_signal_mode_state();
+        self.refresh_bell(SetupBell::End);
         self.refresh_volume_rows();
 
         // Rebuild the Setup view's label chooser-row + master toggle
@@ -3660,26 +3104,9 @@ impl TimerView {
         if self.get_app().is_none() {
             return; // Not wired yet; the first refresh_streak fills them.
         }
-        self.refresh_starting_bell_sound_subtitle();
-        self.refresh_end_bell_sound_subtitle();
-        self.refresh_starting_bell_pattern_subtitle();
-        self.refresh_end_bell_pattern_subtitle();
-        for phase in Phase::all() {
-            self.refresh_boxbreath_phase_subtitles(*phase);
+        for key in SetupBell::ALL {
+            self.refresh_bell(key);
         }
-    }
-
-    /// Refresh the subtitle of the Starting Bell sound row to the
-    /// human-readable name of whichever bell_sounds row the persisted
-    /// uuid points at. Empty if the uuid is stale (post-wipe legacy
-    /// value) — the user re-picks via the chooser to fix.
-    pub(crate) fn refresh_starting_bell_sound_subtitle(&self) {
-        self.starting_bell_sound_row.set_subtitle(&self.slot_sound_name(BellSlot::Starting));
-    }
-
-    /// Same for End Bell.
-    pub(crate) fn refresh_end_bell_sound_subtitle(&self) {
-        self.end_bell_sound_row.set_subtitle(&self.slot_sound_name(BellSlot::End(self.current_mode().into())));
     }
 
     /// Cut any in-flight bell sound + vibration pattern. Sole shell-
@@ -3778,15 +3205,6 @@ impl TimerView {
                 crate::vibration::replace_playback(&mut self.current_vibration.borrow_mut(), handle);
             }
         }
-    }
-
-    pub(crate) fn refresh_end_bell_pattern_subtitle(&self) {
-        self.end_bell_pattern_row.set_subtitle(&self.slot_pattern_name(BellSlot::End(self.current_mode().into())));
-    }
-
-    /// Same for Starting Bell pattern row.
-    pub(crate) fn refresh_starting_bell_pattern_subtitle(&self) {
-        self.starting_bell_pattern_row.set_subtitle(&self.slot_pattern_name(BellSlot::Starting));
     }
 
     /// The slot's sound name for its Setup row; empty when it can't be
@@ -4289,6 +3707,8 @@ mod tests {
         // A volume that didn't save plays no preview: `save` gives no sound.
         let volume = body(&code, "let save = move |&(slot, mode)");
         assert!(volume.contains("setting_saved(") && volume.contains("return None"));
+        // A failed save says so on the Bells page while it shows (#20).
+        assert!(volume.contains("setting_saved(key.expander(this.imp()),"));
         // A preset's length is saved inside core's apply; the widgets
         // follow without a second write that could fail on its own.
         let apply = body(&code, "fn apply_config(&self");
@@ -4340,22 +3760,19 @@ mod tests {
         // Sound / Vibration / Both back; that must not write again (it
         // would wait on the same lock a second time).
         let code = production();
-        for setup in [
-            "fn setup_starting_bell_signal_mode_toggle(&self)",
-            "fn setup_end_bell_signal_mode_toggle(&self)",
-            "fn setup_cues_signal_mode_toggle(&self)",
-        ] {
-            assert!(body(&code, setup).contains("!obj.imp().bells_loading.get()"), "{setup}");
+        let cues = body(&code, "fn setup_cues_signal_mode_toggle(&self)");
+        assert!(cues.contains("if imp.bells_loading.get() { return; }"), "Cues");
+        assert!(cues.contains("let Some(name) = tg.active_name() else { return; };"), "no choice, nothing saved");
+        assert!(body(&code, "fn save_slot(&self").contains("setting_saved(key.expander(self),"), "a failed save says so on the Bells page");
+        for row in ["self.preparation_time_row.connect_enable_expansion_notify(", "self.preparation_time_secs_row.connect_notify_local(", "self.interval_bells_enabled_row.connect_enable_expansion_notify(", "self.boxbreath_master_row.connect_enable_expansion_notify("] {
+            let handler = &code[code.find(row).unwrap_or_else(|| panic!("{row}"))..];
+            let end = [handler.find("\n        ));"), handler.find("\n        );")].into_iter().flatten().min().unwrap();
+            let handler = &handler[..end];
+            assert!(handler.contains("setting_saved(row,") && !handler.contains("setting_saved(&this,"), "{row}: on the Bells page");
         }
-        let phases = &code[code.find("build_phase_signal_mode_toggle_widget(\n").unwrap()..];
-        assert!(phases[..phases.find(");\n").unwrap()].contains("bells_loading.get()"), "phase toggles");
-        for refresh in [
-            "pub(crate) fn refresh_starting_bell_signal_mode_state(&self)",
-            "pub(crate) fn refresh_end_bell_signal_mode_state(&self)",
-        ] {
-            let b = body(&code, refresh);
-            assert!(b.contains("self.bells_loading.replace(true)") && b.contains("self.bells_loading.set(was)"), "{refresh}");
-        }
+        assert!(body(&code, "fn save_bell(&self").contains("if self.bells_loading.get() { return; }"), "every bell's switch and Type");
+        let bells = body(&code, "fn setup_bells(&self)");
+        assert!(bells.contains("rows.connect_signal(") && bells.matches("this.imp().save_bell(key,").count() == 2, "{bells}");
     }
 
     /// A new day or a pull under a paused session put the Setup target
@@ -4464,14 +3881,11 @@ mod tests {
         let shown = &constructed[constructed.find("self.bells_page.connect_shown(").expect("the Bells page re-reads when shown again")..];
         assert!(shown[..shown.find("});").unwrap()].contains("refresh_bell_row_names()"));
         let names = body(&code, "fn refresh_bell_row_names(&self)");
-        for f in [
-            "refresh_starting_bell_sound_subtitle()", "refresh_end_bell_sound_subtitle()",
-            "refresh_starting_bell_pattern_subtitle()", "refresh_end_bell_pattern_subtitle()",
-        ] {
-            assert!(names.contains(f), "{f}");
-        }
-        // Box Breath's phase cues name a sound and a pattern too.
-        assert!(names.contains("self.refresh_boxbreath_phase_subtitles(*phase);"));
+        assert!(names.contains("for key in SetupBell::ALL {") && names.contains("self.refresh_bell(key);"));
+        let refresh = body(&code, "fn refresh_bell(&self");
+        assert!(refresh.contains("self.slot_sound_name(slot)") && refresh.contains("self.slot_pattern_name(slot)"));
+        // A failed read shows what the session plays; an unsaved Type never stays after "Save failed".
+        assert!(refresh.contains("rows.show(setup_slot_bell(&app, slot).cue.signal_mode);") && refresh.matches("rows.show(").count() == 1, "{refresh}");
     }
 
     #[test]

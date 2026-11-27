@@ -88,6 +88,11 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 - Scenario: delete a session and press Ctrl+W within the 5 s undo window; the delete fails, the user never sees it, and the session is back at the next start.
 - Fix: on failure keep the window open (or tell the user before closing).
 
+### #525 A failed save on the Session page says so on the page below it
+- Where: the Session page's switches (stopwatch, keep screen awake, auto finish, label: `timer/imp.rs` `setup_buttons`) pass the timer view to `setting_saved`; its toast goes to the main page's overlay, under the Session page with its own. Found in one-bell-block (2026-11-27), which moved the Bells page's saves to their rows.
+- Scenario: a locked database; the user flips Keep Screen Awake; the switch springs back and "Save failed" waits on the main page.
+- Fix: anchor each on its own row, as the Bells page handlers do.
+
 ### #366 A bell's switch stays flipped when saving it fails
 - Where: `bells.rs:262-275`: a toast, but the switch isn't reverted.
 - Scenario: the toast fades, the switch shows On while the database says Off, and the next session silently doesn't ring that bell. Fix: revert under a guard, or rebuild the row.

@@ -1,0 +1,73 @@
+using Gtk 4.0;
+using Adw 1;
+
+// One bell's Type, Sound, Volume and Pattern rows, loaded once per
+// bell (`src/timer/bell_rows.rs`). Sound, Volume and Pattern sit in revealers
+// so they slide in and out with the Type choice.
+Adw.ActionRow type_row {
+  title: _("Type");
+
+  [suffix]
+  Adw.ToggleGroup toggle {
+    styles ["round"]
+    valign: center;
+    active-name: "sound";
+
+    Adw.Toggle {
+      name: "sound";
+      label: _("Sound");
+    }
+
+    Adw.Toggle {
+      name: "vibration";
+      label: _("Vibration");
+    }
+
+    Adw.Toggle {
+      name: "both";
+      label: _("Both");
+    }
+  }
+}
+
+Gtk.Revealer sound_revealer {
+  transition-type: slide_down;
+  transition-duration: 220;
+  reveal-child: true;
+
+  Adw.ActionRow sound_row {
+    activatable: true;
+
+    [suffix]
+    Gtk.Image {
+      icon-name: "go-next-symbolic";
+      styles ["dim-label"]
+    }
+  }
+}
+
+// Volume (issue #1): shown with the Sound row.
+Gtk.Revealer volume_revealer {
+  transition-type: slide_down;
+  transition-duration: 220;
+  reveal-child: true;
+
+  Adw.PreferencesRow volume_row {}
+}
+
+Gtk.Revealer pattern_revealer {
+  transition-type: slide_down;
+  transition-duration: 220;
+  reveal-child: false;
+
+  Adw.ActionRow pattern_row {
+    title: _("Pattern");
+    activatable: true;
+
+    [suffix]
+    Gtk.Image {
+      icon-name: "go-next-symbolic";
+      styles ["dim-label"]
+    }
+  }
+}

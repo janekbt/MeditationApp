@@ -35,6 +35,7 @@ src/window/mod.rs
 # Blueprint UI definitions (every _("…") marker)
 data/ui/log_view.blp
 data/ui/stats_view.blp
+data/ui/bell_rows.blp
 data/ui/timer_view.blp
 data/ui/window.blp
 
