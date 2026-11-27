@@ -159,16 +159,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let today = chrono::NaiveDate::from_ymd_opt(2026, 4, 27).unwrap();
         for (day, secs) in [("2026-04-26", 300), ("2026-04-27", 600), ("2026-04-28", 900)] {
-            db.insert_session(&crate::db::Session {
-                start_iso: format!("{day}T10:00:00"),
-                duration_secs: secs,
-                label_id: None,
-                notes: None,
-                mode: crate::SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            })
+            db.insert_session(&crate::db::Session::timer(format!("{day}T10:00:00"), secs, ""))
             .unwrap();
         }
         let g = today_from_db(&db, today);

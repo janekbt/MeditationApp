@@ -11,56 +11,30 @@ use meditate_core::data_io::ParsedImport;
 
 use crate::application::MeditateApplication;
 
-/// Everything that can go wrong during import or export, collapsed into a
-/// single user-facing error type so the caller can just show a toast.
+/// Core's import and export error, or no database open.
 #[derive(Debug)]
 pub enum DataIoError {
-    Io(std::io::Error),
-    Csv(csv::Error),
-    Parse(String),
-    Db(String),
+    Core(meditate_core::data_io::DataIoError),
     NoDatabase,
 }
 
 impl std::fmt::Display for DataIoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use crate::i18n::gettext;
+        use meditate_core::data_io::DataIoError as Core;
         match self {
-            DataIoError::Io(e)    => write!(f, "{}: {e}", gettext("File error")),
-            DataIoError::Csv(e)   => write!(f, "{}: {e}", gettext("CSV error")),
-            DataIoError::Parse(m) => write!(f, "{}: {m}", gettext("Parse error")),
-            DataIoError::Db(m)    => write!(f, "{}: {m}", gettext("Database error")),
+            DataIoError::Core(Core::Io(e)) => write!(f, "{}: {e}", gettext("File error")),
+            DataIoError::Core(Core::Db(e)) => write!(f, "{}: {e}", gettext("Database error")),
             DataIoError::NoDatabase => write!(f, "{}", gettext("Database unavailable")),
         }
     }
 }
 
-impl From<std::io::Error> for DataIoError {
-    fn from(e: std::io::Error) -> Self { DataIoError::Io(e) }
-}
-impl From<csv::Error> for DataIoError {
-    fn from(e: csv::Error) -> Self { DataIoError::Csv(e) }
-}
-impl From<rusqlite::Error> for DataIoError {
-    fn from(e: rusqlite::Error) -> Self { DataIoError::Db(e.to_string()) }
+impl From<meditate_core::data_io::DataIoError> for DataIoError {
+    fn from(e: meditate_core::data_io::DataIoError) -> Self { DataIoError::Core(e) }
 }
 impl From<meditate_core::db::DbError> for DataIoError {
-    fn from(e: meditate_core::db::DbError) -> Self { DataIoError::Db(e.to_string()) }
-}
-
-/// Bridge from core's English-only error type to the gtk shell's
-/// gettext-localized one. The variant mapping is one-to-one; the
-/// `NoDatabase` arm is gtk-only.
-impl From<meditate_core::data_io::DataIoError> for DataIoError {
-    fn from(e: meditate_core::data_io::DataIoError) -> Self {
-        use meditate_core::data_io::DataIoError as Core;
-        match e {
-            Core::Io(err) => DataIoError::Io(err),
-            Core::Csv(err) => DataIoError::Csv(err),
-            Core::Parse(m) => DataIoError::Parse(m),
-            Core::Db(m) => DataIoError::Db(m),
-        }
-    }
+    fn from(e: meditate_core::db::DbError) -> Self { DataIoError::Core(e.into()) }
 }
 
 /// Suggested filename for an export, e.g. `meditate-backup-2026-04-20_142030.csv`.
@@ -105,7 +79,7 @@ pub fn parse_insighttimer(path: &Path) -> Result<ParsedImport, DataIoError> {
     logged(
         "import.insighttimer",
         path,
-        meditate_core::data_io::parse_insighttimer_csv(path, meditate_core::data_io::insighttimer_started_at),
+        meditate_core::data_io::parse_insighttimer_csv(path),
     )
 }
 
@@ -156,10 +130,6 @@ pub fn delete_all(app: &MeditateApplication) -> Result<usize, DataIoError> {
 
 #[cfg(test)]
 mod tests {
-    /// Local-time conversion lives in core (`insighttimer_started_at`,
-    /// built on `time::local_naive_to_unix`), which imports a row in a
-    /// DST gap instead of rounding or failing; the shell must not keep
-    /// its own conversion.
     /// A file is read before anything is written. One with unreadable
     /// lines is imported in part only when the user says so: the
     /// question names the first such line, and Cancel writes nothing.
@@ -175,16 +145,5 @@ mod tests {
         assert!(body.contains("alert.set_response_enabled(\"import\", question.can_import);"));
         assert!(body.contains("alert.connect_response(Some(\"import\")"));
         assert_eq!(src.matches("data_io::import_parsed(").count(), 1, "one write");
-    }
-
-    #[test]
-    fn insight_timer_import_uses_the_core_time_conversion() {
-        let src = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/data_io.rs"),
-        )
-        .unwrap();
-        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
-        assert!(code.contains("meditate_core::data_io::insighttimer_started_at"));
-        assert!(!code.contains("DateTime::new"), "no shell-side local-time conversion");
     }
 }

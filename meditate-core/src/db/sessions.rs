@@ -35,6 +35,22 @@ pub struct Session {
 }
 
 impl Session {
+    /// A Timer session as an import or a test writes it: no label, no
+    /// guided file, a new id; a blank `note` is none, any other kept
+    /// as written.
+    pub(crate) fn timer(start_iso: String, duration_secs: u32, note: &str) -> Self {
+        Self {
+            start_iso,
+            duration_secs,
+            label_id: None,
+            notes: (!note.trim().is_empty()).then(|| note.to_string()),
+            mode: SessionMode::Timer,
+            uuid: super::SessionUuid::new(""),
+            guided_file_uuid: None,
+            guided_file_name: None,
+        }
+    }
+
     /// Build a `Session` from shell-side scalar inputs: unix-second
     /// start instant, signed duration, optional FK and notes. Centralises
     /// the i64→u32 clamp on `duration_secs` and the unix→ISO time

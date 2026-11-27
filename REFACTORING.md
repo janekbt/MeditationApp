@@ -41,7 +41,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P4. Names and dialogs | done: one-name-dialog (#358, #374, #415, #486), one-dialog-frame (#465) | DD, FF |
 | [x] | P5. Session engine | done: one-session-end (#270, #271, #273, #275, #313, the end half of #430), one-android-session (#429, #394, #395, #272, the rest of #430), bells-that-ring (#269, and OPEN-ISSUES #279, #280, #293), ring-steps (#274, measured on the Librem 5 first, and #289's `rings_before` half) | HH |
 | [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
-| [ ] | P7. Guided files, Local Folder and imports | #300, #355, #356, #371, #372, #402, #440, #480, #481, #439, #375, #288 | JJ, II; bugs #305, #310 |
+| [ ] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); open: #355, #356, #371, #372, #402, #440, #480, #481, #439, #375, #288 | JJ, II |
 | [ ] | P8. Sync core | #252, #253, #254, #255, #256, #257, #258, #259, #260, #261, #403 | W, Q |
 | [ ] | P9. Stats and Log | #294, #295, #296, #297, #329, #330, #332, #334, #335, #398, #456, #457, #220, #236, #496 | T; bug #308 (the Stats page) |
 | [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
@@ -312,10 +312,6 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 - Where: `labels.rs:24-27` (`label_active_from_db` is `read_bool(db, key, mode == Guided)` by hand); `goal.rs:35-40` (also never clamps to `DAILY_GOAL_MAX`); `format.rs:633-646` (`prep_plan_from_db`/`parse_prep_secs`, repeated by gtk `timer/imp.rs:3249-3254` and android `ui.rs:3765-3769`); `settings_keys.rs:19-131`, ten per-mode key functions with the same three-arm match, and seven distinctness tests (391-570) where one test over all keys would also catch cross-family collisions; `set_last_mode` (302-307) and `guided::remember_guided` (47-54) share "write `sync_state` only if changed".
 - Fix: the existing readers everywhere; a `prep_secs_from_db`; one key table per suffix; `Database::set_sync_state` skips equal values itself. Related: #281 (key constants for the bell family).
 
-#### #300 The three CSV importers
-- Where: `data_io.rs:280-442`: `parse_csv`, `parse_insighttimer_csv`, `parse_meditation_assistant_csv` each repeat the reader, `line_of`, the field closure, both `unreadable.push` branches and a full `Session { .. }` literal (312-321, 386-395, 429-438; again in tests at `insights.rs:308, 339`, `goal.rs:361`). `parse_insighttimer_csv(path, parse_dt)` takes a test seam as a public parameter (363; both apps pass `insighttimer_started_at`). `DataIoError::Parse` is never built, `From<rusqlite::Error>` has no user, and GTK mirrors the English variants of core's `DataIoError` to translate them (`meditate-gtk/src/data_io.rs:17-63`). Export sorts with `local_iso_to_unix` inside the comparator and converts each row again (166-176); import lowercases every label name per row (245-255).
-- Fix: one row loop with a per-row closure and a `Session::timer(start_iso, secs, notes)` constructor (fixes #305 on the way); a private `_with` seam; `DataIoError::Db(DbError)` and a typed key instead of English (fixes #310); `sort_by_cached_key`; a lowercase-name map.
-
 #### #301 One decision, a different output per app
 - Related: #482 (insights, streak dash, sync tone).
 - `mini_stat_or_dash` (GTK) and `mini_stat_value` (Android) (`format.rs:430-444`): Android groups digits, GTK doesn't. `format_time_of_day` (GTK, 24 h only) and `time_of_day_key` (Android, follows the 12/24 h setting) (674-692).
@@ -542,7 +538,6 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 #### #379 Smaller ones
 - `config.rs:6-7`: dead `PKGDATADIR` under `#[allow(dead_code)]` (#393), with plumbing in `build.rs:49-50` and `src/meson.build:14`: delete all three.
 - `glib::user_data_dir().join("meditate")` six times (`main.rs:50`, `keychain.rs:355`, `sync_runner.rs:22, 29`, `application.rs:284`, `sounds.rs:704`): one `data_dir()`; `sounds.rs:704` should call `local_sounds_dir()`.
-- `data_io.rs:17-63` copies core's `DataIoError` variant by variant to add `NoDatabase`; `From<rusqlite::Error>` and others have no user: `enum { Core(core::DataIoError), NoDatabase }`. The export file name differs from Android's (`meditate-backup-…` vs `meditate-sessions-{today}.csv`, `ui.rs:108`); core could own it. Misplaced doc on a test (159-164).
 - `recovery_dialog.rs`: the push and wipe runners differ only in the prepare call and tag (66-83, 117-140): one `run_recovery(app, tag, prepare)`, which also fixes #382.
 - `mpris.rs`: `gettextrs::gettext` where every other module uses `crate::i18n::gettext` (6); `.replace("{time}", &t(s))` five times (101-111); `update` builds each changed property twice to compare (238-243): compare the `Shown` fields.
 - `i18n.rs`: `potfiles()` and `languages()` share a body (155-163, 310-318), `get(fields, key)` twice. For slice 18: Android checks named msgids one test at a time (android `app.rs:1806-3583`); one checker over both catalog folders would cover it.
@@ -831,7 +826,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 #### #487 Smaller ones
 - Android builds the lead-in noise for every bell (`lead_in()`, `ui.rs:10376-10379`: DB lock, up to about 480k samples, a 1 MB JNI copy, `audio.rs:147, 175`), but Kotlin uses it only on Bluetooth (`MeditateAudio.kt:265`); GTK checks the route first and caches one WAV per length (`sound.rs:395-420`). Pass it only on a Bluetooth route, or the length and let Kotlin cache. Related: #303.
 - The export file name: gtk `meditate-backup-%Y-%m-%d_%H%M%S.csv` (`data_io.rs:66-70`), android `meditate-sessions-{today}.csv` (`ui.rs:108`). One core `export_file_name(now)`.
-- The CSV format choice: android `app.rs:863-873` matches strings, gtk `data_io.rs:96-118` has one wrapper per button. A core `CsvFormat` with `parse`. Related: #300, #441.
+- The CSV format choice: android `app.rs:863-873` matches strings, gtk `data_io.rs:96-118` has one wrapper per button. A core `CsvFormat` with `parse`. Related: #441.
 - `locale_week_start_dow` (core `date_math.rs:42-62`) is glibc `nl_langinfo` code used only by GTK (`stats/imp.rs:582-584`); it belongs in gtk `format.rs`.
 - Media: the bar anchor rule twice (gtk `mpris.rs:95`, android `app.rs:175-182`), `MediaStatus::anchor(now)`; Android's `media_tap` (`app.rs:114-123`) finds Pause or Resume in the offered buttons where GTK uses core's `toggle_action` (`mpris.rs:97, 126-128`). Related: #339.
 - `set_breathing` (core `settings_keys.rs:234-244`) writes the length unclamped and clamps on read; GTK clamps before (`timer/imp.rs:4634`), Android doesn't (`ui.rs:1847-1855`). Clamp inside.

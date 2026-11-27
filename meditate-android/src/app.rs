@@ -637,7 +637,7 @@ pub fn read_picked_csv(
 ) -> Result<meditate_core::data_io::ParsedImport, meditate_core::data_io::DataIoError> {
     use meditate_core::data_io as io;
     match kind {
-        "insight" => io::parse_insighttimer_csv(path, io::insighttimer_started_at),
+        "insight" => io::parse_insighttimer_csv(path),
         "meditation-assistant" => io::parse_meditation_assistant_csv(path),
         _ => io::parse_csv(path),
     }

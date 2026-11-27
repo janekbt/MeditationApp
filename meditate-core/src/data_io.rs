@@ -23,31 +23,24 @@
 //! only part of a file, and then writes it in one go (`import_parsed`).
 
 use crate::db::{Database, LabelUuid, Session, SessionMode};
-use crate::time::local_iso_to_unix;
 use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
 
 /// Everything that can go wrong during import or export, collapsed into a
 /// single error type so the shell can show one toast. Display is
-/// English; user-facing display goes through each shell's own error
-/// type, which can localize via its own i18n stack (gettext in the GTK
-/// shell, etc.).
+/// English, for the log; each app translates by variant.
 #[derive(Debug)]
 pub enum DataIoError {
+    /// The file can't be opened, read or written.
     Io(std::io::Error),
-    Csv(csv::Error),
-    Parse(String),
-    Db(String),
+    Db(crate::db::DbError),
 }
 
 impl std::fmt::Display for DataIoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DataIoError::Io(e) => write!(f, "File error: {e}"),
-            DataIoError::Csv(e) => write!(f, "CSV error: {e}"),
-            DataIoError::Parse(m) => write!(f, "Parse error: {m}"),
-            DataIoError::Db(m) => write!(f, "Database error: {m}"),
+            DataIoError::Db(e) => write!(f, "Database error: {e}"),
         }
     }
 }
@@ -58,22 +51,15 @@ impl From<std::io::Error> for DataIoError {
     }
 }
 impl From<csv::Error> for DataIoError {
+    /// The reader takes any bytes and the writer writes fixed rows, so
+    /// the CSV library only fails on reading or writing the file.
     fn from(e: csv::Error) -> Self {
-        DataIoError::Csv(e)
+        DataIoError::Io(e.into())
     }
 }
-impl From<rusqlite::Error> for DataIoError {
-    fn from(e: rusqlite::Error) -> Self {
-        DataIoError::Db(e.to_string())
-    }
-}
-
 impl From<crate::db::DbError> for DataIoError {
     fn from(e: crate::db::DbError) -> Self {
-        match e {
-            crate::db::DbError::Decode(msg) => DataIoError::Csv(csv::Error::from(std::io::Error::other(msg))),
-            other => DataIoError::Db(other.to_string()),
-        }
+        DataIoError::Db(e)
     }
 }
 
@@ -151,16 +137,18 @@ fn write_sessions_csv(
     ])?;
 
     // Start-time ascending, as a backup is read in chronological order.
-    let mut sessions = crate::db::list_sessions_from_db(db)?;
-    sessions.sort_by_key(|(_, s)| local_iso_to_unix(&s.start_iso));
+    let mut sessions: Vec<_> = crate::db::list_sessions_from_db(db)?
+        .into_iter()
+        .map(|(_, s)| (s.start_unix(), s))
+        .collect();
+    sessions.sort_by_key(|&(start_unix, _)| start_unix);
     let mut n = 0usize;
-    for (_id, s) in &sessions {
+    for (start_unix, s) in &sessions {
         let (label, label_uuid) = s
             .label_id
             .and_then(|id| labels.get(&id).cloned())
             .unwrap_or_default();
         let note = s.notes.clone().unwrap_or_default();
-        let start_unix = local_iso_to_unix(&s.start_iso);
         wtr.write_record([
             start_unix.to_string(),
             s.duration_secs.to_string(),
@@ -224,31 +212,49 @@ impl ParsedImport {
             can_import: !self.rows.is_empty(),
         })
     }
+}
 
-    /// The index of label `name`, added on first sight. Matched
-    /// case-insensitively so the file can't split one label in two.
-    fn label(&mut self, name: &str, uuid: Option<LabelUuid>) -> Option<usize> {
+/// A record's first line in `data` (a quoted note can span lines).
+/// The reader stamps a record with where it stood before reading it,
+/// before the blank lines it then skipped.
+fn line_at(data: &[u8], position: Option<&csv::Position>) -> usize {
+    let p = position.cloned().unwrap_or_else(csv::Position::new); // always set by the reader
+    let rest = data.get(p.byte() as usize..).unwrap_or_default();
+    let blank = rest.iter().take_while(|b| matches!(b, b'\r' | b'\n')).filter(|&&b| b == b'\n').count();
+    p.line() as usize + blank
+}
+
+/// Column `n`, trimmed; empty when the line is short.
+fn field(rec: &csv::StringRecord, n: usize) -> &str {
+    rec.get(n).map_or("", str::trim)
+}
+
+/// A file's labels: names matched case-insensitively, so the file
+/// can't split one label in two; the first spelling wins.
+#[derive(Default)]
+struct Labels {
+    list: Vec<(String, Option<LabelUuid>)>,
+    by_lowercase: std::collections::HashMap<String, usize>,
+}
+
+impl Labels {
+    /// The index of label `name`, added on first sight.
+    fn index(&mut self, name: &str, uuid: Option<LabelUuid>) -> Option<usize> {
         if name.is_empty() {
             return None;
         }
-        let lower = name.to_lowercase();
-        let at = self.labels.iter().position(|(n, _)| n.to_lowercase() == lower);
-        Some(at.unwrap_or_else(|| {
-            self.labels.push((name.to_string(), uuid));
-            self.labels.len() - 1
-        }))
+        let next = self.list.len();
+        let at = *self.by_lowercase.entry(name.to_lowercase()).or_insert(next);
+        if at == next {
+            self.list.push((name.to_string(), uuid));
+        }
+        Some(at)
     }
 }
 
-/// The record's line in the file: a quoted note can span lines.
-fn line_of(rec: &csv::StringRecord, index: usize) -> usize {
-    rec.position().map_or(index + 2, |p| p.line() as usize)
-}
-
-/// A field that is a valid id, as written.
-fn an_id(s: &str) -> Option<String> {
-    uuid::Uuid::parse_str(s).is_ok().then(|| s.to_string())
-}
+/// What one line gives: its session and label, nothing (a line that
+/// is no session), or what in it can't be read.
+type Row = Result<Option<(Session, Option<usize>)>, Unreadable>;
 
 /// A stored start time (`YYYY-MM-DDTHH:MM:SS`), as the DB keeps it.
 fn a_local_iso(s: &str) -> Option<String> {
@@ -259,56 +265,63 @@ fn a_local_iso(s: &str) -> Option<String> {
         .map(|n| n.format("%Y-%m-%dT%H:%M:%S").to_string())
 }
 
-fn reader(path: &Path) -> Result<csv::Reader<BufReader<File>>, DataIoError> {
+/// A field that is a valid id, as written.
+fn an_id(s: &str) -> Option<String> {
+    uuid::Uuid::parse_str(s).is_ok().then(|| s.to_string())
+}
+
+/// Read every line of `path` with `row`, without writing. A file
+/// that can't be read fails.
+fn read_rows(path: &Path, mut row: impl FnMut(&csv::StringRecord, &mut Labels) -> Row) -> Result<ParsedImport, DataIoError> {
+    // ponytail: the whole file in memory (a backup of years is a few
+    // MB); a huge file picked by mistake is read whole. Stream with a
+    // look-ahead for blank lines if that ever matters.
+    let data = std::fs::read(path)?;
     // Flexible: a short line is an unreadable line, not a failed file.
-    Ok(csv::ReaderBuilder::new().flexible(true).from_reader(BufReader::new(File::open(path)?)))
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(&data[..]);
+    let mut labels = Labels::default();
+    let mut out = ParsedImport::default();
+    for record in reader.byte_records() {
+        // A byte that isn't UTF-8 becomes U+FFFD: the session is kept.
+        let rec = csv::StringRecord::from_byte_record_lossy(record?);
+        match row(&rec, &mut labels) {
+            Ok(Some(read)) => out.rows.push(read),
+            Ok(None) => {}
+            Err(what) => out.unreadable.push((line_at(&data, rec.position()), what)),
+        }
+    }
+    out.labels = labels.list;
+    Ok(out)
 }
 
 /// Read a file in the native format (a backup) without writing.
 pub fn parse_csv(path: &Path) -> Result<ParsedImport, DataIoError> {
-    let mut out = ParsedImport::default();
-    for (i, record) in reader(path)?.records().enumerate() {
-        let rec = record?;
-        let line = line_of(&rec, i);
-        let field = |n: usize| rec.get(n).map_or("", str::trim);
+    read_rows(path, |rec, labels| {
         // A backup's stored start time is used as written; older files
         // only have the unix one.
-        let start_iso = match field(6) {
-            "" => field(0).parse().ok().and_then(crate::time::unix_to_local_iso_checked),
+        let start_iso = match field(rec, 6) {
+            "" => field(rec, 0).parse().ok().and_then(crate::time::unix_to_local_iso_checked),
             local => a_local_iso(local),
-        };
-        let Some(start_iso) = start_iso else {
-            out.unreadable.push((line, Unreadable::StartTime));
-            continue;
-        };
-        let Ok(duration_secs) = field(1).parse::<u32>() else {
-            out.unreadable.push((line, Unreadable::Duration));
-            continue;
-        };
+        }
+        .ok_or(Unreadable::StartTime)?;
+        let duration_secs = field(rec, 1).parse::<u32>().map_err(|_| Unreadable::Duration)?;
         // A crash in a session's first minute left 0 s: no session.
         if duration_secs == 0 {
-            continue;
+            return Ok(None);
         }
-        // Unknown / typo'd mode values default to Timer — that
-        // preserves the row rather than discarding it on import.
-        let mode = SessionMode::from_db_str(field(2)).unwrap_or(SessionMode::Timer);
-        let label_name = rec.get(3).map(|s| csv_unguard(s).trim().to_string()).unwrap_or_default();
-        let label = out.label(&label_name, an_id(field(7)).map(LabelUuid::new));
-        // Notes keep their whitespace; a blank one is stored as none.
-        let note = rec.get(4).map(|s| csv_unguard(s).to_string()).unwrap_or_default();
+        let label_name = rec.get(3).map(|s| csv_unguard(s).trim()).unwrap_or_default();
+        let label = labels.index(label_name, an_id(field(rec, 7)).map(LabelUuid::new));
         let session = Session {
-            start_iso,
-            duration_secs,
-            label_id: None,
-            notes: (!note.trim().is_empty()).then_some(note),
-            mode,
-            uuid: crate::db::SessionUuid::new(an_id(field(5)).unwrap_or_default()),
-            guided_file_uuid: an_id(field(8)).map(crate::db::GuidedFileUuid::new),
+            // Unknown / typo'd mode values default to Timer — that
+            // preserves the row rather than discarding it on import.
+            mode: SessionMode::from_db_str(field(rec, 2)).unwrap_or(SessionMode::Timer),
+            uuid: crate::db::SessionUuid::new(an_id(field(rec, 5)).unwrap_or_default()),
+            guided_file_uuid: an_id(field(rec, 8)).map(crate::db::GuidedFileUuid::new),
             guided_file_name: rec.get(9).map(csv_unguard).filter(|n| !n.is_empty()).map(str::to_string),
+            ..Session::timer(start_iso, duration_secs, rec.get(4).map(csv_unguard).unwrap_or_default())
         };
-        out.rows.push((session, label));
-    }
-    Ok(out)
+        Ok(Some((session, label)))
+    })
 }
 
 /// Write a read file in one go: all of it, or on an error nothing.
@@ -325,7 +338,7 @@ pub fn import_parsed(db: &Database, parsed: &ParsedImport) -> Result<usize, Data
 /// time on this device. Format detection is
 /// `format::parse_insighttimer_datetime`; the local-time conversion is
 /// `time::local_naive_to_unix`, so a row in a DST gap or overlap
-/// still imports. Both shells pass this to `parse_insighttimer_csv`.
+/// still imports.
 pub fn insighttimer_started_at(s: &str) -> Option<i64> {
     crate::format::parse_insighttimer_datetime(s).map(crate::time::local_naive_to_unix)
 }
@@ -341,48 +354,29 @@ fn insighttimer_started_at_with(
 }
 
 /// Read an Insight Timer CSV export without writing. Columns:
-///   col 0: "Started At", a local time read by `parse_dt` (both
-///          shells pass `insighttimer_started_at`, tests a stand-in).
+///   col 0: "Started At", a local time (`insighttimer_started_at`).
 ///   col 1: "Duration", an HMS string for `parse_hms_duration`.
 ///   col 3: "Activity", the session's label; empty means none.
 /// Insight Timer doesn't record countdown-vs-stopwatch: everything is
 /// a Timer session (the closer match: they picked a time).
-pub fn parse_insighttimer_csv<F>(path: &Path, parse_dt: F) -> Result<ParsedImport, DataIoError>
-where
-    F: Fn(&str) -> Option<i64>,
-{
-    let mut out = ParsedImport::default();
-    for (i, record) in reader(path)?.records().enumerate() {
-        let rec = record?;
-        let line = line_of(&rec, i);
-        let field = |n: usize| rec.get(n).map_or("", str::trim);
-        let Some(start_iso) = parse_dt(field(0)).and_then(crate::time::unix_to_local_iso_checked) else {
-            out.unreadable.push((line, Unreadable::StartTime));
-            continue;
-        };
-        let Some(duration_secs) = crate::format::parse_hms_duration(field(1))
+pub fn parse_insighttimer_csv(path: &Path) -> Result<ParsedImport, DataIoError> {
+    parse_insighttimer_csv_with(path, insighttimer_started_at)
+}
+
+/// `parse_insighttimer_csv` with the "Started At" reader passed in.
+fn parse_insighttimer_csv_with(path: &Path, parse_dt: impl Fn(&str) -> Option<i64>) -> Result<ParsedImport, DataIoError> {
+    read_rows(path, |rec, labels| {
+        let start_iso = parse_dt(field(rec, 0))
+            .and_then(crate::time::unix_to_local_iso_checked)
+            .ok_or(Unreadable::StartTime)?;
+        let duration_secs = crate::format::parse_hms_duration(field(rec, 1))
             .and_then(|d| u32::try_from(d.as_secs()).ok())
-        else {
-            out.unreadable.push((line, Unreadable::Duration));
-            continue;
-        };
+            .ok_or(Unreadable::Duration)?;
         if duration_secs == 0 {
-            continue;
+            return Ok(None);
         }
-        let label = out.label(field(3), None);
-        let session = Session {
-            start_iso,
-            duration_secs,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
-        out.rows.push((session, label));
-    }
-    Ok(out)
+        Ok(Some((Session::timer(start_iso, duration_secs, ""), labels.index(field(rec, 3), None))))
+    })
 }
 
 // ── Meditation Assistant import ─────────────────────────────────────────
@@ -396,36 +390,14 @@ where
 ///   col 4: "Message", the note, as written.
 /// No labels, no modes: every session is a Timer session.
 pub fn parse_meditation_assistant_csv(path: &Path) -> Result<ParsedImport, DataIoError> {
-    let mut out = ParsedImport::default();
-    for (i, record) in reader(path)?.records().enumerate() {
-        let rec = record?;
-        let line = line_of(&rec, i);
-        let field = |n: usize| rec.get(n).map_or("", str::trim);
-        let Some(start_iso) = chrono::NaiveDateTime::parse_from_str(field(2), "%Y-%m-%d %H:%M")
+    read_rows(path, |rec, _| {
+        let start_iso = chrono::NaiveDateTime::parse_from_str(field(rec, 2), "%Y-%m-%d %H:%M")
             .ok()
             .and_then(|n| crate::time::unix_to_local_iso_checked(n.and_utc().timestamp()))
-        else {
-            out.unreadable.push((line, Unreadable::StartTime));
-            continue;
-        };
-        let Some(duration_secs) = meditation_assistant_secs(field(1)) else {
-            out.unreadable.push((line, Unreadable::Duration));
-            continue;
-        };
-        let note = rec.get(4).unwrap_or_default();
-        let session = Session {
-            start_iso,
-            duration_secs: duration_secs.max(60),
-            label_id: None,
-            notes: (!note.trim().is_empty()).then(|| note.to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
-        out.rows.push((session, None));
-    }
-    Ok(out)
+            .ok_or(Unreadable::StartTime)?;
+        let duration_secs = meditation_assistant_secs(field(rec, 1)).ok_or(Unreadable::Duration)?;
+        Ok(Some((Session::timer(start_iso, duration_secs.max(60), rec.get(4).unwrap_or_default()), None)))
+    })
 }
 
 /// `HH:MM` → seconds; anything else (other digits, minutes past 59) is
@@ -447,10 +419,7 @@ mod tests {
     use std::io::Write;
 
     fn write_csv(contents: &str) -> tempfile::NamedTempFile {
-        let mut f = tempfile::NamedTempFile::new().unwrap();
-        f.write_all(contents.as_bytes()).unwrap();
-        f.flush().unwrap();
-        f
+        write_bytes(contents.as_bytes())
     }
 
     #[test]
@@ -463,7 +432,7 @@ mod tests {
                    03/29/2026 02:30:00,00:20:00,T,Meditation\n\
                    03/29/2026 08:00:00,00:15:00,T,Meditation\n";
         let f = write_csv(csv);
-        let p = parse_insighttimer_csv(f.path(), |s| {
+        let p = parse_insighttimer_csv_with(f.path(), |s| {
             insighttimer_started_at_with(s, crate::time::test_zone::berlin)
         })
         .unwrap();
@@ -483,7 +452,7 @@ mod tests {
         let csv = "Started At,Duration,Type,Activity\n\
                    10/25/2026 02:30:00,00:10:00,T,Meditation\n";
         let f = write_csv(csv);
-        let p = parse_insighttimer_csv(f.path(), |s| {
+        let p = parse_insighttimer_csv_with(f.path(), |s| {
             insighttimer_started_at_with(s, crate::time::test_zone::berlin)
         })
         .unwrap();
@@ -532,7 +501,7 @@ mod tests {
                    2024-04-17T08:00:00,00:10:00,T,Meditation\n\
                    2024-04-18T08:00:00,00:15:00,T,meditation\n";
         let f = write_csv(csv);
-        let p = parse_insighttimer_csv(f.path(), stub_time).unwrap();
+        let p = parse_insighttimer_csv_with(f.path(), stub_time).unwrap();
         assert_eq!(p.labels, vec![("Meditation".to_string(), None)]);
         assert_eq!(p.rows.len(), 2);
         assert_eq!(p.rows[0].1, Some(0));
@@ -544,7 +513,7 @@ mod tests {
         let csv = "Started At,Duration,Type,Activity\n\
                    2024-04-17T08:00:00,00:10:00,T,\n";
         let f = write_csv(csv);
-        let p = parse_insighttimer_csv(f.path(), stub_time).unwrap();
+        let p = parse_insighttimer_csv_with(f.path(), stub_time).unwrap();
         assert!(p.labels.is_empty());
         assert_eq!(p.rows[0].1, None);
     }
@@ -556,7 +525,7 @@ mod tests {
         let it = "Started At,Duration,Type,Activity\n\
                   2024-04-17T08:00:00,00:00:00,T,Meditation\n\
                   2024-04-18T08:00:00,00:10:00,T,Meditation\n";
-        let p = parse_insighttimer_csv(write_csv(it).path(), stub_time).unwrap();
+        let p = parse_insighttimer_csv_with(write_csv(it).path(), stub_time).unwrap();
         assert_eq!((p.rows.len(), p.question()), (1, None));
         let ours = "start_time_unix,duration_secs,mode,label,note\n\
                     1700000000,0,timer,,\n\
@@ -570,7 +539,7 @@ mod tests {
         let csv = "Started At,Duration,Type,Activity\n\
                    garbage,00:10:00,T,Meditation\n\
                    2024-04-18T08:00:00,00:10:00,T,Meditation\n";
-        let p = parse_insighttimer_csv(write_csv(csv).path(), |s| (s != "garbage").then_some(1_700_000_000)).unwrap();
+        let p = parse_insighttimer_csv_with(write_csv(csv).path(), |s| (s != "garbage").then_some(1_700_000_000)).unwrap();
         assert_eq!(p.rows.len(), 1);
         assert_eq!(p.unreadable, [(2, Unreadable::StartTime)]);
     }
@@ -1015,5 +984,90 @@ mod tests {
         assert_eq!(import_parsed(&db, &p).unwrap(), 3);
         assert_eq!(import_parsed(&db, &p).unwrap(), 0);
         assert_eq!(crate::db::list_sessions_from_db(&db).unwrap().len(), 3);
+    }
+
+    /// The file `bytes` as written, invalid UTF-8 included.
+    fn write_bytes(bytes: &[u8]) -> tempfile::NamedTempFile {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        f.write_all(bytes).unwrap();
+        f.flush().unwrap();
+        f
+    }
+
+    #[test]
+    fn a_character_that_cant_be_decoded_keeps_its_session() {
+        // #305: one line the reader can't decode stopped the whole file.
+        // The bad byte becomes U+FFFD; the session is kept.
+        let backup = write_bytes(
+            b"start_time_unix,duration_secs,mode,label,note\n\
+              1712345678,600,timer,,\n\
+              1712345999,300,timer,,caf\xff\n\
+              1712349999,900,timer,,\n",
+        );
+        let insight = write_bytes(
+            b"Started At,Duration,Preset,Activity\n\
+              04/21/2026 08:30:00,0:10:00,,\n\
+              04/21/2026 09:30:00,0:05:00,,Gehmeditation \xff\n\
+              04/21/2026 10:30:00,0:15:00,,\n",
+        );
+        let assistant = write_bytes(
+            b"\"ID\",\"Length\",\"Started\",\"Completed\",\"Message\"\n\
+              \"3\",\"00:04\",\"2026-10-30 21:11\",\"2026-10-30 21:15\",\"\"\n\
+              \"2\",\"00:07\",\"2026-10-30 20:09\",\"2026-10-30 20:16\",\"\xff\"\n\
+              \"1\",\"00:05\",\"2026-10-30 18:36\",\"2026-10-30 18:41\",\"\"\n",
+        );
+        let backup = parse_csv(backup.path()).unwrap();
+        let insight = parse_insighttimer_csv_with(insight.path(), stub_time).unwrap();
+        let assistant = parse_meditation_assistant_csv(assistant.path()).unwrap();
+        for p in [&backup, &insight, &assistant] {
+            assert_eq!(p.rows.len(), 3);
+            assert!(p.unreadable.is_empty());
+        }
+        assert_eq!(backup.rows[1].0.notes.as_deref(), Some("caf\u{FFFD}"));
+        assert_eq!(insight.labels, vec![("Gehmeditation \u{FFFD}".to_string(), None)]);
+        assert_eq!(assistant.rows[1].0.notes.as_deref(), Some("\u{FFFD}"));
+    }
+
+    #[test]
+    fn an_unreadable_line_keeps_its_number_after_blank_lines_and_long_notes() {
+        // The reader stamps a line with where it stood before reading
+        // it, before the blank lines it skips; a note over two lines
+        // makes the line number differ from the record count.
+        let f = write_bytes(
+            b"start_time_unix,duration_secs,mode,label,note\n\
+              1712345678,abc,timer,,\n\
+              1712345999,300,timer,,\"one\ntwo\"\n\
+              \n\
+              1712349999,abc,timer,,\n\
+              \r\n\
+              \n\
+              x,900,timer,,\n",
+        );
+        let p = parse_csv(f.path()).unwrap();
+        assert_eq!(p.rows.len(), 1);
+        assert_eq!(p.unreadable, vec![(2, Unreadable::Duration), (6, Unreadable::Duration), (9, Unreadable::StartTime)]);
+    }
+
+    #[test]
+    fn a_file_that_cant_be_read_fails_the_import() {
+        // A folder opens but can't be read: the import fails once and
+        // returns, never an unreadable line read again forever.
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(parse_csv(dir.path()), Err(DataIoError::Io(_))));
+        assert!(matches!(parse_insighttimer_csv_with(dir.path(), stub_time), Err(DataIoError::Io(_))));
+        assert!(matches!(parse_meditation_assistant_csv(dir.path()), Err(DataIoError::Io(_))));
+    }
+
+    #[test]
+    fn a_csv_library_failure_is_a_file_error() {
+        let e = DataIoError::from(csv::Error::from(std::io::Error::other("disk full")));
+        assert!(matches!(e, DataIoError::Io(_)), "{e:?}");
+    }
+
+    #[test]
+    fn a_database_decode_error_is_a_database_error() {
+        // #310: it said "CSV error".
+        let e = DataIoError::from(crate::db::DbError::Decode("bad payload".into()));
+        assert!(matches!(e, DataIoError::Db(_)), "{e:?}");
     }
 }

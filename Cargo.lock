@@ -3409,7 +3409,6 @@ name = "meditate"
 version = "26.11.1"
 dependencies = [
  "chrono",
- "csv",
  "gettext-rs",
  "glib",
  "glib-build-tools",
@@ -3419,7 +3418,6 @@ dependencies = [
  "libc",
  "meditate-core",
  "oo7",
- "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

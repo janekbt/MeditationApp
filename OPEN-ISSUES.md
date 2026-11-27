@@ -125,18 +125,6 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 
 Each is fixed in the REFACTORING package that rewrites its code, not before (2026-11-11). Under each package, the refactor item that covers it.
 
-### P7. Guided files, Local Folder and imports
-
-With #300:
-
-#### #305 One unreadable line stops the whole import
-- Where: `let rec = record?;` in all three importers (`data_io.rs:284, 367, 413`).
-- Scenario: a file with 500 good rows and one row the csv reader rejects (a stray quote, invalid UTF-8). The import fails with "CSV error"; the question "import the readable part?" that `ParsedImport` exists for is never asked.
-- Fix: push the record as unreadable and go on; do with #300.
-
-#### #310 A corrupt database row during export is reported as a "CSV error"
-- Where: `data_io.rs:74` maps `DbError::Decode` to `DataIoError::Csv`. Fix: #300.
-
 ### P9. Stats and Log
 
 With #297:

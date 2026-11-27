@@ -305,16 +305,7 @@ mod tests {
         let db = crate::db::Database::open_in_memory().unwrap();
         let today = chrono::NaiveDate::from_ymd_opt(2026, 4, 27).unwrap();
         for (day, secs) in [("2026-04-26", 300), ("2026-04-27", 1200)] {
-            db.insert_session(&crate::db::Session {
-                start_iso: format!("{day}T10:00:00"),
-                duration_secs: secs,
-                label_id: None,
-                notes: None,
-                mode: crate::SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            })
+            db.insert_session(&crate::db::Session::timer(format!("{day}T10:00:00"), secs, ""))
             .unwrap();
         }
         let input = input_from_db(&db, today);
@@ -336,16 +327,7 @@ mod tests {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 4, 27).unwrap();
         for (ago, secs) in [(-1, 7000), (0, 600), (29, 300), (30, 1200), (59, 60), (60, 5000)] {
             let day = today - chrono::Duration::days(ago);
-            db.insert_session(&crate::db::Session {
-                start_iso: format!("{}T10:00:00", day.format("%Y-%m-%d")),
-                duration_secs: secs,
-                label_id: None,
-                notes: None,
-                mode: crate::SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            })
+            db.insert_session(&crate::db::Session::timer(format!("{}T10:00:00", day.format("%Y-%m-%d")), secs, ""))
             .unwrap();
         }
         let input = input_from_db(&db, today);
