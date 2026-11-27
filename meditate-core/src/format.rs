@@ -553,21 +553,14 @@ pub fn preset_subtitle_parts(config_json: &str) -> Option<PresetSubtitleParts> {
     // Only bells that ring count; Box Breath rings no interval bells.
     let n = match cfg.timing {
         PresetTiming::Timer { stopwatch, duration_secs } if cfg.interval_bells.enabled => {
-            use crate::db::{IntervalBellKind, SignalMode};
             let limits = crate::bells::RingLimits {
                 end: (!stopwatch).then_some(u64::from(duration_secs)),
-                signal: SignalMode::from_db_str(&cfg.cues_signal_mode).unwrap_or(SignalMode::Both),
+                signal: cfg.cues_signal_mode,
             };
             cfg.interval_bells
                 .bells
                 .iter()
-                .filter(|b| {
-                    b.enabled
-                        // Applying skips a bell whose kind or signal doesn't read.
-                        && IntervalBellKind::from_db_str(&b.kind)
-                            .zip(SignalMode::from_db_str(&b.signal_mode))
-                            .is_some_and(|(kind, signal)| limits.rings(kind, b.time, b.jitter, signal))
-                })
+                .filter(|b| b.enabled && limits.rings(b.kind, b.time, b.jitter, b.signal_mode))
                 .count()
         }
         _ => 0,
@@ -625,7 +618,7 @@ pub fn prep_target_duration(prep_active: bool, prep_secs: u32) -> Option<Duratio
 pub fn prep_plan_from_db(db: &crate::db::Database) -> Option<Duration> {
     use crate::settings_keys::read_bool;
     let active = read_bool(db, "preparation_time_active", false);
-    let starting = read_bool(db, "starting_bell_active", false);
+    let starting = read_bool(db, crate::settings_keys::STARTING_BELL_ACTIVE_KEY, false);
     let secs = db
         .get_setting("preparation_time_secs", &PREP_SECS_DEFAULT.to_string())
         .map_or(PREP_SECS_DEFAULT, |s| parse_prep_secs(&s));
@@ -990,7 +983,7 @@ mod tests {
             interval_bells: PresetIntervalBells::default(),
             end_bell: PresetEndBell::default(),
             timing: PresetTiming::Timer { stopwatch, duration_secs },
-            cues_signal_mode: "both".into(),
+            cues_signal_mode: crate::bells::SignalMode::Both,
             keep_screen_awake: false,
             auto_finish: false,
             box_breath_cues: PresetBoxBreathCues::default(),
@@ -1018,7 +1011,7 @@ mod tests {
                 hold_empty_secs: hold_out,
                 duration_secs,
             },
-            cues_signal_mode: "both".into(),
+            cues_signal_mode: crate::bells::SignalMode::Both,
             keep_screen_awake: false,
             auto_finish: false,
             box_breath_cues: PresetBoxBreathCues::default(),
@@ -1107,23 +1100,23 @@ mod tests {
     /// A preset counts only what rings at its length and under its signal setting.
     #[test]
     fn a_preset_counts_only_bells_that_can_ring() {
-        let fixed = |min: u32, signal: &str| PresetIntervalBell {
-            kind: "fixed_from_start".into(),
+        let fixed = |min: u32, signal: crate::bells::SignalMode| PresetIntervalBell {
+            kind: crate::db::IntervalBellKind::FixedFromStart,
             time: crate::bells::BellTime::new(min, crate::bells::TimeUnit::Min),
             jitter: crate::bells::BellTime::ZERO,
             step: crate::bells::BellTime::ZERO,
             sound_uuid: "s".into(),
             enabled: true,
-            signal_mode: signal.into(),
+            signal_mode: signal,
             vibration_pattern_uuid: crate::db::VibrationPatternUuid::default(),
             volume: Default::default(),
             uuid: Default::default(),
         };
         let mut cfg = timer_cfg(false, 600);
-        cfg.cues_signal_mode = "vibration".into();
+        cfg.cues_signal_mode  = crate::bells::SignalMode::Vibration;
         cfg.interval_bells = PresetIntervalBells {
             enabled: true,
-            bells: vec![fixed(5, "both"), fixed(15, "both"), fixed(20, "both"), fixed(6, "sound")],
+            bells: vec![fixed(5, crate::bells::SignalMode::Both), fixed(15, crate::bells::SignalMode::Both), fixed(20, crate::bells::SignalMode::Both), fixed(6, crate::bells::SignalMode::Sound)],
         };
         assert_eq!(preset_subtitle_parts(&cfg_to_json(&cfg)).unwrap().bells, Some(BellsCountKey::One));
     }
@@ -1131,13 +1124,13 @@ mod tests {
     #[test]
     fn preset_subtitle_parts_bells_uses_one_or_many() {
         let one_bell = PresetIntervalBell {
-            kind: "interval".into(),
+            kind: crate::db::IntervalBellKind::Interval,
             time: crate::bells::BellTime::new(5, crate::bells::TimeUnit::Min),
             jitter: crate::bells::BellTime::ZERO,
             step: crate::bells::BellTime::ZERO,
             sound_uuid: "s".into(),
             enabled: true,
-            signal_mode: "sound".into(),
+            signal_mode: crate::bells::SignalMode::Sound,
             vibration_pattern_uuid: crate::db::VibrationPatternUuid::default(),
             volume: Default::default(),
             uuid: Default::default(),
@@ -1176,7 +1169,7 @@ mod tests {
         // Only bells that ring count: not a switched-off one, not a
         // "before end" one under the stopwatch, none in Box Breath.
         let off = PresetIntervalBell { enabled: false, ..one_bell.clone() };
-        let before_end = PresetIntervalBell { kind: "fixed_from_end".into(), ..one_bell.clone() };
+        let before_end = PresetIntervalBell { kind: crate::db::IntervalBellKind::FixedFromEnd, ..one_bell.clone() };
         cfg.interval_bells = PresetIntervalBells {
             enabled: true,
             bells: vec![one_bell.clone(), one_bell.clone(), off, before_end],

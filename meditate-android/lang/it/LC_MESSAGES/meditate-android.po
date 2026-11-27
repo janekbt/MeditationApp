@@ -1269,3 +1269,9 @@ msgstr "Capovolgi il telefono con lo schermo in giù per mettere in pausa, in su
 
 msgid "This name is already in use"
 msgstr "Questo nome è già in uso"
+
+msgid "Sounds and patterns can't be read"
+msgstr "Impossibile leggere suoni e schemi"
+
+msgid "This preset can't be read"
+msgstr "Impossibile leggere questo preset"

@@ -17,7 +17,8 @@ use crate::db::{
     VibrationPattern,
 };
 use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
-use crate::settings_keys::{read_bool, read_signal_mode, read_str};
+use crate::bell_volume::BellSlot;
+use crate::settings_keys::{read_bool, read_signal_mode};
 
 /// Whether the active session runs as a countdown (target_secs > 0)
 /// or as a stopwatch (no natural end). Several setup-tier decisions
@@ -50,8 +51,10 @@ impl DisplayMode {
 /// setup. Used as the persisted enum behind every per-bell signal-mode
 /// setting key + the `interval_bells.signal_mode` column +
 /// the `box_breath_phases.signal_mode` column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SignalMode {
+    #[default]
     Sound,
     Vibration,
     Both,
@@ -282,14 +285,16 @@ impl ActiveBell {
                 }
                 // After a time jump: ring once, for the latest due time,
                 // then continue from the first one still ahead.
-                let mut index = *gaps - 1;
-                while elapsed_secs >= *next_ring_secs {
-                    index = *gaps - 1;
+                let index = loop {
+                    let index = *gaps - 1;
                     let r = rng();
                     *planned_secs = next_planned_secs(*planned_secs, *base_secs, *step_secs, *gaps);
                     *gaps = gaps.saturating_add(1);
                     *next_ring_secs = grid_ring_secs(*planned_secs, *jitter_secs, *end_secs, r);
-                }
+                    if elapsed_secs < *next_ring_secs {
+                        break index;
+                    }
+                };
                 if heard {
                     rang.push((index, elapsed_secs));
                 }
@@ -429,11 +434,8 @@ fn ringing_jitter(time: BellTime, jitter: BellTime) -> BellTime {
         return jitter;
     }
     let half = time.secs / 2;
-    if jitter.unit == TimeUnit::Min && half % 60 == 0 {
-        BellTime { secs: half, unit: TimeUnit::Min }
-    } else {
-        BellTime { secs: half, unit: TimeUnit::Sec }
-    }
+    let unit = if jitter.unit == TimeUnit::Min && half % 60 == 0 { TimeUnit::Min } else { TimeUnit::Sec };
+    BellTime { secs: half, unit }
 }
 
 /// The jitter and step a bell of `kind` keeps: only a repeating bell
@@ -533,48 +535,22 @@ pub fn pattern_name(uuid: &str, library: &[VibrationPattern]) -> ResolvedName {
     ResolvedName::from_lookup(uuid, found)
 }
 
-/// Resolve a sound UUID to its display name by reading the
-/// bell-sounds library straight from `db` and delegating to
-/// `sound_name`. Used by Setup-view subtitle rows that have only
-/// the uuid in hand — saves callers the boilerplate of "list_bell_
-/// sounds → find by uuid → name". `Missing` when the uuid is empty
-/// or the row is gone.
-pub fn resolve_sound_name(db: &Database, uuid: &str) -> ResolvedName {
-    if uuid.is_empty() {
-        return ResolvedName::Missing;
-    }
-    let library = db.list_bell_sounds().unwrap_or_default();
-    sound_name(uuid, &library)
+/// A sound's display name, read by its uuid. `Missing` when the uuid
+/// is empty or the row is gone; a failed read is an error, so the
+/// shell doesn't name a working sound "Missing".
+pub fn resolve_sound_name(db: &Database, uuid: &str) -> crate::db::Result<ResolvedName> {
+    let found = if uuid.is_empty() { None } else { db.find_bell_sound(uuid)?.map(|s| s.name) };
+    Ok(ResolvedName::from_lookup(uuid, found))
 }
 
-/// Resolve a vibration-pattern UUID to its display name via
-/// `find_vibration_pattern_by_uuid_from_db`. `Missing` when the
-/// uuid is empty or the row is gone (matches `pattern_name`).
-pub fn resolve_pattern_name(db: &Database, uuid: &str) -> ResolvedName {
-    if uuid.is_empty() {
-        return ResolvedName::Missing;
-    }
-    let found = crate::db::find_vibration_pattern_by_uuid_from_db(db, uuid)
-        .ok()
-        .flatten()
-        .map(|p| p.name);
-    ResolvedName::from_lookup(uuid, found)
-}
-
-/// Resolve the Box-Breath per-phase row's two subtitle names
-/// (sound + vibration pattern) for `phase`. `None` when the
-/// phase row doesn't exist (shouldn't happen — the seed inserts
-/// all four — but the API stays total). Used by the Setup view's
-/// `refresh_boxbreath_phase_subtitles` and the Android equivalent.
-pub fn phase_cue_names(
-    db: &Database,
-    phase: BoxBreathPhaseId,
-) -> Option<(ResolvedName, ResolvedName)> {
-    let row = db.get_box_breath_phase(phase).ok().flatten()?;
-    Some((
-        resolve_sound_name(db, row.sound_uuid.as_str()),
-        resolve_pattern_name(db, row.pattern_uuid.as_str()),
-    ))
+/// Same as `resolve_sound_name` for a vibration pattern.
+pub fn resolve_pattern_name(db: &Database, uuid: &str) -> crate::db::Result<ResolvedName> {
+    let found = if uuid.is_empty() {
+        None
+    } else {
+        crate::db::find_vibration_pattern_by_uuid_from_db(db, uuid)?.map(|p| p.name)
+    };
+    Ok(ResolvedName::from_lookup(uuid, found))
 }
 
 /// The line a device without vibration shows under a Sound /
@@ -597,41 +573,17 @@ pub fn no_vibration_note(mode: SignalMode, haptic_available: bool) -> Option<NoV
     }
 }
 
-/// Which actual playback channels fire for a given bell. Named
-/// fields disambiguate the order — historically a `(bool, bool)`
-/// return, which left callers needing to remember which slot was
-/// sound vs vibration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Channels {
-    pub sound: bool,
-    pub vib: bool,
-}
-
-/// Resolve which channels actually fire for a bell. Each channel
-/// needs both gates to be open:
-/// 1. the per-bell `signal_mode` (the user's choice on this bell).
-/// 2. the per-mode `signal_mode` override (the user's mode-wide
-///    cap — Box-Breath cues are "Vibration", Timer bells are
-///    "Both", etc.).
-///
-/// Shells dispatch their native audio + haptic mechanisms based on
-/// the returned struct.
-pub fn channel_allowed(per_bell: SignalMode, per_mode: SignalMode) -> Channels {
-    Channels {
-        sound: per_bell.includes_sound() && per_mode.includes_sound(),
-        vib: per_bell.includes_vibration() && per_mode.includes_vibration(),
-    }
-}
-
-/// Same as `channel_allowed` but collapses the resulting channels
-/// into the matching `SignalMode` variant. `None` means neither
-/// channel fires — the caller skips emitting the Effect entirely.
+/// The channels a bell fires: each needs both the bell's own choice
+/// and the mode's cap (Box Breath cues "Vibration", say). `None`:
+/// neither fires, and the caller emits nothing.
 pub fn effective_signal_mode(per_bell: SignalMode, per_mode: SignalMode) -> Option<SignalMode> {
-    match channel_allowed(per_bell, per_mode) {
-        Channels { sound: true, vib: true } => Some(SignalMode::Both),
-        Channels { sound: true, vib: false } => Some(SignalMode::Sound),
-        Channels { sound: false, vib: true } => Some(SignalMode::Vibration),
-        Channels { sound: false, vib: false } => None,
+    let sound = per_bell.includes_sound() && per_mode.includes_sound();
+    let vib = per_bell.includes_vibration() && per_mode.includes_vibration();
+    match (sound, vib) {
+        (true, true) => Some(SignalMode::Both),
+        (true, false) => Some(SignalMode::Sound),
+        (false, true) => Some(SignalMode::Vibration),
+        (false, false) => None,
     }
 }
 
@@ -646,6 +598,125 @@ pub struct BellCue {
     pub vibration_pattern_uuid: crate::db::VibrationPatternUuid,
     pub signal_mode: SignalMode,
     pub volume: crate::bell_volume::BellVolume,
+}
+
+/// What one bell slot stores: its switch and its cue. Raw: whether the
+/// mode or the stopwatch lets it ring is the cue readers' call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotBell {
+    pub on: bool,
+    pub cue: BellCue,
+}
+
+/// Where the starting or end bell stores each field in `settings`.
+struct SlotKeys {
+    on: &'static str,
+    sound: &'static str,
+    pattern: &'static str,
+    signal_mode: &'static str,
+    volume: &'static str,
+}
+
+fn starting_keys() -> SlotKeys {
+    use crate::settings_keys as k;
+    SlotKeys {
+        on: k::STARTING_BELL_ACTIVE_KEY,
+        sound: k::STARTING_BELL_SOUND_KEY,
+        pattern: k::STARTING_BELL_PATTERN_KEY,
+        signal_mode: k::STARTING_BELL_SIGNAL_MODE_KEY,
+        volume: k::STARTING_BELL_VOLUME_KEY,
+    }
+}
+
+fn end_keys(mode: SessionMode) -> SlotKeys {
+    use crate::settings_keys as k;
+    SlotKeys {
+        on: k::end_bell_active_key_for_mode(mode),
+        sound: k::end_bell_sound_key_for_mode(mode),
+        pattern: k::end_bell_pattern_key_for_mode(mode),
+        signal_mode: k::end_bell_signal_mode_key_for_mode(mode),
+        volume: k::end_bell_volume_key_for_mode(mode),
+    }
+}
+
+/// The slot's stored bell, with today's defaults for what isn't stored
+/// (bowl, pulse, Sound, the middle volume); a Box Breath phase whose
+/// row is missing reads as off.
+pub fn slot_bell(db: &Database, slot: BellSlot) -> crate::db::Result<SlotBell> {
+    let unset = SlotBell::default_for(slot);
+    let keys = match slot {
+        BellSlot::Starting => starting_keys(),
+        BellSlot::End(mode) => end_keys(mode),
+        BellSlot::BoxBreathCue(phase) => {
+            return Ok(db.get_box_breath_phase(phase)?.map_or(unset, |p| SlotBell {
+                on: p.enabled,
+                cue: BellCue {
+                    sound_uuid: p.sound_uuid,
+                    vibration_pattern_uuid: p.pattern_uuid,
+                    signal_mode: p.signal_mode,
+                    volume: p.volume,
+                },
+            }));
+        }
+    };
+    let d = &unset.cue;
+    Ok(SlotBell {
+        on: crate::settings_keys::try_read_bool(db, keys.on, unset.on)?,
+        cue: BellCue {
+            sound_uuid: db.get_setting(keys.sound, d.sound_uuid.as_str())?.into(),
+            vibration_pattern_uuid: db.get_setting(keys.pattern, d.vibration_pattern_uuid.as_str())?.into(),
+            signal_mode: crate::settings_keys::try_read_signal_mode(db, keys.signal_mode, d.signal_mode)?,
+            volume: crate::bell_volume::BellVolume::parse(&db.get_setting(keys.volume, "")?),
+        },
+    })
+}
+
+/// A Setup row's sound name, read by the slot's stored uuid; a failed
+/// read is an error, never "Missing".
+pub fn slot_sound_name(db: &Database, slot: BellSlot) -> crate::db::Result<ResolvedName> {
+    resolve_sound_name(db, slot_bell(db, slot)?.cue.sound_uuid.as_str())
+}
+
+/// Same as `slot_sound_name` for the slot's pattern.
+pub fn slot_pattern_name(db: &Database, slot: BellSlot) -> crate::db::Result<ResolvedName> {
+    resolve_pattern_name(db, slot_bell(db, slot)?.cue.vibration_pattern_uuid.as_str())
+}
+
+/// The fields of a slot an edit sets; `None` leaves one as stored.
+#[derive(Debug, Clone, Default)]
+pub struct SlotEdit {
+    pub on: Option<bool>,
+    pub sound_uuid: Option<crate::db::BellSoundUuid>,
+    pub pattern_uuid: Option<crate::db::VibrationPatternUuid>,
+    pub signal_mode: Option<SignalMode>,
+    pub volume: Option<crate::bell_volume::BellVolume>,
+}
+
+/// Set the fields `edit` names, in one write. A field set is stored
+/// even when it equals the default, so the choice syncs; one left
+/// alone is not touched.
+pub fn edit_slot_bell(db: &Database, slot: BellSlot, edit: &SlotEdit) -> crate::db::Result<()> {
+    let keys = match slot {
+        BellSlot::Starting => starting_keys(),
+        BellSlot::End(mode) => end_keys(mode),
+        BellSlot::BoxBreathCue(phase) => {
+            return db.edit_box_breath_phase(phase, |p| {
+                if let Some(on) = edit.on { p.enabled = on; }
+                if let Some(sound) = &edit.sound_uuid { p.sound_uuid = sound.clone(); }
+                if let Some(pattern) = &edit.pattern_uuid { p.pattern_uuid = pattern.clone(); }
+                if let Some(mode) = edit.signal_mode { p.signal_mode = mode; }
+                if let Some(volume) = edit.volume { p.volume = volume; }
+            });
+        }
+    };
+    let tx = db.tx()?;
+    let set = |key: &str, value: Option<&str>| value.map_or(Ok(()), |v| db.set_setting(key, v));
+    set(keys.on, edit.on.map(crate::settings_keys::format_bool))?;
+    set(keys.sound, edit.sound_uuid.as_ref().map(|u| u.as_str()))?;
+    set(keys.pattern, edit.pattern_uuid.as_ref().map(|u| u.as_str()))?;
+    set(keys.signal_mode, edit.signal_mode.map(SignalMode::as_db_str))?;
+    set(keys.volume, edit.volume.map(|v| v.percent().to_string()).as_deref())?;
+    tx.commit()
 }
 
 /// Box-Breath per-phase cue config. Each phase carries its own
@@ -699,9 +770,26 @@ pub fn signal_mode_override_from_db(db: &Database, mode: SessionMode) -> SignalM
     read_signal_mode(db, key, SignalMode::Both)
 }
 
-/// A bell volume setting; the middle when unset or unreadable.
-fn read_volume(db: &Database, key: &str) -> crate::bell_volume::BellVolume {
-    crate::bell_volume::BellVolume::parse(&read_str(db, key, ""))
+/// `slot_bell`, or the slot's defaults when the read fails: a session
+/// still starts on a locked database (its half of #308 is P15).
+pub fn slot_bell_or_default(db: &Database, slot: BellSlot) -> SlotBell {
+    slot_bell(db, slot).unwrap_or_else(|_| SlotBell::default_for(slot))
+}
+
+impl SlotBell {
+    /// What a slot reads as with nothing stored: off, except the end
+    /// bell; bowl, pulse, Sound, the middle volume.
+    pub fn default_for(slot: BellSlot) -> Self {
+        Self {
+            on: matches!(slot, BellSlot::End(_)),
+            cue: BellCue {
+                sound_uuid: BUNDLED_BOWL_UUID.into(),
+                vibration_pattern_uuid: BUNDLED_PATTERN_PULSE_UUID.into(),
+                signal_mode: SignalMode::Sound,
+                volume: Default::default(),
+            },
+        }
+    }
 }
 
 /// Starting-bell cue config from the persisted settings rows.
@@ -709,19 +797,11 @@ fn read_volume(db: &Database, key: &str) -> crate::bell_volume::BellVolume {
 /// when `mode`'s Setup view doesn't show the starting bell (it's a
 /// Timer setting; Session simply rings no starting bell).
 pub fn starting_bell_cue_from_db(db: &Database, mode: SessionMode) -> Option<BellCue> {
-    if !crate::preset_config::setup_visibility(mode).starting_bell
-        || !read_bool(db, "starting_bell_active", false)
-    {
+    if !crate::preset_config::setup_visibility(mode).starting_bell {
         return None;
     }
-    Some(BellCue {
-        sound_uuid: read_str(db, "starting_bell_sound", BUNDLED_BOWL_UUID).into(),
-        vibration_pattern_uuid: read_str(
-            db, "starting_bell_pattern", BUNDLED_PATTERN_PULSE_UUID,
-        ).into(),
-        signal_mode: read_signal_mode(db, "starting_bell_signal_mode", SignalMode::Sound),
-        volume: read_volume(db, crate::settings_keys::STARTING_BELL_VOLUME_KEY),
-    })
+    let bell = slot_bell_or_default(db, BellSlot::Starting);
+    bell.on.then_some(bell.cue)
 }
 
 /// End-bell cue config from the persisted settings rows. `None`
@@ -732,24 +812,11 @@ pub fn end_bell_cue_from_db(
     display: DisplayMode,
     mode: crate::db::SessionMode,
 ) -> Option<BellCue> {
-    use crate::settings_keys::{
-        end_bell_active_key_for_mode, end_bell_pattern_key_for_mode,
-        end_bell_signal_mode_key_for_mode, end_bell_sound_key_for_mode,
-    };
     if display.is_stopwatch() {
         return None;
     }
-    if !read_bool(db, end_bell_active_key_for_mode(mode), true) {
-        return None;
-    }
-    Some(BellCue {
-        sound_uuid: read_str(db, end_bell_sound_key_for_mode(mode), BUNDLED_BOWL_UUID).into(),
-        vibration_pattern_uuid: read_str(
-            db, end_bell_pattern_key_for_mode(mode), BUNDLED_PATTERN_PULSE_UUID,
-        ).into(),
-        signal_mode: read_signal_mode(db, end_bell_signal_mode_key_for_mode(mode), SignalMode::Sound),
-        volume: read_volume(db, crate::settings_keys::end_bell_volume_key_for_mode(mode)),
-    })
+    let bell = slot_bell_or_default(db, BellSlot::End(mode));
+    bell.on.then_some(bell.cue)
 }
 
 /// The display mode `mode`'s persisted Stopwatch switch selects —
@@ -795,6 +862,13 @@ impl RingLimits {
     }
 }
 
+/// Whether `mode` rings interval bells at all: they're a Timer setting,
+/// under their own switch.
+pub fn interval_bells_on(db: &Database, mode: SessionMode) -> bool {
+    crate::preset_config::setup_visibility(mode).interval_bells
+        && read_bool(db, crate::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, false)
+}
+
 /// The Bells subtitle's count: the switched-on bells that can ring.
 pub fn interval_bells_count(db: &Database) -> usize {
     let limits = RingLimits::from_db(db);
@@ -816,17 +890,14 @@ pub fn interval_bells_count(db: &Database) -> usize {
 pub fn session_bells_from_db(
     db: &Database,
     total_target_secs: Option<u64>,
-    display: DisplayMode,
     mode: SessionMode,
 ) -> (Vec<ActiveBell>, u64) {
     let seed = crate::time::seed_now();
-    if !crate::preset_config::setup_visibility(mode).interval_bells
-        || !read_bool(db, "interval_bells_active", false)
-    {
+    if !interval_bells_on(db, mode) {
         return (Vec::new(), seed);
     }
     let rows = db.list_interval_bells().unwrap_or_default();
-    build_active_bells(&rows, total_target_secs, display, seed)
+    build_active_bells(&rows, total_target_secs, seed)
 }
 
 /// Setup-view End Bell row's display state given the persisted
@@ -899,7 +970,7 @@ pub fn bell_row_switch_state(bell: &IntervalBell, limits: RingLimits) -> BellRow
 /// user's toggle); Session checks the master flag + the per-phase
 /// `Option<BellCue>` internally before emitting a phase cue.
 pub fn box_breath_cues_from_db(db: &Database) -> BoxBreathCueConfig {
-    let master_enabled = read_bool(db, "boxbreath_cues_active", false);
+    let master_enabled = read_bool(db, crate::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, false);
     let load = |phase: BoxBreathPhaseId| -> Option<BellCue> {
         let row = db.get_box_breath_phase(phase).ok().flatten()?;
         if !row.enabled {
@@ -943,19 +1014,12 @@ pub const DEFAULT_NEW_BELL_SIGNAL_MODE: SignalMode = SignalMode::Sound;
 pub(crate) fn build_active_bells(
     rows: &[IntervalBell],
     total_target_secs: Option<u64>,
-    display: DisplayMode,
     seed: u64,
 ) -> (Vec<ActiveBell>, u64) {
     let mut state = seed.max(1);
     let mut bells = Vec::new();
     for row in rows {
         if !row.enabled {
-            continue;
-        }
-        // Stopwatch sessions mute fixed-from-end bells — there's
-        // no end to count backwards from. Mirrors the gtk UI's
-        // grey-out at the same condition.
-        if display.is_stopwatch() && row.kind == IntervalBellKind::FixedFromEnd {
             continue;
         }
         let schedule = match row.kind {
@@ -972,6 +1036,7 @@ pub(crate) fn build_active_bells(
                 }
             }
             IntervalBellKind::FixedFromEnd => {
+                // A stopwatch has no end to count back from.
                 let Some(total) = total_target_secs else { continue; };
                 match fixed_from_end_target_secs(row.time.secs, total) {
                     Some(t) => BellSchedule::Fixed { target_secs: t, fired: None },
@@ -1260,26 +1325,15 @@ mod tests {
     }
 
     #[test]
-    fn channel_allowed_both_bell_both_mode_fires_everything() {
-        assert_eq!(channel_allowed(SignalMode::Both, SignalMode::Both), Channels { sound: true, vib: true });
-    }
-
-    #[test]
-    fn channel_allowed_sound_bell_vibration_mode_fires_nothing() {
-        // Per-bell wants sound, per-mode wants vibration — AND yields
-        // nothing. Mirrors the "user disabled audio in this mode" path.
-        assert_eq!(channel_allowed(SignalMode::Sound, SignalMode::Vibration), Channels { sound: false, vib: false });
-    }
-
-    #[test]
-    fn channel_allowed_intersection_is_minimum() {
-        // Per-bell Both AND per-mode Sound → sound only.
-        assert_eq!(channel_allowed(SignalMode::Both, SignalMode::Sound), Channels { sound: true, vib: false });
-        // Per-bell Both AND per-mode Vibration → vibration only.
-        assert_eq!(channel_allowed(SignalMode::Both, SignalMode::Vibration), Channels { sound: false, vib: true });
-        // Symmetric.
-        assert_eq!(channel_allowed(SignalMode::Sound, SignalMode::Both), Channels { sound: true, vib: false });
-        assert_eq!(channel_allowed(SignalMode::Vibration, SignalMode::Both), Channels { sound: false, vib: true });
+    fn a_bell_fires_only_what_both_gates_allow() {
+        use SignalMode::{Both, Sound, Vibration};
+        assert_eq!(effective_signal_mode(Both, Both), Some(Both));
+        // The bell wants sound, the mode vibration: nothing.
+        assert_eq!(effective_signal_mode(Sound, Vibration), None);
+        assert_eq!(effective_signal_mode(Both, Sound), Some(Sound));
+        assert_eq!(effective_signal_mode(Both, Vibration), Some(Vibration));
+        assert_eq!(effective_signal_mode(Sound, Both), Some(Sound));
+        assert_eq!(effective_signal_mode(Vibration, Both), Some(Vibration));
     }
 
     #[test]
@@ -1372,7 +1426,7 @@ mod tests {
             row(IntervalBellKind::Interval, 5, 0, false),
             row(IntervalBellKind::Interval, 10, 0, true),
         ];
-        let (bells, _) = build_active_bells(&rows, Some(1800), DisplayMode::Countdown, 42);
+        let (bells, _) = build_active_bells(&rows, Some(1800), 42);
         assert_eq!(bells.len(), 1);
         assert!(matches!(
             bells[0].schedule,
@@ -1386,7 +1440,7 @@ mod tests {
             row(IntervalBellKind::FixedFromEnd, 2, 0, true),
             row(IntervalBellKind::FixedFromStart, 5, 0, true),
         ];
-        let (bells, _) = build_active_bells(&rows, None, DisplayMode::Stopwatch, 42);
+        let (bells, _) = build_active_bells(&rows, None, 42);
         // FixedFromEnd dropped; FixedFromStart survives (it doesn't
         // need a session target).
         assert_eq!(bells.len(), 1);
@@ -1403,7 +1457,7 @@ mod tests {
             row(IntervalBellKind::Interval, 10, 50, true),
             row(IntervalBellKind::Interval, 15, 50, true),
         ];
-        let (_, seed_after) = build_active_bells(&rows, Some(3600), DisplayMode::Countdown, 42);
+        let (_, seed_after) = build_active_bells(&rows, Some(3600), 42);
         // Three interval rows → three xorshift draws → state must
         // have moved off the seed.
         assert_ne!(seed_after, 42);
@@ -1415,8 +1469,8 @@ mod tests {
             row(IntervalBellKind::Interval, 5, 50, true),
             row(IntervalBellKind::Interval, 10, 50, true),
         ];
-        let (a, sa) = build_active_bells(&rows, Some(3600), DisplayMode::Countdown, 12345);
-        let (b, sb) = build_active_bells(&rows, Some(3600), DisplayMode::Countdown, 12345);
+        let (a, sa) = build_active_bells(&rows, Some(3600), 12345);
+        let (b, sb) = build_active_bells(&rows, Some(3600), 12345);
         assert_eq!(sa, sb);
         for (x, y) in a.iter().zip(b.iter()) {
             assert_eq!(x.schedule, y.schedule);
@@ -1431,8 +1485,8 @@ mod tests {
             row(IntervalBellKind::Interval, 5, 0, true),
             row(IntervalBellKind::FixedFromEnd, 1, 0, true),
         ];
-        let (_, sa) = build_active_bells(&interval_only, Some(600), DisplayMode::Countdown, 7);
-        let (_, sb) = build_active_bells(&mixed, Some(600), DisplayMode::Countdown, 7);
+        let (_, sa) = build_active_bells(&interval_only, Some(600), 7);
+        let (_, sb) = build_active_bells(&mixed, Some(600), 7);
         // The Interval row is the only consumer of rng — both runs
         // must end at the same state.
         assert_eq!(sa, sb);
@@ -1452,6 +1506,97 @@ mod tests {
         assert!(!fixed.tick(60, &mut closure));
         drop(closure);
         assert_eq!(rng.calls, 0);
+    }
+
+    #[test]
+    fn a_name_read_that_fails_is_an_error() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_bell_sound_with_uuid("s1", "Rain", "rain.ogg", false, "audio/ogg", crate::db::BellSoundCategory::General).unwrap();
+        assert_eq!(resolve_sound_name(&db, "s1").unwrap(), ResolvedName::Resolved("Rain".into()));
+        assert_eq!(resolve_sound_name(&db, "gone").unwrap(), ResolvedName::Missing);
+        assert_eq!(resolve_sound_name(&db, "").unwrap(), ResolvedName::Missing);
+        crate::db::test_helpers::sql(&db, "ALTER TABLE bell_sounds RENAME TO gone_sounds");
+        assert!(resolve_sound_name(&db, "s1").is_err());
+        crate::db::test_helpers::sql(&db, "ALTER TABLE vibration_patterns RENAME TO gone_patterns");
+        assert!(resolve_pattern_name(&db, BUNDLED_PATTERN_PULSE_UUID).is_err());
+    }
+
+    #[test]
+    fn every_slot_reads_what_it_writes() {
+        use crate::breath::BoxBreathPhaseId;
+        let db = Database::open_in_memory().unwrap();
+        let slots = [
+            BellSlot::Starting,
+            BellSlot::End(SessionMode::Timer),
+            BellSlot::End(SessionMode::Guided),
+            BellSlot::BoxBreathCue(BoxBreathPhaseId::HoldOut),
+        ];
+        for slot in slots {
+            let bell = SlotBell {
+                on: true,
+                cue: BellCue {
+                    sound_uuid: "s1".into(),
+                    vibration_pattern_uuid: "p1".into(),
+                    signal_mode: SignalMode::Both,
+                    volume: crate::bell_volume::BellVolume::from_percent(80.0),
+                },
+            };
+            let edit = SlotEdit {
+                on: Some(bell.on),
+                sound_uuid: Some(bell.cue.sound_uuid.clone()),
+                pattern_uuid: Some(bell.cue.vibration_pattern_uuid.clone()),
+                signal_mode: Some(bell.cue.signal_mode),
+                volume: Some(bell.cue.volume),
+            };
+            edit_slot_bell(&db, slot, &edit).unwrap();
+            assert_eq!(slot_bell(&db, slot).unwrap(), bell, "{slot:?}");
+        }
+        // Stored under the keys older versions and other devices read.
+        assert_eq!(db.get_setting("starting_bell_active", "").unwrap(), "true");
+        assert_eq!(db.get_setting("starting_bell_sound", "").unwrap(), "s1");
+        assert_eq!(db.get_setting("starting_bell_pattern", "").unwrap(), "p1");
+        assert_eq!(db.get_setting("starting_bell_signal_mode", "").unwrap(), "both");
+        assert_eq!(db.get_setting("starting_bell_volume", "").unwrap(), "80");
+        assert_eq!(db.get_setting("guided_end_bell_sound", "").unwrap(), "s1");
+        // The other modes' end bells are untouched.
+        assert_eq!(db.get_setting("boxbreath_end_bell_sound", "none").unwrap(), "none");
+    }
+
+    #[test]
+    fn a_picked_default_is_stored() {
+        // Picking the bowl where nothing is stored yet is a choice: it
+        // is written and synced, so another device's older pick can't
+        // replace it.
+        let db = Database::open_in_memory().unwrap();
+        let key = crate::settings_keys::end_bell_sound_key_for_mode(SessionMode::Timer);
+        let bowl = SlotEdit { sound_uuid: Some(BUNDLED_BOWL_UUID.into()), ..Default::default() };
+        edit_slot_bell(&db, BellSlot::End(SessionMode::Timer), &bowl).unwrap();
+        assert_eq!(db.get_setting(key, "unset").unwrap(), BUNDLED_BOWL_UUID);
+        // A field the edit leaves alone stays unset.
+        assert_eq!(db.get_setting(crate::settings_keys::end_bell_pattern_key_for_mode(SessionMode::Timer), "unset").unwrap(), "unset");
+    }
+
+    #[test]
+    fn an_unset_slot_reads_the_defaults() {
+        use crate::breath::BoxBreathPhaseId;
+        let db = Database::open_in_memory().unwrap();
+        let default = |on| SlotBell {
+            on,
+            cue: BellCue {
+                sound_uuid: BUNDLED_BOWL_UUID.into(),
+                vibration_pattern_uuid: BUNDLED_PATTERN_PULSE_UUID.into(),
+                signal_mode: SignalMode::Sound,
+                volume: Default::default(),
+            },
+        };
+        assert_eq!(slot_bell(&db, BellSlot::Starting).unwrap(), default(false));
+        assert_eq!(slot_bell(&db, BellSlot::End(SessionMode::BoxBreath)).unwrap(), default(true));
+        // A garbage type reads as Sound, as the session plays it.
+        db.set_setting("starting_bell_signal_mode", "loud").unwrap();
+        assert_eq!(slot_bell(&db, BellSlot::Starting).unwrap(), default(false));
+        // A Box Breath phase whose row is missing reads as off.
+        crate::db::test_helpers::sql(&db, "DELETE FROM box_breath_phases");
+        assert_eq!(slot_bell(&db, BellSlot::BoxBreathCue(BoxBreathPhaseId::In)).unwrap(), default(false));
     }
 
     // ── *_cue_from_db loaders ───────────────────────────────────────
@@ -1582,9 +1727,7 @@ mod tests {
     fn the_bell_count_drops_before_end_bells_in_stopwatch() {
         let db = Database::open_in_memory().unwrap();
         for kind in [IntervalBellKind::Interval, IntervalBellKind::FixedFromEnd] {
-            db.insert_interval_bell(
-                kind, BellTime::new(2, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-            )
+            db.insert_interval_bell(&crate::db::IntervalBell { kind, time: BellTime::new(2, TimeUnit::Min), jitter: BellTime::ZERO, step: BellTime::ZERO, sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BOWL_UUID), vibration_pattern_uuid: crate::db::VibrationPatternUuid::new(BUNDLED_PATTERN_PULSE_UUID), signal_mode: SignalMode::Sound, ..crate::db::IntervalBell::new_default() })
             .unwrap();
         }
         assert_eq!(interval_bells_count(&db), 2);
@@ -1602,9 +1745,7 @@ mod tests {
             (IntervalBellKind::Interval, 15),
             (IntervalBellKind::FixedFromEnd, 20),
         ] {
-            db.insert_interval_bell(
-                kind, BellTime::new(min, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-            )
+            db.insert_interval_bell(&crate::db::IntervalBell { kind, time: BellTime::new(min, TimeUnit::Min), jitter: BellTime::ZERO, step: BellTime::ZERO, sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BOWL_UUID), vibration_pattern_uuid: crate::db::VibrationPatternUuid::new(BUNDLED_PATTERN_PULSE_UUID), signal_mode: SignalMode::Sound, ..crate::db::IntervalBell::new_default() })
             .unwrap();
         }
         crate::settings_keys::set_timer_session_secs(&db, 600).unwrap();
@@ -1635,9 +1776,7 @@ mod tests {
     #[test]
     fn the_bell_count_skips_disabled_bells() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(
-            IntervalBellKind::Interval, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        )
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), ..crate::db::IntervalBell::new_default() })
         .unwrap();
         let row = db.list_interval_bells().unwrap().remove(0);
         db.update_interval_bell(&IntervalBell { enabled: false, ..row }).unwrap();
@@ -1676,7 +1815,7 @@ mod tests {
     #[test]
     fn session_bells_from_db_is_empty_when_master_off() {
         let db = Database::open_in_memory().unwrap();
-        let (bells, _seed) = session_bells_from_db(&db, Some(600), DisplayMode::Countdown, SessionMode::Timer);
+        let (bells, _seed) = session_bells_from_db(&db, Some(600), SessionMode::Timer);
         assert!(bells.is_empty(), "master off must yield empty schedule");
     }
 
@@ -1744,16 +1883,13 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("interval_bells_active", "true").unwrap();
         for _ in 0..2 {
-            db.insert_interval_bell(
-                IntervalBellKind::Interval, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID,
-                BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-            )
+            db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), ..crate::db::IntervalBell::new_default() })
             .unwrap();
         }
         let rows = db.list_interval_bells().unwrap();
         db.update_interval_bell(&IntervalBell { volume: pct(15.0), ..rows[1].clone() }).unwrap();
         let (bells, _) =
-            session_bells_from_db(&db, Some(600), DisplayMode::Countdown, SessionMode::Timer);
+            session_bells_from_db(&db, Some(600), SessionMode::Timer);
         let volumes: Vec<BellVolume> = bells.iter().map(|b| b.cue.volume).collect();
         assert_eq!(volumes, vec![BellVolume::default(), pct(15.0)]);
     }
@@ -1789,9 +1925,7 @@ mod tests {
         db.set_setting("interval_bells_active", "true").unwrap();
         db.set_setting("starting_bell_active", "true").unwrap();
         for kind in EVERY_KIND {
-            db.insert_interval_bell(
-                kind, BellTime::new(1, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-            )
+            db.insert_interval_bell(&crate::db::IntervalBell { kind, time: BellTime::new(1, TimeUnit::Min), jitter: BellTime::ZERO, step: BellTime::ZERO, sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BOWL_UUID), vibration_pattern_uuid: crate::db::VibrationPatternUuid::new(BUNDLED_PATTERN_PULSE_UUID), signal_mode: SignalMode::Sound, ..crate::db::IntervalBell::new_default() })
             .unwrap();
         }
         db
@@ -1799,7 +1933,7 @@ mod tests {
 
     fn bells_for(db: &Database, display: DisplayMode, mode: SessionMode) -> Vec<ActiveBell> {
         let target = (display == DisplayMode::Countdown).then_some(600);
-        session_bells_from_db(db, target, display, mode).0
+        session_bells_from_db(db, target, mode).0
     }
 
     #[test]
@@ -1878,13 +2012,8 @@ mod tests {
         use crate::session::{Effect, Session, SessionSettings};
         use std::time::Duration;
         let mode = shape.mode();
-        let display = if shape.target_secs().is_some() {
-            DisplayMode::Countdown
-        } else {
-            DisplayMode::Stopwatch
-        };
         let target = shape.target_secs().map(u64::from);
-        let (bells, bell_rng_seed) = session_bells_from_db(db, target, display, mode);
+        let (bells, bell_rng_seed) = session_bells_from_db(db, target, mode);
         let settings = SessionSettings {
             shape,
             prep_secs: None,
@@ -1955,7 +2084,7 @@ mod tests {
             timed_row(IntervalBellKind::FixedFromStart, s(90), BellTime::ZERO, BellTime::ZERO),
             timed_row(IntervalBellKind::FixedFromEnd, s(30), BellTime::ZERO, BellTime::ZERO),
         ];
-        let (bells, _) = build_active_bells(&rows, Some(600), DisplayMode::Countdown, 42);
+        let (bells, _) = build_active_bells(&rows, Some(600), 42);
         let targets: Vec<_> = bells
             .iter()
             .map(|b| match b.schedule {
@@ -1975,7 +2104,7 @@ mod tests {
             BellTime::ZERO,
         );
         for (draw, second) in [(0.0, 780), (0.999_999, 900)] {
-            let (mut bells, _) = build_active_bells(std::slice::from_ref(&row), None, DisplayMode::Stopwatch, 7);
+            let (mut bells, _) = build_active_bells(std::slice::from_ref(&row), None, 7);
             let first = next_ring(&bells[0]);
             assert!((360..=480).contains(&first), "first ring at {first}");
             let mut rng = CountedRng::new(draw);
@@ -2041,7 +2170,7 @@ mod tests {
             BellTime::ZERO,
         );
         for (draw, second) in [(0.0, 90), (0.999_999, 150)] {
-            let (mut bells, _) = build_active_bells(std::slice::from_ref(&row), None, DisplayMode::Stopwatch, 7);
+            let (mut bells, _) = build_active_bells(std::slice::from_ref(&row), None, 7);
             let first = next_ring(&bells[0]);
             assert!((30..=90).contains(&first), "first ring at {first}");
             let mut rng = CountedRng::new(draw);
@@ -2049,10 +2178,7 @@ mod tests {
             assert_eq!(next_ring(&bells[0]), second, "draw {draw}");
         }
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(
-            IntervalBellKind::Interval, row.time, row.jitter, row.step,
-            BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        )
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: row.time, jitter: row.jitter, step: row.step, ..crate::db::IntervalBell::new_default() })
         .unwrap();
         assert_eq!(db.list_interval_bells().unwrap()[0].jitter, BellTime::new(45, TimeUnit::Sec));
     }
@@ -2064,7 +2190,7 @@ mod tests {
             BellTime::ZERO,
             BellTime::new(5, TimeUnit::Sec),
         );
-        build_active_bells(&[row], None, DisplayMode::Stopwatch, 7).0
+        build_active_bells(&[row], None, 7).0
     }
 
     #[test]

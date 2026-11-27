@@ -22,7 +22,6 @@
 //!   system volume and the bell is scaled by
 //!   [`BellVolume::relative_gain`].
 
-use crate::settings_keys::{end_bell_volume_key_for_mode, STARTING_BELL_VOLUME_KEY};
 use serde::{Deserialize, Serialize};
 
 pub const MIN: u8 = 0;
@@ -73,8 +72,9 @@ impl BellVolume {
         }
         let clamped = percent.clamp(MIN.into(), MAX.into());
         let step = f64::from(STEP);
-        let snapped = ((clamped / step).round() * step).clamp(MIN.into(), MAX.into());
-        // In range and a whole multiple of STEP, so the cast is exact.
+        // MIN and MAX are multiples of STEP, so the snap stays in range
+        // and the cast is exact.
+        let snapped = (clamped / step).round() * step;
         Self(snapped as u8)
     }
 
@@ -91,7 +91,8 @@ impl BellVolume {
     /// Desktop: linear amplitude factor relative to the system volume
     /// (1.0 at `MAX`).
     pub fn relative_gain(self) -> f64 {
-        self.gain_over(RELATIVE_RANGE_DB)
+        let below_top_db = RELATIVE_RANGE_DB * f64::from(MAX - self.0) / f64::from(MAX);
+        10f64.powf(-below_top_db / 20.0)
     }
 
     /// Android: the alarm step and player gains for this level on the
@@ -113,11 +114,6 @@ impl BellVolume {
             })
             .collect();
         AlarmLevel { step: curve.first + index, gains }
-    }
-
-    fn gain_over(self, span_db: f64) -> f64 {
-        let below_top_db = span_db * f64::from(MAX - self.0) / f64::from(MAX);
-        10f64.powf(-below_top_db / 20.0)
     }
 }
 
@@ -197,49 +193,21 @@ pub enum BellSlot {
     BoxBreathCue(crate::db::BoxBreathPhaseId),
 }
 
-/// The slot's stored volume; the middle when unset.
-pub fn read(db: &crate::db::Database, slot: BellSlot) -> BellVolume {
-    let setting = |key: &str| BellVolume::parse(&db.get_setting(key, "").unwrap_or_default());
-    match slot {
-        BellSlot::Starting => setting(STARTING_BELL_VOLUME_KEY),
-        BellSlot::End(mode) => setting(end_bell_volume_key_for_mode(mode)),
-        BellSlot::BoxBreathCue(phase) => db
-            .get_box_breath_phase(phase)
-            .ok()
-            .flatten()
-            .map_or_else(BellVolume::default, |p| p.volume),
-    }
-}
-
-/// Store the slot's volume (synced like the bell's other settings).
-pub fn write(db: &crate::db::Database, slot: BellSlot, volume: BellVolume) -> crate::db::Result<()> {
-    let percent = volume.percent().to_string();
-    match slot {
-        BellSlot::Starting => db.set_setting(STARTING_BELL_VOLUME_KEY, &percent),
-        BellSlot::End(mode) => db.set_setting(end_bell_volume_key_for_mode(mode), &percent),
-        BellSlot::BoxBreathCue(phase) => db.edit_box_breath_phase(phase, |p| p.volume = volume),
-    }
-}
-
-/// The sound the slot's bell plays, for the preview after the slider
-/// is released.
-pub fn sound_uuid(db: &crate::db::Database, slot: BellSlot) -> String {
-    use crate::settings_keys::{end_bell_sound_key_for_mode, read_str};
-    let bowl = crate::seeds::BUNDLED_BOWL_UUID;
-    match slot {
-        BellSlot::Starting => read_str(db, "starting_bell_sound", bowl),
-        BellSlot::End(mode) => read_str(db, end_bell_sound_key_for_mode(mode), bowl),
-        BellSlot::BoxBreathCue(phase) => db
-            .get_box_breath_phase(phase)
-            .ok()
-            .flatten()
-            .map_or_else(|| bowl.to_string(), |p| p.sound_uuid.0),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(db: &crate::db::Database, slot: BellSlot) -> BellVolume {
+        crate::bells::slot_bell(db, slot).unwrap().cue.volume
+    }
+
+    fn sound_uuid(db: &crate::db::Database, slot: BellSlot) -> String {
+        crate::bells::slot_bell(db, slot).unwrap().cue.sound_uuid.0
+    }
+
+    fn write(db: &crate::db::Database, slot: BellSlot, volume: BellVolume) -> crate::db::Result<()> {
+        crate::bells::edit_slot_bell(db, slot, &crate::bells::SlotEdit { volume: Some(volume), ..Default::default() })
+    }
 
     fn all_steps() -> impl Iterator<Item = BellVolume> {
         (MIN..=MAX).step_by(STEP as usize).map(|p| BellVolume::from_percent(p.into()))

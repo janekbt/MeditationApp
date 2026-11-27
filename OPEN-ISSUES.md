@@ -15,7 +15,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 
 | Done | Batch | Items | Why this place |
 |:---:|---|---|---|
-| [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #422, #497 | what the user typed or saved goes missing |
+| [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #497 | what the user typed or saved goes missing |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
 | [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #448 | the user thinks it worked |
@@ -68,11 +68,6 @@ Data the user typed or saved goes missing, moves, or exists twice.
 - Scenario: the Secret Service starts slowly after login and the user saves sync settings in that moment: the app password is stored in a file that anyone with the user's files can decrypt, from then on, with no notice. Against the "never a password in a plain file" rule.
 - Fix (maintainer decision): drop the fallback and tell the user the keyring isn't reachable (retry later), or at least ask before using it and move back to the keyring once it opens.
 
-### #422 Saving a new interval bell with a changed volume can create it twice
-- Where: `insert_interval_bell`, `find_interval_bell_by_id`, `update_interval_bell` (8117-8137) are three writes without a transaction.
-- Scenario: the volume update fails (the sync holds the database): "Save failed", the editor stays open, but a bell at the default volume is stored; Save again adds a second one, and the bell rings twice. Against "multi-step writes are all-or-nothing".
-- Fix: #354's `insert_interval_bell(.., volume)`.
-
 ### #497 Opening a pattern on Android cuts its points to the length's limit
 - Where: android `ui.rs` `on_pattern_edit` (about 7378-7386) sets `ve-points-max` from `max_points_for_duration_s` (one point per 100 ms, `vibration.rs:249`) before `ve-points`; the points control clamps a stored count above it and `on_ve_points_changed` resamples. Linux keeps the stored points (`vibration_editor.rs:188`).
 - Scenario (seen 2026-11-10, device test of one-path-per-table): "Tiny-Dots", 19 points at 0.5 s (3.0 s with 19 points since May; on 2026-10-08 the phone saved 0.5 s, the Duration field's minimum in tenths, keeping the 19 points, likely a typed value below 5 during a device test; a typed length then didn't cut the points, it does now), opened on the phone and saved unchanged: stored with 5 points, synced to every device.
@@ -113,8 +108,8 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 
 ### #365 A failed read shows an empty bell, preset or sound list
 - Where: `bells.rs:135-137`, `presets.rs:202`, `sounds.rs:173` turn an error into an empty list.
-- Scenario: a locked database shows "No interval bells configured" or an empty chooser; the user may recreate what exists. Same class as #291 and #308. Also a failed sound-library read names every interval bell's sound "Missing" (both apps' bell lists and Setup rows, through `sound_name`/`resolve_sound_name`), so the user may re-pick working sounds.
-- Fix: show the error on the page. The "Missing" half (a failed sound-library read) goes with REFACTORING #284 (P6), which passes the read error on.
+- Scenario: a locked database shows "No interval bells configured" or an empty chooser; the user may recreate what exists. Same class as #291 and #308. (Its "Missing" half, a failed sound-library read naming working sounds "Missing", was fixed in one-bell-address, 2026-11-13.)
+- Fix: show the error on the page.
 
 ## Bugs that wait for a refactor
 
@@ -122,7 +117,7 @@ Each is fixed in the REFACTORING package that rewrites its code, not before (202
 
 ### P6. Bells, presets and breath
 
-- #365, the "Missing" half: with #284 (the list half is in EE above).
+- #308, the Box Breath part: with #500 (see #308 under P9).
 
 ### P7. Guided files, Local Folder and imports
 

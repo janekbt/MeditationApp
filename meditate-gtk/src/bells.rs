@@ -135,10 +135,8 @@ fn rebuild_list(
         .and_then(std::result::Result::ok)
         .unwrap_or_default();
 
-    let library = app
-        .with_db(super::db::Database::list_bell_sounds)
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default();
+    // Unreadable: the names stay empty, never "Missing" (#365).
+    let library = library_read(app.with_db(super::db::Database::list_bell_sounds));
 
     if bells.is_empty() {
         let row = empty_state_row();
@@ -160,7 +158,7 @@ fn rebuild_list(
             rebuilder.clone(),
             on_changed.clone(),
             limits,
-            &library,
+            library.as_deref(),
         );
         group.add(&row);
         rows.borrow_mut().push(row);
@@ -189,19 +187,9 @@ fn build_create_row(
     let rebuilder_for_create = rebuilder.clone();
     let on_changed_for_create = on_changed.clone();
     row.connect_activated(move |row| {
-        let created = app_for_create.with_db(|db| {
-            db.insert_interval_bell(
-                meditate_core::bells::DEFAULT_NEW_BELL_KIND,
-                meditate_core::bells::DEFAULT_NEW_BELL_TIME,
-                BellTime::ZERO,
-                BellTime::ZERO,
-                crate::db::BUNDLED_BOWL_UUID,
-                crate::db::BUNDLED_PATTERN_PULSE_UUID,
-                meditate_core::bells::DEFAULT_NEW_BELL_SIGNAL_MODE,
-            )
-        });
-        let new_id = match created {
-            Some(Ok(id)) => Some(id),
+        let created = app_for_create.with_db(|db| db.insert_interval_bell(&meditate_core::IntervalBell::new_default()));
+        let new_uuid = match created {
+            Some(Ok(uuid)) => Some(uuid.0),
             failed => {
                 write_ok(row, "bell.add", failed, Failed::Save);
                 None
@@ -210,14 +198,8 @@ fn build_create_row(
 
         on_changed_for_create();
 
-        // Look up the just-inserted row's uuid (insert returns the
-        // rowid, not the uuid) and drill into its edit page; the list
-        // rebuilds as it shows again. Without one, rebuild it now.
-        let new_uuid = new_id.and_then(|rowid| app_for_create
-            .with_db(|db| db.find_interval_bell_by_id(rowid))
-            .and_then(std::result::Result::ok)
-            .flatten()
-            .map(|b| b.uuid.0));
+        // Drill into the new bell's edit page; the list rebuilds as it
+        // shows again. Without one, rebuild it now.
         match new_uuid {
             Some(uuid) => push_edit_page(&nav_view_for_create, &app_for_create, &uuid, on_changed_for_create.clone()),
             None => if let Some(rb) = rebuilder_for_create.borrow().as_ref() { rb(); },
@@ -234,11 +216,11 @@ fn build_bell_row(
     rebuilder: Rebuilder,
     on_changed: impl Fn() + Clone + 'static,
     limits: meditate_core::bells::RingLimits,
-    library: &[meditate_core::db::BellSound],
+    library: Option<&[meditate_core::db::BellSound]>,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(bell_title(bell))
-        .subtitle(render_resolved_name(meditate_core::bells::sound_name(bell.sound_uuid.as_str(), library)))
+        .subtitle(library.map(|l| render_resolved_name(meditate_core::bells::sound_name(bell.sound_uuid.as_str(), l))).unwrap_or_default())
         .activatable(true)
         .build();
 
@@ -420,18 +402,33 @@ pub(crate) fn render_resolved_name(name: meditate_core::bells::ResolvedName) -> 
 /// Pulls the library from the DB and delegates the lookup to core,
 /// then renders core's `ResolvedName` to subtitle text.
 fn sound_name(app: &MeditateApplication, uuid: &str) -> String {
-    app.with_db(|db| render_resolved_name(
-        meditate_core::bells::resolve_sound_name(db, uuid),
-    ))
-    .unwrap_or_default()
+    name_text(app.with_db(|db| meditate_core::bells::resolve_sound_name(db, uuid)))
 }
 
 /// Same as sound_name but for vibration_patterns.
 fn pattern_name(app: &MeditateApplication, uuid: &str) -> String {
-    app.with_db(|db| render_resolved_name(
-        meditate_core::bells::resolve_pattern_name(db, uuid),
-    ))
-    .unwrap_or_default()
+    name_text(app.with_db(|db| meditate_core::bells::resolve_pattern_name(db, uuid)))
+}
+
+/// A row's sound or pattern name; empty when it can't be read (see
+/// `library_read`).
+pub(crate) fn name_text<E: std::fmt::Debug>(read: Option<Result<meditate_core::bells::ResolvedName, E>>) -> String {
+    library_read(read).map(render_resolved_name).unwrap_or_default()
+}
+
+/// A sound or pattern read. A failed one is logged and says "Sounds
+/// and patterns can't be read" on the page in view; a refresh that
+/// fails at several rows shows it once, as the same toast replaces
+/// itself.
+pub(crate) fn library_read<T, E: std::fmt::Debug>(read: Option<Result<T, E>>) -> Option<T> {
+    match read? {
+        Ok(value) => Some(value),
+        Err(e) => {
+            meditate_core::log("bells.names", &format!("failed: {e:?}"));
+            crate::db::show_in_view(gettext("Sounds and patterns can't be read"));
+            None
+        }
+    }
 }
 
 /// A bell time row: a number with an s/min switch beside it.
@@ -563,11 +560,7 @@ fn push_edit_page(
     let kind_row = adw::ComboRow::builder()
         .title(gettext("Kind"))
         .model(&gtk::StringList::new(&kind_refs))
-        .selected(match bell.kind {
-            IntervalBellKind::Interval => 0,
-            IntervalBellKind::FixedFromStart => 1,
-            IntervalBellKind::FixedFromEnd => 2,
-        })
+        .selected(bell.kind.index())
         .build();
     form.add(&kind_row);
 
@@ -740,11 +733,7 @@ fn push_edit_page(
     let populating_for_kind = populating.clone();
     kind_row.connect_selected_notify(move |row| {
         if populating_for_kind.get() { return; }
-        let new_kind = match row.selected() {
-            1 => IntervalBellKind::FixedFromStart,
-            2 => IntervalBellKind::FixedFromEnd,
-            _ => IntervalBellKind::Interval,
-        };
+        let new_kind = IntervalBellKind::from_index(row.selected().into());
         {
             let mut s = snap_for_kind.borrow_mut();
             s.kind = new_kind;
@@ -968,5 +957,25 @@ mod tests {
         assert!(after.contains("sound_name(") && after.contains("pattern_name("));
         // A failure on either page must show on that page.
         assert!(list.contains("adw::ToastOverlay::new()") && edit.contains("adw::ToastOverlay::new()"));
+    }
+
+    #[test]
+    fn an_unreadable_sound_library_says_so_once() {
+        // #365: a failed read leaves the names empty and says so on the
+        // page in view; the same toast replaces itself, so a refresh
+        // that fails at every row shows it once.
+        let read = production_fn("pub(crate) fn library_read<");
+        assert!(read.contains("show_in_view(gettext(\"Sounds and patterns can't be read\"))"));
+        let list = production_fn("fn rebuild_list(");
+        assert!(list.contains("library_read(app.with_db(super::db::Database::list_bell_sounds))"));
+        assert!(production_fn("fn build_bell_row(").contains("library.map("), "no library, no name");
+        for f in ["fn sound_name(", "fn pattern_name("] {
+            assert!(production_fn(f).contains("name_text("), "{f}");
+        }
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/timer/imp.rs")).unwrap();
+        let setup = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        assert!(!setup.contains("resolve_sound_name(db, &uuid)"), "Setup reads names through its slot");
+        assert!(setup.contains("crate::bells::name_text(app.with_db(|db| meditate_core::bells::slot_sound_name(db, slot)))"), "Setup's bell rows");
+        assert!(setup.contains("(self.slot_sound_name(slot), self.slot_pattern_name(slot))"), "Box Breath rows, each name on its own");
     }
 }

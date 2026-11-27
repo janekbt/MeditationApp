@@ -94,14 +94,7 @@ fn wipe_then_replay_reconstructs_every_cache_row_from_the_event_log() {
         .unwrap()
         .uuid
         .0;
-    db.insert_interval_bell(
-        IntervalBellKind::Interval,
-        meditate_core::bells::BellTime::new(3, meditate_core::bells::TimeUnit::Min),
-        meditate_core::bells::BellTime::new(27, meditate_core::bells::TimeUnit::Sec), meditate_core::bells::BellTime::ZERO,
-        &bell_sound_uuid,
-        &pattern_uuid,
-        SignalMode::Sound,
-    )
+    db.insert_interval_bell(&meditate_core::db::IntervalBell { kind: IntervalBellKind::Interval, time: meditate_core::bells::BellTime::new(3, meditate_core::bells::TimeUnit::Min), jitter: meditate_core::bells::BellTime::new(27, meditate_core::bells::TimeUnit::Sec), sound_uuid: meditate_core::db::BellSoundUuid::new(&bell_sound_uuid), vibration_pattern_uuid: meditate_core::db::VibrationPatternUuid::new(&pattern_uuid), ..meditate_core::db::IntervalBell::new_default() })
     .expect("interval bell");
     db.insert_preset_with_uuid(
         "11111111-2222-3333-4444-555555555555",
@@ -219,7 +212,7 @@ fn preset_config_round_trips_through_db_and_drives_a_session() {
     let cfg = PresetConfig {
         label: PresetLabel { enabled: true, uuid: Some(label_uuid.clone()) },
         timing: PresetTiming::Timer { stopwatch: false, duration_secs: 900 },
-        cues_signal_mode: "sound".into(),
+        cues_signal_mode: meditate_core::bells::SignalMode::Sound,
         keep_screen_awake: true,
         ..Default::default()
     };
@@ -485,14 +478,7 @@ fn every_entity_table_survives_a_database_close_reopen_cycle() {
         .uuid
         .0;
 
-    db.insert_interval_bell(
-        IntervalBellKind::Interval,
-        meditate_core::bells::BellTime::new(4, meditate_core::bells::TimeUnit::Min),
-        meditate_core::bells::BellTime::new(60, meditate_core::bells::TimeUnit::Sec), meditate_core::bells::BellTime::ZERO,
-        &bell_sound_uuid,
-        &pattern_uuid,
-        SignalMode::Both,
-    )
+    db.insert_interval_bell(&meditate_core::db::IntervalBell { kind: IntervalBellKind::Interval, time: meditate_core::bells::BellTime::new(4, meditate_core::bells::TimeUnit::Min), jitter: meditate_core::bells::BellTime::new(60, meditate_core::bells::TimeUnit::Sec), sound_uuid: meditate_core::db::BellSoundUuid::new(&bell_sound_uuid), vibration_pattern_uuid: meditate_core::db::VibrationPatternUuid::new(&pattern_uuid), signal_mode: SignalMode::Both, ..meditate_core::db::IntervalBell::new_default() })
     .expect("interval bell");
 
     // Drop the handle — this is the close half of close-reopen.

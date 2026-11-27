@@ -1269,3 +1269,9 @@ msgstr "Vire o celular com a tela para baixo para pausar e para cima para contin
 
 msgid "This name is already in use"
 msgstr "Este nome já está em uso"
+
+msgid "Sounds and patterns can't be read"
+msgstr "Não é possível ler os sons e os padrões"
+
+msgid "This preset can't be read"
+msgstr "Não é possível ler esta predefinição"

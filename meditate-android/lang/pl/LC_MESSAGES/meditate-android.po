@@ -1303,3 +1303,9 @@ msgstr "Obróć telefon ekranem w dół, aby wstrzymać, i ekranem w górę, aby
 
 msgid "This name is already in use"
 msgstr "Ta nazwa jest już używana"
+
+msgid "Sounds and patterns can't be read"
+msgstr "Nie można odczytać dźwięków i wzorów"
+
+msgid "This preset can't be read"
+msgstr "Nie można odczytać tego szablonu"

@@ -379,7 +379,7 @@ mod tests {
     /// `with_db` catches a bare statement; this catches the rest.
     #[test]
     fn no_write_result_is_dropped() {
-        let setting_writes = ["set_setting(", "bell_volume::write(", "set_box_breath_phase(", "edit_box_breath_phase(", "settings_keys::set_", "labels::set_", "labels::persist_"];
+        let setting_writes = ["set_setting(", "bell_volume::write(", "set_box_breath_phase(", "edit_box_breath_phase(", "edit_slot_bell(", "settings_keys::set_", "labels::set_", "labels::persist_"];
         let mut found = Vec::new();
         let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
         while let Some(dir) = dirs.pop() {

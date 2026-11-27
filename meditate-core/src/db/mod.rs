@@ -675,7 +675,7 @@ mod tests {
         db.insert_preset_with_uuid("b", "B", SessionMode::Timer, false, "{}").unwrap();
         db.insert_preset_with_uuid("a", "A", SessionMode::Timer, false, "{}").unwrap();
         for uuid in ["b", "a"] {
-            db.insert_interval_bell(IntervalBellKind::Interval, crate::bells::BellTime::new(5, crate::bells::TimeUnit::Min), crate::bells::BellTime::ZERO, crate::bells::BellTime::ZERO, "", "", SignalMode::Sound).unwrap();
+            db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: crate::bells::BellTime::new(5, crate::bells::TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new(""), vibration_pattern_uuid: crate::db::VibrationPatternUuid::new(""), ..crate::db::IntervalBell::new_default() }).unwrap();
             db.conn.execute("UPDATE interval_bells SET uuid = ?1 WHERE uuid NOT IN ('a', 'b')", [uuid]).unwrap();
             db.insert_session(&Session {
                 start_iso: "2026-01-01T08:00:00".into(),

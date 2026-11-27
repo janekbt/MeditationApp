@@ -287,14 +287,8 @@ pub fn rearm_audio_error_toast() {
 /// `play_end_bell()` call pays a small cold-start delay (~200 ms),
 /// which is imperceptible at the end of a meditation session.
 pub fn preload_end_bell(app: &MeditateApplication, mode: meditate_core::SessionMode) {
-    let key = meditate_core::settings_keys::end_bell_sound_key_for_mode(mode);
-    let uuid = app
-        .with_db(|db| db.get_setting(key, crate::db::BUNDLED_BOWL_UUID))
-        .and_then(std::result::Result::ok)
-        .unwrap_or_else(|| crate::db::BUNDLED_BOWL_UUID.to_string());
-    let volume = app
-        .with_db(|db| meditate_core::bell_volume::read(db, BellSlot::End(mode)))
-        .unwrap_or_default();
+    let Some(bell) = app.with_db(|db| meditate_core::bells::slot_bell_or_default(db, BellSlot::End(mode))) else { return; };
+    let (uuid, volume) = (bell.cue.sound_uuid.0, bell.cue.volume);
     let media_opt = lookup_bell_sound_by_uuid(app, &uuid).map(|s| media_for_bell_sound(&s, volume));
     CURRENT_MEDIA.with(|cell| {
         if let Some(old) = cell.replace(media_opt) {

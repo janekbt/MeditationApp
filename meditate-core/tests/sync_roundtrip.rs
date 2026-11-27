@@ -20,7 +20,6 @@
 use meditate_core::db::{
     list_labels_from_db, list_presets_for_mode_from_db, list_sessions_from_db,
     BellSoundCategory, ChartKind, Event, IntervalBellKind, Session, SessionMode,
-    SignalMode,
 };
 use meditate_core::sync::{FakeWebDav, Sync, WebDav};
 use meditate_core::Database;
@@ -260,14 +259,7 @@ fn replay_events_covers_every_entity_kind_in_one_batch() {
             false,
         )
         .expect("vibration pattern");
-    a.insert_interval_bell(
-        IntervalBellKind::Interval,
-        meditate_core::bells::BellTime::new(5, meditate_core::bells::TimeUnit::Min),
-        meditate_core::bells::BellTime::new(60, meditate_core::bells::TimeUnit::Sec), meditate_core::bells::BellTime::ZERO,
-        &custom_sound_uuid,
-        &pattern_uuid,
-        SignalMode::Sound,
-    )
+    a.insert_interval_bell(&meditate_core::db::IntervalBell { kind: IntervalBellKind::Interval, time: meditate_core::bells::BellTime::new(5, meditate_core::bells::TimeUnit::Min), jitter: meditate_core::bells::BellTime::new(60, meditate_core::bells::TimeUnit::Sec), sound_uuid: meditate_core::db::BellSoundUuid::new(&custom_sound_uuid), vibration_pattern_uuid: meditate_core::db::VibrationPatternUuid::new(&pattern_uuid), ..meditate_core::db::IntervalBell::new_default() })
     .expect("interval bell");
     a.insert_preset_with_uuid(
         "33333333-aaaa-bbbb-cccc-444444444444",
@@ -640,14 +632,7 @@ fn fresh_device_recovers_full_state_from_remote_via_sync() {
         BellSoundCategory::General,
     )
     .expect("bell sound");
-    source.insert_interval_bell(
-        IntervalBellKind::Interval,
-        meditate_core::bells::BellTime::new(7, meditate_core::bells::TimeUnit::Min),
-        meditate_core::bells::BellTime::new(42, meditate_core::bells::TimeUnit::Sec), meditate_core::bells::BellTime::ZERO,
-        sound_uuid,
-        &pattern_uuid,
-        SignalMode::Sound,
-    )
+    source.insert_interval_bell(&meditate_core::db::IntervalBell { kind: IntervalBellKind::Interval, time: meditate_core::bells::BellTime::new(7, meditate_core::bells::TimeUnit::Min), jitter: meditate_core::bells::BellTime::new(42, meditate_core::bells::TimeUnit::Sec), sound_uuid: meditate_core::db::BellSoundUuid::new(sound_uuid), vibration_pattern_uuid: meditate_core::db::VibrationPatternUuid::new(&pattern_uuid), ..meditate_core::db::IntervalBell::new_default() })
     .expect("interval bell");
     let source_label_rowid = list_labels_from_db(&source)
         .unwrap()
@@ -930,7 +915,6 @@ fn label_from_a_reaches_c_via_b_through_the_shared_remote() {
 fn every_bells_volume_reaches_the_other_device() {
     use meditate_core::bell_volume::BellVolume;
     use meditate_core::db::BoxBreathPhaseId;
-    use meditate_core::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
     use meditate_core::settings_keys::{end_bell_volume_key_for_mode, STARTING_BELL_VOLUME_KEY};
 
     let tempdir = tempfile::tempdir().expect("tempdir");
@@ -938,21 +922,19 @@ fn every_bells_volume_reaches_the_other_device() {
     let a = open_test_db(&tempdir, "device_a");
     a.set_setting(STARTING_BELL_VOLUME_KEY, "15").unwrap();
     a.set_setting(end_bell_volume_key_for_mode(SessionMode::Guided), "80").unwrap();
-    let rowid = a
-        .insert_interval_bell(
-            IntervalBellKind::Interval, meditate_core::bells::BellTime::new(5, meditate_core::bells::TimeUnit::Min), meditate_core::bells::BellTime::ZERO, meditate_core::bells::BellTime::ZERO, BUNDLED_BOWL_UUID,
-            BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        )
+    let uuid = a
+        .insert_interval_bell(&meditate_core::db::IntervalBell { kind: IntervalBellKind::Interval, time: meditate_core::bells::BellTime::new(5, meditate_core::bells::TimeUnit::Min), ..meditate_core::db::IntervalBell::new_default() })
         .unwrap();
-    let bell = a.find_interval_bell_by_id(rowid).unwrap().unwrap();
+    let bell = a.list_interval_bells().unwrap().into_iter().find(|b| b.uuid == uuid).unwrap();
     a.update_interval_bell(&meditate_core::IntervalBell {
         volume: BellVolume::from_percent(35.0),
         ..bell
     })
     .unwrap();
-    a.set_box_breath_phase(
-        BoxBreathPhaseId::Out, true, SignalMode::Sound, BUNDLED_BOWL_UUID,
-        BUNDLED_PATTERN_PULSE_UUID, BellVolume::from_percent(95.0),
+    meditate_core::bells::edit_slot_bell(
+        &a,
+        meditate_core::bell_volume::BellSlot::BoxBreathCue(BoxBreathPhaseId::Out),
+        &meditate_core::bells::SlotEdit { on: Some(true), volume: Some(BellVolume::from_percent(95.0)), ..Default::default() },
     )
     .unwrap();
     sync_for(&a, &remote, &tempdir, "device_a").sync().expect("A push");

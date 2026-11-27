@@ -297,7 +297,7 @@ count, the Manage Bells switches and the preset subtitle share.
 **Signal mode has two levels.** Each bell and cue has its own
 `signal_mode` (Sound, Vibration or Both; stored default Sound). Each
 mode has a "what plays" override on the Setup view (default Both).
-`bells::channel_allowed` ANDs the two per channel, and Session puts
+`bells::effective_signal_mode` ANDs the two per channel, and Session puts
 the result into the Fire effect. The override defaults to Both
 because it is a cap: Both means "no extra cap", so each bell's own
 choice decides. On a device without a vibration motor the stored

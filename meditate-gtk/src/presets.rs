@@ -369,21 +369,13 @@ fn build_star_button(
     app: &MeditateApplication,
     rebuilder: crate::Rebuilder,
 ) -> gtk::Button {
-    use meditate_core::preset_config::StarVisualState;
-    let star_state = StarVisualState::from_is_starred(preset.is_starred);
-    let icon_name = match star_state {
-        StarVisualState::Starred => "starred-symbolic",
-        StarVisualState::Unstarred => "non-starred-symbolic",
+    let (icon_name, css, tooltip) = if preset.is_starred {
+        ("starred-symbolic", "preset-star-on", gettext("Remove from home list"))
+    } else {
+        ("non-starred-symbolic", "dimmed", gettext("Pin to home list"))
     };
     let icon = gtk::Image::from_icon_name(icon_name);
-    icon.add_css_class(match star_state {
-        StarVisualState::Starred => "preset-star-on",
-        StarVisualState::Unstarred => "dimmed",
-    });
-    let tooltip = match star_state {
-        StarVisualState::Starred => gettext("Remove from home list"),
-        StarVisualState::Unstarred => gettext("Pin to home list"),
-    };
+    icon.add_css_class(css);
     let btn = gtk::Button::builder()
         .child(&icon)
         .css_classes(["flat", "circular"])

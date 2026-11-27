@@ -1258,7 +1258,7 @@ mod tests {
             guided_file_uuid: None,
             guided_file_name: None,
         }).unwrap();
-        db.insert_interval_bell(IntervalBellKind::Interval, crate::bells::BellTime::new(5, crate::bells::TimeUnit::Min), crate::bells::BellTime::ZERO, crate::bells::BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: crate::bells::BellTime::new(5, crate::bells::TimeUnit::Min), ..crate::db::IntervalBell::new_default() }).unwrap();
         db.insert_bell_sound("Custom", "/p/c.wav", false, "audio/wav", BellSoundCategory::General).unwrap();
         db.insert_preset("Sitting", SessionMode::Timer, r#"{}"#).unwrap();
         db.insert_guided_file_with_uuid("gf-1", "Track", "/p/t.ogg", 300, false).unwrap();
@@ -2014,10 +2014,8 @@ mod tests {
         a.update_preset_name(preset, "Quiet").unwrap();
         a.update_preset_starred(preset, StarredState::Starred).unwrap();
         a.update_preset_config(preset, r#"{"a":2}"#).unwrap();
-        let bell = a.insert_interval_bell(IntervalBellKind::Interval, BellTime::new(90, TimeUnit::Sec),
-            BellTime::new(1, TimeUnit::Min), BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID,
-            SignalMode::Both).unwrap();
-        let bell = a.find_interval_bell_by_id(bell).unwrap().unwrap();
+        let bell = a.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(90, TimeUnit::Sec), jitter: BellTime::new(1, TimeUnit::Min), signal_mode: SignalMode::Both, ..crate::db::IntervalBell::new_default() }).unwrap();
+        let bell = a.list_interval_bells().unwrap().into_iter().find(|b| b.uuid == bell).unwrap();
         a.update_interval_bell(&crate::db::IntervalBell { volume: BellVolume::from_percent(40.0), ..bell.clone() }).unwrap();
         a.copy_interval_bell(&bell, &bell, "b0000000-0000-4000-8000-00000000000b").unwrap();
         a.set_box_breath_phase(BoxBreathPhaseId::HoldIn, true, SignalMode::Vibration,

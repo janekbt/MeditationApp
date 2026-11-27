@@ -239,28 +239,6 @@ pub fn picker_years(today_year: i32) -> Vec<i32> {
     (2000..=today_year).rev().collect()
 }
 
-/// Interval-bell editor kind chip index ↔ core kind. Chip order:
-/// Every N min, At N min, N min before end. An unknown index is
-/// core's default kind.
-pub fn bell_kind_index(kind: meditate_core::db::IntervalBellKind) -> i32 {
-    use meditate_core::db::IntervalBellKind as K;
-    match kind {
-        K::Interval => 0,
-        K::FixedFromStart => 1,
-        K::FixedFromEnd => 2,
-    }
-}
-
-pub fn bell_kind_from_index(index: i32) -> meditate_core::db::IntervalBellKind {
-    use meditate_core::db::IntervalBellKind as K;
-    match index {
-        0 => K::Interval,
-        1 => K::FixedFromStart,
-        2 => K::FixedFromEnd,
-        _ => meditate_core::bells::DEFAULT_NEW_BELL_KIND,
-    }
-}
-
 /// The interval editor's number and unit switch (0 s, 1 min) as a
 /// bell time, clamped to core's range for that unit.
 pub fn bell_time_from_editor(
@@ -313,14 +291,18 @@ pub fn signal_mode_to_chip_index(m: meditate_core::SignalMode) -> i32 {
 
 /// Who opened the bell-sound or pattern chooser, so a pick (and a
 /// sound preview's volume) goes back to that bell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChooserTarget {
-    #[default]
-    StartingBell,
-    EndBell,
+    /// A Setup bell, written through core's slot writer.
+    Bell(meditate_core::bell_volume::BellSlot),
     /// Staged into the interval-bell editor; saved with the bell.
     IntervalEditor,
-    BoxBreathCue(meditate_core::db::BoxBreathPhaseId),
+}
+
+impl Default for ChooserTarget {
+    fn default() -> Self {
+        Self::Bell(meditate_core::bell_volume::BellSlot::Starting)
+    }
 }
 
 impl TimerMode {
@@ -621,12 +603,12 @@ impl AppState {
     }
 }
 
-/// The bell a Setup-view Volume row edits, by the row's slot name in
+/// The Setup bell a row's controls edit, by its slot name in
 /// `main.slint` ("start", "end", "in", "holdin", "out", "holdout").
 /// `mode` is the Setup view's mode, whose end bell "end" means.
 /// `None` for "interval": the bell editor stages that volume and saves
 /// it with the bell.
-pub fn volume_slot(
+pub fn bell_slot(
     name: &str,
     mode: meditate_core::SessionMode,
 ) -> Option<meditate_core::bell_volume::BellSlot> {
@@ -2146,7 +2128,7 @@ mod tests {
         for gone in ["fn signal_mode_index(", "fn signal_mode_db_str(", "fn signal_mode_from_index(", "chooser_target: Rc<Cell<u8>>"] {
             assert!(!lib.contains(gone), "{gone}");
         }
-        assert!(lib.contains("ChooserTarget::BoxBreathCue(phase) =>"));
+        assert!(lib.contains("ChooserTarget::Bell(slot) =>"), "one pick arm for every Setup bell");
     }
 
     #[test]
@@ -2243,16 +2225,16 @@ mod tests {
         use meditate_core::bell_volume::BellSlot;
         use meditate_core::db::BoxBreathPhaseId as P;
         use meditate_core::SessionMode;
-        assert_eq!(volume_slot("start", SessionMode::Timer), Some(BellSlot::Starting));
+        assert_eq!(bell_slot("start", SessionMode::Timer), Some(BellSlot::Starting));
         for mode in [SessionMode::Timer, SessionMode::Guided, SessionMode::BoxBreath] {
-            assert_eq!(volume_slot("end", mode), Some(BellSlot::End(mode)));
+            assert_eq!(bell_slot("end", mode), Some(BellSlot::End(mode)));
         }
-        assert_eq!(volume_slot("in", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::In)));
-        assert_eq!(volume_slot("holdin", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::HoldIn)));
-        assert_eq!(volume_slot("out", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::Out)));
-        assert_eq!(volume_slot("holdout", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::HoldOut)));
-        assert_eq!(volume_slot("interval", SessionMode::Timer), None);
-        assert_eq!(volume_slot("", SessionMode::Timer), None);
+        assert_eq!(bell_slot("in", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::In)));
+        assert_eq!(bell_slot("holdin", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::HoldIn)));
+        assert_eq!(bell_slot("out", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::Out)));
+        assert_eq!(bell_slot("holdout", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::HoldOut)));
+        assert_eq!(bell_slot("interval", SessionMode::Timer), None);
+        assert_eq!(bell_slot("", SessionMode::Timer), None);
     }
 
     /// Every Volume row in the UI uses a slot name the mapping knows.
@@ -2274,7 +2256,7 @@ mod tests {
         assert_eq!(names, ["end", "holdin", "holdout", "in", "interval", "out", "start"]);
         for name in names {
             assert!(
-                name == "interval" || volume_slot(name, meditate_core::SessionMode::Timer).is_some(),
+                name == "interval" || bell_slot(name, meditate_core::SessionMode::Timer).is_some(),
                 "{name}",
             );
         }
@@ -2531,10 +2513,6 @@ mod tests {
     fn drop_files_take_one_path_and_report_failures() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
-        let body = |src: &str, sig: &str| {
-            let at = src.find(sig).expect(sig);
-            src[at..at + src[at..].find("\n}\n").unwrap()].to_string()
-        };
         let guided = read("src/guided.rs");
         let widget = read("src/widget.rs");
         for (src, name) in [(&guided, "guided.rs"), (&widget, "widget.rs")] {
@@ -2828,7 +2806,7 @@ mod tests {
         let at = code.find("fn apply_preset_json(").unwrap();
         let apply = &code[at..at + code[at..].find("\n}\n").unwrap()];
         // Every failure says so: a bad config, the apply (the length is part of it).
-        assert!(apply.contains("show_notice(ui, ui.global::<Tr>().invoke_save_failed(), None, 4);"), "a bad config");
+        assert!(apply.contains("show_notice(ui, ui.global::<Tr>().invoke_preset_unreadable(), None, 4);"), "a bad config");
         assert!(apply.contains("if !setting_saved(ui, \"preset.apply\", outcome)"), "the apply");
         assert_eq!(apply.matches("return false;").count(), 2, "no failure path stays silent");
 
@@ -2887,7 +2865,7 @@ mod tests {
         for f in ["fn bell_sound_name(", "fn pattern_name("] {
             let body = code.find(f).unwrap();
             let body = &code[body..body + code[body..].find("\n}\n").unwrap()];
-            assert!(body.contains("resolved_name_text(ui,"), "{f} goes through core's resolver");
+            assert!(body.contains("name_or_unreadable(ui,"), "{f} goes through core's resolver");
             assert!(!body.contains("unwrap_or_default()"), "{f}: no silent blank");
         }
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
@@ -2939,7 +2917,7 @@ mod tests {
         let eb = code.find("ui.on_end_bell_toggled(").unwrap();
         let eb = &code[eb..eb + 900];
         let guard = eb.find("end_bell_row_sensitive(").expect("ignores the greyed row");
-        assert!(guard < eb.find("write_global_setting(").unwrap(), "before the write");
+        assert!(guard < eb.find("write_slot(").unwrap(), "before the write");
 
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         assert_eq!(slint.matches("enabled: root.end-bell-sensitive;").count(), 1, "the one End Bell row, shared by all modes");
@@ -2972,22 +2950,6 @@ mod tests {
     // ── Interval-bell editor takes core's defaults and limits ───
 
     #[test]
-    fn bell_kind_index_round_trips() {
-        use meditate_core::db::IntervalBellKind as K;
-        for kind in [K::Interval, K::FixedFromStart, K::FixedFromEnd] {
-            assert_eq!(bell_kind_from_index(bell_kind_index(kind)), kind);
-        }
-        assert_eq!(bell_kind_index(K::Interval), 0, "the editor's chip order");
-        assert_eq!(bell_kind_index(K::FixedFromEnd), 2);
-    }
-
-    #[test]
-    fn an_unknown_kind_index_is_cores_default_kind() {
-        assert_eq!(bell_kind_from_index(-1), meditate_core::bells::DEFAULT_NEW_BELL_KIND);
-        assert_eq!(bell_kind_from_index(9), meditate_core::bells::DEFAULT_NEW_BELL_KIND);
-    }
-
-    #[test]
     fn an_editor_number_and_unit_become_a_bell_time() {
         use meditate_core::bells::{BellTime, BellTimeField::*, TimeUnit::*};
         // Unit switch: 0 is s, 1 is min, as laid out.
@@ -3012,11 +2974,7 @@ mod tests {
         let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
         let create = code.find("ui.on_create_interval_bell_tap(").unwrap();
         let create = &code[create..create + 2000];
-        for want in [
-            "DEFAULT_NEW_BELL_KIND", "DEFAULT_NEW_BELL_TIME", "DEFAULT_NEW_BELL_SIGNAL_MODE",
-        ] {
-            assert!(create.contains(want), "new bell uses {want}");
-        }
+        assert!(create.contains("IntervalBell::new_default()"), "a new bell starts from core's defaults");
         for literal in ["set_ie_kind(0)", "set_ie_time(5)", "set_ie_signal_mode(0)"] {
             assert!(!create.contains(literal), "{literal} copies a core default");
         }
@@ -5457,6 +5415,55 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_preset_says_so() {
+        // A preset with an entry this version can't read (a newer
+        // version's, over sync) changes nothing and says why.
+        let code = ui_code();
+        let apply = ui_fn(&code, "fn apply_preset_json(");
+        let failed = &apply[..apply.find("lock_db()").unwrap()];
+        assert!(failed.contains("invoke_preset_unreadable()"), "{failed}");
+        assert!(!failed.contains("invoke_save_failed()"), "not a failed save");
+        assert!(failed.contains("return false"), "nothing is applied");
+    }
+
+    #[test]
+    fn an_unreadable_sound_library_says_so_once() {
+        // #365: a failed read leaves the names empty, never "Missing",
+        // and says so once, without taking an Undo offer's place.
+        let code = ui_code();
+        let say = ui_fn(&code, "fn say_names_unreadable(");
+        assert!(say.contains("invoke_names_unreadable()"));
+        assert!(say.contains("ui.get_snackbar_text() == text"), "not again while it shows");
+        assert!(say.contains("SAYING.replace(true)"), "one at a time");
+        assert!(say.contains("show_notice_when_free(ui.as_weak(), text, Duration::ZERO, names_still_unreadable)"), "waits for a free snackbar");
+        let due = ui_fn(&code, "fn names_still_unreadable(");
+        let freed = due.find("SAYING.set(false);").expect("free again once due, not on a timer");
+        let healed = due.find("refresh_bell_rows(ui);").expect("readable again: the names, not a false alarm");
+        assert!(freed < healed && due.contains("!readable"));
+        assert!(ui_fn(&code, "fn name_or_unreadable(").contains("names_read(ui, read)"));
+        assert!(ui_fn(&code, "fn names_read<").contains("say_names_unreadable(ui)"));
+        for f in ["fn refresh_bell_rows(", "fn populate_interval_bells(", "fn refresh_boxbreath_cues(", "fn bell_sound_name(", "fn pattern_name("] {
+            let body = ui_fn(&code, f);
+            assert!(!body.contains("list_bell_sounds().unwrap_or_default()"), "{f} turns a failed read into Missing");
+            assert!(body.contains("name_or_unreadable(") || body.contains("names_read("), "{f}");
+        }
+    }
+
+    #[test]
+    fn a_new_bell_with_a_changed_volume_is_saved_once() {
+        // #422: a new bell is one write with its volume, so a failure
+        // can't leave a bell behind that a second Save adds again.
+        let code = ui_code();
+        let save = handler(&code, "interval_editor_save");
+        assert_eq!(save.matches("insert_interval_bell(").count(), 1, "one insert");
+        let bell = &save[save.find("meditate_core::IntervalBell {").expect("one bell from the editor")..];
+        let bell = &bell[..bell.find("..original").unwrap()];
+        assert!(bell.contains("volume,"), "the editor's volume goes into it");
+        assert!(!save.contains("find_interval_bell_by_id"), "no look-up after it");
+        assert!(!save.contains("update_interval_bell("), "no second write");
+    }
+
+    #[test]
     fn failed_dialog_writes_say_so_and_close() {
         // #80: a write that fails says so, offers no Undo, and leaves
         // the dialog usable for the next try.
@@ -5715,7 +5722,7 @@ mod tests {
             "fn write_stopwatch_for_mode(", "fn write_keep_awake_for_mode(",
             "fn write_label_active_for_mode(", "fn write_label_uuid_for_mode(",
             "fn write_signal_mode_for_mode(", "fn write_breathing(",
-            "fn write_timer_session_secs(", "fn write_global_setting(", "fn write_bb_phase(",
+            "fn write_timer_session_secs(", "fn write_global_setting(", "fn write_slot(",
         ] {
             let body = fn_body(helper);
             assert!(body.contains("ui: &MainWindow"), "{helper} has the window");
@@ -5731,7 +5738,7 @@ mod tests {
         }
         // A volume that didn't save plays no preview.
         let volume = handler(&code, "bell_volume_released");
-        let write = volume.find("bell_volume::write(").unwrap();
+        let write = volume.find("edit_slot_bell(").unwrap();
         assert!(volume[..write].contains("setting_saved(") || volume[write..].contains("setting_saved("));
         assert!(volume.find("setting_saved(").unwrap() < volume.find("play_volume_preview(").unwrap());
         // The accent springs back without being applied.

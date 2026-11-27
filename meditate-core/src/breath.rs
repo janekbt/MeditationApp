@@ -27,7 +27,8 @@ pub enum Phase {
 /// them. A consolidation pass would fold these into a single enum
 /// once the conversion's ergonomic cost is judged worth the
 /// untyping; tracked in the backlog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum BoxBreathPhaseId {
     In,
     HoldIn,

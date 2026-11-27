@@ -493,7 +493,7 @@ mod tests {
         let imp = read("src/timer/imp.rs");
         let refresh = method(&imp, "    pub(crate) fn refresh_volume_rows(&self) {");
         let flush = refresh.find("self.flush_volume_rows()").expect("pending saves are written first");
-        assert!(flush < refresh.find("bell_volume::read").unwrap());
+        assert!(flush < refresh.find("setup_slot_bell(").unwrap());
     }
 
     /// Start within 0.4 s of a Starting Bell drag rang the bell at

@@ -6,6 +6,8 @@
 use super::*;
 
 use app::{signal_mode_from_chip_index, signal_mode_to_chip_index, AppState, ChooserTarget, TimerMode};
+use meditate_core::bell_volume::BellSlot;
+use meditate_core::bells::SlotEdit;
 use meditate_core::preview::{PreviewAction, PreviewToggle};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1807,10 +1809,14 @@ fn apply_preset_json(
     timer_session_secs: &std::rc::Rc<std::cell::Cell<u32>>,
 ) -> bool {
     use meditate_core::preset_config::PresetConfig;
-    let Ok(cfg) = PresetConfig::from_json(json) else {
-        meditate_core::log("preset.apply", "config_json parse failed");
-        show_notice(ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
-        return false;
+    // A newer version's entry, over sync: nothing is applied.
+    let cfg = match PresetConfig::from_json(json) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            meditate_core::log("preset.apply", &format!("unreadable: {e}"));
+            show_notice(ui, ui.global::<Tr>().invoke_preset_unreadable(), None, 4);
+            return false;
+        }
     };
     // Core stores all of it, the length included, or nothing; the
     // reload shows what is stored.
@@ -2912,7 +2918,7 @@ fn commit_pending_deletes(
     // Keeps pagination offsets right for the next "Load more".
     loaded.borrow_mut().retain(|(id, _)| !deleted.contains(id));
     if deleted.len() < drained.len() {
-        show_notice_when_free(ui.as_weak(), ui.global::<Tr>().invoke_delete_failed(), Duration::ZERO);
+        show_notice_when_free(ui.as_weak(), ui.global::<Tr>().invoke_delete_failed(), Duration::ZERO, |_| true);
     }
     ui.set_snackbar_visible(false);
     render_log_feed(ui, loaded, pending);
@@ -3450,7 +3456,53 @@ fn bell_sound_name(ui: &MainWindow, uuid: &str) -> String {
         let Some(db) = lock_db() else { return String::new(); };
         meditate_core::bells::resolve_sound_name(&db, uuid)
     };
-    resolved_name_text(ui, name)
+    name_or_unreadable(ui, name)
+}
+
+/// A row's sound or pattern name. A failed read leaves it empty and
+/// says so, never "Missing", which would have the user re-pick a
+/// sound that is fine (#365).
+fn name_or_unreadable(ui: &MainWindow, read: meditate_core::db::Result<meditate_core::bells::ResolvedName>) -> String {
+    names_read(ui, read).map(|name| resolved_name_text(ui, name)).unwrap_or_default()
+}
+
+/// A sound or pattern read; a failed one is logged and said once.
+fn names_read<T>(ui: &MainWindow, read: meditate_core::db::Result<T>) -> Option<T> {
+    read.map_err(|e| {
+        meditate_core::log("bells.names", &format!("failed: {e:?}"));
+        say_names_unreadable(ui);
+    })
+    .ok()
+}
+
+thread_local! {
+    /// A "can't be read" notice is waiting or showing.
+    static SAYING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// "Sounds and patterns can't be read", once for a refresh that fails
+/// at every row, and only when no other notice (an Undo offer) is up.
+fn say_names_unreadable(ui: &MainWindow) {
+    let text = ui.global::<Tr>().invoke_names_unreadable();
+    let showing = ui.get_snackbar_visible() && ui.get_snackbar_text() == text;
+    if showing || SAYING.replace(true) {
+        return;
+    }
+    show_notice_when_free(ui.as_weak(), text, Duration::ZERO, names_still_unreadable);
+}
+
+/// Whether the waiting "can't be read" notice is still due once the
+/// snackbar is free. It frees the next one; when the names read again
+/// by now (a lock that passed), they are filled in instead of a false
+/// alarm.
+fn names_still_unreadable(ui: &MainWindow) -> bool {
+    SAYING.set(false);
+    let readable = lock_db().is_some_and(|db| db.list_bell_sounds().is_ok() && meditate_core::db::list_vibration_patterns_from_db(&db).is_ok());
+    if readable {
+        refresh_bell_rows(ui);
+        populate_interval_bells(ui);
+    }
+    !readable
 }
 
 /// Resolve a bell-sound uuid to its file on this device through
@@ -3501,7 +3553,7 @@ fn pattern_name(ui: &MainWindow, uuid: &str) -> String {
         let Some(db) = lock_db() else { return String::new(); };
         meditate_core::bells::resolve_pattern_name(&db, uuid)
     };
-    resolved_name_text(ui, name)
+    name_or_unreadable(ui, name)
 }
 
 /// Feed the real system insets into the UI (P8). No-op while the
@@ -3557,82 +3609,83 @@ fn end_bell_row_sensitive(mode: meditate_core::SessionMode) -> bool {
 /// bundled bowl). Mirrors GTK's `refresh_*_bell_sound_subtitle`
 /// + enable-expansion init.
 fn refresh_bell_rows(ui: &MainWindow) {
-    use meditate_core::settings_keys::{self as keys, read_bool, read_signal_mode, read_str};
-    use meditate_core::seeds::{BUNDLED_BOWL_UUID as BOWL, BUNDLED_PATTERN_PULSE_UUID as PULSE};
+    use meditate_core::bells::{slot_bell_or_default, slot_pattern_name, slot_sound_name};
+    use meditate_core::settings_keys::{read_bool, read_str};
     let eb_mode = setup_session_mode(ui);
     {
         let Some(db) = lock_db() else { return; };
-        let library = db.list_bell_sounds().unwrap_or_default();
-        let sound = |key: &str| resolved_name_text(ui, meditate_core::bells::sound_name(&read_str(&db, key, BOWL), &library));
-        let pattern = |key: &str| resolved_name_text(ui, meditate_core::bells::resolve_pattern_name(&db, &read_str(&db, key, PULSE)));
-        let signal = |key: &str| signal_mode_to_chip_index(read_signal_mode(&db, key, meditate_core::SignalMode::Sound));
-        // Unset or unreadable is the middle.
-        let volume = |key: &str| meditate_core::bell_volume::BellVolume::parse(&read_str(&db, key, "")).percent().into();
-        ui.set_starting_bell_active(read_bool(&db, "starting_bell_active", false));
+        let starting = slot_bell_or_default(&db, BellSlot::Starting);
+        let end = slot_bell_or_default(&db, BellSlot::End(eb_mode));
+        let sound = |slot| name_or_unreadable(ui, slot_sound_name(&db, slot));
+        let pattern = |slot| name_or_unreadable(ui, slot_pattern_name(&db, slot));
+        ui.set_starting_bell_active(starting.on);
         // End Bell row from core: off and greyed while the mode's
         // Stopwatch is on (no end to ring at), else the stored choice.
         // Mirrors GTK's refresh_end_bell_dependent_ui.
         let row = end_bell_row(&db, eb_mode);
         ui.set_end_bell_sensitive(row.sensitive);
         ui.set_end_bell_active(row.active);
-        ui.set_starting_bell_sound_name(sound("starting_bell_sound").into());
-        ui.set_end_bell_sound_name(sound(keys::end_bell_sound_key_for_mode(eb_mode)).into());
-        ui.set_starting_bell_signal_mode(signal("starting_bell_signal_mode"));
-        ui.set_end_bell_signal_mode(signal(keys::end_bell_signal_mode_key_for_mode(eb_mode)));
-        ui.set_starting_bell_pattern_name(pattern("starting_bell_pattern").into());
-        ui.set_end_bell_pattern_name(pattern(keys::end_bell_pattern_key_for_mode(eb_mode)).into());
-        ui.set_starting_bell_volume(volume(keys::STARTING_BELL_VOLUME_KEY));
-        ui.set_end_bell_volume(volume(keys::end_bell_volume_key_for_mode(eb_mode)));
+        ui.set_starting_bell_sound_name(sound(BellSlot::Starting).into());
+        ui.set_end_bell_sound_name(sound(BellSlot::End(eb_mode)).into());
+        ui.set_starting_bell_signal_mode(signal_mode_to_chip_index(starting.cue.signal_mode));
+        ui.set_end_bell_signal_mode(signal_mode_to_chip_index(end.cue.signal_mode));
+        ui.set_starting_bell_pattern_name(pattern(BellSlot::Starting).into());
+        ui.set_end_bell_pattern_name(pattern(BellSlot::End(eb_mode)).into());
+        ui.set_starting_bell_volume(starting.cue.volume.percent().into());
+        ui.set_end_bell_volume(end.cue.volume.percent().into());
         ui.set_prep_time_active(read_bool(&db, "preparation_time_active", false));
         let prep = read_str(&db, "preparation_time_secs", &meditate_core::format::PREP_SECS_DEFAULT.to_string());
         ui.set_prep_time_secs(meditate_core::format::parse_prep_secs(&prep) as i32);
-        ui.set_interval_bells_active(read_bool(&db, "interval_bells_active", false));
+        ui.set_interval_bells_active(read_bool(&db, meditate_core::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, false));
         ui.set_interval_bells_summary(interval_bells_summary(ui, &db).into());
     }
     // Box Breath per-phase cues (B-7); takes the lock itself.
     refresh_boxbreath_cues(ui);
 }
 
-/// Map a Box-Breath phase tag to its core id. Tags match the
-/// Slint `bbc-<tag>-*` property prefixes.
-fn bb_phase(tag: &str) -> meditate_core::db::BoxBreathPhaseId {
-    use meditate_core::db::BoxBreathPhaseId as P;
-    match tag {
-        "holdin" => P::HoldIn,
-        "out" => P::Out,
-        "holdout" => P::HoldOut,
-        _ => P::In,
-    }
-}
-
-/// Read a Box-Breath phase's persisted sound / pattern uuid (for
-/// seeding the chooser check-mark). Defaults to the bundled
-/// bowl / pulse when the row is somehow missing.
-fn bb_phase_uuids(
-    phase: meditate_core::db::BoxBreathPhaseId,
-) -> (String, String) {
-    let bowl = meditate_core::seeds::BUNDLED_BOWL_UUID.to_string();
-    let pulse = meditate_core::seeds::BUNDLED_PATTERN_PULSE_UUID.to_string();
-    let Some(db) = lock_db() else { return (bowl, pulse); };
-    match db.get_box_breath_phase(phase) {
-        Ok(Some(r)) => {
-            (r.sound_uuid.to_string(), r.pattern_uuid.to_string())
-        }
-        _ => (bowl, pulse),
-    }
-}
-
-/// Change one Box-Breath phase as `edit` says, on the row as stored
-/// now, so a value saved since (the volume) stays (#325). A failure
-/// says so; a row not seeded yet is made first.
-fn write_bb_phase(
-    ui: &MainWindow,
-    phase: meditate_core::db::BoxBreathPhaseId,
-    edit: impl Fn(&mut meditate_core::db::BoxBreathPhase),
-) {
+/// Change a Setup bell as `edit` says, through core's slot writer, on
+/// what is stored now (#325); a failure says so.
+fn write_slot(ui: &MainWindow, slot: meditate_core::bell_volume::BellSlot, edit: &SlotEdit) {
     if RELOADING.get() { return; }
-    let res = lock_db().map(|db| db.edit_box_breath_phase(phase, edit));
-    setting_saved(ui, "settings.bb_phase", res);
+    let res = lock_db().map(|db| meditate_core::bells::edit_slot_bell(&db, slot, edit));
+    setting_saved(ui, "settings.bell", res);
+}
+
+/// A Setup bell as stored; its defaults without a database, so a
+/// chooser still opens (a pick then says "Save failed").
+fn setup_slot_bell(slot: BellSlot) -> meditate_core::bells::SlotBell {
+    lock_db().map_or_else(|| meditate_core::bells::SlotBell::default_for(slot), |db| meditate_core::bells::slot_bell_or_default(&db, slot))
+}
+
+/// Open the sound chooser for `target`, its sound ticked: a Setup
+/// bell's stored one, the editor's staged one. Box Breath phases open
+/// on the Box Breath sounds.
+fn open_bell_chooser(ui: &MainWindow, target: ChooserTarget, at: &Cell<ChooserTarget>, current: &RefCell<String>) {
+    use meditate_core::db::BellSoundCategory as C;
+    let (uuid, category) = match target {
+        ChooserTarget::Bell(slot) => {
+            let uuid = setup_slot_bell(slot).cue.sound_uuid.0;
+            let breath = matches!(slot, meditate_core::bell_volume::BellSlot::BoxBreathCue(_));
+            (uuid, if breath { C::BoxBreath } else { C::General })
+        }
+        ChooserTarget::IntervalEditor => (ui.get_ie_sound_uuid().to_string(), C::General),
+    };
+    at.set(target);
+    BELL_CHOOSER_CATEGORY.set(u8::from(category == C::BoxBreath));
+    current.borrow_mut().clone_from(&uuid);
+    populate_bell_chooser(ui, &uuid, category);
+    ui.set_bell_chooser_page(true);
+}
+
+/// Open the pattern chooser for `target`, its pattern ticked.
+fn open_pattern_chooser(ui: &MainWindow, target: ChooserTarget, at: &Cell<ChooserTarget>) {
+    let uuid = match target {
+        ChooserTarget::Bell(slot) => setup_slot_bell(slot).cue.vibration_pattern_uuid.0,
+        ChooserTarget::IntervalEditor => ui.get_ie_pattern_uuid().to_string(),
+    };
+    at.set(target);
+    populate_pattern_chooser(ui, &uuid);
+    ui.set_pattern_chooser_page(true);
 }
 
 /// Push every Box-Breath phase's persisted cue state into the
@@ -3644,10 +3697,10 @@ fn refresh_boxbreath_cues(ui: &MainWindow) {
     use meditate_core::bells::ResolvedName;
     use meditate_core::db::BoxBreathPhaseId as P;
     ui.set_boxbreath_cues_active(
-        read_global_setting("boxbreath_cues_active", "false") == "true",
+        read_global_setting(meditate_core::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, "false") == "true",
     );
     let Some(db) = lock_db() else { return; };
-    let name = |n: ResolvedName| resolved_name_text(ui, n);
+    let name = |n: meditate_core::db::Result<ResolvedName>| name_or_unreadable(ui, n);
     for p in [P::In, P::HoldIn, P::Out, P::HoldOut] {
         let Ok(Some(r)) = db.get_box_breath_phase(p) else { continue; };
         let si = signal_mode_to_chip_index(r.signal_mode);
@@ -3776,13 +3829,14 @@ fn render_bell_title(
 fn populate_interval_bells(ui: &MainWindow) {
     let Some(db) = lock_db() else { return; };
     let limits = meditate_core::bells::RingLimits::from_db(&db);
-    let library = db.list_bell_sounds().unwrap_or_default();
+    // Unreadable: the names stay empty (#365).
+    let library = names_read(ui, db.list_bell_sounds());
     let items: Vec<IntervalBellRow> = db
         .list_interval_bells()
         .unwrap_or_default()
         .into_iter()
         .map(|b| {
-            let sound = resolved_name_text(ui, meditate_core::bells::sound_name(b.sound_uuid.as_str(), &library));
+            let sound = library.as_deref().map(|l| resolved_name_text(ui, meditate_core::bells::sound_name(b.sound_uuid.as_str(), l))).unwrap_or_default();
             let switch = meditate_core::bells::bell_row_switch_state(&b, limits);
             IntervalBellRow {
                 uuid: b.uuid.to_string().into(),
@@ -5895,11 +5949,7 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_starting_bell_toggled(move |value| {
             let Some(ui) = weak.upgrade() else { return; };
-            write_global_setting(&ui,
-                "starting_bell_active",
-                if value { "true" } else { "false" },
-            );
-            let _ = value;
+            write_slot(&ui, BellSlot::Starting, &SlotEdit { on: Some(value), ..Default::default() });
         });
     }
     {
@@ -5912,10 +5962,7 @@ fn build_ui() -> MainWindow {
                 if !end_bell_row_sensitive(setup_session_mode(&ui)) {
                     return;
                 }
-                write_global_setting(&ui,
-                    meditate_core::settings_keys::end_bell_active_key_for_mode(setup_session_mode(&ui)),
-                    if value { "true" } else { "false" },
-                );
+                write_slot(&ui, BellSlot::End(setup_session_mode(&ui)), &SlotEdit { on: Some(value), ..Default::default() });
             }
         });
     }
@@ -5926,15 +5973,7 @@ fn build_ui() -> MainWindow {
         ui.on_starting_bell_sound_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                bell_chooser_target.set(ChooserTarget::StartingBell);
-                let cur = read_global_setting(
-                    "starting_bell_sound",
-                    meditate_core::seeds::BUNDLED_BOWL_UUID,
-                );
-                BELL_CHOOSER_CATEGORY.set(0);
-                *bell_chooser_current.borrow_mut() = cur.clone();
-                populate_bell_chooser(&ui, &cur, meditate_core::db::BellSoundCategory::General);
-                ui.set_bell_chooser_page(true);
+                open_bell_chooser(&ui, ChooserTarget::Bell(BellSlot::Starting), &bell_chooser_target, &bell_chooser_current);
             }
             let _ = weak.clone();
         });
@@ -5946,15 +5985,7 @@ fn build_ui() -> MainWindow {
         ui.on_end_bell_sound_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                bell_chooser_target.set(ChooserTarget::EndBell);
-                let cur = read_global_setting(
-                    meditate_core::settings_keys::end_bell_sound_key_for_mode(setup_session_mode(&ui)),
-                    meditate_core::seeds::BUNDLED_BOWL_UUID,
-                );
-                BELL_CHOOSER_CATEGORY.set(0);
-                *bell_chooser_current.borrow_mut() = cur.clone();
-                populate_bell_chooser(&ui, &cur, meditate_core::db::BellSoundCategory::General);
-                ui.set_bell_chooser_page(true);
+                open_bell_chooser(&ui, ChooserTarget::Bell(BellSlot::End(setup_session_mode(&ui))), &bell_chooser_target, &bell_chooser_current);
             }
             let _ = weak.clone();
         });
@@ -6032,28 +6063,28 @@ fn build_ui() -> MainWindow {
         ui.on_boxbreath_cues_toggled(move |v| {
             let Some(ui) = weak.upgrade() else { return; };
             write_global_setting(&ui,
-                "boxbreath_cues_active",
+                meditate_core::settings_keys::BOXBREATH_CUES_ACTIVE_KEY,
                 if v { "true" } else { "false" },
             );
             let _ = v;
         });
     }
-    // Per-phase handlers. `tag` selects the core phase.
+    // Per-phase handlers.
     macro_rules! bbc_phase_handlers {
-        ($tag:literal,
+        ($phase:expr,
          $on_tog:ident, $on_sm:ident, $on_snd:ident, $on_pat:ident) => {
             {
                 let weak = ui.as_weak();
                 ui.$on_tog(move |v| {
                     let Some(ui) = weak.upgrade() else { return; };
-                    write_bb_phase(&ui, bb_phase($tag), |p| p.enabled = v);
+                    write_slot(&ui, BellSlot::BoxBreathCue($phase), &SlotEdit { on: Some(v), ..Default::default() });
                 });
             }
             {
                 let weak = ui.as_weak();
                 ui.$on_sm(move |i| {
                     let Some(ui) = weak.upgrade() else { return; };
-                    write_bb_phase(&ui, bb_phase($tag), |p| p.signal_mode = signal_mode_from_chip_index(i));
+                    write_slot(&ui, BellSlot::BoxBreathCue($phase), &SlotEdit { signal_mode: Some(signal_mode_from_chip_index(i)), ..Default::default() });
                 });
             }
             {
@@ -6063,12 +6094,7 @@ fn build_ui() -> MainWindow {
                 ui.$on_snd(move || {
                     {
                         let Some(ui) = weak.upgrade() else { return; };
-                        bell_chooser_target.set(ChooserTarget::BoxBreathCue(bb_phase($tag)));
-                        let (su, _) = bb_phase_uuids(bb_phase($tag));
-                        BELL_CHOOSER_CATEGORY.set(1);
-                        *bell_chooser_current.borrow_mut() = su.clone();
-                        populate_bell_chooser(&ui, &su, meditate_core::db::BellSoundCategory::BoxBreath);
-                        ui.set_bell_chooser_page(true);
+                        open_bell_chooser(&ui, ChooserTarget::Bell(BellSlot::BoxBreathCue($phase)), &bell_chooser_target, &bell_chooser_current);
                     }
                     let _ = weak.clone();
                 });
@@ -6079,10 +6105,7 @@ fn build_ui() -> MainWindow {
                 ui.$on_pat(move || {
                     {
                         let Some(ui) = weak.upgrade() else { return; };
-                        pattern_chooser_target.set(ChooserTarget::BoxBreathCue(bb_phase($tag)));
-                        let (_, pu) = bb_phase_uuids(bb_phase($tag));
-                        populate_pattern_chooser(&ui, &pu);
-                        ui.set_pattern_chooser_page(true);
+                        open_pattern_chooser(&ui, ChooserTarget::Bell(BellSlot::BoxBreathCue($phase)), &pattern_chooser_target);
                     }
                     let _ = weak.clone();
                 });
@@ -6090,22 +6113,22 @@ fn build_ui() -> MainWindow {
         };
     }
     bbc_phase_handlers!(
-        "in",
+        meditate_core::db::BoxBreathPhaseId::In,
         on_bbc_in_toggled, on_bbc_in_signal_mode_changed,
         on_bbc_in_sound_tap, on_bbc_in_pattern_tap
     );
     bbc_phase_handlers!(
-        "holdin",
+        meditate_core::db::BoxBreathPhaseId::HoldIn,
         on_bbc_holdin_toggled, on_bbc_holdin_signal_mode_changed,
         on_bbc_holdin_sound_tap, on_bbc_holdin_pattern_tap
     );
     bbc_phase_handlers!(
-        "out",
+        meditate_core::db::BoxBreathPhaseId::Out,
         on_bbc_out_toggled, on_bbc_out_signal_mode_changed,
         on_bbc_out_sound_tap, on_bbc_out_pattern_tap
     );
     bbc_phase_handlers!(
-        "holdout",
+        meditate_core::db::BoxBreathPhaseId::HoldOut,
         on_bbc_holdout_toggled, on_bbc_holdout_signal_mode_changed,
         on_bbc_holdout_sound_tap, on_bbc_holdout_pattern_tap
     );
@@ -6128,23 +6151,8 @@ fn build_ui() -> MainWindow {
                             bell_sound_name(&ui, uuid.as_str()).into(),
                         );
                     }
-                    ChooserTarget::EndBell => {
-                        write_global_setting(&ui,
-                            meditate_core::settings_keys::end_bell_sound_key_for_mode(setup_session_mode(&ui)),
-                            uuid.as_str(),
-                        );
-                        refresh_bell_rows(&ui);
-                    }
-                    ChooserTarget::BoxBreathCue(phase) => {
-                        // Box-Breath phase sound (B-7).
-                        write_bb_phase(&ui, phase, |p| p.sound_uuid = uuid.as_str().into());
-                        refresh_bell_rows(&ui);
-                    }
-                    ChooserTarget::StartingBell => {
-                        write_global_setting(&ui,
-                            "starting_bell_sound",
-                            uuid.as_str(),
-                        );
+                    ChooserTarget::Bell(slot) => {
+                        write_slot(&ui, slot, &SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() });
                         refresh_bell_rows(&ui);
                     }
                 }
@@ -6221,10 +6229,7 @@ fn build_ui() -> MainWindow {
         ui.on_starting_bell_signal_mode_changed(move |idx| {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                write_global_setting(&ui,
-                    "starting_bell_signal_mode",
-                    signal_mode_from_chip_index(idx).as_db_str(),
-                );
+                write_slot(&ui, BellSlot::Starting, &SlotEdit { signal_mode: Some(signal_mode_from_chip_index(idx)), ..Default::default() });
                 refresh_bell_rows(&ui);
             }
         });
@@ -6234,10 +6239,7 @@ fn build_ui() -> MainWindow {
         ui.on_end_bell_signal_mode_changed(move |idx| {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                write_global_setting(&ui,
-                    meditate_core::settings_keys::end_bell_signal_mode_key_for_mode(setup_session_mode(&ui)),
-                    signal_mode_from_chip_index(idx).as_db_str(),
-                );
+                write_slot(&ui, BellSlot::End(setup_session_mode(&ui)), &SlotEdit { signal_mode: Some(signal_mode_from_chip_index(idx)), ..Default::default() });
                 refresh_bell_rows(&ui);
             }
         });
@@ -6248,13 +6250,7 @@ fn build_ui() -> MainWindow {
         ui.on_starting_bell_pattern_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                pattern_chooser_target.set(ChooserTarget::StartingBell);
-                let cur = read_global_setting(
-                    "starting_bell_pattern",
-                    meditate_core::seeds::BUNDLED_PATTERN_PULSE_UUID,
-                );
-                populate_pattern_chooser(&ui, &cur);
-                ui.set_pattern_chooser_page(true);
+                open_pattern_chooser(&ui, ChooserTarget::Bell(BellSlot::Starting), &pattern_chooser_target);
             }
             let _ = weak.clone();
         });
@@ -6265,13 +6261,7 @@ fn build_ui() -> MainWindow {
         ui.on_end_bell_pattern_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                pattern_chooser_target.set(ChooserTarget::EndBell);
-                let cur = read_global_setting(
-                    meditate_core::settings_keys::end_bell_pattern_key_for_mode(setup_session_mode(&ui)),
-                    meditate_core::seeds::BUNDLED_PATTERN_PULSE_UUID,
-                );
-                populate_pattern_chooser(&ui, &cur);
-                ui.set_pattern_chooser_page(true);
+                open_pattern_chooser(&ui, ChooserTarget::Bell(BellSlot::End(setup_session_mode(&ui))), &pattern_chooser_target);
             }
             let _ = weak.clone();
         });
@@ -6293,23 +6283,8 @@ fn build_ui() -> MainWindow {
                             pattern_name(&ui, uuid.as_str()).into(),
                         );
                     }
-                    ChooserTarget::EndBell => {
-                        write_global_setting(&ui,
-                            meditate_core::settings_keys::end_bell_pattern_key_for_mode(setup_session_mode(&ui)),
-                            uuid.as_str(),
-                        );
-                        refresh_bell_rows(&ui);
-                    }
-                    ChooserTarget::BoxBreathCue(phase) => {
-                        // Box-Breath phase pattern (B-7).
-                        write_bb_phase(&ui, phase, |p| p.pattern_uuid = uuid.as_str().into());
-                        refresh_bell_rows(&ui);
-                    }
-                    ChooserTarget::StartingBell => {
-                        write_global_setting(&ui,
-                            "starting_bell_pattern",
-                            uuid.as_str(),
-                        );
+                    ChooserTarget::Bell(slot) => {
+                        write_slot(&ui, slot, &SlotEdit { pattern_uuid: Some(uuid.as_str().into()), ..Default::default() });
                         refresh_bell_rows(&ui);
                     }
                 }
@@ -7136,7 +7111,7 @@ fn build_ui() -> MainWindow {
         ui.on_interval_bells_toggled(move |value| {
             let Some(ui) = weak.upgrade() else { return; };
             write_global_setting(&ui,
-                "interval_bells_active",
+                meditate_core::settings_keys::INTERVAL_BELLS_ACTIVE_KEY,
                 if value { "true" } else { "false" },
             );
             let _ = value;
@@ -7196,33 +7171,15 @@ fn build_ui() -> MainWindow {
                 // Create mode — no original to preserve.
                 editing_ib.borrow_mut().take();
                 // Core's new-bell defaults, as GTK uses.
-                use meditate_core::bells::{
-                    BellTime, DEFAULT_NEW_BELL_KIND, DEFAULT_NEW_BELL_SIGNAL_MODE,
-                    DEFAULT_NEW_BELL_TIME,
-                };
-                ui.set_ie_kind(app::bell_kind_index(DEFAULT_NEW_BELL_KIND));
-                set_ie_times(&ui, DEFAULT_NEW_BELL_TIME, BellTime::ZERO, BellTime::ZERO);
-                ui.set_ie_sound_uuid(
-                    meditate_core::seeds::BUNDLED_BOWL_UUID.into(),
-                );
-                ui.set_ie_sound_name(
-                    bell_sound_name(&ui, meditate_core::seeds::BUNDLED_BOWL_UUID)
-                        .into(),
-                );
-                // New bells default to core's signal mode; the
-                // bundled Pulse pattern stages the (initially inert)
-                // vibration choice, matching the insert default.
-                ui.set_ie_signal_mode(signal_mode_to_chip_index(DEFAULT_NEW_BELL_SIGNAL_MODE));
-                ui.set_ie_pattern_uuid(
-                    meditate_core::seeds::BUNDLED_PATTERN_PULSE_UUID.into(),
-                );
-                ui.set_ie_pattern_name(
-                    pattern_name(&ui, meditate_core::seeds::BUNDLED_PATTERN_PULSE_UUID)
-                        .into(),
-                );
-                ui.set_ie_volume(
-                    meditate_core::bell_volume::BellVolume::default().percent().into(),
-                );
+                let bell = meditate_core::IntervalBell::new_default();
+                ui.set_ie_kind(bell.kind.index() as i32);
+                set_ie_times(&ui, bell.time, bell.jitter, bell.step);
+                ui.set_ie_sound_uuid(bell.sound_uuid.as_str().into());
+                ui.set_ie_sound_name(bell_sound_name(&ui, bell.sound_uuid.as_str()).into());
+                ui.set_ie_signal_mode(signal_mode_to_chip_index(bell.signal_mode));
+                ui.set_ie_pattern_uuid(bell.vibration_pattern_uuid.as_str().into());
+                ui.set_ie_pattern_name(pattern_name(&ui, bell.vibration_pattern_uuid.as_str()).into());
+                ui.set_ie_volume(bell.volume.percent().into());
                 ui.set_interval_editor_page(true);
             }
             let _ = weak.clone();
@@ -7242,7 +7199,7 @@ fn build_ui() -> MainWindow {
                         .find(|b| b.uuid == uuid.as_str())
                 };
                 let Some(bell) = found else { return; };
-                ui.set_ie_kind(app::bell_kind_index(bell.kind));
+                ui.set_ie_kind(bell.kind.index() as i32);
                 set_ie_times(&ui, bell.time, bell.jitter, bell.step);
                 let su = bell.sound_uuid.to_string();
                 ui.set_ie_sound_name(bell_sound_name(&ui, &su).into());
@@ -7276,12 +7233,7 @@ fn build_ui() -> MainWindow {
         ui.on_interval_editor_sound_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                bell_chooser_target.set(ChooserTarget::IntervalEditor);
-                BELL_CHOOSER_CATEGORY.set(0);
-                *bell_chooser_current.borrow_mut() =
-                    ui.get_ie_sound_uuid().to_string();
-                populate_bell_chooser(&ui, ui.get_ie_sound_uuid().as_str(), meditate_core::db::BellSoundCategory::General);
-                ui.set_bell_chooser_page(true);
+                open_bell_chooser(&ui, ChooserTarget::IntervalEditor, &bell_chooser_target, &bell_chooser_current);
             }
             let _ = weak.clone();
         });
@@ -7295,12 +7247,7 @@ fn build_ui() -> MainWindow {
                 // The pick is staged into the `ie_pattern_*` fields
                 // and only committed when the editor's Save runs
                 // (same contract as the sound chooser).
-                pattern_chooser_target.set(ChooserTarget::IntervalEditor);
-                populate_pattern_chooser(
-                    &ui,
-                    ui.get_ie_pattern_uuid().as_str(),
-                );
-                ui.set_pattern_chooser_page(true);
+                open_pattern_chooser(&ui, ChooserTarget::IntervalEditor, &pattern_chooser_target);
             }
             let _ = weak.clone();
         });
@@ -7326,7 +7273,7 @@ fn build_ui() -> MainWindow {
         ui.on_interval_editor_save(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                let kind = app::bell_kind_from_index(ui.get_ie_kind());
+                let kind = meditate_core::db::IntervalBellKind::from_index(ui.get_ie_kind().into());
                 use meditate_core::bells::BellTimeField;
                 let time = app::bell_time_from_editor(BellTimeField::Time, ui.get_ie_time(), ui.get_ie_time_unit());
                 let (jitter, step) = meditate_core::bells::bell_kind_offsets(
@@ -7343,46 +7290,24 @@ fn build_ui() -> MainWindow {
                 );
                 let original = editing_ib.borrow().clone();
                 let res = lock_db().map(|db| {
-                    match original {
-                        Some(mut bell) => {
-                            // Edit: preserve uuid /
-                            // created_iso / enabled; swap
-                            // every editable field incl.
-                            // the B-2c Type + pattern.
-                            bell.kind = kind;
-                            bell.time = time;
-                            bell.jitter = jitter;
-                            bell.step = step;
-                            bell.sound_uuid = sound.clone().into();
-                            bell.signal_mode = signal_mode;
-                            bell.vibration_pattern_uuid =
-                                pattern.clone().into();
-                            bell.volume = volume;
-                            meditate_core::preset_config::edit_interval_bell(&db, &bell)
-                        }
-                        None => {
-                            // Create with the chosen Type
-                            // + pattern (B-2c); a new row
-                            // starts at the default volume.
-                            db.insert_interval_bell(
-                                kind,
-                                time,
-                                jitter,
-                                step,
-                                &sound,
-                                &pattern,
-                                signal_mode,
-                            )
-                            .and_then(|rowid| db.find_interval_bell_by_id(rowid))
-                            .and_then(|bell| match bell {
-                                Some(bell) if bell.volume != volume => db
-                                    .update_interval_bell(
-                                        &meditate_core::IntervalBell { volume, ..bell },
-                                    ),
-                                _ => Ok(()),
-                            })
-                            .map(|()| meditate_core::preset_config::BellEdit::InPlace)
-                        }
+                    // An edit keeps uuid, creation time and switch; a
+                    // new bell is one write with every field.
+                    let is_new = original.is_none();
+                    let bell = meditate_core::IntervalBell {
+                        kind,
+                        time,
+                        jitter,
+                        step,
+                        sound_uuid: sound.into(),
+                        signal_mode,
+                        vibration_pattern_uuid: pattern.into(),
+                        volume,
+                        ..original.unwrap_or_else(meditate_core::IntervalBell::new_default)
+                    };
+                    if is_new {
+                        db.insert_interval_bell(&bell).map(|_| meditate_core::preset_config::BellEdit::InPlace)
+                    } else {
+                        meditate_core::preset_config::edit_interval_bell(&db, &bell)
                     }
                 });
                 let copied = matches!(res, Some(Ok(meditate_core::preset_config::BellEdit::Copied(_))));
@@ -8426,14 +8351,14 @@ fn build_ui() -> MainWindow {
         {
             let Some(ui) = weak.upgrade() else { return; };
             let volume = meditate_core::bell_volume::BellVolume::from_percent(percent.into());
-            let sound = match app::volume_slot(slot.as_str(), setup_session_mode(&ui)) {
+            let sound = match app::bell_slot(slot.as_str(), setup_session_mode(&ui)) {
                 Some(bell) => {
                     // No preview of a level that springs back.
-                    if !setting_saved(&ui, "bell_volume.write", lock_db().map(|db| meditate_core::bell_volume::write(&db, bell, volume))) {
+                    let edit = SlotEdit { volume: Some(volume), ..Default::default() };
+                    if !setting_saved(&ui, "bell_volume.write", lock_db().map(|db| meditate_core::bells::edit_slot_bell(&db, bell, &edit))) {
                         return;
                     }
-                    let Some(db) = lock_db() else { return; };
-                    meditate_core::bell_volume::sound_uuid(&db, bell)
+                    setup_slot_bell(bell).cue.sound_uuid.0
                 }
                 // The bell editor: saved with the bell on Save.
                 None => ui.get_ie_sound_uuid().to_string(),
@@ -9411,12 +9336,12 @@ fn show_notice(
 /// Show `text` once no other notice is on screen. A commit runs
 /// while a notice is being replaced or hidden, so showing its failure
 /// at once would take the newer notice's Undo away.
-fn show_notice_when_free(weak: slint::Weak<MainWindow>, text: slint::SharedString, after: Duration) {
+fn show_notice_when_free(weak: slint::Weak<MainWindow>, text: slint::SharedString, after: Duration, due: fn(&MainWindow) -> bool) {
     slint::Timer::single_shot(after, move || {
         let Some(ui) = weak.upgrade() else { return };
         if ui.get_snackbar_visible() {
-            show_notice_when_free(weak, text, Duration::from_secs(1));
-        } else {
+            show_notice_when_free(weak, text, Duration::from_secs(1), due);
+        } else if due(&ui) {
             show_notice(&ui, text, None, 4);
         }
     });
@@ -9568,21 +9493,13 @@ fn when_preview_ends(left_ms: i64, done: impl FnOnce() + 'static) {
     });
 }
 
-/// The volume of the bell the sound chooser is open for (targets as
-/// in `bell_chooser_target`: 0 starting, 1 end, 2 the bell editor,
-/// 3-6 the Box Breath cues).
+/// The volume of the bell the sound chooser is open for: a Setup
+/// bell's stored one, the editor's staged one.
 fn chooser_bell_volume(ui: &MainWindow, target: ChooserTarget) -> meditate_core::bell_volume::BellVolume {
-    use meditate_core::db::BoxBreathPhaseId as P;
-    let percent = match target {
-        ChooserTarget::StartingBell => ui.get_starting_bell_volume(),
-        ChooserTarget::EndBell => ui.get_end_bell_volume(),
-        ChooserTarget::IntervalEditor => ui.get_ie_volume(),
-        ChooserTarget::BoxBreathCue(P::In) => ui.get_bbc_in_volume(),
-        ChooserTarget::BoxBreathCue(P::HoldIn) => ui.get_bbc_holdin_volume(),
-        ChooserTarget::BoxBreathCue(P::Out) => ui.get_bbc_out_volume(),
-        ChooserTarget::BoxBreathCue(P::HoldOut) => ui.get_bbc_holdout_volume(),
-    };
-    meditate_core::bell_volume::BellVolume::from_percent(percent.into())
+    match target {
+        ChooserTarget::Bell(slot) => setup_slot_bell(slot).cue.volume,
+        ChooserTarget::IntervalEditor => meditate_core::bell_volume::BellVolume::from_percent(ui.get_ie_volume().into()),
+    }
 }
 
 /// Stop a Volume-row preview if one is ringing.

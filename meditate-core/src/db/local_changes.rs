@@ -185,10 +185,7 @@ mod tests {
         });
 
         check("add interval bell", &|db| {
-            db.insert_interval_bell(
-                IntervalBellKind::FixedFromStart, crate::bells::BellTime::new(10, crate::bells::TimeUnit::Min), crate::bells::BellTime::ZERO, crate::bells::BellTime::ZERO, BUNDLED_BELL_UUID,
-                BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-            ).unwrap();
+            db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::FixedFromStart, time: crate::bells::BellTime::new(10, crate::bells::TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
         });
         let bell = db.list_interval_bells().unwrap().pop().unwrap();
         check("toggle interval bell", &|db| db.set_interval_bell_enabled(bell.uuid.as_str(), !bell.enabled).unwrap());

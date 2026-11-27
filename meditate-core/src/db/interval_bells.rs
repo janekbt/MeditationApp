@@ -42,7 +42,29 @@ pub struct IntervalBell {
     pub volume: crate::bell_volume::BellVolume,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl IntervalBell {
+    /// What a new bell starts as: every 5 minutes, bowl, sound, on, at
+    /// the middle volume. `insert_interval_bell` gives it its id.
+    pub fn new_default() -> Self {
+        Self {
+            id: 0,
+            uuid: Default::default(),
+            kind: crate::bells::DEFAULT_NEW_BELL_KIND,
+            time: crate::bells::DEFAULT_NEW_BELL_TIME,
+            jitter: BellTime::ZERO,
+            step: BellTime::ZERO,
+            sound_uuid: BUNDLED_BOWL_UUID.into(),
+            vibration_pattern_uuid: BUNDLED_PATTERN_PULSE_UUID.into(),
+            signal_mode: crate::bells::DEFAULT_NEW_BELL_SIGNAL_MODE,
+            enabled: true,
+            created_iso: String::new(),
+            volume: BellVolume::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum IntervalBellKind {
     Interval,
     FixedFromStart,
@@ -50,6 +72,26 @@ pub enum IntervalBellKind {
 }
 
 impl IntervalBellKind {
+    /// The kinds in the order both apps list them.
+    pub const ALL: [Self; 3] = [Self::Interval, Self::FixedFromStart, Self::FixedFromEnd];
+
+    /// This kind's place in `ALL`.
+    pub fn index(self) -> u32 {
+        match self {
+            Self::Interval => 0,
+            Self::FixedFromStart => 1,
+            Self::FixedFromEnd => 2,
+        }
+    }
+
+    /// The kind at `index` in `ALL`; core's default kind for any other.
+    pub fn from_index(index: i64) -> Self {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or(crate::bells::DEFAULT_NEW_BELL_KIND)
+    }
+
     pub fn as_db_str(self) -> &'static str {
         match self {
             IntervalBellKind::Interval => "interval",
@@ -68,34 +110,18 @@ impl IntervalBellKind {
 }
 
 impl Database {
-    /// Insert a new bell row. Mints a UUID + created_iso, records an
-    /// `interval_bell_insert` event, returns the AUTOINCREMENT rowid.
-    /// `enabled` defaults to true on a fresh insert — the user opts a
-    /// bell out by toggling it off later, not at creation time.
-    pub fn insert_interval_bell(
-        &self,
-        kind: IntervalBellKind,
-        time: BellTime,
-        jitter: BellTime,
-        step: BellTime,
-        sound_uuid: &str,
-        vibration_pattern_uuid: &str,
-        signal_mode: SignalMode,
-    ) -> Result<i64> {
+    /// Insert `bell` as a new row with every setting it carries, in one
+    /// write and one `interval_bell_insert` event. Mints its uuid and
+    /// creation time (`bell`'s are ignored) and returns the uuid.
+    pub fn insert_interval_bell(&self, bell: &IntervalBell) -> Result<super::IntervalBellUuid> {
+        let uuid: super::IntervalBellUuid = super::mint_uuid().into();
         self.insert_bell(&IntervalBell {
             id: 0,
-            uuid: super::mint_uuid().into(),
-            kind,
-            time,
-            jitter,
-            step,
-            sound_uuid: sound_uuid.into(),
-            vibration_pattern_uuid: vibration_pattern_uuid.into(),
-            signal_mode,
-            enabled: true,
+            uuid: uuid.clone(),
             created_iso: chrono::Utc::now().to_rfc3339(),
-            volume: BellVolume::default(),
-        })
+            ..bell.clone()
+        })?;
+        Ok(uuid)
     }
 
     /// The edit `edited` of bell `old` as new bell `uuid` beside it
@@ -171,15 +197,6 @@ impl Database {
     /// See `delete_synced_row`.
     pub fn delete_interval_bell(&self, uuid: &str) -> Result<()> {
         self.delete_synced_row("interval_bells", uuid, EventKind::IntervalBellDelete).map(drop)
-    }
-
-    /// Look up an interval bell by its primary-key rowid. Used by
-    /// the shell's "drill into the row I just inserted" flow —
-    /// `insert_interval_bell` returns rowid and this resolves it to
-    /// the full row (including the generated uuid) without
-    /// re-listing the whole library.
-    pub fn find_interval_bell_by_id(&self, rowid: i64) -> Result<Option<IntervalBell>> {
-        self.query_one(&format!("SELECT {COLUMNS} FROM interval_bells WHERE id = ?1"), params![rowid], from_row)
     }
 
     /// Every bell row in creation order: the first one added is at the
@@ -345,6 +362,34 @@ mod tests {
     use crate::seeds::{BUNDLED_BELL_UUID, BUNDLED_GONG_UUID};
 
     #[test]
+    fn kind_index_round_trips() {
+        for kind in IntervalBellKind::ALL {
+            assert_eq!(IntervalBellKind::from_index(kind.index().into()), kind);
+        }
+        assert_eq!(IntervalBellKind::Interval.index(), 0, "the editors' order");
+        assert_eq!(IntervalBellKind::FixedFromEnd.index(), 2);
+    }
+
+    #[test]
+    fn an_unknown_kind_index_is_cores_default_kind() {
+        assert_eq!(IntervalBellKind::from_index(-1), crate::bells::DEFAULT_NEW_BELL_KIND);
+        assert_eq!(IntervalBellKind::from_index(9), crate::bells::DEFAULT_NEW_BELL_KIND);
+    }
+
+    #[test]
+    fn a_new_bell_with_its_volume_is_one_change() {
+        let db = Database::open_in_memory().unwrap();
+        let before = sent(&db);
+        let uuid = db
+            .insert_interval_bell(&IntervalBell { volume: BellVolume::from_percent(80.0), ..IntervalBell::new_default() })
+            .unwrap();
+        let bells = db.list_interval_bells().unwrap();
+        assert_eq!(bells.len(), 1);
+        assert_eq!((&bells[0].uuid, bells[0].volume.percent()), (&uuid, 80));
+        assert_eq!(sent(&db) - before, 1, "one change for other devices");
+    }
+
+    #[test]
     fn a_peers_damaged_bell_times_are_clamped() {
         let db = Database::open_in_memory().unwrap();
         let uuid = "b0000000-0000-4000-8000-00000000000b";
@@ -361,11 +406,8 @@ mod tests {
     #[test]
     fn copying_a_bell_twice_under_one_uuid_writes_it_once() {
         let db = Database::open_in_memory().unwrap();
-        let id = db.insert_interval_bell(
-            IntervalBellKind::Interval, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO,
-            BUNDLED_BELL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        ).unwrap();
-        let bell = db.find_interval_bell_by_id(id).unwrap().unwrap();
+        let id = db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
+        let bell = db.list_interval_bells().unwrap().into_iter().find(|b| b.uuid == id).unwrap();
         let edited = IntervalBell { time: BellTime::new(7, TimeUnit::Min), ..bell.clone() };
         db.copy_interval_bell(&bell, &edited, "b0000000-0000-4000-8000-00000000000b").unwrap();
         let before = sent(&db);
@@ -377,11 +419,8 @@ mod tests {
     #[test]
     fn an_unchanged_bell_write_sends_nothing() {
         let db = Database::open_in_memory().unwrap();
-        let id = db.insert_interval_bell(
-            IntervalBellKind::Interval, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO,
-            BUNDLED_BELL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        ).unwrap();
-        let bell = db.find_interval_bell_by_id(id).unwrap().unwrap();
+        let id = db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
+        let bell = db.list_interval_bells().unwrap().into_iter().find(|b| b.uuid == id).unwrap();
         let before = sent(&db);
         db.update_interval_bell(&bell).unwrap();
         db.set_interval_bell_enabled(bell.uuid.as_str(), true).unwrap();
@@ -474,19 +513,15 @@ mod tests {
     }
 
     #[test]
-    fn insert_interval_bell_inserts_a_row_with_uuid_and_returns_rowid() {
+    fn insert_interval_bell_inserts_a_row_and_returns_its_uuid() {
         let db = Database::open_in_memory().unwrap();
-        let rowid = db
-            .insert_interval_bell(
-                IntervalBellKind::Interval, BellTime::new(9, TimeUnit::Min), BellTime::new(162, TimeUnit::Sec), BellTime::ZERO, BUNDLED_BOWL_UUID,
-                BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-            )
+        let uuid = db
+            .insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(9, TimeUnit::Min), jitter: BellTime::new(162, TimeUnit::Sec), ..crate::db::IntervalBell::new_default() })
             .unwrap();
-        assert!(rowid > 0);
         let bells = db.list_interval_bells().unwrap();
         assert_eq!(bells.len(), 1);
         let b = &bells[0];
-        assert_eq!(b.id, rowid);
+        assert_eq!(b.uuid, uuid);
         assert!(!b.uuid.is_empty());
         assert_eq!(b.kind, IntervalBellKind::Interval);
         assert_eq!(b.time, BellTime::new(9, TimeUnit::Min));
@@ -499,10 +534,7 @@ mod tests {
     #[test]
     fn insert_interval_bell_emits_an_interval_bell_insert_event() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(
-            IntervalBellKind::FixedFromStart, BellTime::new(10, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BELL_UUID,
-            BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        ).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::FixedFromStart, time: BellTime::new(10, TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
         let events = db.pending_events().unwrap();
         let mine: Vec<_> = events
             .iter()
@@ -522,9 +554,9 @@ mod tests {
     #[test]
     fn list_interval_bells_returns_rows_in_insert_order() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(IntervalBellKind::Interval, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
-        db.insert_interval_bell(IntervalBellKind::FixedFromStart, BellTime::new(10, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BELL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
-        db.insert_interval_bell(IntervalBellKind::FixedFromEnd, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_GONG_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), ..crate::db::IntervalBell::new_default() }).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::FixedFromStart, time: BellTime::new(10, TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::FixedFromEnd, time: BellTime::new(5, TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_GONG_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
         let bells = db.list_interval_bells().unwrap();
         assert_eq!(bells.len(), 3);
         assert_eq!(bells[0].kind, IntervalBellKind::Interval);
@@ -541,7 +573,7 @@ mod tests {
     #[test]
     fn update_interval_bell_overwrites_every_mutable_field() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(IntervalBellKind::Interval, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), ..crate::db::IntervalBell::new_default() }).unwrap();
         let original = db.list_interval_bells().unwrap()[0].clone();
 
         db.update_interval_bell(&IntervalBell {
@@ -566,7 +598,7 @@ mod tests {
     #[test]
     fn update_interval_bell_emits_an_interval_bell_update_event() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(IntervalBellKind::Interval, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), ..crate::db::IntervalBell::new_default() }).unwrap();
         let original = db.list_interval_bells().unwrap()[0].clone();
 
         db.update_interval_bell(&IntervalBell {
@@ -619,7 +651,7 @@ mod tests {
     #[test]
     fn delete_interval_bell_removes_the_row() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(IntervalBellKind::Interval, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), ..crate::db::IntervalBell::new_default() }).unwrap();
         let uuid = db.list_interval_bells().unwrap()[0].uuid.clone();
         db.delete_interval_bell(uuid.as_str()).unwrap();
         assert!(db.list_interval_bells().unwrap().is_empty());
@@ -628,7 +660,7 @@ mod tests {
     #[test]
     fn delete_interval_bell_emits_a_delete_event_with_uuid_target() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(IntervalBellKind::Interval, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), ..crate::db::IntervalBell::new_default() }).unwrap();
         let uuid = db.list_interval_bells().unwrap()[0].uuid.clone();
         db.delete_interval_bell(uuid.as_str()).unwrap();
         let deletes: Vec<_> = db.pending_events().unwrap()
@@ -655,7 +687,7 @@ mod tests {
     #[test]
     fn set_interval_bell_enabled_toggles_the_flag_only() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(IntervalBellKind::Interval, BellTime::new(9, TimeUnit::Min), BellTime::new(162, TimeUnit::Sec), BellTime::ZERO, BUNDLED_BELL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(9, TimeUnit::Min), jitter: BellTime::new(162, TimeUnit::Sec), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
         let uuid = db.list_interval_bells().unwrap()[0].uuid.clone();
 
         db.set_interval_bell_enabled(uuid.as_str(), false).unwrap();
@@ -673,7 +705,7 @@ mod tests {
     #[test]
     fn set_interval_bell_enabled_emits_an_update_event_with_new_state() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(IntervalBellKind::Interval, BellTime::new(9, TimeUnit::Min), BellTime::new(162, TimeUnit::Sec), BellTime::ZERO, BUNDLED_BELL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(9, TimeUnit::Min), jitter: BellTime::new(162, TimeUnit::Sec), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
         let uuid = db.list_interval_bells().unwrap()[0].uuid.clone();
         db.set_interval_bell_enabled(uuid.as_str(), false).unwrap();
         let updates: Vec<_> = db.pending_events().unwrap()
@@ -756,7 +788,7 @@ mod tests {
     #[test]
     fn apply_event_interval_bell_replay_round_trip_across_peers() {
         let dev_a = Database::open_in_memory().unwrap();
-        dev_a.insert_interval_bell(IntervalBellKind::Interval, BellTime::new(9, TimeUnit::Min), BellTime::new(162, TimeUnit::Sec), BellTime::ZERO, BUNDLED_BELL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound).unwrap();
+        dev_a.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(9, TimeUnit::Min), jitter: BellTime::new(162, TimeUnit::Sec), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
         let original = dev_a.list_interval_bells().unwrap()[0].clone();
         dev_a.update_interval_bell(&IntervalBell {
             kind: IntervalBellKind::FixedFromStart,
@@ -796,10 +828,7 @@ mod tests {
     }
 
     fn insert_one(db: &Database) -> IntervalBell {
-        db.insert_interval_bell(
-            IntervalBellKind::Interval, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID,
-            BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        )
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), ..crate::db::IntervalBell::new_default() })
         .unwrap();
         only_bell(db)
     }
@@ -876,10 +905,7 @@ mod tests {
     fn a_time_keeps_the_unit_it_was_set_in() {
         let db = Database::open_in_memory().unwrap();
         for time in [s(60), m(1)] {
-            db.insert_interval_bell(
-                IntervalBellKind::Interval, time, BellTime::ZERO, BellTime::ZERO,
-                BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-            )
+            db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time, ..crate::db::IntervalBell::new_default() })
             .unwrap();
         }
         let times: Vec<_> = db.list_interval_bells().unwrap().iter().map(|b| b.time).collect();
@@ -910,10 +936,7 @@ mod tests {
     #[test]
     fn a_bell_in_seconds_also_writes_minutes_and_percent() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(
-            IntervalBellKind::Interval, s(90), s(30), s(5),
-            BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        )
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: s(90), jitter: s(30), step: s(5), ..crate::db::IntervalBell::new_default() })
         .unwrap();
         let events = db.pending_events().unwrap();
         let insert = events.iter().find(|(_, e)| e.kind == "interval_bell_insert").unwrap();
@@ -928,10 +951,7 @@ mod tests {
     #[test]
     fn a_row_an_older_version_changed_reads_from_its_minutes() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(
-            IntervalBellKind::Interval, s(90), BellTime::ZERO, s(5),
-            BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        )
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: s(90), step: s(5), ..crate::db::IntervalBell::new_default() })
         .unwrap();
         let uuid = only_bell(&db).uuid;
         // What 26.10.1 writes when it changes the bell to 3 min: its row

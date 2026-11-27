@@ -111,7 +111,8 @@ impl Database {
             &mint_uuid(),
             crate::naming::clean(name)?,
             mode,
-            crate::preset_config::default_starred_on_save(),
+            // Saved from Setup: on the home list right away.
+            true,
             config_json,
         )
     }

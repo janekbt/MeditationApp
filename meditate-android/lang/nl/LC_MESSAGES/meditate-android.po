@@ -1269,3 +1269,9 @@ msgstr "Leg de telefoon met het scherm naar beneden om te pauzeren, naar boven o
 
 msgid "This name is already in use"
 msgstr "Deze naam is al in gebruik"
+
+msgid "Sounds and patterns can't be read"
+msgstr "Geluiden en patronen zijn niet leesbaar"
+
+msgid "This preset can't be read"
+msgstr "Deze voorinstelling is niet leesbaar"

@@ -105,6 +105,8 @@ export global Tr {
     public pure function save-failed-unavailable() -> string { return @tr("Couldn't save session: storage unavailable"); }
     public pure function file-too-large() -> string { return @tr("File is larger than 10 MB"); }
     public pure function missing() -> string { return @tr("Missing"); }
+    public pure function names-unreadable() -> string { return @tr("Sounds and patterns can't be read"); }
+    public pure function preset-unreadable() -> string { return @tr("This preset can't be read"); }
     public pure function no-audio-track() -> string { return @tr("This file has no audio track"); }
     public pure function recovered-min(n: int) -> string { return @tr("Recovered {} min session", n); }
     // Test connection (core TestConnectionResult variants)

@@ -1269,3 +1269,9 @@ msgstr "Bildschirm nach unten drehen pausiert, nach oben drehen setzt fort. SchÃ
 
 msgid "This name is already in use"
 msgstr "Dieser Name ist bereits vergeben"
+
+msgid "Sounds and patterns can't be read"
+msgstr "KlÃ¤nge und Muster sind nicht lesbar"
+
+msgid "This preset can't be read"
+msgstr "Diese Voreinstellung ist nicht lesbar"

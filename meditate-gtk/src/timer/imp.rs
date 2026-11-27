@@ -12,6 +12,7 @@ use glib::clone;
 
 use std::time::Duration;
 use meditate_core::bell_volume::BellSlot;
+use meditate_core::bells::{edit_slot_bell, SlotEdit};
 use meditate_core::breath::BreathPattern;
 use meditate_core::format::format_time;
 use meditate_core::time::boot_time_now;
@@ -704,10 +705,7 @@ impl TimerView {
                 if let Some(app) = imp.get_app() {
                     let mode: meditate_core::SessionMode =
                         imp.current_mode().into();
-                    setting_saved(&this, "timer.setting", app.with_db(|db| db.set_setting(
-                            meditate_core::settings_keys::end_bell_active_key_for_mode(mode),
-                            meditate_core::format_bool(on),
-                        )));
+                    setting_saved(&this, "timer.setting", app.with_db(|db| edit_slot_bell(db, BellSlot::End(mode), &SlotEdit { on: Some(on), ..Default::default() })));
                     // Re-warm the preload so the next play_end_bell()
                     // either has a MediaFile ready (active=true) or
                     // doesn't waste cycles trying to reuse a stale one.
@@ -737,27 +735,19 @@ impl TimerView {
                     .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
                 else { return; };
                 let mode: meditate_core::SessionMode = imp.current_mode().into();
-                let current = app
-                    .with_db(|db| db.get_setting(
-                        meditate_core::settings_keys::end_bell_sound_key_for_mode(mode),
-                        crate::db::BUNDLED_BOWL_UUID,
-                    ))
-                    .and_then(std::result::Result::ok);
+                let bell = setup_slot_bell(&app, BellSlot::End(mode));
+                let (current, volume) = (Some(bell.cue.sound_uuid.0), bell.cue.volume);
                 let app_for_pick = app.clone();
                 let this_for_pick = this.clone();
-                let volume = app
-                    .with_db(|db| meditate_core::bell_volume::read(db, BellSlot::End(mode)))
-                    .unwrap_or_default();
                 window.push_sound_chooser(
                     &app,
                     crate::db::BellSoundCategory::General,
                     current,
                     volume,
                     move |uuid| {
-                        setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| db.set_setting(
-                            meditate_core::settings_keys::end_bell_sound_key_for_mode(mode),
-                            &uuid,
-                        )));
+                        setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
+                            edit_slot_bell(db, BellSlot::End(mode), &SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() })
+                        }));
                         crate::sound::preload_end_bell(&app_for_pick, mode);
                         this_for_pick.imp().refresh_end_bell_sound_subtitle();
                     },
@@ -776,19 +766,13 @@ impl TimerView {
                     .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
                 else { return; };
                 let mode: meditate_core::SessionMode = imp.current_mode().into();
-                let current = app
-                    .with_db(|db| db.get_setting(
-                        meditate_core::settings_keys::end_bell_pattern_key_for_mode(mode),
-                        crate::db::BUNDLED_PATTERN_PULSE_UUID,
-                    ))
-                    .and_then(std::result::Result::ok);
+                let current = Some(setup_slot_bell(&app, BellSlot::End(mode)).cue.vibration_pattern_uuid.0);
                 let app_for_pick = app.clone();
                 let this_for_pick = this.clone();
                 window.push_vibrations_chooser(&app, current, move |uuid| {
-                    setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| db.set_setting(
-                        meditate_core::settings_keys::end_bell_pattern_key_for_mode(mode),
-                        &uuid,
-                    )));
+                    setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
+                        edit_slot_bell(db, BellSlot::End(mode), &SlotEdit { pattern_uuid: Some(uuid.as_str().into()), ..Default::default() })
+                    }));
                     this_for_pick.imp().refresh_end_bell_pattern_subtitle();
                 });
             }
@@ -853,10 +837,7 @@ impl TimerView {
                 if imp.bells_loading.get() { return; }
                 let on = row.enables_expansion();
                 if let Some(app) = imp.get_app() {
-                    setting_saved(&this, "timer.setting", app.with_db(|db| db.set_setting(
-                            "starting_bell_active",
-                            meditate_core::format_bool(on),
-                        )));
+                    setting_saved(&this, "timer.setting", app.with_db(|db| edit_slot_bell(db, BellSlot::Starting, &SlotEdit { on: Some(on), ..Default::default() })));
                 }
             }
         ));
@@ -872,21 +853,19 @@ impl TimerView {
                 let Some(window) = this.root()
                     .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
                 else { return; };
-                let current = app
-                    .with_db(|db| db.get_setting("starting_bell_sound", crate::db::BUNDLED_BOWL_UUID))
-                    .and_then(std::result::Result::ok);
+                let bell = setup_slot_bell(&app, BellSlot::Starting);
+                let (current, volume) = (Some(bell.cue.sound_uuid.0), bell.cue.volume);
                 let app_for_pick = app.clone();
                 let this_for_pick = this.clone();
-                let volume = app
-                    .with_db(|db| meditate_core::bell_volume::read(db, BellSlot::Starting))
-                    .unwrap_or_default();
                 window.push_sound_chooser(
                     &app,
                     crate::db::BellSoundCategory::General,
                     current,
                     volume,
                     move |uuid| {
-                        setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| db.set_setting("starting_bell_sound", &uuid)));
+                        setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
+                            edit_slot_bell(db, BellSlot::Starting, &SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() })
+                        }));
                         this_for_pick.imp().refresh_starting_bell_sound_subtitle();
                     },
                 );
@@ -902,16 +881,13 @@ impl TimerView {
                 let Some(window) = this.root()
                     .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
                 else { return; };
-                let current = app
-                    .with_db(|db| db.get_setting(
-                        "starting_bell_pattern",
-                        crate::db::BUNDLED_PATTERN_PULSE_UUID,
-                    ))
-                    .and_then(std::result::Result::ok);
+                let current = Some(setup_slot_bell(&app, BellSlot::Starting).cue.vibration_pattern_uuid.0);
                 let app_for_pick = app.clone();
                 let this_for_pick = this.clone();
                 window.push_vibrations_chooser(&app, current, move |uuid| {
-                    setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| db.set_setting("starting_bell_pattern", &uuid)));
+                    setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
+                        edit_slot_bell(db, BellSlot::Starting, &SlotEdit { pattern_uuid: Some(uuid.as_str().into()), ..Default::default() })
+                    }));
                     this_for_pick.imp().refresh_starting_bell_pattern_subtitle();
                 });
             }
@@ -949,7 +925,7 @@ impl TimerView {
                 let on = row.enables_expansion();
                 if let Some(app) = imp.get_app() {
                     setting_saved(&this, "timer.setting", app.with_db(|db| db.set_setting(
-                            "interval_bells_active",
+                            meditate_core::settings_keys::INTERVAL_BELLS_ACTIVE_KEY,
                             meditate_core::format_bool(on),
                         )));
                 }
@@ -1015,7 +991,7 @@ impl TimerView {
             &self.starting_bell_signal_toggle_host,
             &self.starting_bell_sound_revealer,
             &self.starting_bell_pattern_revealer,
-            || "starting_bell_signal_mode",
+            || meditate_core::settings_keys::STARTING_BELL_SIGNAL_MODE_KEY,
             clone!(
                 #[weak] obj,
                 #[upgrade_or] None,
@@ -1035,7 +1011,7 @@ impl TimerView {
             &self.starting_bell_sound_revealer,
             &self.starting_bell_pattern_revealer,
             &app,
-            "starting_bell_signal_mode",
+            meditate_core::settings_keys::STARTING_BELL_SIGNAL_MODE_KEY,
         );
         self.bells_loading.set(was);
     }
@@ -1249,10 +1225,10 @@ impl TimerView {
                 let app = view.upgrade()?.imp().get_app()?;
                 let this = view.upgrade()?;
                 // No preview of a level that springs back.
-                if !setting_saved(&this, "bell_volume.write", app.with_db(|db| meditate_core::bell_volume::write(db, slot, volume))) {
+                if !setting_saved(&this, "bell_volume.write", app.with_db(|db| edit_slot_bell(db, slot, &SlotEdit { volume: Some(volume), ..Default::default() }))) {
                     return None;
                 }
-                let sound = app.with_db(|db| meditate_core::bell_volume::sound_uuid(db, slot));
+                let sound = Some(setup_slot_bell(&app, slot).cue.sound_uuid.0);
                 if key == SetupVolume::End {
                     // The end bell is preloaded; reload it at the new level.
                     crate::sound::preload_end_bell(&app, mode);
@@ -1281,9 +1257,7 @@ impl TimerView {
         let mode: meditate_core::SessionMode = self.current_mode().into();
         for (key, row) in self.volume_rows.borrow().iter() {
             let slot = key.slot(mode);
-            if let Some(volume) = app.with_db(|db| meditate_core::bell_volume::read(db, slot)) {
-                row.set_volume(volume);
-            }
+            row.set_volume(setup_slot_bell(&app, slot).cue.volume);
         }
     }
 
@@ -1302,7 +1276,7 @@ impl TimerView {
                 let on = row.enables_expansion();
                 if let Some(app) = imp.get_app() {
                     setting_saved(&this, "timer.setting", app.with_db(|db| db.set_setting(
-                        "boxbreath_cues_active",
+                        meditate_core::settings_keys::BOXBREATH_CUES_ACTIVE_KEY,
                         meditate_core::format_bool(on),
                     )));
                 }
@@ -1351,7 +1325,7 @@ impl TimerView {
 
     /// Wire one Box Breath phase row's interactive widgets:
     ///   * The phase's enable-switch persists to its row's `enabled`
-    ///     column via edit_box_breath_phase.
+    ///     column through core's slot writer.
     ///   * The Sound/Vibration/Both toggle group persists to the
     ///     row's `signal_mode` column + reveals the right config rows.
     ///   * Bell Sound row pushes the bell-sound chooser
@@ -1381,7 +1355,7 @@ impl TimerView {
                 if imp.bells_loading.get() { return; }
                 let on = row.enables_expansion();
                 if let Some(app) = imp.get_app() {
-                    setting_saved(&this, "timer.setting", app.with_db(|db| db.edit_box_breath_phase(phase, |p| p.enabled = on)));
+                    setting_saved(&this, "timer.setting", app.with_db(|db| edit_slot_bell(db, BellSlot::BoxBreathCue(phase), &SlotEdit { on: Some(on), ..Default::default() })));
                 }
             }
         ));
@@ -1418,7 +1392,7 @@ impl TimerView {
                     move |uuid| {
                         // The row as stored now: a volume dragged since stays (#325).
                         setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
-                            db.edit_box_breath_phase(phase_for_sound, |p| p.sound_uuid = uuid.as_str().into())
+                            edit_slot_bell(db, BellSlot::BoxBreathCue(phase_for_sound), &SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() })
                         }));
                         this_for_pick.imp().refresh_boxbreath_phase_subtitles(phase_for_sound);
                     },
@@ -1451,7 +1425,7 @@ impl TimerView {
                     Some(p.pattern_uuid.0.clone()),
                     move |uuid| {
                         setting_saved(&this_for_pick, "timer.setting", app_for_pick.with_db(|db| {
-                            db.edit_box_breath_phase(phase_for_pattern, |p| p.pattern_uuid = uuid.as_str().into())
+                            edit_slot_bell(db, BellSlot::BoxBreathCue(phase_for_pattern), &SlotEdit { pattern_uuid: Some(uuid.as_str().into()), ..Default::default() })
                         }));
                         this_for_pick.imp().refresh_boxbreath_phase_subtitles(phase_for_pattern);
                     },
@@ -1461,7 +1435,7 @@ impl TimerView {
 
         // Sound/Vibration/Both AdwToggleGroup. Built imperatively
         // (no app at construction time); persistence resolves app
-        // lazily and writes through edit_box_breath_phase.
+        // lazily and writes through core's slot writer.
         build_phase_signal_mode_toggle_widget(
             toggle_host,
             sound_revealer,
@@ -1487,7 +1461,7 @@ impl TimerView {
 
         // Master row.
         let master_on = app
-            .with_db(|db| meditate_core::read_bool(db, "boxbreath_cues_active", false))
+            .with_db(|db| meditate_core::read_bool(db, meditate_core::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, false))
             .unwrap_or(false);
         self.boxbreath_master_row.set_enable_expansion(master_on);
         self.boxbreath_master_row.set_expanded(master_on);
@@ -1560,13 +1534,8 @@ impl TimerView {
         &self,
         phase: crate::db::BoxBreathPhaseId,
     ) {
-        let Some(app) = self.get_app() else { return; };
-        let Some((sound_name, pattern_name)) = app
-            .with_db(|db| meditate_core::bells::phase_cue_names(db, phase))
-            .flatten()
-        else { return; };
-        let sound_subtitle = crate::bells::render_resolved_name(sound_name);
-        let pattern_subtitle = crate::bells::render_resolved_name(pattern_name);
+        let slot = BellSlot::BoxBreathCue(phase);
+        let (sound_subtitle, pattern_subtitle) = (self.slot_sound_name(slot), self.slot_pattern_name(slot));
         let (sound_row, pattern_row): (&adw::ActionRow, &adw::ActionRow) = match phase {
             BoxBreathPhaseId::In      => (&self.boxbreath_phase_in_sound_row,      &self.boxbreath_phase_in_pattern_row),
             BoxBreathPhaseId::HoldIn  => (&self.boxbreath_phase_holdin_sound_row,  &self.boxbreath_phase_holdin_pattern_row),
@@ -1656,8 +1625,8 @@ pub(crate) fn apply_signal_mode_state(
 
 /// Phase-config variant of `build_signal_mode_toggle_widget`. The
 /// notify handler resolves app lazily (via `get_app`) and persists
-/// the new mode through `edit_box_breath_phase` instead of writing
-/// to a settings key. Initial state is sound-revealed / pattern-
+/// the new mode through core's slot writer instead of writing to a
+/// settings key. Initial state is sound-revealed / pattern-
 /// hidden; refresh-on-visit applies the saved column value.
 pub(crate) fn build_phase_signal_mode_toggle_widget(
     host: &gtk::Box,
@@ -1690,7 +1659,7 @@ pub(crate) fn build_phase_signal_mode_toggle_widget(
             .unwrap_or(crate::db::SignalMode::Sound);
         show_no_vibration_note(tg);
         if let Some(app) = get_app() {
-            setting_saved(tg, "timer.setting", app.with_db(|db| db.edit_box_breath_phase(phase, |p| p.signal_mode = mode)));
+            setting_saved(tg, "timer.setting", app.with_db(|db| edit_slot_bell(db, BellSlot::BoxBreathCue(phase), &SlotEdit { signal_mode: Some(mode), ..Default::default() })));
         }
         sound_revealer.set_reveal_child(mode.includes_sound());
         pattern_revealer.set_reveal_child(mode.includes_vibration());
@@ -2911,10 +2880,7 @@ impl TimerView {
                 use meditate_core::read_bool;
                 let streak  = meditate_core::db::get_streak_from_db(db, meditate_core::time::today_local()).unwrap_or(0);
                 let stopwatch_on = read_bool(db, stopwatch_key, false);
-                let starting_bell_on = read_bool(db, "starting_bell_active", false);
-                let starting_bell_sound = db
-                    .get_setting("starting_bell_sound", "bowl")
-                    .unwrap_or_else(|_| "bowl".to_string());
+                let starting_bell_on = read_bool(db, meditate_core::settings_keys::STARTING_BELL_ACTIVE_KEY, false);
                 let prep_on = read_bool(db, "preparation_time_active", false);
                 let prep_secs = db
                     .get_setting(
@@ -2922,22 +2888,15 @@ impl TimerView {
                         &meditate_core::format::PREP_SECS_DEFAULT.to_string(),
                     )
                     .map_or(meditate_core::format::PREP_SECS_DEFAULT, |s| meditate_core::format::parse_prep_secs(&s));
-                let intervals_on = read_bool(db, "interval_bells_active", false);
+                let intervals_on = read_bool(db, meditate_core::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, false);
                 (
                     streak,
                     stopwatch_on,
-                    (starting_bell_on, starting_bell_sound, prep_on, prep_secs),
+                    (starting_bell_on, prep_on, prep_secs),
                     intervals_on,
                 )
             })
-            .unwrap_or_else(|| {
-                (
-                    0,
-                    false,
-                    (false, "bowl".to_string(), false, meditate_core::format::PREP_SECS_DEFAULT),
-                    false,
-                )
-            });
+            .unwrap_or((0, false, (false, false, meditate_core::format::PREP_SECS_DEFAULT), false));
 
         // Restore the persisted Stopwatch-Mode toggle. The loading guard
         // suppresses the notify::active handler so this read-back doesn't
@@ -2960,7 +2919,7 @@ impl TimerView {
         // a row whose persisted toggle is on appears collapsed (sub-
         // rows hidden) on first launch / after restart, even though
         // the switch shows on.
-        let (starting_bell_on, _starting_bell_sound_legacy, prep_on, prep_secs) = bells;
+        let (starting_bell_on, prep_on, prep_secs) = bells;
         self.bells_loading.set(true);
         self.starting_bell_row.set_enable_expansion(starting_bell_on);
         self.starting_bell_row.set_expanded(starting_bell_on);
@@ -3557,7 +3516,12 @@ impl TimerView {
         };
         let cfg = match PresetConfig::from_json(&preset.config_json) {
             Ok(c) => c,
-            Err(_) => return,
+            // A newer version's entry, over sync: nothing is applied.
+            Err(e) => {
+                meditate_core::log("preset.apply", &format!("unreadable: {e}"));
+                crate::db::show_in_view(gettext("This preset can't be read"));
+                return;
+            }
         };
         let want_session_mode: crate::db::SessionMode = self.current_mode().into();
         // Preset rows aren't surfaced in Guided mode; this would
@@ -3801,16 +3765,12 @@ impl TimerView {
     /// uuid points at. Empty if the uuid is stale (post-wipe legacy
     /// value) — the user re-picks via the chooser to fix.
     pub(crate) fn refresh_starting_bell_sound_subtitle(&self) {
-        let name = self.lookup_sound_name_for_setting("starting_bell_sound");
-        self.starting_bell_sound_row.set_subtitle(&name);
+        self.starting_bell_sound_row.set_subtitle(&self.slot_sound_name(BellSlot::Starting));
     }
 
     /// Same for End Bell.
     pub(crate) fn refresh_end_bell_sound_subtitle(&self) {
-        let name = self.lookup_sound_name_for_setting(
-            meditate_core::settings_keys::end_bell_sound_key_for_mode(self.current_mode().into()),
-        );
-        self.end_bell_sound_row.set_subtitle(&name);
+        self.end_bell_sound_row.set_subtitle(&self.slot_sound_name(BellSlot::End(self.current_mode().into())));
     }
 
     /// Cut any in-flight bell sound + vibration pattern. Sole shell-
@@ -3912,43 +3872,36 @@ impl TimerView {
     }
 
     pub(crate) fn refresh_end_bell_pattern_subtitle(&self) {
-        let name = self.lookup_pattern_name_for_setting(
-            meditate_core::settings_keys::end_bell_pattern_key_for_mode(self.current_mode().into()),
-        );
-        self.end_bell_pattern_row.set_subtitle(&name);
+        self.end_bell_pattern_row.set_subtitle(&self.slot_pattern_name(BellSlot::End(self.current_mode().into())));
     }
 
     /// Same for Starting Bell pattern row.
     pub(crate) fn refresh_starting_bell_pattern_subtitle(&self) {
-        let name = self.lookup_pattern_name_for_setting("starting_bell_pattern");
-        self.starting_bell_pattern_row.set_subtitle(&name);
+        self.starting_bell_pattern_row.set_subtitle(&self.slot_pattern_name(BellSlot::Starting));
     }
 
-    fn lookup_sound_name_for_setting(&self, setting_key: &str) -> String {
+    /// The slot's sound name for its Setup row; empty when it can't be
+    /// read (`bells::library_read`).
+    fn slot_sound_name(&self, slot: BellSlot) -> String {
         let Some(app) = self.get_app() else { return String::new(); };
-        app.with_db(|db| {
-            let uuid = db.get_setting(setting_key, crate::db::BUNDLED_BOWL_UUID)
-                .unwrap_or_default();
-            crate::bells::render_resolved_name(
-                meditate_core::bells::resolve_sound_name(db, &uuid),
-            )
-        }).unwrap_or_default()
+        crate::bells::name_text(app.with_db(|db| meditate_core::bells::slot_sound_name(db, slot)))
     }
 
-    fn lookup_pattern_name_for_setting(&self, setting_key: &str) -> String {
+    /// Same for the slot's pattern.
+    fn slot_pattern_name(&self, slot: BellSlot) -> String {
         let Some(app) = self.get_app() else { return String::new(); };
-        app.with_db(|db| {
-            let uuid = db
-                .get_setting(setting_key, crate::db::BUNDLED_PATTERN_PULSE_UUID)
-                .unwrap_or_default();
-            crate::bells::render_resolved_name(
-                meditate_core::bells::resolve_pattern_name(db, &uuid),
-            )
-        }).unwrap_or_default()
+        crate::bells::name_text(app.with_db(|db| meditate_core::bells::slot_pattern_name(db, slot)))
     }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// A Setup bell as stored; its defaults without a database or when the
+/// read fails, as the session would play it.
+fn setup_slot_bell(app: &crate::application::MeditateApplication, slot: BellSlot) -> meditate_core::bells::SlotBell {
+    app.with_db(|db| meditate_core::bells::slot_bell_or_default(db, slot))
+        .unwrap_or_else(|| meditate_core::bells::SlotBell::default_for(slot))
+}
 
 /// A library file as the current pick, played from this device's copy.
 fn library_pick(f: &crate::db::GuidedFile) -> crate::guided::GuidedFilePick {
@@ -4488,6 +4441,19 @@ mod tests {
         assert_eq!(apply.matches("apply(db, ").count(), 1, "one apply");
         assert!(!apply.contains("snapshot_current_setup"), "nothing to put back");
         assert!(apply.contains("setting_saved("), "a failure says Save failed");
+    }
+
+    #[test]
+    fn an_unreadable_preset_says_so() {
+        // A preset with an entry this version can't read (a newer
+        // version's, over sync) changes nothing and says so.
+        let code = production();
+        let tap = body(&code, "fn on_preset_row_activated(&self");
+        let read = &tap[tap.find("PresetConfig::from_json(").unwrap()..];
+        let failed = &read[read.find("Err(").unwrap()..];
+        let failed = &failed[..failed.find("};").unwrap()];
+        assert!(failed.contains("gettext(\"This preset can't be read\")"), "{failed}");
+        assert!(failed.contains("return"), "nothing is applied");
     }
 
     #[test]

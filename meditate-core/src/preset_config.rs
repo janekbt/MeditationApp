@@ -24,9 +24,8 @@ pub struct PresetConfig {
     #[serde(default)]
     pub end_bell: PresetEndBell,
     pub timing: PresetTiming,
-    /// Per-mode "Cues" override — db-string form ("sound" /
-    /// "vibration" / "both").
-    pub cues_signal_mode: String,
+    /// Per-mode "Cues" override.
+    pub cues_signal_mode: crate::bells::SignalMode,
     /// Per-mode "Keep screen awake" toggle.
     pub keep_screen_awake: bool,
     /// Box-Breath phase cues snapshot. Captured for every preset
@@ -100,8 +99,8 @@ pub struct PresetStartingBell {
     pub sound_uuid: crate::db::BellSoundUuid,
     pub prep_time_enabled: bool,
     pub prep_time_secs: u32,
-    /// Per-bell sound/vibration/both mode (db-string form).
-    pub signal_mode: String,
+    /// Per-bell sound/vibration/both mode.
+    pub signal_mode: crate::bells::SignalMode,
     /// Per-bell vibration pattern uuid.
     pub vibration_pattern_uuid: crate::db::VibrationPatternUuid,
     /// Bell volume (`crate::bell_volume`). Presets saved before
@@ -116,20 +115,18 @@ pub struct PresetIntervalBells {
     pub bells: Vec<PresetIntervalBell>,
 }
 
-/// Snapshot of one row from the `interval_bells` library. `kind` is the
-/// db-string form ("interval", "fixed_from_start", "fixed_from_end")
-/// to keep this file decoupled from `meditate_core::db::IntervalBellKind`.
+/// Snapshot of one row from the `interval_bells` library.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(from = "PresetIntervalBellJson", into = "PresetIntervalBellJson")]
 pub struct PresetIntervalBell {
-    pub kind: String,
+    pub kind: IntervalBellKind,
     pub time: BellTime,
     pub jitter: BellTime,
     pub step: BellTime,
     pub sound_uuid: crate::db::BellSoundUuid,
     pub enabled: bool,
-    /// Per-bell sound/vibration/both mode (db-string form).
-    pub signal_mode: String,
+    /// Per-bell sound/vibration/both mode.
+    pub signal_mode: crate::bells::SignalMode,
     /// Per-bell vibration pattern uuid.
     pub vibration_pattern_uuid: crate::db::VibrationPatternUuid,
     /// Bell volume (`crate::bell_volume`). Presets saved before
@@ -144,7 +141,7 @@ pub struct PresetIntervalBell {
 /// `minutes` and `jitter_pct` that versions before seconds read.
 #[derive(Serialize, Deserialize)]
 struct PresetIntervalBellJson {
-    kind: String,
+    kind: IntervalBellKind,
     minutes: u32,
     jitter_pct: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,7 +158,7 @@ struct PresetIntervalBellJson {
     step_unit: Option<String>,
     sound_uuid: crate::db::BellSoundUuid,
     enabled: bool,
-    signal_mode: String,
+    signal_mode: crate::bells::SignalMode,
     vibration_pattern_uuid: crate::db::VibrationPatternUuid,
     #[serde(default)]
     volume: crate::bell_volume::BellVolume,
@@ -223,13 +220,13 @@ impl From<PresetIntervalBell> for PresetIntervalBellJson {
 impl From<IntervalBell> for PresetIntervalBell {
     fn from(b: IntervalBell) -> Self {
         Self {
-            kind: b.kind.as_db_str().to_string(),
+            kind: b.kind,
             time: b.time,
             jitter: b.jitter,
             step: b.step,
             sound_uuid: b.sound_uuid,
             enabled: b.enabled,
-            signal_mode: b.signal_mode.as_db_str().to_string(),
+            signal_mode: b.signal_mode,
             vibration_pattern_uuid: b.vibration_pattern_uuid,
             volume: b.volume,
             uuid: b.uuid,
@@ -239,8 +236,12 @@ impl From<IntervalBell> for PresetIntervalBell {
 
 impl PresetIntervalBell {
     /// Same kind, timing, sound, pattern and volume, on or off.
-    fn same_settings(&self, other: &Self) -> bool {
-        Self { enabled: other.enabled, uuid: other.uuid.clone(), ..self.clone() } == *other
+    fn same_settings(&self, o: &Self) -> bool {
+        // Destructured, so a new field can't be left out of the check.
+        let Self { kind, time, jitter, step, sound_uuid, enabled: _, signal_mode, vibration_pattern_uuid, volume, uuid: _ } = self;
+        (*kind, *time, *jitter, *step, *signal_mode, *volume) == (o.kind, o.time, o.jitter, o.step, o.signal_mode, o.volume)
+            && *sound_uuid == o.sound_uuid
+            && *vibration_pattern_uuid == o.vibration_pattern_uuid
     }
 }
 
@@ -248,8 +249,8 @@ impl PresetIntervalBell {
 pub struct PresetEndBell {
     pub enabled: bool,
     pub sound_uuid: crate::db::BellSoundUuid,
-    /// Per-bell sound/vibration/both mode (db-string form).
-    pub signal_mode: String,
+    /// Per-bell sound/vibration/both mode.
+    pub signal_mode: crate::bells::SignalMode,
     /// Per-bell vibration pattern uuid.
     pub vibration_pattern_uuid: crate::db::VibrationPatternUuid,
     /// Bell volume (`crate::bell_volume`). Presets saved before
@@ -259,9 +260,9 @@ pub struct PresetEndBell {
 }
 
 /// Box-Breath per-phase cue config — master enable + four phase
-/// snapshots. The phase string matches the `box_breath_phases.phase`
-/// column ("in", "holdin", "out", "holdout"). Empty `phases` is the
-/// natural default for Timer presets that don't carry phase state.
+/// snapshots, stored as "in", "holdin", "out", "holdout". Empty
+/// `phases` is the natural default for Timer presets that don't carry
+/// phase state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct PresetBoxBreathCues {
     pub master_enabled: bool,
@@ -270,9 +271,9 @@ pub struct PresetBoxBreathCues {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresetBoxBreathPhase {
-    pub phase: String,
+    pub phase: BoxBreathPhaseId,
     pub enabled: bool,
-    pub signal_mode: String,
+    pub signal_mode: crate::bells::SignalMode,
     pub sound_uuid: crate::db::BellSoundUuid,
     pub pattern_uuid: crate::db::VibrationPatternUuid,
     /// Bell volume (`crate::bell_volume`). Presets saved before
@@ -322,25 +323,14 @@ impl PresetConfig {
 // none; the shell then reloads its Setup from the DB.
 
 use crate::db::{
-    BoxBreathPhaseId, Database, IntervalBell, IntervalBellKind, SessionMode, SignalMode,
+    BoxBreathPhaseId, Database, IntervalBell, IntervalBellKind, SessionMode,
 };
+use crate::bell_volume::BellSlot;
 use crate::format::PREP_SECS_DEFAULT;
-use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
 use crate::settings_keys::{
-    end_bell_active_key_for_mode, end_bell_pattern_key_for_mode,
-    end_bell_signal_mode_key_for_mode, end_bell_sound_key_for_mode,
-    end_bell_volume_key_for_mode, keep_screen_awake_key_for_mode, label_active_key_for_mode, label_uuid_key_for_mode,
-    signal_mode_key_for_mode, stopwatch_key_for_mode, STARTING_BELL_VOLUME_KEY,
+    keep_screen_awake_key_for_mode, label_active_key_for_mode, label_uuid_key_for_mode,
+    signal_mode_key_for_mode, stopwatch_key_for_mode,
 };
-
-/// Whether a preset created from the "Save current setup" flow
-/// starts pinned to the home-view starred chip list. The user can
-/// always destar from Manage afterwards; this is the default-on
-/// affordance so a fresh preset is immediately reachable.
-/// Centralized here so every shell agrees on the policy.
-pub fn default_starred_on_save() -> bool {
-    true
-}
 
 /// Whether `mode` exposes the Setup-view presets affordance. Guided
 /// drives off the picked-file metadata directly, so a preset (which
@@ -350,33 +340,6 @@ pub fn default_starred_on_save() -> bool {
 /// branch.
 pub fn mode_supports_presets(mode: SessionMode) -> bool {
     !matches!(mode, SessionMode::Guided)
-}
-
-/// Star-button visual state for a preset row in the chooser / home
-/// chip list. Variants pick the (icon name, css class, tooltip
-/// translatable key) triple the gtk shell currently encodes as three
-/// parallel `if is_starred { … } else { … }` blocks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StarVisualState {
-    /// Preset is pinned. Filled accent star, "Unpin from home"
-    /// tooltip.
-    Starred,
-    /// Preset is unstarred. Outline dim star, "Pin to home"
-    /// tooltip.
-    Unstarred,
-}
-
-impl StarVisualState {
-    /// Map the persisted `is_starred` boolean to its rendering variant.
-    /// Trivial wrapper, but funnels every shell through one decision
-    /// point so the star/unstar visual policy stays consistent.
-    pub fn from_is_starred(is_starred: bool) -> Self {
-        if is_starred {
-            StarVisualState::Starred
-        } else {
-            StarVisualState::Unstarred
-        }
-    }
 }
 
 /// Per-mode visibility table for the Setup view's content rows.
@@ -457,31 +420,27 @@ pub enum BellsSummaryPart {
 /// bell and bells timed from the end, the mode's signal setting drops
 /// what it mutes, and the Timer's length drops bells past its end.
 pub fn bells_summary(db: &Database, mode: SessionMode) -> Vec<BellsSummaryPart> {
-    use crate::bells::{box_breath_cues_from_db, display_mode_from_db, effective_signal_mode, end_bell_cue_from_db, interval_bells_count, signal_mode_override_from_db, starting_bell_cue_from_db, BellCue};
-    use crate::settings_keys::read_bool;
+    use crate::bells::{box_breath_cues_from_db, display_mode_from_db, effective_signal_mode, end_bell_cue_from_db, interval_bells_count, interval_bells_on, signal_mode_override_from_db, starting_bell_cue_from_db, BellCue};
     let display = display_mode_from_db(db, mode);
-    let vis = setup_visibility(mode);
     // The mode's signal setting can mute a cue.
     let override_ = signal_mode_override_from_db(db, mode);
-    let rings = |cue: &Option<BellCue>| cue.as_ref().is_some_and(|c| effective_signal_mode(c.signal_mode, override_).is_some());
+    let rings = |cue: Option<&BellCue>| cue.is_some_and(|c| effective_signal_mode(c.signal_mode, override_).is_some());
     let mut parts = Vec::new();
-    if rings(&starting_bell_cue_from_db(db, mode)) {
+    if rings(starting_bell_cue_from_db(db, mode).as_ref()) {
         parts.push(BellsSummaryPart::StartingBell);
     }
-    if vis.interval_bells && read_bool(db, "interval_bells_active", false) {
+    if interval_bells_on(db, mode) {
         let n = interval_bells_count(db);
         if n > 0 {
             parts.push(BellsSummaryPart::IntervalBells(n));
         }
     }
-    if rings(&end_bell_cue_from_db(db, display, mode)) {
+    if rings(end_bell_cue_from_db(db, display, mode).as_ref()) {
         parts.push(BellsSummaryPart::EndBell);
     }
-    if vis.boxbreath_phase {
+    if setup_visibility(mode).boxbreath_phase {
         let cues = box_breath_cues_from_db(db);
-        if cues.master_enabled
-            && [&cues.in_phase, &cues.hold_in, &cues.out_phase, &cues.hold_out].into_iter().any(rings)
-        {
+        if BoxBreathPhaseId::all().iter().any(|&p| rings(cues.cue_for(p))) {
             parts.push(BellsSummaryPart::PhaseCues);
         }
     }
@@ -567,7 +526,6 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
     let read_str = |k: &str, default: &str| db.get_setting(k, default);
     let read_bool = |k: &str, default: bool| crate::settings_keys::try_read_bool(db, k, default);
     let read_u32 = |k: &str, default: u32| crate::settings_keys::try_read_u32(db, k, default);
-    let read_volume = |k: &str| read_str(k, "").map(|v| crate::bell_volume::BellVolume::parse(&v));
 
     let label = PresetLabel {
         enabled: read_bool(label_active_key_for_mode(mode), false)?,
@@ -576,25 +534,27 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
             .map(crate::db::LabelUuid::new),
     };
 
+    let starting = crate::bells::slot_bell(db, BellSlot::Starting)?;
     let starting_bell = PresetStartingBell {
-        enabled: read_bool("starting_bell_active", false)?,
-        sound_uuid: read_str("starting_bell_sound", BUNDLED_BOWL_UUID)?.into(),
+        enabled: starting.on,
+        sound_uuid: starting.cue.sound_uuid,
         prep_time_enabled: read_bool("preparation_time_active", false)?,
         prep_time_secs: read_u32("preparation_time_secs", PREP_SECS_DEFAULT)?,
-        signal_mode: read_str("starting_bell_signal_mode", "sound")?,
-        vibration_pattern_uuid: read_str("starting_bell_pattern", BUNDLED_PATTERN_PULSE_UUID)?.into(),
-        volume: read_volume(STARTING_BELL_VOLUME_KEY)?,
+        signal_mode: starting.cue.signal_mode,
+        vibration_pattern_uuid: starting.cue.vibration_pattern_uuid,
+        volume: starting.cue.volume,
     };
 
+    let end = crate::bells::slot_bell(db, BellSlot::End(mode))?;
     let end_bell = PresetEndBell {
-        enabled: read_bool(end_bell_active_key_for_mode(mode), true)?,
-        sound_uuid: read_str(end_bell_sound_key_for_mode(mode), BUNDLED_BOWL_UUID)?.into(),
-        signal_mode: read_str(end_bell_signal_mode_key_for_mode(mode), "sound")?,
-        vibration_pattern_uuid: read_str(end_bell_pattern_key_for_mode(mode), BUNDLED_PATTERN_PULSE_UUID)?.into(),
-        volume: read_volume(end_bell_volume_key_for_mode(mode))?,
+        enabled: end.on,
+        sound_uuid: end.cue.sound_uuid,
+        signal_mode: end.cue.signal_mode,
+        vibration_pattern_uuid: end.cue.vibration_pattern_uuid,
+        volume: end.cue.volume,
     };
 
-    let intervals_enabled = read_bool("interval_bells_active", false)?;
+    let intervals_enabled = read_bool(crate::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, false)?;
     let bells: Vec<PresetIntervalBell> = db
         .list_interval_bells()?
         .into_iter()
@@ -605,31 +565,24 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
         bells,
     };
 
-    let phases: Vec<PresetBoxBreathPhase> = [
-        BoxBreathPhaseId::In,
-        BoxBreathPhaseId::HoldIn,
-        BoxBreathPhaseId::Out,
-        BoxBreathPhaseId::HoldOut,
-    ]
-    .iter()
-    .filter_map(|&id| db.get_box_breath_phase(id).transpose())
-    .collect::<crate::db::Result<Vec<_>>>()?
+    let phases: Vec<PresetBoxBreathPhase> = db
+    .list_box_breath_phases()?
     .into_iter()
     .map(|p| PresetBoxBreathPhase {
-        phase: p.phase.as_db_str().to_string(),
+        phase: p.phase,
         enabled: p.enabled,
-        signal_mode: p.signal_mode.as_db_str().to_string(),
+        signal_mode: p.signal_mode,
         sound_uuid: p.sound_uuid,
         pattern_uuid: p.pattern_uuid,
         volume: p.volume,
     })
     .collect();
     let box_breath_cues = PresetBoxBreathCues {
-        master_enabled: read_bool("boxbreath_cues_active", false)?,
+        master_enabled: read_bool(crate::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, false)?,
         phases,
     };
 
-    let cues_signal_mode = read_str(signal_mode_key_for_mode(mode), "both")?;
+    let cues_signal_mode = crate::settings_keys::try_read_signal_mode(db, signal_mode_key_for_mode(mode), crate::bells::SignalMode::Both)?;
     let keep_screen_awake = read_bool(keep_screen_awake_key_for_mode(mode), false)?;
     let auto_finish = read_bool(crate::settings_keys::auto_finish_key_for_mode(mode), false)?;
 
@@ -705,26 +658,16 @@ fn apply_writes(db: &Database, cfg: &PresetConfig, mode: SessionMode) -> crate::
         }
     }
     if is_timer {
-        set("starting_bell_active", bool_str(cfg.starting_bell.enabled))?;
-        if !cfg.starting_bell.sound_uuid.is_empty() {
-            set("starting_bell_sound", cfg.starting_bell.sound_uuid.as_str())?;
-        }
-        set("preparation_time_active", bool_str(cfg.starting_bell.prep_time_enabled))?;
-        set("preparation_time_secs", &cfg.starting_bell.prep_time_secs.to_string())?;
-        set("starting_bell_signal_mode", &cfg.starting_bell.signal_mode)?;
-        set("starting_bell_pattern", cfg.starting_bell.vibration_pattern_uuid.as_str())?;
-        set(STARTING_BELL_VOLUME_KEY, &cfg.starting_bell.volume.percent().to_string())?;
-        set("interval_bells_active", bool_str(cfg.interval_bells.enabled))?;
+        let b = &cfg.starting_bell;
+        apply_slot(db, BellSlot::Starting, b.enabled, &b.sound_uuid, &b.vibration_pattern_uuid, b.signal_mode, b.volume)?;
+        set("preparation_time_active", bool_str(b.prep_time_enabled))?;
+        set("preparation_time_secs", &b.prep_time_secs.to_string())?;
+        set(crate::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, bool_str(cfg.interval_bells.enabled))?;
     }
-    set(end_bell_active_key_for_mode(mode), bool_str(cfg.end_bell.enabled))?;
-    if !cfg.end_bell.sound_uuid.is_empty() {
-        set(end_bell_sound_key_for_mode(mode), cfg.end_bell.sound_uuid.as_str())?;
-    }
+    let e = &cfg.end_bell;
+    apply_slot(db, BellSlot::End(mode), e.enabled, &e.sound_uuid, &e.vibration_pattern_uuid, e.signal_mode, e.volume)?;
     set(stopwatch_key_for_mode(mode), bool_str(stopwatch_active))?;
-    set(end_bell_signal_mode_key_for_mode(mode), &cfg.end_bell.signal_mode)?;
-    set(end_bell_volume_key_for_mode(mode), &cfg.end_bell.volume.percent().to_string())?;
-    set(end_bell_pattern_key_for_mode(mode), cfg.end_bell.vibration_pattern_uuid.as_str())?;
-    set(signal_mode_key_for_mode(mode), &cfg.cues_signal_mode)?;
+    set(signal_mode_key_for_mode(mode), cfg.cues_signal_mode.as_db_str())?;
     set(
         keep_screen_awake_key_for_mode(mode),
         bool_str(cfg.keep_screen_awake),
@@ -736,24 +679,11 @@ fn apply_writes(db: &Database, cfg: &PresetConfig, mode: SessionMode) -> crate::
     // wipe the user's box-breath authoring.
     if !is_timer {
         set(
-            "boxbreath_cues_active",
+            crate::settings_keys::BOXBREATH_CUES_ACTIVE_KEY,
             bool_str(cfg.box_breath_cues.master_enabled),
         )?;
         for p in &cfg.box_breath_cues.phases {
-            let Some(phase_id) = BoxBreathPhaseId::from_db_str(&p.phase) else {
-                continue;
-            };
-            let Some(signal_mode) = SignalMode::from_db_str(&p.signal_mode) else {
-                continue;
-            };
-            db.set_box_breath_phase(
-                phase_id,
-                p.enabled,
-                signal_mode,
-                p.sound_uuid.as_str(),
-                p.pattern_uuid.as_str(),
-                p.volume,
-            )?;
+            apply_slot(db, BellSlot::BoxBreathCue(p.phase), p.enabled, &p.sound_uuid, &p.pattern_uuid, p.signal_mode, p.volume)?;
         }
         return Ok(());
     }
@@ -776,28 +706,20 @@ fn apply_writes(db: &Database, cfg: &PresetConfig, mode: SessionMode) -> crate::
             on[i] = Some(s.enabled);
             continue;
         }
-        let (true, Some(kind), Some(signal_mode)) = (
-            s.enabled,
-            IntervalBellKind::from_db_str(&s.kind),
-            SignalMode::from_db_str(&s.signal_mode),
-        ) else {
+        if !s.enabled {
             continue;
-        };
-        let rowid = db.insert_interval_bell(
-            kind,
-            s.time,
-            s.jitter,
-            s.step,
-            s.sound_uuid.as_str(),
-            s.vibration_pattern_uuid.as_str(),
-            signal_mode,
-        )?;
-        // A fresh row is enabled and at the default volume.
-        if s.volume != crate::bell_volume::BellVolume::default() {
-            if let Some(b) = db.find_interval_bell_by_id(rowid)? {
-                db.update_interval_bell(&IntervalBell { volume: s.volume, ..b })?;
-            }
         }
+        db.insert_interval_bell(&IntervalBell {
+            kind: s.kind,
+            time: s.time,
+            jitter: s.jitter,
+            step: s.step,
+            sound_uuid: s.sound_uuid.clone(),
+            vibration_pattern_uuid: s.vibration_pattern_uuid.clone(),
+            signal_mode: s.signal_mode,
+            volume: s.volume,
+            ..IntervalBell::new_default()
+        })?;
     }
     for (b, on) in library.iter().zip(on) {
         if b.enabled != on.unwrap_or(false) {
@@ -805,6 +727,28 @@ fn apply_writes(db: &Database, cfg: &PresetConfig, mode: SessionMode) -> crate::
         }
     }
     Ok(())
+}
+
+/// A preset's bell into its slot. An empty sound is not written (the
+/// slot keeps its own); a phase's empty sound is written as it is, as
+/// before slots.
+fn apply_slot(
+    db: &Database,
+    slot: BellSlot,
+    on: bool,
+    sound: &crate::db::BellSoundUuid,
+    pattern: &crate::db::VibrationPatternUuid,
+    signal_mode: crate::bells::SignalMode,
+    volume: crate::bell_volume::BellVolume,
+) -> crate::db::Result<()> {
+    let keep_sound = sound.is_empty() && !matches!(slot, BellSlot::BoxBreathCue(_));
+    crate::bells::edit_slot_bell(db, slot, &crate::bells::SlotEdit {
+        on: Some(on),
+        sound_uuid: (!keep_sound).then(|| sound.clone()),
+        pattern_uuid: Some(pattern.clone()),
+        signal_mode: Some(signal_mode),
+        volume: Some(volume),
+    })
 }
 
 /// What `edit_interval_bell` did with an edit.
@@ -853,24 +797,29 @@ fn copy_uuid(old: &str, n: u32) -> String {
 
 /// Whether a saved Timer preset rings `bell`: by its row, or, as `apply`
 /// finds it when the preset's row is gone (or it was saved before bells
-/// carried their row), by its settings.
+/// carried their row), by its settings. A Timer preset that can't be
+/// read may ring any bell, so it counts as ringing this one.
 fn rung_by_a_preset(db: &Database, bell: &PresetIntervalBell, library: &[IntervalBell]) -> crate::db::Result<bool> {
+    let rings = |c: PresetConfig| {
+        c.interval_bells.enabled
+            && c.interval_bells.bells.iter().any(|s| {
+                s.enabled
+                    && (s.uuid == bell.uuid
+                        || (library.iter().all(|b| b.uuid != s.uuid) && s.same_settings(bell)))
+            })
+    };
     Ok(crate::db::list_presets_from_db(db)?
         .iter()
         .filter(|p| p.mode == SessionMode::Timer)
-        .filter_map(|p| PresetConfig::from_json(&p.config_json).ok())
-        .filter(|c| c.interval_bells.enabled)
-        .flat_map(|c| c.interval_bells.bells)
-        .any(|s| {
-            s.enabled
-                && (s.uuid == bell.uuid
-                    || (library.iter().all(|b| b.uuid != s.uuid) && s.same_settings(bell)))
-        }))
+        .any(|p| PresetConfig::from_json(&p.config_json).map_or(true, rings)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bells::SignalMode;
+    use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
+    use crate::settings_keys::{end_bell_active_key_for_mode, end_bell_sound_key_for_mode};
 
     fn timer_config() -> PresetConfig {
         PresetConfig {
@@ -883,7 +832,7 @@ mod tests {
                 sound_uuid: "bell-uuid".into(),
                 prep_time_enabled: false,
                 prep_time_secs: 5,
-                signal_mode: "both".to_string(),
+                signal_mode: crate::bells::SignalMode::Both,
                 vibration_pattern_uuid: "pulse-uuid".into(),
                 volume: Default::default(),
             },
@@ -894,7 +843,7 @@ mod tests {
             end_bell: PresetEndBell {
                 enabled: true,
                 sound_uuid: "end-uuid".into(),
-                signal_mode: "vibration".to_string(),
+                signal_mode: crate::bells::SignalMode::Vibration,
                 vibration_pattern_uuid: "heartbeat-uuid".into(),
                 volume: Default::default(),
             },
@@ -902,11 +851,70 @@ mod tests {
                 stopwatch: false,
                 duration_secs: 900,
             },
-            cues_signal_mode: "both".to_string(),
+            cues_signal_mode: crate::bells::SignalMode::Both,
             keep_screen_awake: true,
             auto_finish: false,
             box_breath_cues: PresetBoxBreathCues::default(),
         }
+    }
+
+    /// A preset as the last release stores it, every signal mode, bell
+    /// kind and phase word in it.
+    const LAST_RELEASE_PRESET: &str = r#"{
+        "label": {"enabled": true, "uuid": null},
+        "starting_bell": {"enabled": true, "sound_uuid": "s0", "prep_time_enabled": true, "prep_time_secs": 10,
+            "signal_mode": "vibration", "vibration_pattern_uuid": "p0", "volume": 40},
+        "interval_bells": {"enabled": true, "bells": [
+            {"kind": "interval", "minutes": 5, "jitter_pct": 0, "secs": 300, "secs_unit": "min",
+             "jitter_secs": 0, "jitter_unit": "s", "step_secs": 0, "step_unit": "min",
+             "sound_uuid": "s1", "enabled": true, "signal_mode": "sound", "vibration_pattern_uuid": "p1",
+             "volume": 50, "uuid": "b1"},
+            {"kind": "fixed_from_start", "minutes": 2, "jitter_pct": 0, "secs": 120, "secs_unit": "min",
+             "jitter_secs": 0, "jitter_unit": "s", "step_secs": 0, "step_unit": "min",
+             "sound_uuid": "s2", "enabled": false, "signal_mode": "vibration", "vibration_pattern_uuid": "p2",
+             "volume": 60, "uuid": "b2"},
+            {"kind": "fixed_from_end", "minutes": 1, "jitter_pct": 0, "secs": 60, "secs_unit": "min",
+             "jitter_secs": 0, "jitter_unit": "s", "step_secs": 0, "step_unit": "min",
+             "sound_uuid": "s3", "enabled": true, "signal_mode": "both", "vibration_pattern_uuid": "p3",
+             "volume": 70, "uuid": "b3"}]},
+        "end_bell": {"enabled": true, "sound_uuid": "s4", "signal_mode": "both", "vibration_pattern_uuid": "p4", "volume": 80},
+        "timing": {"mode": "timer", "stopwatch": false, "duration_secs": 1200},
+        "cues_signal_mode": "both",
+        "keep_screen_awake": true,
+        "box_breath_cues": {"master_enabled": true, "phases": [
+            {"phase": "in", "enabled": true, "signal_mode": "sound", "sound_uuid": "s5", "pattern_uuid": "p5", "volume": 50},
+            {"phase": "holdin", "enabled": false, "signal_mode": "vibration", "sound_uuid": "s6", "pattern_uuid": "p6", "volume": 50},
+            {"phase": "out", "enabled": true, "signal_mode": "both", "sound_uuid": "s7", "pattern_uuid": "p7", "volume": 50},
+            {"phase": "holdout", "enabled": true, "signal_mode": "sound", "sound_uuid": "s8", "pattern_uuid": "p8", "volume": 50}]},
+        "auto_finish": true
+    }"#;
+
+    #[test]
+    fn stored_presets_read_and_write_the_same_words() {
+        let cfg = PresetConfig::from_json(LAST_RELEASE_PRESET).expect("the last release's preset reads");
+        let written: serde_json::Value = serde_json::from_str(&cfg.to_json()).unwrap();
+        let stored: serde_json::Value = serde_json::from_str(LAST_RELEASE_PRESET).unwrap();
+        assert_eq!(written, stored);
+    }
+
+    #[test]
+    fn a_preset_with_an_unknown_entry_is_not_applied() {
+        for (word, unknown) in [
+            ("\"kind\": \"fixed_from_end\"", "\"kind\": \"random_from_end\""),
+            ("\"phase\": \"holdout\"", "\"phase\": \"hold_out\""),
+            ("\"cues_signal_mode\": \"both\"", "\"cues_signal_mode\": \"light\""),
+            ("\"signal_mode\": \"vibration\", \"vibration_pattern_uuid\": \"p0\"", "\"signal_mode\": \"light\", \"vibration_pattern_uuid\": \"p0\""),
+        ] {
+            assert!(LAST_RELEASE_PRESET.contains(word), "{word}");
+            let json = LAST_RELEASE_PRESET.replace(word, unknown);
+            assert!(
+                PresetConfig::from_json(&json).is_err(),
+                "{unknown} must not read"
+            );
+        }
+        // A field this version doesn't know is still read past.
+        let newer = LAST_RELEASE_PRESET.replacen('{', "{\"aura\": 3,", 1);
+        assert!(PresetConfig::from_json(&newer).is_ok());
     }
 
     #[test]
@@ -926,7 +934,7 @@ mod tests {
             end_bell: PresetEndBell {
                 enabled: true,
                 sound_uuid: "end-uuid".into(),
-                signal_mode: "sound".to_string(),
+                signal_mode: crate::bells::SignalMode::Sound,
                 vibration_pattern_uuid: crate::db::VibrationPatternUuid::default(),
                 volume: Default::default(),
             },
@@ -938,40 +946,40 @@ mod tests {
                 hold_empty_secs: 0,
                 duration_secs: 600,
             },
-            cues_signal_mode: "vibration".to_string(),
+            cues_signal_mode: crate::bells::SignalMode::Vibration,
             keep_screen_awake: false,
             auto_finish: false,
             box_breath_cues: PresetBoxBreathCues {
                 master_enabled: true,
                 phases: vec![
                     PresetBoxBreathPhase {
-                        phase: "in".to_string(),
+                        phase: BoxBreathPhaseId::In,
                         enabled: true,
-                        signal_mode: "vibration".to_string(),
+                        signal_mode: crate::bells::SignalMode::Vibration,
                         sound_uuid: crate::db::BellSoundUuid::default(),
                         pattern_uuid: "pulse-uuid".into(),
                         volume: Default::default(),
                     },
                     PresetBoxBreathPhase {
-                        phase: "holdin".to_string(),
+                        phase: BoxBreathPhaseId::HoldIn,
                         enabled: false,
-                        signal_mode: "sound".to_string(),
+                        signal_mode: crate::bells::SignalMode::Sound,
                         sound_uuid: "voice-uuid".into(),
                         pattern_uuid: "pulse-uuid".into(),
                         volume: Default::default(),
                     },
                     PresetBoxBreathPhase {
-                        phase: "out".to_string(),
+                        phase: BoxBreathPhaseId::Out,
                         enabled: true,
-                        signal_mode: "both".to_string(),
+                        signal_mode: crate::bells::SignalMode::Both,
                         sound_uuid: "voice-uuid".into(),
                         pattern_uuid: "wave-uuid".into(),
                         volume: Default::default(),
                     },
                     PresetBoxBreathPhase {
-                        phase: "holdout".to_string(),
+                        phase: BoxBreathPhaseId::HoldOut,
                         enabled: false,
-                        signal_mode: "sound".to_string(),
+                        signal_mode: crate::bells::SignalMode::Sound,
                         sound_uuid: crate::db::BellSoundUuid::default(),
                         pattern_uuid: crate::db::VibrationPatternUuid::default(),
                         volume: Default::default(),
@@ -994,25 +1002,25 @@ mod tests {
                 enabled: true,
                 bells: vec![
                     PresetIntervalBell {
-                        kind: "interval".to_string(),
+                        kind: crate::db::IntervalBellKind::Interval,
                         time: BellTime::new(5, TimeUnit::Min),
                         jitter: BellTime::new(30, TimeUnit::Sec),
                         step: BellTime::ZERO,
                         sound_uuid: "ping-uuid".into(),
                         enabled: true,
-                        signal_mode: "vibration".to_string(),
+                        signal_mode: crate::bells::SignalMode::Vibration,
                         vibration_pattern_uuid: "wave-uuid".into(),
                         volume: Default::default(),
                         uuid: "row-1".into(),
                     },
                     PresetIntervalBell {
-                        kind: "fixed_from_start".to_string(),
+                        kind: crate::db::IntervalBellKind::FixedFromStart,
                         time: BellTime::new(1, TimeUnit::Min),
                         jitter: BellTime::ZERO,
                         step: BellTime::ZERO,
                         sound_uuid: "tick-uuid".into(),
                         enabled: false,
-                        signal_mode: "sound".to_string(),
+                        signal_mode: crate::bells::SignalMode::Sound,
                         vibration_pattern_uuid: crate::db::VibrationPatternUuid::default(),
                         volume: Default::default(),
                         uuid: Default::default(),
@@ -1021,7 +1029,7 @@ mod tests {
             },
             end_bell: PresetEndBell::default(),
             timing: PresetTiming::Timer { stopwatch: false, duration_secs: 600 },
-            cues_signal_mode: String::new(),
+            cues_signal_mode: SignalMode::default(),
             keep_screen_awake: false,
             auto_finish: false,
             box_breath_cues: PresetBoxBreathCues::default(),
@@ -1076,20 +1084,20 @@ mod tests {
                 sound_uuid: sound_uuid.into(),
                 prep_time_enabled: true,
                 prep_time_secs: 30,
-                signal_mode: "both".to_string(),
+                signal_mode: crate::bells::SignalMode::Both,
                 vibration_pattern_uuid: pattern_uuid.into(),
                 volume: Default::default(),
             },
             interval_bells: PresetIntervalBells {
                 enabled: true,
                 bells: vec![PresetIntervalBell {
-                    kind: "interval".to_string(),
+                    kind: crate::db::IntervalBellKind::Interval,
                     time: BellTime::new(5, TimeUnit::Min),
                     jitter: BellTime::new(30, TimeUnit::Sec),
                     step: BellTime::ZERO,
                     sound_uuid: sound_uuid.into(),
                     enabled: true,
-                    signal_mode: "sound".to_string(),
+                    signal_mode: crate::bells::SignalMode::Sound,
                     vibration_pattern_uuid: crate::db::VibrationPatternUuid::default(),
                     volume: Default::default(),
                     uuid: Default::default(),
@@ -1098,12 +1106,12 @@ mod tests {
             end_bell: PresetEndBell {
                 enabled: true,
                 sound_uuid: sound_uuid.into(),
-                signal_mode: "vibration".to_string(),
+                signal_mode: crate::bells::SignalMode::Vibration,
                 vibration_pattern_uuid: pattern_uuid.into(),
                 volume: Default::default(),
             },
             timing,
-            cues_signal_mode: "both".to_string(),
+            cues_signal_mode: crate::bells::SignalMode::Both,
             keep_screen_awake: true,
             auto_finish: false,
             box_breath_cues: PresetBoxBreathCues::default(),
@@ -1231,15 +1239,15 @@ mod tests {
                 hold_empty_secs: 4,
                 duration_secs: 0,
             },
-            cues_signal_mode: "sound".to_string(),
+            cues_signal_mode: crate::bells::SignalMode::Sound,
             keep_screen_awake: false,
             auto_finish: false,
             box_breath_cues: PresetBoxBreathCues {
                 master_enabled: true,
                 phases: vec![PresetBoxBreathPhase {
-                    phase: "in".to_string(),
+                    phase: BoxBreathPhaseId::In,
                     enabled: true,
-                    signal_mode: "sound".to_string(),
+                    signal_mode: crate::bells::SignalMode::Sound,
                     sound_uuid: sound.clone().into(),
                     pattern_uuid: pattern.clone().into(),
                     volume: Default::default(),
@@ -1261,13 +1269,13 @@ mod tests {
 
     fn bell(minutes: u32, enabled: bool) -> PresetIntervalBell {
         PresetIntervalBell {
-            kind: "interval".to_string(),
+            kind: crate::db::IntervalBellKind::Interval,
             time: BellTime::new(minutes, TimeUnit::Min),
             jitter: BellTime::ZERO,
             step: BellTime::ZERO,
             sound_uuid: "s".into(),
             enabled,
-            signal_mode: "sound".to_string(),
+            signal_mode: crate::bells::SignalMode::Sound,
             vibration_pattern_uuid: "p".into(),
             volume: Default::default(),
             uuid: Default::default(),
@@ -1344,6 +1352,30 @@ mod tests {
         apply(&db, &preset, SessionMode::Timer).unwrap();
         assert_eq!(sorted_rows(&db), [(5, true), (7, false)]);
         assert_eq!((row_at(&db, 5).sound_uuid.as_str(), row_at(&db, 5).volume.percent()), ("s", 30));
+    }
+
+    #[test]
+    fn an_unreadable_preset_keeps_every_bell() {
+        let db = Database::open_in_memory().unwrap();
+        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer).unwrap();
+        let unknown = LAST_RELEASE_PRESET.replace("\"kind\": \"fixed_from_end\"", "\"kind\": \"random_from_end\"");
+        db.insert_preset("From a newer version", SessionMode::Timer, &unknown).unwrap();
+        let old = row_at(&db, 5);
+        assert!(matches!(edit_interval_bell(&db, &at(7, old)).unwrap(), BellEdit::Copied(_)));
+        assert_eq!(sorted_rows(&db), [(5, false), (7, true)]);
+    }
+
+    #[test]
+    fn a_readded_preset_bell_is_one_change() {
+        let db = Database::open_in_memory().unwrap();
+        let loud = PresetIntervalBell { volume: crate::bell_volume::BellVolume::from_percent(80.0), ..bell(5, true) };
+        let preset = with_bells(vec![loud]);
+        apply(&db, &preset, SessionMode::Timer).unwrap();
+        let bells = db.list_interval_bells().unwrap();
+        assert_eq!(bells.len(), 1);
+        assert_eq!(bells[0].volume.percent(), 80);
+        let bell_events = db.pending_events().unwrap().into_iter().filter(|(_, e)| e.target_id == bells[0].uuid.as_str()).count();
+        assert_eq!(bell_events, 1, "the bell is one change");
     }
 
     #[test]
@@ -1512,7 +1544,7 @@ mod tests {
         saved.interval_bells.bells.reverse();
         db.insert_preset("Two bells", SessionMode::Timer, &saved.to_json()).unwrap();
         assert_eq!(active(&db, SessionMode::Timer).len(), 1, "saved in another order");
-        db.insert_interval_bell(IntervalBellKind::Interval, BellTime::new(3, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, "s", "p", SignalMode::Sound).unwrap();
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(3, TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new("s"), vibration_pattern_uuid: crate::db::VibrationPatternUuid::new("p"), ..crate::db::IntervalBell::new_default() }).unwrap();
         let extra = db.list_interval_bells().unwrap().into_iter().find(|b| b.time == BellTime::new(3, TimeUnit::Min)).unwrap();
         assert_eq!(active(&db, SessionMode::Timer).len(), 0, "a third bell rings");
         db.set_interval_bell_enabled(extra.uuid.as_str(), false).unwrap();
@@ -1679,13 +1711,13 @@ mod tests {
         timer.starting_bell.volume = pct(15.0);
         timer.end_bell.volume = pct(85.0);
         let bell = |minutes, volume| PresetIntervalBell {
-            kind: "interval".to_string(),
+            kind: crate::db::IntervalBellKind::Interval,
             time: BellTime::new(minutes, TimeUnit::Min),
             jitter: BellTime::ZERO,
             step: BellTime::ZERO,
             sound_uuid: sound.into(),
             enabled: true,
-            signal_mode: "sound".to_string(),
+            signal_mode: crate::bells::SignalMode::Sound,
             vibration_pattern_uuid: pattern.into(),
             volume: pct(volume),
             uuid: Default::default(),
@@ -1694,10 +1726,10 @@ mod tests {
             enabled: true,
             bells: vec![bell(5, 25.0), bell(10, 70.0)],
         };
-        let phase = |name: &str, volume| PresetBoxBreathPhase {
-            phase: name.to_string(),
+        let phase = |name: BoxBreathPhaseId, volume| PresetBoxBreathPhase {
+            phase: name,
             enabled: true,
-            signal_mode: "sound".to_string(),
+            signal_mode: crate::bells::SignalMode::Sound,
             sound_uuid: sound.into(),
             pattern_uuid: pattern.into(),
             volume: pct(volume),
@@ -1715,10 +1747,10 @@ mod tests {
             box_breath_cues: PresetBoxBreathCues {
                 master_enabled: true,
                 phases: vec![
-                    phase("in", 10.0),
-                    phase("holdin", 30.0),
-                    phase("out", 60.0),
-                    phase("holdout", 90.0),
+                    phase(BoxBreathPhaseId::In, 10.0),
+                    phase(BoxBreathPhaseId::HoldIn, 30.0),
+                    phase(BoxBreathPhaseId::Out, 60.0),
+                    phase(BoxBreathPhaseId::HoldOut, 90.0),
                 ],
             },
             ..timer.clone()
@@ -1881,9 +1913,7 @@ mod tests {
 
         // It matches the library bell it was saved from: no second row.
         let db = Database::open_in_memory().unwrap();
-        db.insert_interval_bell(
-            IntervalBellKind::Interval, b.time, b.jitter, b.step, "s", "p", SignalMode::Sound,
-        )
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: b.time, jitter: b.jitter, step: b.step, sound_uuid: crate::db::BellSoundUuid::new("s"), vibration_pattern_uuid: crate::db::VibrationPatternUuid::new("p"), ..crate::db::IntervalBell::new_default() })
         .unwrap();
         apply(&db, &cfg, SessionMode::Timer).unwrap();
         assert_eq!(db.list_interval_bells().unwrap().len(), 1);
@@ -1916,10 +1946,7 @@ mod tests {
 
     fn insert_bell(db: &Database, kind: IntervalBellKind) {
         use crate::bells::{BellTime, TimeUnit};
-        db.insert_interval_bell(
-            kind, BellTime::new(5, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO,
-            BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        )
+        db.insert_interval_bell(&crate::db::IntervalBell { kind, time: BellTime::new(5, TimeUnit::Min), jitter: BellTime::ZERO, step: BellTime::ZERO, sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BOWL_UUID), vibration_pattern_uuid: crate::db::VibrationPatternUuid::new(BUNDLED_PATTERN_PULSE_UUID), signal_mode: SignalMode::Sound, ..crate::db::IntervalBell::new_default() })
         .unwrap();
     }
 
@@ -2174,5 +2201,29 @@ mod tests {
             crate::db::test_helpers::sql(&db, &format!("ALTER TABLE {table} RENAME TO gone"));
             assert!(snapshot(&db, SessionMode::Timer, timing.clone()).is_err(), "{table}");
         }
+    }
+
+    #[test]
+    fn a_damaged_signal_setting_is_saved_as_it_plays() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_setting("starting_bell_signal_mode", "loud").unwrap();
+        db.set_setting("timer_signal_mode", "loud").unwrap();
+        let cfg = snapshot(&db, SessionMode::Timer, PresetTiming::default()).unwrap();
+        assert_eq!(cfg.starting_bell.signal_mode, SignalMode::Sound);
+        assert_eq!(cfg.cues_signal_mode, SignalMode::Both);
+    }
+
+    #[test]
+    fn a_preset_without_a_sound_keeps_the_slot_sound() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_setting("starting_bell_sound", "mine").unwrap();
+        db.set_setting(end_bell_sound_key_for_mode(SessionMode::Timer), "mine-too").unwrap();
+        let mut cfg = timer_config();
+        cfg.starting_bell.sound_uuid = Default::default();
+        cfg.end_bell.sound_uuid = Default::default();
+        apply(&db, &cfg, SessionMode::Timer).unwrap();
+        assert_eq!(db.get_setting("starting_bell_sound", "").unwrap(), "mine");
+        assert_eq!(db.get_setting(end_bell_sound_key_for_mode(SessionMode::Timer), "").unwrap(), "mine-too");
+        assert_eq!(db.get_setting("starting_bell_pattern", "").unwrap(), "pulse-uuid");
     }
 }

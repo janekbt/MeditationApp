@@ -93,6 +93,18 @@ pub fn end_bell_volume_key_for_mode(mode: SessionMode) -> &'static str {
 /// starting bell is Timer-only, so one key.
 pub const STARTING_BELL_VOLUME_KEY: &str = "starting_bell_volume";
 
+/// The Starting Bell's switch, sound, pattern and type (Timer only).
+pub const STARTING_BELL_ACTIVE_KEY: &str = "starting_bell_active";
+pub const STARTING_BELL_SOUND_KEY: &str = "starting_bell_sound";
+pub const STARTING_BELL_PATTERN_KEY: &str = "starting_bell_pattern";
+pub const STARTING_BELL_SIGNAL_MODE_KEY: &str = "starting_bell_signal_mode";
+
+/// The Timer's interval-bell master switch.
+pub const INTERVAL_BELLS_ACTIVE_KEY: &str = "interval_bells_active";
+
+/// Box Breath's phase-cue master switch.
+pub const BOXBREATH_CUES_ACTIVE_KEY: &str = "boxbreath_cues_active";
+
 /// Per-mode End Bell type (sound / vibration / both).
 pub fn end_bell_signal_mode_key_for_mode(mode: SessionMode) -> &'static str {
     match mode {
@@ -191,10 +203,12 @@ pub fn read_str(db: &Database, key: &str, default: &str) -> String {
 /// `get_setting` fallback so a fresh DB doesn't perturb the
 /// canonical default value at the get_setting level either.
 pub fn read_signal_mode(db: &Database, key: &str, default: SignalMode) -> SignalMode {
-    db.get_setting(key, default.as_db_str())
-        .ok()
-        .and_then(|s| SignalMode::from_db_str(&s))
-        .unwrap_or(default)
+    try_read_signal_mode(db, key, default).unwrap_or(default)
+}
+
+/// `read_signal_mode` that passes a failed read on.
+pub fn try_read_signal_mode(db: &Database, key: &str, default: SignalMode) -> crate::db::Result<SignalMode> {
+    Ok(SignalMode::from_db_str(&db.get_setting(key, default.as_db_str())?).unwrap_or(default))
 }
 
 /// Read a `u32` settings row, falling back to `default` when the

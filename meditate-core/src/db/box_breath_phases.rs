@@ -81,7 +81,9 @@ impl Database {
         tx.commit()
     }
 
-    /// Set every mutable field of one phase (see `edit_box_breath_phase`).
+    /// Set every mutable field of one phase (see `edit_box_breath_phase`);
+    /// the apps write through `bells::edit_slot_bell`.
+    #[cfg(test)]
     pub fn set_box_breath_phase(
         &self,
         phase: BoxBreathPhaseId,
@@ -162,7 +164,8 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.seed_box_breath_phases().unwrap();
         let louder = crate::bell_volume::BellVolume::parse("80");
-        crate::bell_volume::write(&db, crate::bell_volume::BellSlot::BoxBreathCue(BoxBreathPhaseId::In), louder).unwrap();
+        let edit = crate::bells::SlotEdit { volume: Some(louder), ..Default::default() };
+        crate::bells::edit_slot_bell(&db, crate::bell_volume::BellSlot::BoxBreathCue(BoxBreathPhaseId::In), &edit).unwrap();
         db.edit_box_breath_phase(BoxBreathPhaseId::In, |p| p.sound_uuid = "gong".into()).unwrap();
         let p = db.get_box_breath_phase(BoxBreathPhaseId::In).unwrap().unwrap();
         assert_eq!(p.sound_uuid.as_str(), "gong");

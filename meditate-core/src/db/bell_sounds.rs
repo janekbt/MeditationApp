@@ -261,7 +261,7 @@ impl Database {
         )
     }
 
-    fn find_bell_sound(&self, uuid: &str) -> Result<Option<BellSound>> {
+    pub(crate) fn find_bell_sound(&self, uuid: &str) -> Result<Option<BellSound>> {
         self.query_one(&format!("SELECT {COLUMNS} FROM bell_sounds WHERE uuid = ?1"), params![uuid], from_row)
     }
 

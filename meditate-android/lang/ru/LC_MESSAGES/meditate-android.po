@@ -1303,3 +1303,9 @@ msgstr "Положите телефон экраном вниз, чтобы по
 
 msgid "This name is already in use"
 msgstr "Это название уже используется"
+
+msgid "Sounds and patterns can't be read"
+msgstr "Не удаётся прочитать звуки и шаблоны"
+
+msgid "This preset can't be read"
+msgstr "Не удаётся прочитать этот пресет"

@@ -149,7 +149,7 @@ impl SessionSettings {
             None
         };
         let (bells, bell_rng_seed) =
-            bells::session_bells_from_db(db, shape.target_secs().map(u64::from), display, mode);
+            bells::session_bells_from_db(db, shape.target_secs().map(u64::from), mode);
         Self {
             prep_secs,
             bells,
@@ -190,7 +190,6 @@ mod tests {
 
     use crate::bells::{self, DisplayMode};
     use crate::db::{Database, IntervalBellKind};
-    use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
 
     #[test]
     fn each_mode_builds_its_shape() {
@@ -216,7 +215,7 @@ mod tests {
             .then(|| crate::format::prep_plan_from_db(db).map(|d| d.as_secs() as u32))
             .flatten();
         let (bells, bell_rng_seed) =
-            bells::session_bells_from_db(db, shape.target_secs().map(u64::from), display, mode);
+            bells::session_bells_from_db(db, shape.target_secs().map(u64::from), mode);
         SessionSettings {
             prep_secs,
             bells,
@@ -245,9 +244,7 @@ mod tests {
         ] {
             db.set_setting(k, v).unwrap();
         }
-        db.insert_interval_bell(
-            IntervalBellKind::Interval, crate::bells::BellTime::new(2, crate::bells::TimeUnit::Min), crate::bells::BellTime::ZERO, crate::bells::BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, SignalMode::Sound,
-        )
+        db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: crate::bells::BellTime::new(2, crate::bells::TimeUnit::Min), ..crate::db::IntervalBell::new_default() })
         .unwrap();
         db
     }
@@ -261,9 +258,7 @@ mod tests {
         db.set_setting("interval_bells_active", "true").unwrap();
         db.set_setting(crate::settings_keys::signal_mode_key_for_mode(SessionMode::Timer), SignalMode::Vibration.as_db_str()).unwrap();
         for (min, signal) in [(5, SignalMode::Sound), (6, SignalMode::Vibration)] {
-            db.insert_interval_bell(
-                IntervalBellKind::FixedFromStart, BellTime::new(min, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, signal,
-            )
+            db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::FixedFromStart, time: BellTime::new(min, TimeUnit::Min), signal_mode: signal, ..crate::db::IntervalBell::new_default() })
             .unwrap();
         }
         assert_eq!(bells::interval_bells_count(&db), 1);
