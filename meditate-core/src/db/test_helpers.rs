@@ -243,6 +243,16 @@ pub(super) fn release_v26_10_1_database() -> rusqlite::Connection {
     conn
 }
 
+/// A database as v26.11.1 left it, plus `extra_sql`.
+pub(crate) fn release_v26_11_1_database(extra_sql: &str) -> super::Database {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(include_str!("fixtures/schema_v26_11_1.sql")).unwrap();
+    conn.execute_batch("PRAGMA user_version = 1;
+         INSERT INTO sync_state (key, value) VALUES ('cache_schema_version', '2');").unwrap();
+    conn.execute_batch(extra_sql).unwrap();
+    super::Database::init(conn).unwrap()
+}
+
 /// A database as v26.11.0 left it: library files g1 (imported first)
 /// and g2, both starred, and the local folder /m with "b.ogg" and
 /// "Sub/c.ogg" starred (by name: b, c; by path: Sub/c, b).

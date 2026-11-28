@@ -65,7 +65,7 @@ pub const KEY_TRACKED_ACCOUNT: &str = "tracked_account";
 /// Called by each pass before it talks to the server. When the account
 /// changed since the trackers were written, they describe another
 /// server: forget them, queue the whole history for upload, and drop
-/// the refusals the old server gave. Running on the sync thread, a
+/// the failed uploads the old server answered. Running on the sync thread, a
 /// pass still going for the old account can't mix into the new one.
 /// A missing marker (installs from before it) adopts the account as
 /// is. The marker is written last, so a reset cut short reruns.
@@ -80,7 +80,7 @@ pub fn adopt_account(db: &Database, url: &str, username: &str) -> Result<()> {
             db.wipe_known_remote(known)?;
         }
         db.flag_all_events_unsynced()?;
-        clear_refused_uploads(db)?;
+        crate::sync::uploads::forget_all(db)?;
     }
     db.set_sync_state(KEY_TRACKED_ACCOUNT, &account)
 }
@@ -188,62 +188,6 @@ pub fn clear_sync_error(db: &Database) -> Result<()> {
     Ok(())
 }
 
-/// Audio files that weren't uploaded, as JSON `[RefusedUpload]`:
-/// automatic syncs skip them (a refused 100 MB file would otherwise go
-/// up again after every save) until the user taps Retry.
-pub const KEY_REFUSED_UPLOADS: &str = "refused_uploads";
-
-/// Why an audio file wasn't uploaded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum UploadRefusal {
-    /// Over the size sync carries (a guided file imported before the
-    /// import refused such files).
-    TooLargeToSync,
-    /// 413: the server (or a proxy before it) takes no file this big.
-    TooLargeForServer,
-    /// 507: the account's storage is full.
-    ServerFull,
-    /// Any other status the server answered the upload with.
-    Refused(u16),
-}
-
-impl UploadRefusal {
-    pub fn from_status(status: u16) -> Self {
-        match status {
-            413 => Self::TooLargeForServer,
-            507 => Self::ServerFull,
-            other => Self::Refused(other),
-        }
-    }
-}
-
-/// A file (bell sound or guided file, by its row's uuid) that wasn't
-/// uploaded, and why.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct RefusedUpload {
-    pub uuid: String,
-    pub reason: UploadRefusal,
-}
-
-pub fn refused_uploads(db: &Database) -> Result<Vec<RefusedUpload>> {
-    let raw = db.get_sync_state(KEY_REFUSED_UPLOADS, "")?;
-    Ok(serde_json::from_str(&raw).unwrap_or_default())
-}
-
-pub fn set_refused_uploads(db: &Database, refused: &[RefusedUpload]) -> Result<()> {
-    let json = if refused.is_empty() {
-        String::new()
-    } else {
-        serde_json::to_string(refused).expect("RefusedUpload serializes to JSON")
-    };
-    db.set_sync_state(KEY_REFUSED_UPLOADS, &json)
-}
-
-/// The user's Retry: the next sync tries every refused file again.
-pub fn clear_refused_uploads(db: &Database) -> Result<()> {
-    db.set_sync_state(KEY_REFUSED_UPLOADS, "")
-}
-
 /// Prepare the local DB for a "push local up" recovery: wipe the
 /// dedup tracker, flag every event un-synced (so the next push
 /// bundles them into a fresh batch), and clear any stale sync-error
@@ -254,6 +198,7 @@ pub fn prepare_push_local_recovery(db: &Database) -> Result<()> {
         db.wipe_known_remote(known)?;
     }
     db.flag_all_events_unsynced()?;
+    crate::sync::uploads::forget_all(db)?;
     clear_sync_error(db)?;
     Ok(())
 }
@@ -266,6 +211,7 @@ pub fn prepare_push_local_recovery(db: &Database) -> Result<()> {
 /// (possibly empty) state replays into the now-empty local store.
 pub fn prepare_wipe_local_recovery(db: &Database) -> Result<()> {
     db.wipe_local_event_log()?;
+    crate::sync::uploads::forget_all(db)?;
     clear_sync_error(db)?;
     Ok(())
 }
@@ -322,7 +268,6 @@ mod tests {
         let events: Vec<i64> = db.pending_events().unwrap().iter().map(|(id, _)| *id).collect();
         db.mark_events_synced(&events).unwrap();
         db.record_known_remote(Known::Files, "from-old-server").unwrap();
-        set_refused_uploads(&db, &[RefusedUpload { uuid: "x".into(), reason: UploadRefusal::ServerFull }]).unwrap();
 
         // Saving only writes the account: the pass does the reset.
         set_nextcloud_account(&db, "https://new.example/", "u").unwrap();
@@ -331,12 +276,20 @@ mod tests {
         adopt_account(&db, "https://new.example/", "u").unwrap();
         assert!(db.known_remote(Known::Files).unwrap().is_empty());
         assert_eq!(db.pending_events().unwrap().len(), events.len());
-        assert!(refused_uploads(&db).unwrap().is_empty());
 
         // The next pass for the same account leaves its work alone.
         db.record_known_remote(Known::Files, "on-new-server").unwrap();
         adopt_account(&db, "https://new.example/", "u").unwrap();
         assert_eq!(db.known_remote(Known::Files).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_new_account_starts_with_no_parked_files() {
+        let db = fresh();
+        adopt_account(&db, "https://old.example/", "u").unwrap();
+        crate::sync::uploads::fail(&db, "x", 413, 1).unwrap();
+        adopt_account(&db, "https://new.example/", "u").unwrap();
+        assert_eq!(crate::sync::uploads::parked_files(&db).unwrap(), []);
     }
 
     #[test]
@@ -385,6 +338,16 @@ mod tests {
         assert!(db.known_remote(Known::Files).unwrap().is_empty());
     }
 
+    /// A file parked by the server that was wiped belongs in the new
+    /// folder too.
+    #[test]
+    fn prepare_push_local_recovery_releases_parked_files() {
+        let db = fresh();
+        crate::sync::uploads::fail(&db, "x", 507, 1).unwrap();
+        prepare_push_local_recovery(&db).unwrap();
+        assert_eq!(crate::sync::uploads::parked_files(&db).unwrap(), []);
+    }
+
     #[test]
     fn prepare_push_local_recovery_flags_all_events_unsynced() {
         let db = fresh();
@@ -420,6 +383,16 @@ mod tests {
     }
 
     // ── prepare_wipe_local_recovery ──────────────────────────────────────
+
+    /// The trackers are emptied: a row hidden while its file counted as
+    /// uploaded would list again.
+    #[test]
+    fn prepare_wipe_local_recovery_forgets_failed_uploads() {
+        let db = fresh();
+        crate::sync::uploads::fail(&db, "x", 413, 1).unwrap();
+        prepare_wipe_local_recovery(&db).unwrap();
+        assert_eq!(crate::sync::uploads::parked_files(&db).unwrap(), []);
+    }
 
     #[test]
     fn prepare_wipe_local_recovery_clears_user_content() {

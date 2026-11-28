@@ -7,6 +7,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::indicator::SyncFailureKey;
 use super::{settings, HttpWebDav, Sync, SyncError, SyncStats, WebDav, WebDavError, REMOTE_BASE_PATH};
@@ -45,51 +46,79 @@ impl From<DbError> for RunError {
     fn from(e: DbError) -> Self { Self::Db(e) }
 }
 
-/// Run one sync attempt against the database at `db_path`.
-/// `read_password(url, username)` is the app's keyring read. Beside
-/// the result: the screens the attempt changed, also when it failed.
+/// The waits before trying again after a network failure: a phone's
+/// Wi-Fi and DNS often aren't awake in the first seconds after start.
+const NETWORK_RETRY_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(10)];
+
+/// Run one pass of a sync against the database at `db_path`.
+/// `new_sync`: true until a pass of this coordinator drain got past
+/// opening the database, which raises the sync number and clears it;
+/// the drain's later passes and the network retries share that number.
+/// `read_password(url, username)` is the app's keyring read.
+/// `changed` gets what each try changed at once, a failed one too,
+/// so the screens update before a retry's wait.
 pub fn run_attempt(
     db_path: &Path,
     sounds_dir: PathBuf,
     guided_dir: PathBuf,
-    read_password: impl FnOnce(&str, &str) -> Result<Option<String>, String>,
-) -> (Refresh, Result<SyncStats, RunError>) {
-    match Database::open(db_path) {
-        Ok(db) => run_with(&db, sounds_dir, guided_dir, read_password, HttpWebDav::new),
-        Err(e) => (Refresh::NONE, Err(RunError::OpenDb(e))),
-    }
+    new_sync: &mut bool,
+    mut read_password: impl FnMut(&str, &str) -> Result<Option<String>, String>,
+    changed: impl FnMut(Refresh),
+) -> Result<SyncStats, RunError> {
+    let db = Database::open(db_path).map_err(RunError::OpenDb)?;
+    let connect = |url: &str, username: &str| {
+        let password = read_password(url, username).map_err(RunError::Keyring)?.ok_or(RunError::PasswordMissing)?;
+        Ok(HttpWebDav::new(url, username, &password))
+    };
+    run_with(&db, sounds_dir, guided_dir, new_sync, connect, std::thread::sleep, changed)
 }
 
-/// The attempt over any transport: tests pass a fake server.
+/// The pass over any transport: tests pass a fake server and no waits.
+/// `connect(url, username)` reads the password and opens the transport.
 fn run_with<W: WebDav>(
     db: &Database,
     sounds_dir: PathBuf,
     guided_dir: PathBuf,
-    read_password: impl FnOnce(&str, &str) -> Result<Option<String>, String>,
-    connect: impl FnOnce(&str, &str, &str) -> W,
-) -> (Refresh, Result<SyncStats, RunError>) {
-    let mut refresh = Refresh::NONE;
-    let result = attempt(db, sounds_dir, guided_dir, read_password, connect, &mut refresh);
-    let result = record_outcome(db, &result).and(result);
-    (refresh, result)
+    new_sync: &mut bool,
+    mut connect: impl FnMut(&str, &str) -> Result<W, RunError>,
+    mut wait: impl FnMut(Duration),
+    mut changed: impl FnMut(Refresh),
+) -> Result<SyncStats, RunError> {
+    // Off the UI thread: wait out an app write rather than fail. A new
+    // sync starts before the password or the server can fail, so the
+    // follow-ups of a first pass that stopped there share its number.
+    let begun = db.set_busy_timeout(crate::db::SYNC_BUSY_TIMEOUT)
+        .and_then(|()| if *new_sync { super::uploads::start_sync(db) } else { Ok(()) });
+    let result = begun.map_err(RunError::from).and_then(|()| {
+        *new_sync = false;
+        let mut waits = NETWORK_RETRY_WAITS.iter();
+        loop {
+            let mut refresh = Refresh::NONE;
+            let result = attempt(db, &sounds_dir, &guided_dir, &mut connect, &mut refresh);
+            changed(refresh);
+            match (&result, waits.next()) {
+                (Err(RunError::Sync(SyncError::WebDav(WebDavError::Network(_)))), Some(&pause)) => {
+                    crate::diag::log("sync.attempt", &format!("network error, retrying in {}s", pause.as_secs()));
+                    wait(pause);
+                }
+                _ => break result,
+            }
+        }
+    });
+    record_outcome(db, &result).and(result)
 }
 
 fn attempt<W: WebDav>(
     db: &Database,
-    sounds_dir: PathBuf,
-    guided_dir: PathBuf,
-    read_password: impl FnOnce(&str, &str) -> Result<Option<String>, String>,
-    connect: impl FnOnce(&str, &str, &str) -> W,
+    sounds_dir: &Path,
+    guided_dir: &Path,
+    connect: &mut impl FnMut(&str, &str) -> Result<W, RunError>,
     refresh: &mut Refresh,
 ) -> Result<SyncStats, RunError> {
-    // Off the UI thread: wait out an app write rather than fail.
-    db.set_busy_timeout(crate::db::SYNC_BUSY_TIMEOUT)?;
+    // Read on every try: a removed or changed account counts at once.
     let account = settings::nextcloud_account_from_db(db)?.ok_or(RunError::Unconfigured)?;
-    let password = read_password(&account.url, &account.username)
-        .map_err(RunError::Keyring)?
-        .ok_or(RunError::PasswordMissing)?;
+    let webdav = connect(&account.url, &account.username)?;
     settings::adopt_account(db, &account.url, &account.username)?;
-    let webdav = connect(&account.url, &account.username, &password);
 
     let started = std::time::Instant::now();
     let pending_at_start = db.pending_events().map_or(0, |v| v.len());
@@ -102,7 +131,7 @@ fn attempt<W: WebDav>(
             &format!("progress {pushed}/{total} in {secs:.1}s ({:.1}/s)", pushed as f64 / secs),
         );
     };
-    let sync = Sync::new(db, &webdav, REMOTE_BASE_PATH, sounds_dir, guided_dir);
+    let sync = Sync::new(db, &webdav, REMOTE_BASE_PATH, sounds_dir.to_path_buf(), guided_dir.to_path_buf());
     let stats = sync.sync_with_progress(progress);
     *refresh = sync.refresh();
     let stats = stats.map_err(RunError::Sync)?;
@@ -139,25 +168,14 @@ fn record_outcome(db: &Database, result: &Result<SyncStats, RunError>) -> Result
 
 /// The reason the status names for a failed attempt.
 fn failure_key(e: &RunError) -> Option<SyncFailureKey> {
-    use WebDavError as W;
     Some(match e {
         RunError::OpenDb(_) | RunError::Unconfigured | RunError::PasswordMissing => return None,
         RunError::Keyring(_) => SyncFailureKey::Keyring,
         RunError::Db(_) | RunError::Sync(SyncError::Db(_)) => SyncFailureKey::LocalDatabase,
         RunError::Sync(SyncError::RemoteDataLost) => return None,
         RunError::Sync(SyncError::InvalidEvent(_)) => SyncFailureKey::UnreadableReply,
-        RunError::Sync(SyncError::WebDav(w)) => match w {
-            W::Network(_) => SyncFailureKey::Network,
-            W::Unauthorized => SyncFailureKey::Unauthorized,
-            // A missing folder lists as empty; this is a file's 404.
-            W::NotFound => SyncFailureKey::Server(Some(404)),
-            // 405, 409 and 412 share it.
-            W::Conflict => SyncFailureKey::Server(None),
-            W::RateLimited { .. } => SyncFailureKey::Server(Some(429)),
-            W::Server { status, .. } => SyncFailureKey::Server(Some(*status)),
-            W::Redirected => SyncFailureKey::Redirected,
-            W::MalformedResponse { .. } | W::ResponseTooLarge { .. } => SyncFailureKey::UnreadableReply,
-        },
+        RunError::Sync(SyncError::LocalFile(_)) => SyncFailureKey::LocalFile,
+        RunError::Sync(SyncError::WebDav(w)) => w.into(),
     })
 }
 
@@ -176,14 +194,43 @@ mod tests {
         db
     }
 
-    fn run(db: &Database, password: Result<Option<String>, String>, server: &FakeWebDav) -> Result<SyncStats, RunError> {
-        let dir = tempfile::tempdir().unwrap();
-        run_with(db, dir.path().join("sounds"), dir.path().join("guided"), |_, _| password, |_, _, _| server.clone()).1
+    /// `connect` as the apps build it: the password read, then the server.
+    fn connect<W: WebDav + Clone>(
+        password: Result<Option<String>, String>,
+        server: &W,
+    ) -> impl FnMut(&str, &str) -> Result<W, RunError> + '_ {
+        move |_, _| match password.clone() {
+            Err(e) => Err(RunError::Keyring(e)),
+            Ok(None) => Err(RunError::PasswordMissing),
+            Ok(Some(_)) => Ok(server.clone()),
+        }
     }
 
-    fn refresh_of(db: &Database, password: Result<Option<String>, String>, server: impl WebDav) -> Refresh {
+    /// One pass in `dir`'s "s" and "g", with no waits.
+    fn pass<W: WebDav + Clone>(
+        db: &Database,
+        dir: &Path,
+        new_sync: &mut bool,
+        password: Result<Option<String>, String>,
+        server: &W,
+    ) -> Result<SyncStats, RunError> {
+        run_with(db, dir.join("s"), dir.join("g"), new_sync, connect(password, server), |_| {}, |_| {})
+    }
+
+    /// One sync in `dir`, as a drain's first pass.
+    fn sync_once<W: WebDav + Clone>(db: &Database, dir: &Path, server: &W) -> Result<SyncStats, RunError> {
+        pass(db, dir, &mut true, Ok(Some("pw".into())), server)
+    }
+
+    fn run(db: &Database, password: Result<Option<String>, String>, server: &FakeWebDav) -> Result<SyncStats, RunError> {
+        pass(db, tempfile::tempdir().unwrap().path(), &mut true, password, server)
+    }
+
+    fn refresh_of<W: WebDav + Clone>(db: &Database, password: Result<Option<String>, String>, server: W) -> Refresh {
         let dir = tempfile::tempdir().unwrap();
-        run_with(db, dir.path().join("s"), dir.path().join("g"), |_, _| password, |_, _, _| server).0
+        let mut all = Refresh::NONE;
+        let _ = run_with(db, dir.path().join("s"), dir.path().join("g"), &mut true, connect(password, &server), |_| {}, |r| all |= r);
+        all
     }
 
     #[test]
@@ -204,11 +251,12 @@ mod tests {
             wiped.delete(&format!("/Meditate/events/{name}")).unwrap();
         }
         let dir = tempfile::tempdir().unwrap();
-        let (refresh, result) = run_with(&tablet, dir.path().join("s"), dir.path().join("g"), |_, _| Ok(Some("pw".into())), |_, _, _| wiped);
+        let mut refresh = Refresh::NONE;
+        let result = run_with(&tablet, dir.path().join("s"), dir.path().join("g"), &mut true, connect(Ok(Some("pw".into())), &wiped), |_| {}, |r| refresh |= r);
         assert!(matches!(result, Err(RunError::Sync(SyncError::RemoteDataLost))));
         assert_eq!(refresh, Refresh::NONE, "remote data lost");
         assert!(
-            refresh_of(&laptop, Ok(Some("pw".into())), crate::sync::fake::PutFails(server)).labels,
+            refresh_of(&laptop, Ok(Some("pw".into())), Scripted::puts(|_| Some(WebDavError::Unauthorized)).on(&server)).labels,
             "reaching the server brings the phone's label, kept though the upload then fails",
         );
     }
@@ -259,7 +307,7 @@ mod tests {
 
     fn run_broken(db: &Database, error: WebDavError) -> Result<SyncStats, RunError> {
         let dir = tempfile::tempdir().unwrap();
-        run_with(db, dir.path().join("s"), dir.path().join("g"), |_, _| Ok(Some("pw".into())), |_, _, _| AlwaysErrs(error)).1
+        sync_once(db, dir.path(), &AlwaysErrs(error))
     }
 
     #[test]
@@ -294,7 +342,7 @@ mod tests {
         let web = |e: WebDavError| RunError::Sync(SyncError::WebDav(e));
         let cases: Vec<(RunError, SyncFailureKey)> = vec![
             (web(WebDavError::Server { status: 503, body: "<html>".into() }), K::Server(Some(503))),
-            (web(WebDavError::Conflict), K::Server(None)),
+            (web(WebDavError::from_status(409, None, "")), K::Server(Some(409))),
             (web(WebDavError::RateLimited { retry_after: Some(5) }), K::Server(Some(429))),
             (web(WebDavError::Redirected), K::Redirected),
             (web(WebDavError::ResponseTooLarge { limit: 10 }), K::UnreadableReply),
@@ -305,6 +353,7 @@ mod tests {
             (RunError::Sync(SyncError::Db(DbError::Decode("x".into()))), K::LocalDatabase),
             (RunError::Db(DbError::Decode("x".into())), K::LocalDatabase),
             (RunError::Keyring("locked".into()), K::Keyring),
+            (RunError::Sync(SyncError::LocalFile("guided: disk full".into())), K::LocalFile),
         ];
         for (error, expected) in cases {
             let db = configured_db();
@@ -347,5 +396,184 @@ mod tests {
         let fresh = Database::open_in_memory().unwrap();
         crate::sync::Sync::new(&fresh, &new_server, REMOTE_BASE_PATH, PathBuf::new(), PathBuf::new()).pull().unwrap();
         assert_eq!(crate::db::list_labels_from_db(&fresh).unwrap().len(), 1);
+    }
+
+    use std::{cell::{Cell, RefCell}, rc::Rc};
+    use crate::sync::fake::Scripted;
+
+    fn network() -> WebDavError { WebDavError::Network("offline".into()) }
+    fn status(status: u16) -> Option<WebDavError> { Some(WebDavError::from_status(status, None, "")) }
+    fn counter() -> Rc<Cell<usize>> { Rc::default() }
+    /// Count one more call on `c` and return the new count.
+    fn bump(c: &Cell<usize>) -> usize { c.set(c.get() + 1); c.get() }
+
+    /// A configured database with fake's sound and guided file on this
+    /// device, in `dir`'s "s" and "g".
+    fn with_audio(dir: &Path) -> Database {
+        let db = configured_db();
+        for d in ["s", "g"] { std::fs::create_dir_all(dir.join(d)).unwrap(); }
+        crate::sync::fake::with_audio(&db, &dir.join("s"), &dir.join("g"));
+        db
+    }
+
+    /// The result's server status, if it failed with one.
+    fn status_of(result: &Result<SyncStats, RunError>) -> Option<u16> {
+        match result {
+            Err(RunError::Sync(SyncError::WebDav(e))) => e.status(),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_network_failure_is_tried_again() {
+        let db = configured_db();
+        let tries = counter();
+        let server = Scripted::lists(move || (bump(&tries) == 1).then(network));
+        let dir = tempfile::tempdir().unwrap();
+        let mut waits = Vec::new();
+        let result = run_with(&db, dir.path().join("s"), dir.path().join("g"), &mut true, connect(Ok(Some("pw".into())), &server), |d| waits.push(d), |_| {});
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(waits, [Duration::from_secs(5)]);
+        assert!(matches!(state_from_db(&db, false), SyncIndicatorState::OkWithTs(_)));
+    }
+
+    #[test]
+    fn a_lasting_failure_is_not_tried_again() {
+        let db = configured_db();
+        let tries = counter();
+        let t = tries.clone();
+        let server = Scripted::lists(move || { bump(&t); Some(WebDavError::Unauthorized) });
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(sync_once(&db, dir.path(), &server), Err(RunError::Sync(_))));
+        assert_eq!(tries.get(), 1);
+    }
+
+    #[test]
+    fn a_retry_stops_when_the_account_is_gone() {
+        let db = configured_db();
+        let server = Scripted::lists(|| Some(network()));
+        let dir = tempfile::tempdir().unwrap();
+        let mut waits = 0;
+        let result = run_with(&db, dir.path().join("s"), dir.path().join("g"), &mut true, connect(Ok(Some("pw".into())), &server), |_| {
+            waits += 1;
+            settings::set_nextcloud_account(&db, "", "").unwrap(); // removed during the wait
+        }, |_| {});
+        assert!(matches!(result, Err(RunError::Unconfigured)), "{result:?}");
+        assert_eq!(waits, 1);
+        assert_eq!(state_from_db(&db, false), SyncIndicatorState::Hidden);
+    }
+
+    #[test]
+    fn a_retry_keeps_what_the_first_try_pulled() {
+        let shared = FakeWebDav::new();
+        let phone = configured_db();
+        phone.insert_label("walking").unwrap();
+        run(&phone, Ok(Some("pw".into())), &shared).unwrap();
+
+        let laptop = configured_db();
+        let puts = counter();
+        let p = puts.clone();
+        let server = Scripted::puts(move |_| (bump(&p) == 1).then(network)).on(&shared);
+        let dir = tempfile::tempdir().unwrap();
+        let seen = RefCell::new(Vec::new());
+        let result = run_with(&laptop, dir.path().join("s"), dir.path().join("g"), &mut true, connect(Ok(Some("pw".into())), &server),
+            |_| seen.borrow_mut().push("wait"),
+            |r| if r.labels { seen.borrow_mut().push("labels") });
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(seen.borrow()[..2], ["labels", "wait"], "the screens refresh before the wait");
+    }
+
+    #[test]
+    fn a_retry_neither_resends_nor_parks_a_failed_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = with_audio(dir.path());
+        let (sound_puts, guided_puts) = (counter(), counter());
+        let (s, g) = (sound_puts.clone(), guided_puts.clone());
+        let server = Scripted::puts(move |p| {
+            if p.contains("/sounds/") { bump(&s); return status(503); }
+            (p.contains("/guided/") && bump(&g) == 1).then(network)
+        });
+        let result = sync_once(&db, dir.path(), &server);
+        assert_eq!(status_of(&result), Some(503), "{result:?}");
+        assert_eq!(sound_puts.get(), 1, "sent once in that sync");
+        assert_eq!(crate::sync::uploads::parked_files(&db).unwrap(), []);
+    }
+
+    #[test]
+    fn a_network_failure_does_not_count_against_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = with_audio(dir.path());
+        let answer = Rc::new(RefCell::new(status(504)));
+        let a = answer.clone();
+        let server = Scripted::puts(move |p| if p.contains("/sounds/") { a.borrow().clone() } else { None });
+        assert_eq!(status_of(&sync_once(&db, dir.path(), &server)), Some(504));
+        *answer.borrow_mut() = Some(network());
+        assert!(sync_once(&db, dir.path(), &server).is_err());
+        assert_eq!(crate::sync::uploads::parked_files(&db).unwrap(), [], "still failed once");
+        *answer.borrow_mut() = status(504);
+        sync_once(&db, dir.path(), &server).unwrap();
+        assert_eq!(crate::sync::uploads::parked_files(&db).unwrap().len(), 1, "the 504 in the sync after parks it");
+    }
+
+    #[test]
+    fn a_server_error_in_two_syncs_parks_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = with_audio(dir.path());
+        let sound_puts = counter();
+        let s = sound_puts.clone();
+        let server = Scripted::puts(move |p| if p.contains("/sounds/") { bump(&s); status(504) } else { None });
+        assert_eq!(status_of(&sync_once(&db, dir.path(), &server)), Some(504));
+        sync_once(&db, dir.path(), &server).unwrap();
+        assert!(matches!(
+            state_from_db(&db, false),
+            SyncIndicatorState::NotUploaded(files) if files.len() == 1 && files[0].name == "Gong"
+        ));
+        sync_once(&db, dir.path(), &server).unwrap();
+        assert_eq!(sound_puts.get(), 2, "later syncs don't send it");
+        crate::sync::indicator::sync_now(&db).unwrap();
+        let _ = sync_once(&db, dir.path(), &server);
+        assert_eq!(sound_puts.get(), 3, "until Sync Now");
+    }
+
+    #[test]
+    fn a_follow_up_pass_is_the_same_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = with_audio(dir.path());
+        let sound_puts = counter();
+        let s = sound_puts.clone();
+        let server = Scripted::puts(move |p| if p.contains("/sounds/") { bump(&s); status(503) } else { None });
+        assert_eq!(status_of(&sync_once(&db, dir.path(), &server)), Some(503));
+        let follow_up = pass(&db, dir.path(), &mut false, Ok(Some("pw".into())), &server);
+        assert_eq!(status_of(&follow_up), Some(503), "{follow_up:?}");
+        assert_eq!(sound_puts.get(), 1, "not sent again");
+        assert_eq!(crate::sync::uploads::parked_files(&db).unwrap(), []);
+    }
+
+    #[test]
+    fn a_first_pass_that_stops_early_still_starts_a_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = with_audio(dir.path());
+        let sound_puts = counter();
+        let s = sound_puts.clone();
+        let server = Scripted::puts(move |p| if p.contains("/sounds/") { bump(&s); status(503) } else { None });
+        assert_eq!(status_of(&sync_once(&db, dir.path(), &server)), Some(503));
+        let mut new_sync = true;
+        assert!(matches!(pass(&db, dir.path(), &mut new_sync, Err("locked".into()), &server), Err(RunError::Keyring(_))));
+        pass(&db, dir.path(), &mut new_sync, Ok(Some("pw".into())), &server).unwrap();
+        assert_eq!(sound_puts.get(), 2, "the follow-up belongs to the new sync and sends the sound");
+        assert_eq!(crate::sync::uploads::parked_files(&db).unwrap().len(), 1, "its second failing sync");
+    }
+
+    #[test]
+    fn a_pass_that_cant_open_the_database_starts_no_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut new_sync = true;
+        let result = run_attempt(dir.path(), dir.path().join("s"), dir.path().join("g"), &mut new_sync, |_, _| Ok(Some("pw".into())), |_| {});
+        assert!(matches!(result, Err(RunError::OpenDb(_))), "{result:?}");
+        assert!(new_sync, "the drain's next pass starts the sync");
+        let db = configured_db();
+        let before = crate::sync::uploads::current_sync(&db).unwrap();
+        pass(&db, dir.path(), &mut new_sync, Ok(Some("pw".into())), &FakeWebDav::new()).unwrap();
+        assert_eq!(crate::sync::uploads::current_sync(&db).unwrap(), before + 1);
     }
 }

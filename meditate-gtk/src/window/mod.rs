@@ -1,4 +1,5 @@
 mod imp;
+pub(crate) use imp::failure_reason_text;
 
 use glib::prelude::IsA;
 use gtk::{gio, glib};

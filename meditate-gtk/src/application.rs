@@ -631,14 +631,15 @@ impl MeditateApplication {
                     }
                 });
             };
-            coord.drain(|| {
-                let (changed, result) = crate::sync_runner::run_sync_attempt(&db_path);
+            coord.drain(|new_sync| {
+                // Per try, not after a retry's wait or the follow-up passes.
+                let result = crate::sync_runner::run_sync_attempt(&db_path, new_sync, |changed| {
+                    if changed.any() {
+                        on_main(Box::new(move |app| app.data_changed(changed)));
+                    }
+                });
                 if let Err(e) = &result {
                     meditate_core::log("sync.attempt", &format!("err={e}"));
-                }
-                // Per pass, not after the follow-up passes a busy user starts.
-                if changed.any() {
-                    on_main(Box::new(move |app| app.data_changed(changed)));
                 }
             });
             on_main(Box::new(|app| {
@@ -738,10 +739,13 @@ mod tests {
     fn test_toast_and_wording_are_translated() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let prefs = std::fs::read_to_string(root.join("src/preferences.rs")).unwrap();
-        assert!(!prefs.contains("Ok(r) => (r.to_string(), r.detail())"));
+        assert!(prefs.contains("gettext(\"Connection OK\")"));
+        // A failure reads as the sync status names it.
+        assert!(prefs.contains("Ok(Err(reason)) => crate::window::failure_reason_text(reason),"));
+        let status = std::fs::read_to_string(root.join("src/window/imp.rs")).unwrap();
         let ids = ["Connection OK", "Authentication failed", "Not a WebDAV folder", "Network error", "Server error"];
-        for id in ids {
-            assert!(prefs.contains(&format!("gettext(\"{id}\")")), "{id}");
+        for id in &ids[1..] {
+            assert!(status.contains(&format!("gettext(\"{id}\")")), "{id}");
         }
         for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
             let po = std::fs::read_to_string(root.join(format!("po/{lang}.po"))).unwrap();

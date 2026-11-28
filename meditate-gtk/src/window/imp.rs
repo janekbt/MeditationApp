@@ -692,7 +692,7 @@ impl MeditateWindow {
                     else { return; };
                     match button {
                         StatusButton::SyncNow => {
-                            let cleared = app.with_db(meditate_core::sync::settings::clear_refused_uploads);
+                            let cleared = app.with_db(meditate_core::sync::indicator::sync_now);
                             crate::db::write_ok(&obj, "sync.retry", cleared, crate::db::Failed::Save);
                             app.trigger_sync();
                         }
@@ -858,7 +858,7 @@ impl MeditateWindow {
 }
 
 /// Why the last sync failed, in the user's language.
-fn failure_reason_text(key: SyncFailureKey) -> String {
+pub(crate) fn failure_reason_text(key: SyncFailureKey) -> String {
     match key {
         SyncFailureKey::Network => gettext("Network error"),
         SyncFailureKey::Unauthorized => gettext("Authentication failed"),
@@ -869,6 +869,8 @@ fn failure_reason_text(key: SyncFailureKey) -> String {
         SyncFailureKey::Redirected => gettext("The server redirected the address"),
         SyncFailureKey::UnreadableReply => gettext("The server's reply can't be read"),
         SyncFailureKey::LocalDatabase => gettext("Local database error"),
+        SyncFailureKey::LocalFile => gettext("A file couldn't be saved on this device"),
+        SyncFailureKey::NotWebDavRoot => gettext("Not a WebDAV folder"),
         SyncFailureKey::Keyring => gettext("The password couldn't be read"),
     }
 }
@@ -894,7 +896,7 @@ fn sync_indicator_state_now(
 /// `meditate_core::format::synced_ago_key`.
 /// One refused upload, as the status lists it.
 fn not_uploaded_line(file: &meditate_core::sync::indicator::NotUploaded) -> String {
-    use meditate_core::sync::settings::UploadRefusal;
+    use meditate_core::sync::uploads::UploadRefusal;
     match file.reason {
         UploadRefusal::TooLargeToSync => gettext("{name}: too large to sync"),
         UploadRefusal::TooLargeForServer => gettext("{name}: too large for the server"),

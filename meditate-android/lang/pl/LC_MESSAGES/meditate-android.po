@@ -1255,6 +1255,9 @@ msgstr "Nie można odczytać odpowiedzi serwera"
 msgid "Local database error"
 msgstr "Błąd lokalnej bazy danych"
 
+msgid "A file couldn't be saved on this device"
+msgstr "Nie można zapisać pliku na tym urządzeniu"
+
 msgid "The password couldn't be read"
 msgstr "Nie udało się odczytać hasła"
 

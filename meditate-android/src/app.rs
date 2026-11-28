@@ -2309,6 +2309,21 @@ mod tests {
         assert_eq!(left, ["guided", "meditate.db"]);
     }
 
+    /// A full disk showed as an unreadable server reply (#266).
+    #[test]
+    fn the_local_file_reason_is_translated() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let text = "A file couldn't be saved on this device";
+        let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        assert!(slint.contains(&format!("@tr(\"{text}\")")));
+        let id = format!("msgid \"{text}\"\nmsgstr \"");
+        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
+            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+            let at = po.find(&id).unwrap_or_else(|| panic!("{lang}: {text}"));
+            assert!(!po[at + id.len()..].starts_with('"'), "{lang}: {text} translated");
+        }
+    }
+
     #[test]
     fn refused_uploads_show_by_name_and_retry_sends_them_again() {
         // Like GTK: automatic syncs skip a refused file, the status
@@ -2316,11 +2331,10 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(lib.contains("SyncIndicatorState::NotUploaded(files) => {"));
-        assert!(lib.contains(
-            "if let Some(db) = lock_db() {\n                \
-             let _ = meditate_core::sync::settings::clear_refused_uploads(&db);\n            }\n            \
-             trigger_sync(\"status dialog (sync now)\");"
-        ));
+        let tap = &lib[lib.find("ui.on_sync_status_sync_tap(").unwrap()..];
+        let tap = &tap[..tap.find("trigger_sync(\"status dialog (sync now)\");").expect("Sync Now still syncs")];
+        assert!(tap.contains("meditate_core::sync::indicator::sync_now(&db)"), "core decides what Sync Now releases");
+        assert!(tap.contains("invoke_save_failed()"), "a failed release says so, as on Linux");
     }
 
     /// A sync that never started for want of a password only reached

@@ -12,12 +12,12 @@
 pub mod webdav;
 pub mod orchestrator;
 pub mod fake;
-pub mod backoff;
 pub mod coordinator;
 pub mod credentials;
 pub mod indicator;
 pub mod settings;
 pub mod runner;
+pub mod uploads;
 
 /// Remote folder name the orchestrator uses as the base path for
 /// every WebDAV operation. Pinned across all shells so multiple

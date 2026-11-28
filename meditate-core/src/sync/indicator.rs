@@ -43,7 +43,7 @@ pub enum SyncIndicatorState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotUploaded {
     pub name: String,
-    pub reason: crate::sync::settings::UploadRefusal,
+    pub reason: crate::sync::uploads::UploadRefusal,
 }
 
 /// Why the last sync failed, as the status names it. Each app
@@ -52,13 +52,33 @@ pub struct NotUploaded {
 pub enum SyncFailureKey {
     Network,
     Unauthorized,
-    /// The server's HTTP status, `None` where several share one error.
+    /// The server's HTTP status; `None` only in errors stored by 26.11.
     Server(Option<u16>),
     /// A redirect: usually a wrong address or http for https.
     Redirected,
     UnreadableReply,
     LocalDatabase,
+    /// A folder or file on this device couldn't be written (a full disk).
+    LocalFile,
+    /// The connection test's 404: the address isn't a WebDAV folder.
+    NotWebDavRoot,
     Keyring,
+}
+
+/// The one map from a server error to the reason the status and the
+/// connection test name.
+impl From<&crate::sync::WebDavError> for SyncFailureKey {
+    fn from(e: &crate::sync::WebDavError) -> Self {
+        use crate::sync::WebDavError as W;
+        match e {
+            W::Network(_) => Self::Network,
+            W::Unauthorized => Self::Unauthorized,
+            // A missing folder lists as empty; a 404 here is a file's.
+            W::NotFound | W::RateLimited { .. } | W::Server { .. } => Self::Server(e.status()),
+            W::Redirected => Self::Redirected,
+            W::MalformedResponse { .. } | W::ResponseTooLarge { .. } => Self::UnreadableReply,
+        }
+    }
 }
 
 /// What a tap on the sync-status button does: the recovery dialog
@@ -78,7 +98,7 @@ pub enum SyncIndicatorAction {
 pub enum StatusButton {
     /// Preferences on the sync page.
     Preferences,
-    /// Clear the refused uploads and start a sync.
+    /// Release the parked uploads the status lists (`sync_now`), then sync.
     SyncNow,
     /// Preferences on the sync page, to enter the password.
     EnterPassword,
@@ -152,21 +172,29 @@ pub fn state_from_db(
     state
 }
 
-/// The refused uploads whose file is still here, by their name now.
+/// The parked uploads whose file is still here, by their name now.
 fn not_uploaded(db: &crate::db::Database) -> Vec<NotUploaded> {
-    let refused = crate::sync::settings::refused_uploads(db).unwrap_or_default();
-    if refused.is_empty() {
-        return Vec::new();
-    }
-    let mut names: std::collections::HashMap<String, String> =
-        db.list_bell_sounds().unwrap_or_default().into_iter().map(|s| (s.uuid.0, s.name)).collect();
-    names.extend(
-        crate::db::list_guided_files_from_db(db).unwrap_or_default().into_iter().map(|g| (g.uuid.0, g.name)),
-    );
-    refused
+    crate::sync::uploads::listed(db)
+        .unwrap_or_else(|e| {
+            crate::diag::log("sync.status", &format!("parked uploads unreadable: {e:?}"));
+            Vec::new()
+        })
         .into_iter()
-        .filter_map(|r| Some(NotUploaded { name: names.get(&r.uuid)?.clone(), reason: r.reason }))
+        .map(|(_, name, reason)| NotUploaded { name, reason })
         .collect()
+}
+
+/// Sync Now's release: the parked files the status lists go up again.
+/// It lists them only after a good sync (`uploads::listed` says which).
+/// One transaction, every read checked, so a failure says so.
+pub fn sync_now(db: &crate::db::Database) -> crate::db::Result<()> {
+    let tx = db.tx()?;
+    if crate::sync::settings::get_last_sync_error(db)?.is_none() {
+        for (uuid, ..) in crate::sync::uploads::listed(db)? {
+            crate::sync::uploads::release(db, &uuid)?;
+        }
+    }
+    tx.commit()
 }
 
 /// Click-action dispatch. Errors with the data-lost flag route to
@@ -201,20 +229,14 @@ mod tests {
     fn refused_uploads_show_by_name_until_retried() {
         // Skipping a refused file kept the status green while the file
         // was missing on every other device.
-        use crate::sync::settings::{self, RefusedUpload, UploadRefusal};
+        use crate::sync::{settings, uploads::{self, UploadRefusal}};
         let db = crate::db::Database::open_in_memory().unwrap();
         settings::set_nextcloud_account(&db, "https://cloud.example", "me").unwrap();
         let guide = "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a";
         db.insert_guided_file_with_uuid(guide, "Body scan", "/x/b.ogg", 600, false).unwrap();
-        settings::set_refused_uploads(
-            &db,
-            &[
-                RefusedUpload { uuid: guide.into(), reason: UploadRefusal::ServerFull },
-                // Its row was deleted since: it drops off.
-                RefusedUpload { uuid: "gone".into(), reason: UploadRefusal::Refused(500) },
-            ],
-        )
-        .unwrap();
+        uploads::fail(&db, guide, 507, 1).unwrap();
+        // Its row was deleted since: it drops off.
+        uploads::fail(&db, "gone", 403, 1).unwrap();
         let state = state_from_db(&db, false);
         assert_eq!(
             state,
@@ -222,8 +244,38 @@ mod tests {
         );
         assert_eq!(action_for(&state), SyncIndicatorAction::ShowStatus);
         assert_eq!(status_buttons(&state), [StatusButton::Preferences, StatusButton::SyncNow]);
-        settings::clear_refused_uploads(&db).unwrap();
+        crate::sync::indicator::sync_now(&db).unwrap();
         assert_eq!(state_from_db(&db, false), SyncIndicatorState::OkNoTs);
+    }
+
+    #[test]
+    fn sync_now_releases_only_the_parked_files_it_shows() {
+        use crate::sync::{settings, uploads};
+        let db = crate::db::Database::open_in_memory().unwrap();
+        settings::set_nextcloud_account(&db, "https://cloud.example", "me").unwrap();
+        let guide = "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a";
+        db.insert_guided_file_with_uuid(guide, "Body scan", "/x/b.ogg", 600, false).unwrap();
+        uploads::fail(&db, guide, 413, 1).unwrap();
+        // A deleted file's row, kept for Undo and not listed.
+        uploads::fail(&db, "deleted", 413, 1).unwrap();
+        settings::record_sync_error(&db, "503", Some(SyncFailureKey::Server(Some(503)))).unwrap();
+        sync_now(&db).unwrap();
+        assert_eq!(uploads::parked_files(&db).unwrap().len(), 2, "the red status didn't list it");
+
+        settings::record_successful_sync(&db, 1_700_000_000).unwrap();
+        sync_now(&db).unwrap();
+        assert_eq!(
+            uploads::parked_files(&db).unwrap(),
+            [("deleted".to_string(), uploads::UploadRefusal::TooLargeForServer)],
+            "the listed file goes up again, the unlisted one stays",
+        );
+    }
+
+    #[test]
+    fn a_sync_now_that_cant_read_says_so() {
+        let db = crate::db::Database::open_in_memory().unwrap();
+        crate::db::test_helpers::sql(&db, "DROP TABLE upload_failures");
+        assert!(sync_now(&db).is_err());
     }
 
     /// A sync that never started for want of a password showed as

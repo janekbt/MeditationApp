@@ -6,7 +6,7 @@
 
 #![cfg(target_os = "android")]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use android_activity::AndroidApp;
 use meditate_core::sync::runner::RunError;
@@ -14,11 +14,11 @@ use meditate_core::sync::SyncStats;
 
 pub fn run_sync_attempt(
     app: &AndroidApp,
-    db_path: &Path,
-    sounds_dir: PathBuf,
-    guided_dir: PathBuf,
-) -> (meditate_core::db::Refresh, Result<SyncStats, RunError>) {
-    meditate_core::sync::runner::run_attempt(db_path, sounds_dir, guided_dir, |url, username| {
+    dir: &Path,
+    new_sync: &mut bool,
+    changed: impl FnMut(meditate_core::db::Refresh),
+) -> Result<SyncStats, RunError> {
+    meditate_core::sync::runner::run_attempt(&dir.join("meditate.db"), dir.join("sounds"), dir.join("guided"), new_sync, |url, username| {
         Ok(crate::keychain::read_password(app, url, username))
-    })
+    }, changed)
 }

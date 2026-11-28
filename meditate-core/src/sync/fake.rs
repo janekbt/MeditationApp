@@ -107,38 +107,13 @@ impl WebDav for FakeWebDav {
 /// call every sync and connection test makes. Lets us exercise the error-mapping branches one
 /// variant at a time without touching the network.
 #[cfg(test)]
+#[derive(Clone)]
 pub(crate) struct AlwaysErrs(pub(crate) WebDavError);
-
-#[cfg(test)]
-impl AlwaysErrs {
-    fn clone_err(&self) -> WebDavError {
-        match &self.0 {
-            WebDavError::NotFound => WebDavError::NotFound,
-            WebDavError::Unauthorized => WebDavError::Unauthorized,
-            WebDavError::Conflict => WebDavError::Conflict,
-            WebDavError::Network(s) => WebDavError::Network(s.clone()),
-            WebDavError::RateLimited { retry_after } => {
-                WebDavError::RateLimited { retry_after: *retry_after }
-            }
-            WebDavError::Server { status, body } => WebDavError::Server {
-                status: *status,
-                body: body.clone(),
-            },
-            WebDavError::MalformedResponse { detail } => {
-                WebDavError::MalformedResponse { detail: detail.clone() }
-            }
-            WebDavError::ResponseTooLarge { limit } => {
-                WebDavError::ResponseTooLarge { limit: *limit }
-            }
-            WebDavError::Redirected => WebDavError::Redirected,
-        }
-    }
-}
 
 #[cfg(test)]
 impl WebDav for AlwaysErrs {
     fn list_collection(&self, _: &str) -> WebDavResult<Vec<String>> {
-        Err(self.clone_err())
+        Err(self.0.clone())
     }
     fn get(&self, _: &str, _: u64) -> WebDavResult<Vec<u8>> { unreachable!() }
     fn put(&self, _: &str, _: &[u8]) -> WebDavResult<()> { unreachable!() }
@@ -147,23 +122,72 @@ impl WebDav for AlwaysErrs {
     fn move_to(&self, _: &str, _: &str) -> WebDavResult<()> { unreachable!() }
 }
 
-/// A server that takes listings and downloads but refuses every upload.
+/// A server whose listing and uploads answer a scripted error where
+/// the script gives one, and `inner`'s answer otherwise; `refused`
+/// counts the uploads the script answered.
 #[cfg(test)]
-pub(crate) struct PutFails(pub(crate) FakeWebDav);
+type PutScript<'a> = std::rc::Rc<dyn Fn(&str) -> Option<WebDavError> + 'a>;
+
 #[cfg(test)]
-impl WebDav for PutFails {
+#[derive(Clone)]
+pub(crate) struct Scripted<'a> {
+    pub(crate) inner: FakeWebDav,
+    list: std::rc::Rc<dyn Fn() -> Option<WebDavError> + 'a>,
+    put: PutScript<'a>,
+    refused: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+#[cfg(test)]
+impl<'a> Scripted<'a> {
+    pub(crate) fn puts(put: impl Fn(&str) -> Option<WebDavError> + 'a) -> Self {
+        Self { inner: FakeWebDav::new(), list: std::rc::Rc::new(|| None), put: std::rc::Rc::new(put), refused: Default::default() }
+    }
+    pub(crate) fn lists(list: impl Fn() -> Option<WebDavError> + 'a) -> Self {
+        Self { list: std::rc::Rc::new(list), ..Self::puts(|_| None) }
+    }
+    /// Uploads into `dir` ("/guided/" or "/sounds/") answer `status`.
+    pub(crate) fn refusing(dir: &'static str, status: u16) -> Self {
+        Self::puts(move |p| p.contains(dir).then(|| WebDavError::from_status(status, None, "")))
+    }
+    /// The same script against `inner`'s files.
+    pub(crate) fn on(self, inner: &FakeWebDav) -> Self {
+        Self { inner: inner.clone(), ..self }
+    }
+    pub(crate) fn refused(&self) -> usize {
+        self.refused.get()
+    }
+}
+
+#[cfg(test)]
+impl WebDav for Scripted<'_> {
     fn list_collection(&self, p: &str) -> WebDavResult<Vec<String>> {
-        self.0.list_collection(p)
+        (self.list)().map_or_else(|| self.inner.list_collection(p), Err)
     }
-    fn get(&self, p: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> { self.0.get(p, max_bytes) }
-    fn put(&self, _: &str, _: &[u8]) -> WebDavResult<()> {
-        Err(WebDavError::Unauthorized)
+    fn get(&self, p: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> { self.inner.get(p, max_bytes) }
+    fn put(&self, p: &str, body: &[u8]) -> WebDavResult<()> {
+        let Some(e) = (self.put)(p) else { return self.inner.put(p, body) };
+        self.refused.set(self.refused.get() + 1);
+        Err(e)
     }
-    fn mkcol(&self, p: &str) -> WebDavResult<()> { self.0.mkcol(p) }
-    fn delete(&self, p: &str) -> WebDavResult<()> { self.0.delete(p) }
-    fn move_to(&self, from: &str, to: &str) -> WebDavResult<()> {
-        self.0.move_to(from, to)
-    }
+    fn mkcol(&self, p: &str) -> WebDavResult<()> { self.inner.mkcol(p) }
+    fn delete(&self, p: &str) -> WebDavResult<()> { self.inner.delete(p) }
+    fn move_to(&self, from: &str, to: &str) -> WebDavResult<()> { self.inner.move_to(from, to) }
+}
+
+#[cfg(test)]
+pub(crate) const BELL: &str = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d";
+#[cfg(test)]
+pub(crate) const GUIDE: &str = "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a";
+
+/// The bell sound BELL ("Gong") and the guided file GUIDE ("Body scan"),
+/// rows and files, in `sounds` and `guided`.
+#[cfg(test)]
+pub(crate) fn with_audio(db: &crate::db::Database, sounds: &std::path::Path, guided: &std::path::Path) {
+    db.insert_guided_file_with_uuid(GUIDE, "Body scan", "/x/b.ogg", 600, false).unwrap();
+    std::fs::write(guided.join(format!("{GUIDE}.ogg")), b"OggS").unwrap();
+    db.insert_bell_sound_with_uuid(BELL, "Gong", "/x/gong.wav", false, "audio/wav", crate::db::BellSoundCategory::General)
+        .unwrap();
+    std::fs::write(sounds.join(format!("{BELL}.wav")), b"RIFF").unwrap();
 }
 
 #[cfg(test)]

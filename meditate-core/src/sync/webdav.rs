@@ -27,28 +27,19 @@ const TIMEOUT_READ: Duration = Duration::from_secs(60);
 /// half-open connection eventually fails out rather than hanging.
 const TIMEOUT_WRITE: Duration = Duration::from_secs(60);
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum WebDavError {
     /// Resource doesn't exist (404).
     NotFound,
     /// Authentication failure (401).
     Unauthorized,
-    /// Conditional request failed — typically PUT with `If-None-Match: *`
-    /// against a path that already exists (412 Precondition Failed).
-    Conflict,
     /// Transport-level failure (DNS, connection refused, TLS handshake,
-    /// etc). The string is the underlying error's message — opaque,
-    /// callers should treat it as a retry signal not a programmable error.
+    /// a timeout); the runner tries the pass again. The string is the
+    /// underlying error's message.
     Network(String),
-    /// 429 Too Many Requests. The server is asking us to slow down.
-    /// `retry_after` carries the `Retry-After` header value in seconds
-    /// when the server provided one, and `None` otherwise — callers
-    /// should fall back to exponential backoff in that case. Distinct
-    /// from `Server { status: 429, .. }` so the push retry loop can
-    /// recognise it and back off rather than surface a hard failure.
+    /// 429 that outlasted `send`'s waits; `retry_after` in seconds.
     RateLimited { retry_after: Option<u64> },
-    /// HTTP status code we didn't translate to a more specific variant.
-    /// Body is included so logs can show what the server complained about.
+    /// Any other error status; the body excerpt is for the log.
     Server { status: u16, body: String },
     /// PROPFIND parser bailed — server responded but the XML wasn't a
     /// shape we recognise. `detail` is the parser's error string; the
@@ -91,7 +82,6 @@ impl fmt::Display for WebDavError {
         match self {
             Self::NotFound => write!(f, "WebDAV: resource not found"),
             Self::Unauthorized => write!(f, "WebDAV: unauthorized (check app password)"),
-            Self::Conflict => write!(f, "WebDAV: conflict (resource exists)"),
             Self::Network(s) => write!(f, "WebDAV: network error: {s}"),
             Self::RateLimited { retry_after } => match retry_after {
                 Some(s) => write!(f, "WebDAV: rate limited (retry after {s}s)"),
@@ -111,6 +101,41 @@ impl fmt::Display for WebDavError {
 
 impl Error for WebDavError {}
 
+impl WebDavError {
+    /// The error for an answer that isn't a 2xx: the one place a status
+    /// is read, by `HttpWebDav` and by every test double. Every status
+    /// not named here keeps its number.
+    pub(crate) fn from_status(status: u16, retry_after: Option<u64>, body: &str) -> Self {
+        match status {
+            // With `max_redirects(0)` a 3xx is an answer, not an error;
+            // processing its empty body as data would claim a write
+            // succeeded against a path that doesn't exist.
+            300..=399 => Self::Redirected,
+            401 => Self::Unauthorized,
+            404 => Self::NotFound,
+            429 => Self::RateLimited { retry_after },
+            _ => Self::Server { status, body: error_excerpt(body) },
+        }
+    }
+
+    /// The status of a server's answer, `from_status` read back.
+    pub(crate) fn status(&self) -> Option<u16> {
+        match self {
+            Self::Unauthorized => Some(401),
+            Self::NotFound => Some(404),
+            Self::RateLimited { .. } => Some(429),
+            Self::Server { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+
+    /// Creating a folder answered that it exists: 405, or 409 from
+    /// some servers. The only verb-specific reading of a status.
+    pub(crate) fn folder_exists(&self) -> bool {
+        matches!(self, Self::Server { status: 405 | 409, .. })
+    }
+}
+
 pub type WebDavResult<T> = Result<T, WebDavError>;
 
 pub trait WebDav {
@@ -129,13 +154,11 @@ pub trait WebDav {
     /// expects (event-bundle JSON vs custom-sound audio).
     fn get(&self, path: &str, max_bytes: u64) -> WebDavResult<Vec<u8>>;
 
-    /// Upload `body` to `path`, creating or overwriting. WebDAV PUT
-    /// semantics — no atomic put-if-absent unless the impl negotiates
-    /// `If-None-Match: *` (we don't, in the v1 design).
+    /// Upload `body` to `path`, creating or overwriting.
     fn put(&self, path: &str, body: &[u8]) -> WebDavResult<()>;
 
-    /// Create a new collection (directory). `Conflict` if the path
-    /// already exists.
+    /// Create a new collection (directory). Servers answer 405 (some
+    /// 409) when it exists; the caller reads that.
     fn mkcol(&self, path: &str) -> WebDavResult<()>;
 
     /// Delete a file or empty collection.
@@ -212,8 +235,34 @@ impl HttpWebDav {
     }
 
     /// Send one request with Basic auth and turn every answer that isn't
-    /// a 2xx into its `WebDavError`.
+    /// a 2xx into its `WebDavError`. A 429 is waited out here, for every
+    /// verb but DELETE: a delete is always a best-effort cleanup, and
+    /// compaction's fifty would each wait.
     fn send(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: impl ureq::AsSendBody + Copy,
+    ) -> WebDavResult<Response> {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            match self.send_once(method, path, headers, body) {
+                Err(WebDavError::RateLimited { retry_after }) if method != "DELETE" => {
+                    let Some(wait) = rate_limit_wait(tries, retry_after) else {
+                        crate::diag::log("sync.rate_limit", &format!("gave up {method} after {tries} tries, retry_after={retry_after:?}"));
+                        return Err(WebDavError::RateLimited { retry_after });
+                    };
+                    crate::diag::log("sync.rate_limit", &format!("{method}: waiting {}s, try {tries}", wait.as_secs()));
+                    std::thread::sleep(wait);
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn send_once(
         &self,
         method: &str,
         path: &str,
@@ -228,49 +277,21 @@ impl HttpWebDav {
             request = request.header(*name, *value);
         }
         let request = request.body(body).map_err(network)?;
-        let resp = self.agent.run(request).map_err(network)?;
-        Self::check(resp)
-    }
-
-    fn check(mut resp: Response) -> WebDavResult<Response> {
+        let mut resp = self.agent.run(request).map_err(network)?;
         let status = resp.status().as_u16();
-        match status {
-            // With `max_redirects(0)` a 3xx is an answer, not an error;
-            // processing its empty body as data would claim a write
-            // succeeded against a path that doesn't exist.
-            300..=399 => Err(WebDavError::Redirected),
-            // The header MAY be an integer (seconds), an HTTP-date (rare)
-            // or missing: anything but seconds leaves exponential backoff
-            // to the caller.
-            429 => Err(WebDavError::RateLimited {
-                retry_after: resp.headers().get("Retry-After")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.trim().parse().ok()),
-            }),
-            400.. => {
-                let body = resp.body_mut().read_to_string().unwrap_or_default();
-                Err(Self::map_status_error(status, body))
-            }
-            _ => Ok(resp),
+        if status < 300 {
+            return Ok(resp);
         }
-    }
-
-    fn map_status_error(status: u16, body: String) -> WebDavError {
-        match status {
-            401 => WebDavError::Unauthorized,
-            404 => WebDavError::NotFound,
-            // 405 on MKCOL (Method Not Allowed) means the collection
-            // already exists. 409 (Conflict) on PUT means a parent path
-            // is missing. 412 (Precondition Failed) is our If-None-Match
-            // race signal. Treat all three as Conflict so the caller
-            // can act on "resource state collided with my expectation".
-            405 | 409 | 412 => WebDavError::Conflict,
-            _ => {
-                let body = error_excerpt(&body);
+        let retry_after = parse_retry_after(resp.headers().get("Retry-After").and_then(|v| v.to_str().ok()));
+        let body = if status >= 400 { resp.body_mut().read_to_string().unwrap_or_default() } else { String::new() };
+        let err = WebDavError::from_status(status, retry_after, &body);
+        // A folder that exists answers that on every sync.
+        if let WebDavError::Server { status, body } = &err {
+            if !(method == "MKCOL" && err.folder_exists()) {
                 crate::diag::log("sync.http", &format!("status={status} body={body}"));
-                WebDavError::Server { status, body }
             }
         }
+        Err(err)
     }
 }
 
@@ -299,7 +320,9 @@ impl WebDav for HttpWebDav {
     }
 
     fn mkcol(&self, path: &str) -> WebDavResult<()> {
-        self.send("MKCOL", path, &[], ()).map(drain_response_body)
+        // A folder path: nginx answers 409 to one without the slash.
+        let path = format!("{}/", path.trim_end_matches('/'));
+        self.send("MKCOL", &path, &[], ()).map(drain_response_body)
     }
 
     fn move_to(&self, from: &str, to: &str) -> WebDavResult<()> {
@@ -339,6 +362,20 @@ impl WebDav for HttpWebDav {
 }
 
 use std::io::Read;
+
+/// How long to wait before sending a request again after its `n`-th 429,
+/// `None` to give up.
+fn rate_limit_wait(n: u32, retry_after: Option<u64>) -> Option<Duration> {
+    const MAX_TRIES: u32 = 8;
+    const MAX_WAIT_SECS: u64 = 30;
+    let secs = retry_after.unwrap_or_else(|| (1u64 << (n - 1).min(5)).min(MAX_WAIT_SECS));
+    (n < MAX_TRIES && secs <= MAX_WAIT_SECS).then(|| Duration::from_secs(secs))
+}
+
+/// A Retry-After in seconds; an HTTP date reads as missing.
+fn parse_retry_after(v: Option<&str>) -> Option<u64> {
+    v?.trim().parse().ok()
+}
 
 /// Percent-encode what an HTTP path can't carry as typed: controls,
 /// space, `"<>`{}` and every non-ASCII byte ("Übungen"). `%`, `?` and
@@ -930,78 +967,90 @@ mod tests {
     }
 
     #[test]
-    fn put_409_conflict_maps_to_conflict() {
-        // 409 means a parent path is missing or some other state
-        // collision; surface as Conflict so the caller can decide
-        // (typically: MKCOL the parent and retry).
-        let mut server = mockito::Server::new();
-        let _mock = server.mock("PUT", "/file.json")
-            .with_status(409)
-            .create();
-        let client = HttpWebDav::new(&server.url(), "u", "p");
-        let err = client.put("/file.json", b"x").unwrap_err();
-        assert!(matches!(err, WebDavError::Conflict),
-            "expected Conflict, got {err:?}");
+    fn every_status_keeps_its_number() {
+        for status in [405u16, 409, 412] {
+            let mut server = mockito::Server::new();
+            let _mock = server.mock("PUT", "/file.json").with_status(status.into()).create();
+            let client = HttpWebDav::new(&server.url(), "u", "p");
+            let err = client.put("/file.json", b"x").unwrap_err();
+            assert!(matches!(err, WebDavError::Server { status: s, .. } if s == status),
+                "{status}: got {err:?}");
+        }
     }
 
     // ── 429 rate-limit handling ──────────────────────────────────────────
-    //
-    // Nextcloud, like most servers, can return 429 Too Many Requests
-    // when a client pushes too fast. The WebDavError::RateLimited
-    // variant lets the push retry loop distinguish this from an
-    // unrecoverable error and back off rather than fail the sync.
 
     #[test]
-    fn put_429_with_no_retry_after_maps_to_rate_limited_with_none() {
-        // Without a Retry-After header the caller falls back to
-        // exponential backoff. RateLimited { retry_after: None } is the
-        // signal for that path.
-        let mut server = mockito::Server::new();
-        let _mock = server.mock("PUT", "/file.json")
-            .with_status(429)
-            .create();
-        let client = HttpWebDav::new(&server.url(), "u", "p");
-        let err = client.put("/file.json", b"x").unwrap_err();
-        assert_matches!(
-            err,
-            WebDavError::RateLimited { retry_after } => assert_eq!(
-                retry_after, None,
-                "no Retry-After header → retry_after must be None",
-            ),
-        );
+    fn the_waits_without_retry_after_double_up_to_thirty_seconds() {
+        let waits: Vec<_> = (1..=8).map(|n| rate_limit_wait(n, None)).collect();
+        let secs = |s| Some(Duration::from_secs(s));
+        assert_eq!(waits, [secs(1), secs(2), secs(4), secs(8), secs(16), secs(30), secs(30), None]);
+        assert_eq!(rate_limit_wait(1, Some(30)), secs(30));
+        assert_eq!(rate_limit_wait(1, Some(31)), None);
     }
 
     #[test]
-    fn put_429_with_retry_after_seconds_passes_value_through() {
-        // Server says "wait 30 s" — the value must reach the caller
-        // verbatim so the backoff state can honor it.
-        let mut server = mockito::Server::new();
-        let _mock = server.mock("PUT", "/file.json")
-            .with_status(429)
-            .with_header("retry-after", "30")
-            .create();
-        let client = HttpWebDav::new(&server.url(), "u", "p");
-        let err = client.put("/file.json", b"x").unwrap_err();
-        assert_matches!(
-            err,
-            WebDavError::RateLimited { retry_after } => assert_eq!(retry_after, Some(30)),
-        );
+    fn a_retry_after_that_isnt_seconds_reads_as_missing() {
+        assert_eq!(parse_retry_after(Some(" 7 ")), Some(7));
+        assert_eq!(parse_retry_after(Some("Wed, 21 Oct 2026 07:28:00 GMT")), None);
+        assert_eq!(parse_retry_after(None), None);
     }
 
     #[test]
-    fn put_429_with_garbled_retry_after_falls_back_to_none() {
-        // Some servers send Retry-After as an HTTP-date instead of
-        // seconds, or as a malformed value. Don't crash — gracefully
-        // fall back to "none" so exponential backoff kicks in.
+    fn a_rate_limit_is_waited_out_on_a_listing() {
         let mut server = mockito::Server::new();
-        let _mock = server.mock("PUT", "/file.json")
-            .with_status(429)
-            .with_header("retry-after", "not a number")
-            .create();
+        let limited = server.mock("PROPFIND", "/events/")
+            .with_status(429).with_header("retry-after", "0").expect(1).create();
+        let listing = server.mock("PROPFIND", "/events/")
+            .with_status(207).with_body(multistatus_body(&["/events/", "/events/a.json"])).expect(1).create();
+        let client = HttpWebDav::new(&server.url(), "u", "p");
+        assert_eq!(client.list_collection("/events/").unwrap(), vec!["a.json".to_string()]);
+        limited.assert();
+        listing.assert();
+    }
+
+    #[test]
+    fn a_rate_limit_is_waited_out_on_a_rename() {
+        let mut server = mockito::Server::new();
+        let limited = server.mock("MOVE", "/a.ogg.tmp")
+            .with_status(429).with_header("retry-after", "0").expect(1).create();
+        let moved = server.mock("MOVE", "/a.ogg.tmp").with_status(201).expect(1).create();
+        let client = HttpWebDav::new(&server.url(), "u", "p");
+        client.move_to("/a.ogg.tmp", "/a.ogg").unwrap();
+        limited.assert();
+        moved.assert();
+    }
+
+    #[test]
+    fn a_rate_limit_that_never_ends_fails_after_eight_tries() {
+        let mut server = mockito::Server::new();
+        let mock = server.mock("PUT", "/file.json")
+            .with_status(429).with_header("retry-after", "0").expect(8).create();
         let client = HttpWebDav::new(&server.url(), "u", "p");
         let err = client.put("/file.json", b"x").unwrap_err();
-        assert!(matches!(err, WebDavError::RateLimited { retry_after: None }),
-            "unparseable Retry-After must degrade to None, got {err:?}");
+        assert!(matches!(err, WebDavError::RateLimited { retry_after: Some(0) }), "got {err:?}");
+        mock.assert();
+    }
+
+    #[test]
+    fn a_rate_limit_over_thirty_seconds_fails_at_once() {
+        let mut server = mockito::Server::new();
+        let mock = server.mock("PUT", "/file.json")
+            .with_status(429).with_header("retry-after", "31").expect(1).create();
+        let client = HttpWebDav::new(&server.url(), "u", "p");
+        let err = client.put("/file.json", b"x").unwrap_err();
+        assert!(matches!(err, WebDavError::RateLimited { retry_after: Some(31) }), "got {err:?}");
+        mock.assert();
+    }
+
+    #[test]
+    fn a_rate_limited_delete_tries_once() {
+        let mut server = mockito::Server::new();
+        let mock = server.mock("DELETE", "/old.json")
+            .with_status(429).with_header("retry-after", "0").expect(1).create();
+        let client = HttpWebDav::new(&server.url(), "u", "p");
+        assert!(matches!(client.delete("/old.json"), Err(WebDavError::RateLimited { .. })));
+        mock.assert();
     }
 
     #[test]
@@ -1062,25 +1111,25 @@ mod tests {
     }
 
     #[test]
-    fn mkcol_405_on_existing_collection_maps_to_conflict() {
-        // Per RFC 4918: MKCOL on an existing path returns 405 Method
-        // Not Allowed. The right semantic is "already there" which
-        // we model as Conflict so the caller can swallow it.
+    fn a_status_reads_back_as_it_came() {
+        for status in [302u16, 401, 404, 409, 429, 503] {
+            let back = WebDavError::from_status(status, Some(1), "").status();
+            assert_eq!(back, (status != 302).then_some(status), "{status}");
+        }
+    }
+
+    #[test]
+    fn mkcol_sends_a_folder_path() {
         let mut server = mockito::Server::new();
-        let _mock = server.mock("MKCOL", "/Meditate/")
-            .with_status(405)
-            .create();
+        let mock = server.mock("MKCOL", "/Meditate/events/").with_status(201).create();
         let client = HttpWebDav::new(&server.url(), "u", "p");
-        let err = client.mkcol("/Meditate/").unwrap_err();
-        assert!(matches!(err, WebDavError::Conflict),
-            "expected Conflict for 405-on-existing-collection, got {err:?}");
+        client.mkcol("/Meditate/events").unwrap();
+        mock.assert();
     }
 
     #[test]
     fn mkcol_404_when_grandparent_missing_maps_to_not_found() {
-        // Creating /a/b/c/ when /a/b/ doesn't exist → 404 or 409. Per
-        // map_status_error, 404 → NotFound, 409 → Conflict. Both shapes
-        // need to surface intelligibly.
+        // Creating /a/b/c/ when /a/b/ doesn't exist answers 404.
         let mut server = mockito::Server::new();
         let _mock = server.mock("MKCOL", "/missing-grandparent/Meditate/")
             .with_status(404)

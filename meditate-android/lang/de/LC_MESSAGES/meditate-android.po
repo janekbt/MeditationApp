@@ -1225,6 +1225,9 @@ msgstr "Die Antwort des Servers ist nicht lesbar"
 msgid "Local database error"
 msgstr "Fehler in der lokalen Datenbank"
 
+msgid "A file couldn't be saved on this device"
+msgstr "Eine Datei ließ sich auf diesem Gerät nicht speichern"
+
 msgid "The password couldn't be read"
 msgstr "Das Passwort konnte nicht gelesen werden"
 

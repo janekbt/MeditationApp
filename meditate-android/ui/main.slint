@@ -109,7 +109,7 @@ export global Tr {
     public pure function preset-unreadable() -> string { return @tr("This preset can't be read"); }
     public pure function no-audio-track() -> string { return @tr("This file has no audio track"); }
     public pure function recovered-min(n: int) -> string { return @tr("Recovered {} min session", n); }
-    // Test connection (core TestConnectionResult variants)
+    // Test connection, and the sync status's reasons (`failure_reason_text`)
     public pure function conn-ok() -> string { return @tr("Connection OK"); }
     public pure function conn-unauthorized() -> string { return @tr("Authentication failed"); }
     public pure function conn-not-webdav() -> string { return @tr("Not a WebDAV folder"); }
@@ -123,6 +123,7 @@ export global Tr {
     public pure function reason-redirected() -> string { return @tr("The server redirected the address"); }
     public pure function reason-unreadable() -> string { return @tr("The server's reply can't be read"); }
     public pure function reason-database() -> string { return @tr("Local database error"); }
+    public pure function reason-local-file() -> string { return @tr("A file couldn't be saved on this device"); }
     public pure function reason-keyring() -> string { return @tr("The password couldn't be read"); }
     public pure function upload-too-large-to-sync(name: string) -> string { return @tr("{}: too large to sync", name); }
     public pure function upload-too-large-for-server(name: string) -> string { return @tr("{}: too large for the server", name); }

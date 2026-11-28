@@ -77,14 +77,12 @@ fn android_app() -> Option<&'static slint::android::AndroidApp> {
 static RECOVERED_SESSION: OnceLock<std::sync::Mutex<Option<(String, u32)>>> =
     OnceLock::new();
 
-/// Parking slot for the Test-connection worker's outcome
-/// (SY-3): `(toast_copy, diag_detail)`. The worker thread can't
-/// touch Slint state (!Send), so it parks here and the tick loop polls + raises the
-/// toast — the same hand-off pattern as the guided-import
-/// drop-files, just in-process.
-static TEST_CONNECTION_RESULT: OnceLock<
-    std::sync::Mutex<Option<(u8, String)>>,
-> = OnceLock::new();
+/// Parking slot for the Test-connection worker's outcome (SY-3). The
+/// worker thread can't touch Slint state (!Send), so it parks here and
+/// the tick loop polls and raises the toast. Core logged the detail.
+static TEST_CONNECTION_RESULT: std::sync::Mutex<
+    Option<Result<(), meditate_core::sync::indicator::SyncFailureKey>>,
+> = std::sync::Mutex::new(None);
 
 /// At most one sync runs at a time; a request made while one runs
 /// gets one more pass (SY-4, same core coordinator GTK uses). Also
@@ -172,63 +170,17 @@ fn trigger_sync(reason: &str) {
     meditate_core::log("sync.trigger", reason);
     SYNC_UI_DIRTY.store(true, Ordering::SeqCst);
     std::thread::spawn(|| {
-        SYNC_COORDINATOR.drain(|| {
-            use meditate_core::sync::runner::RunError;
-            let attempt = || -> (meditate_core::db::Refresh, Result<meditate_core::sync::SyncStats, RunError>) {
-                let (Some(app), Some(dir)) = (android_app(), meditate_dir()) else { return (meditate_core::db::Refresh::NONE, Err(RunError::Unconfigured)) };
-                sync_runner::run_sync_attempt(
-                    app,
-                    &dir.join("meditate.db"),
-                    dir.join("sounds"),
-                    dir.join("guided"),
-                )
+        SYNC_COORDINATOR.drain(|new_sync| {
+            // Core retries a network failure; each try's changes go to
+            // the tick at once, so the screens update before the wait.
+            let outcome = match (android_app(), meditate_dir()) {
+                (Some(app), Some(dir)) => sync_runner::run_sync_attempt(app, &dir, new_sync, |changed| {
+                    mark_pulled(changed);
+                }),
+                _ => Err(meditate_core::sync::runner::RunError::Unconfigured),
             };
-            // Network-error retry with backoff: on a phone the Wi-Fi
-            // + DNS stack often isn't awake in the first seconds
-            // after app start (radio power-save), so the launch sync
-            // reliably DNS-failed and painted the error triangle.
-            // Retry network-class failures a couple of times before
-            // accepting the outcome — the spinner keeps spinning
-            // (in-flight stays true) and only the final attempt's
-            // recorded state reaches the indicator. Auth / quota /
-            // data-lost errors are NOT retried; repeating those
-            // can't help and data-lost needs the user.
-            // Core says what each attempt changed, a failed one too;
-            // handed to the tick at once, not after the retries.
-            let attempt = || {
-                let (changed, outcome) = attempt();
-                mark_pulled(changed);
-                outcome
-            };
-            let mut outcome = attempt();
-            for backoff_secs in [5u64, 10] {
-                let retryable = matches!(
-                    &outcome,
-                    Err(RunError::Sync(
-                        meditate_core::SyncError::WebDav(
-                            meditate_core::WebDavError::Network(_),
-                        ),
-                    )),
-                );
-                if !retryable {
-                    break;
-                }
-                meditate_core::log(
-                    "sync.attempt",
-                    &format!(
-                        "network error, retrying in {backoff_secs}s"
-                    ),
-                );
-                std::thread::sleep(
-                    std::time::Duration::from_secs(backoff_secs),
-                );
-                outcome = attempt();
-            }
             if let Err(e) = &outcome {
-                meditate_core::log(
-                    "sync.attempt",
-                    &format!("failed: {e}"),
-                );
+                meditate_core::log("sync.attempt", &format!("failed: {e}"));
             }
         });
         // After drain has freed the slot, so the indicator leaves
@@ -1803,6 +1755,8 @@ fn failure_reason_text(ui: &MainWindow, key: meditate_core::sync::indicator::Syn
         SyncFailureKey::Redirected => tr.invoke_reason_redirected(),
         SyncFailureKey::UnreadableReply => tr.invoke_reason_unreadable(),
         SyncFailureKey::LocalDatabase => tr.invoke_reason_database(),
+        SyncFailureKey::LocalFile => tr.invoke_reason_local_file(),
+        SyncFailureKey::NotWebDavRoot => tr.invoke_conn_not_webdav(),
         SyncFailureKey::Keyring => tr.invoke_reason_keyring(),
     }
     .to_string()
@@ -1810,7 +1764,7 @@ fn failure_reason_text(ui: &MainWindow, key: meditate_core::sync::indicator::Syn
 
 /// One refused upload, as the status lists it. Like GTK's.
 fn not_uploaded_line(ui: &MainWindow, file: &meditate_core::sync::indicator::NotUploaded) -> String {
-    use meditate_core::sync::settings::UploadRefusal;
+    use meditate_core::sync::uploads::UploadRefusal;
     let tr = ui.global::<Tr>();
     let name = slint::SharedString::from(file.name.as_str());
     match file.reason {
@@ -4327,30 +4281,16 @@ fn build_ui() -> MainWindow {
                     guided_follow_due.set(false);
                     follow_guided_sel(&ui, &guided_sel);
                 }
-                // Test-connection outcome (SY-3): the worker
-                // thread parked (toast, detail) — log the detail,
-                // drop the busy state, raise the plain toast.
-                // Cheap uncontended lock on every normal frame.
-                if let Some((kind, detail)) =
-                    TEST_CONNECTION_RESULT
-                        .get_or_init(|| std::sync::Mutex::new(None))
-                        .lock()
-                        .ok()
-                        .and_then(|mut g| g.take())
-                {
-                    meditate_core::log("test_connection", &detail);
-                    let toast = {
-                        let tr = ui.global::<Tr>();
-                        match kind {
-                            0 => tr.invoke_conn_ok(),
-                            1 => tr.invoke_conn_unauthorized(),
-                            2 => tr.invoke_conn_not_webdav(),
-                            3 => tr.invoke_conn_network(),
-                            _ => tr.invoke_conn_server(),
-                        }
+                // Test-connection outcome (SY-3): drop the busy
+                // state, raise the toast, named as the sync status
+                // names it. Cheap uncontended lock on every frame.
+                if let Some(result) = TEST_CONNECTION_RESULT.lock().ok().and_then(|mut g| g.take()) {
+                    let toast = match result {
+                        Ok(()) => ui.global::<Tr>().invoke_conn_ok().to_string(),
+                        Err(reason) => failure_reason_text(&ui, reason),
                     };
                     ui.set_prefs_test_busy(false);
-                    show_notice(&ui, toast, None, 4);
+                    show_notice(&ui, toast.into(), None, 4);
                 }
                 // Export outcome (DP): toast success/failure.
                 if let Some(res) = android_app().and_then(guided::take_export_result) {
@@ -8473,18 +8413,8 @@ fn build_ui() -> MainWindow {
                         &creds.username,
                         &creds.password,
                     );
-                    let slot = TEST_CONNECTION_RESULT
-                        .get_or_init(|| std::sync::Mutex::new(None));
-                    if let Ok(mut guard) = slot.lock() {
-                        use meditate_core::sync::credentials::TestConnectionResult as R;
-                        let kind: u8 = match &r {
-                            R::Ok => 0,
-                            R::Unauthorized => 1,
-                            R::NotWebDavRoot => 2,
-                            R::Network(_) => 3,
-                            R::Other(_) => 4,
-                        };
-                        *guard = Some((kind, r.detail()));
+                    if let Ok(mut guard) = TEST_CONNECTION_RESULT.lock() {
+                        *guard = Some(r);
                     }
                 });
             }
@@ -8530,8 +8460,10 @@ fn build_ui() -> MainWindow {
         ui.on_sync_status_sync_tap(move || {
             let Some(ui) = weak.upgrade() else { return; };
             close_modal(&ui, Modal::SyncStatus);
-            if let Some(db) = lock_db() {
-                let _ = meditate_core::sync::settings::clear_refused_uploads(&db);
+            let released = lock_db().map(|db| meditate_core::sync::indicator::sync_now(&db));
+            if !matches!(released, Some(Ok(()))) {
+                meditate_core::log("sync.retry", &format!("FAILED: {released:?}"));
+                show_notice(&ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
             }
             trigger_sync("status dialog (sync now)");
         });

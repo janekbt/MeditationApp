@@ -113,10 +113,11 @@ consistent for one person with several devices: not real-time and
 not multi-user.
 
 - **Order.** A pass pulls first, then pushes. Exception: when the
-  pull fails because this build can't apply a batch
-  (`SyncError::Db` or `SyncError::InvalidEvent`), the pass still
-  pushes before returning the error, so local sessions keep
-  uploading (`sync/orchestrator.rs`, `sync_with_progress`).
+  pull fails because this build can't apply a batch or can't save a
+  file here (`SyncError::Db`, `InvalidEvent` or `LocalFile`), the
+  pass still pushes and returns the pull's error, the push's only
+  going to the log, so local sessions keep uploading
+  (`sync/orchestrator.rs`, `sync_with_progress`).
 - **Event batches.** Each push writes one file
   `events/<min_lamport:014>__<batch_uuid>.json` holding a JSON array
   of events. Pull lists `events/`, skips batches recorded in
@@ -126,14 +127,27 @@ not multi-user.
 - **Audio files.** Custom bell sounds go to `sounds/<uuid>.<ext>`
   and guided files to `guided/<uuid>.ogg`, each its own file,
   tracked in `known_remote_sounds` and `known_remote_guided_files`.
-  The rows themselves travel as events.
+  The rows themselves travel as events. A file whose upload failed
+  has one row in `upload_failures` (local), owned by
+  `sync/uploads.rs`: a lasting refusal parks it at once, any other
+  server answer when it fails in a second sync; the status lists the
+  parked files and Sync Now releases them.
+- **Errors and retries.** `WebDavError::from_status` is the one map
+  from an HTTP answer to an error (test doubles use it too), and
+  `SyncFailureKey::from(&WebDavError)` the one map to the reason the
+  status and the connection test name. A 429 is waited out inside
+  `HttpWebDav::send` for every verb but DELETE; a network failure
+  re-runs the pass after 5 s and 10 s in `sync::runner`. Nothing else
+  retries. One sync is one coordinator drain: its passes and retries
+  share `sync_state.sync_no`, which is what "a second sync" counts.
 - **Atomic upload.** Every PUT goes to `<path>.tmp` and is then
   MOVEd to its name, so a partial body never sits under a real name.
 - **Compaction.** Once more than 50 batch files this device has
-  already pulled or pushed sit in `events/`, the
-  device writes one consolidated batch (its full post-pull log),
-  deletes the swallowed batches and records their uuids in
-  `compacted.json`. A peer whose known batches all vanished checks
+  already pulled or pushed sit in `events/`, the device first
+  deletes the ones `compacted.json` already lists; when the others
+  still pass 50, it writes one consolidated batch (its full
+  post-pull log), records their uuids in `compacted.json` and
+  deletes them. Deleting stops at the first 429. A peer whose known batches all vanished checks
   that manifest to tell compaction apart from a wiped remote. An
   empty `events/` still raises the recovery dialog.
 - **Plaintext.** Batches are plain JSON on the user's own server.
@@ -155,8 +169,8 @@ not multi-user.
   pulled events and downloaded files change (`db::Refresh`: Log,
   Stats, Setup, guided list, label lists; `Refresh::of` maps each
   kind), also when it fails after applying them; a pass that fails
-  before applying anything records nothing. `run_attempt` returns it
-  beside its result. GTK's `data_changed` marks Log or Stats stale
+  before applying anything records nothing. `run_attempt` hands it to
+  the app after each try, before a retry's wait. GTK's `data_changed` marks Log or Stats stale
   and re-reads only the shown page; Android's `refresh_after_pull`
   re-reads the named screens once each.
 
@@ -387,6 +401,7 @@ meditate-core/src/
 │   ├── settings.rs            key/value settings, recompute
 │   ├── sync_state.rs          device-local sync KV
 │   ├── known_remote.rs        batch files, sounds, guided files seen on the remote
+│   ├── upload_failures.rs     SQL of failed audio uploads (sync/uploads.rs)
 │   ├── seeds.rs               bundled-row seeders
 │   └── test_helpers.rs        #[cfg(test)] helpers
 ├── sync/            WebDAV push/pull
@@ -395,7 +410,7 @@ meditate-core/src/
 │   ├── runner.rs              one sync pass, shared by both apps
 │   ├── webdav.rs              HTTP layer (ureq + roxmltree)
 │   ├── coordinator.rs         one pass in flight, bursts collapse
-│   ├── backoff.rs             exponential backoff
+│   ├── uploads.rs             failed audio uploads, the sync number
 │   ├── settings.rs            persisted account + sync status
 │   ├── credentials.rs         credential validation, connection test
 │   ├── indicator.rs           sync-indicator state

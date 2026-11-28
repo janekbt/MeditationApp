@@ -21,7 +21,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #448, #534 | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #472, #473, #478, #479 | wrong times, lost words, popping bars |
 | [ ] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
-| [ ] | W. Sync that stops on one bad item | #164, #165, #172, #173, #188, #192, #263-#268 | one bad file or event blocks sync |
+| [ ] | W. Sync that stops on one bad item | #164, #165, #172, #173, #188, #192, #263, #265, #268, #543 | one bad file or event blocks sync |
 | [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
@@ -307,24 +307,10 @@ Decided 2026-11-03: each skipped item stays visible in the sync status that the 
 - Scenario: after "remote data lost" the user picks "push local". The app dies or gets SQLITE_BUSY after the known batches are wiped but before the events are flagged unsynced. On the next sync, the data-lost check is skipped (nothing known) and nothing is pending, so nothing is pushed and the error is cleared. The server stays empty and the status shows success.
 - Fix: #255.
 
-### #264 A temporary server error parks an audio file until the user taps Retry
-- Where: `orchestrator.rs:806` (`push_file`). It records every `WebDavError::Server` status as a refusal, including 500, 502, 503 and 504, and a failed MOVE takes the same branch.
-- Scenario: an upload during Nextcloud maintenance (503) or a proxy timeout (504) is skipped by every later automatic sync. The file stays on this device until the user notices "not uploaded".
-- Fix: only lasting statuses (413, 415, 403 and the like) count as refusals; 5xx fails the sync and is retried.
-
 ### #265 A remote audio file over the cap is downloaded again on every sync and dropped silently
 - Where: `orchestrator.rs:748, 904`. `ResponseTooLarge` and the second size check just `continue`; nothing is recorded or shown.
 - Scenario: a 100 to 101 MB guided file on the server (put there over WebDAV) costs about 101 MB of mobile data on every save. Larger ones stream 101 MB before stopping.
 - Fix: record it as known-and-skipped and show it in the sync status, as refused uploads are. Do with #253.
-
-### #266 A full disk is reported as an unreadable server reply
-- Where: local write and create-dir failures map to `UnreadableReply` (`orchestrator.rs:730, 892, 1077`, `runner.rs:144`).
-- Scenario: the phone's storage fills during a pull; the status points at the server.
-- Fix: #257.
-
-### #267 A rate limit on anything but PUT fails the sync, and on MOVE it throws the upload away
-- Where: `orchestrator.rs:1025`. After a successful PUT, a 429 on the MOVE deletes the `.tmp`, so the next sync uploads the whole file (up to 100 MB) again, possibly repeatedly under throttling. A 429 on the first PROPFIND fails the sync.
-- Fix: #252.
 
 ### #268 Re-saving the same server with a trailing slash re-uploads everything
 - Where: `settings.rs:73` (`adopt_account`) compares the URL as text, and `prepare_test` (`credentials.rs:185`) only trims spaces.
@@ -332,6 +318,12 @@ Decided 2026-11-03: each skipped item stays visible in the sync status that the 
 - Fix: normalise the URL (trailing slash, host case) before saving and comparing.
 
 - Plausible, smaller, not yet checked (sweep, slice 4): if `record_outcome` fails, it hides a successful sync (`runner.rs:69`); in `sync_with_progress` a push error replaces the pull error before it (`orchestrator.rs:492`); two devices compacting at once can overwrite each other's `compacted.json`.
+
+
+### #543 An audio file that can't be read for upload is skipped silently
+- Where: `sync/orchestrator.rs` `push_file`: `let Ok(bytes) = std::fs::read(local) else { return Ok(false) }`.
+- Scenario: a guided file whose size can be read but whose content can't (a permission or I/O error) is skipped on every sync; no status, no log line, and other devices never get it.
+- Fix: with the streaming upload (#259), report it in the status; "a file couldn't be saved" would name it wrongly.
 
 ## HH. Timer engine and bells
 

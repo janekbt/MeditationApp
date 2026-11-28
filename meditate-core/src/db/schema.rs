@@ -336,6 +336,17 @@ pub(super) fn schema() -> String {
     CREATE TABLE IF NOT EXISTS known_remote_guided_files (
         guided_uuid TEXT PRIMARY KEY
     );
+    -- An audio file (bell sound or guided file, by its row's uuid) whose
+    -- upload failed. Local only; `sync/uploads.rs` owns the rules.
+    -- status: the server's answer, 0 for over the size sync carries;
+    -- syncs: how many syncs it failed in; last_sync: the number of the
+    -- last one (`sync_state` key sync_no).
+    CREATE TABLE IF NOT EXISTS upload_failures (
+        uuid      TEXT    PRIMARY KEY,
+        status    INTEGER NOT NULL,
+        syncs     INTEGER NOT NULL,
+        last_sync INTEGER NOT NULL
+    );
     -- Singleton table holding the current in-flight meditation
     -- session's running state so a crash / OOM / battery-death
     -- mid-session doesn't lose the work the user already did.

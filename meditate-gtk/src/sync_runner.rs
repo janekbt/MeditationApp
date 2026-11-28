@@ -7,13 +7,18 @@ use std::path::Path;
 use meditate_core::sync::runner::{run_attempt, RunError};
 use meditate_core::sync::SyncStats;
 
-/// Run one sync attempt against the database at `db_path`; the
-/// outcome lands in `sync_state` for the status indicator.
-/// Beside the result: the screens the attempt changed.
-pub fn run_sync_attempt(db_path: &Path) -> (meditate_core::db::Refresh, Result<SyncStats, RunError>) {
-    run_attempt(db_path, local_sounds_dir(), local_guided_dir(), |url, username| {
+/// Run one pass of a sync against the database at `db_path`
+/// (`new_sync`: core's, kept across the passes of one drain); the
+/// outcome lands in `sync_state` for the status indicator, and
+/// `changed` gets the screens each try changed.
+pub fn run_sync_attempt(
+    db_path: &Path,
+    new_sync: &mut bool,
+    changed: impl FnMut(meditate_core::db::Refresh),
+) -> Result<SyncStats, RunError> {
+    run_attempt(db_path, local_sounds_dir(), local_guided_dir(), new_sync, |url, username| {
         crate::keychain::read_password(url, username).map_err(|e| e.to_string())
-    })
+    }, changed)
 }
 
 /// Canonical local directory for custom-imported bell-sound audio
@@ -30,17 +35,8 @@ pub fn local_guided_dir() -> std::path::PathBuf {
     gtk::glib::user_data_dir().join("meditate").join("guided")
 }
 
-// Connection test (TestConnectionResult + test_connection +
-// test_connection_with) lives in `meditate_core::sync::credentials`.
-pub use meditate_core::sync::credentials::{
-    test_connection, test_connection_with, TestConnectionResult,
-};
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use meditate_core::sync::{FakeWebDav, WebDav};
-
     fn read(path: &str) -> String {
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
     }
@@ -53,7 +49,7 @@ mod tests {
         assert!(src.contains("SyncIndicatorState::NotUploaded(files) => {"));
         assert!(src.contains(
             "StatusButton::SyncNow => {\n                            \
-             let cleared = app.with_db(meditate_core::sync::settings::clear_refused_uploads);\n                            \
+             let cleared = app.with_db(meditate_core::sync::indicator::sync_now);\n                            \
              crate::db::write_ok(&obj, \"sync.retry\", cleared, crate::db::Failed::Save);\n                            \
              app.trigger_sync();"
         ));
@@ -78,155 +74,5 @@ mod tests {
         assert_eq!(src.matches("gettext(\"URL must start with https://\")").count(), 2);
         assert_eq!(src.matches("gettext(\"Enter a password\")").count(), 2);
         assert_eq!(src.matches("gettext(\"Keyring read failed\")").count(), 2);
-    }
-
-    // ── test_connection_with ─────────────────────────────────────────────────
-
-    #[test]
-    fn test_connection_with_succeeds_on_a_reachable_webdav() {
-        // FakeWebDav's list_collection always returns Ok([]) for an
-        // empty store — that's what we expect when the URL points at
-        // a working but empty user root.
-        let fs = FakeWebDav::new();
-        assert_eq!(test_connection_with(&fs), TestConnectionResult::Ok);
-    }
-
-    /// Tiny scripted WebDav that returns a fixed error from every method.
-    /// Easier than per-test inline impls and lets us exercise the error
-    /// mapping branches one variant at a time.
-    struct AlwaysErrs(meditate_core::WebDavError);
-    impl WebDav for AlwaysErrs {
-        fn list_collection(&self, _: &str)
-            -> meditate_core::WebDavResult<Vec<String>>
-        { Err(self.clone_err()) }
-        fn get(&self, _: &str, _: u64)
-            -> meditate_core::WebDavResult<Vec<u8>> { unreachable!() }
-        fn put(&self, _: &str, _: &[u8])
-            -> meditate_core::WebDavResult<()> { unreachable!() }
-        fn mkcol(&self, _: &str)
-            -> meditate_core::WebDavResult<()> { unreachable!() }
-        fn delete(&self, _: &str)
-            -> meditate_core::WebDavResult<()> { unreachable!() }
-        fn move_to(&self, _: &str, _: &str)
-            -> meditate_core::WebDavResult<()> { unreachable!() }
-    }
-    impl AlwaysErrs {
-        fn clone_err(&self) -> meditate_core::WebDavError {
-            use meditate_core::WebDavError as E;
-            match &self.0 {
-                E::NotFound => E::NotFound,
-                E::Unauthorized => E::Unauthorized,
-                E::Conflict => E::Conflict,
-                E::Network(s) => E::Network(s.clone()),
-                E::RateLimited { retry_after } =>
-                    E::RateLimited { retry_after: *retry_after },
-                E::Server { status, body } => E::Server {
-                    status: *status, body: body.clone() },
-                E::MalformedResponse { detail } => E::MalformedResponse { detail: detail.clone() },
-                E::ResponseTooLarge { limit } => E::ResponseTooLarge { limit: *limit },
-                E::Redirected => E::Redirected,
-            }
-        }
-    }
-
-    #[test]
-    fn test_connection_with_maps_401_to_unauthorized() {
-        // Wrong app password is THE failure mode users will hit most.
-        // The toast must read "Authentication failed" so they know to
-        // re-check the password (not the URL, not the network).
-        let w = AlwaysErrs(meditate_core::WebDavError::Unauthorized);
-        assert_eq!(test_connection_with(&w), TestConnectionResult::Unauthorized);
-    }
-
-    #[test]
-    fn test_connection_with_maps_dns_failure_to_network_error() {
-        // The exact error pattern we hit on the Librem 5 with stale
-        // resolver state — surface as Network, not as a generic Server
-        // error, so the toast tells the user "couldn't reach" rather
-        // than "server returned bad data".
-        let w = AlwaysErrs(meditate_core::WebDavError::Network(
-            "Dns Failed: ...".to_string()));
-        assert_eq!(
-            test_connection_with(&w),
-            TestConnectionResult::Network("Dns Failed: ...".to_string()),
-        );
-    }
-
-    #[test]
-    fn test_connection_with_maps_404_to_not_webdav_root() {
-        // Distinguishing 404 from generic-server-error matters because
-        // the user-actionable advice is different: 404 means "fix the
-        // URL"; 5xx means "wait / contact admin".
-        let w = AlwaysErrs(meditate_core::WebDavError::NotFound);
-        assert_eq!(
-            test_connection_with(&w),
-            TestConnectionResult::NotWebDavRoot,
-        );
-    }
-
-    #[test]
-    fn test_connection_with_routes_500_to_other() {
-        // Server-side 500 isn't a config bug on our end, so the toast
-        // should be diagnostic ("unexpected response") rather than
-        // pointing fingers at the user's credentials or path.
-        let w = AlwaysErrs(meditate_core::WebDavError::Server {
-            status: 500, body: "internal".to_string() });
-        match test_connection_with(&w) {
-            TestConnectionResult::Other(s) => {
-                assert!(s.contains("500"),
-                    "Other variant must include the status code, got: {s}");
-            }
-            other => panic!("expected Other, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn test_connection_result_display_text_is_actionable() {
-        // Display IS the toast text — kept short so it fits on the
-        // Librem 5 viewport. Pin the wording so a future copy edit
-        // doesn't accidentally let it grow back into the cut-off zone.
-        assert_eq!(TestConnectionResult::Ok.to_string(), "Connection OK");
-        assert_eq!(
-            TestConnectionResult::Unauthorized.to_string(),
-            "Authentication failed",
-        );
-        assert_eq!(
-            TestConnectionResult::NotWebDavRoot.to_string(),
-            "Not a WebDAV folder",
-        );
-        // Inner string is dropped from Display (it goes to detail()
-        // for the diag log), so the toast doesn't balloon when the
-        // underlying error is verbose.
-        assert_eq!(
-            TestConnectionResult::Network("Dns Failed: long verbose msg".into())
-                .to_string(),
-            "Network error",
-        );
-        assert_eq!(
-            TestConnectionResult::Other("HTTP 503: a long body".into()).to_string(),
-            "Server error",
-        );
-    }
-
-    #[test]
-    fn test_connection_result_detail_includes_inner_strings() {
-        // detail() goes to the diagnostics log — it MUST include the
-        // underlying error for Network/Other variants so a user who
-        // sends the log can be helped without guessing.
-        assert!(
-            TestConnectionResult::Network("Dns Failed: x".into())
-                .detail().contains("Dns Failed: x"),
-            "Network detail must contain the inner error",
-        );
-        assert!(
-            TestConnectionResult::Other("HTTP 503".into())
-                .detail().contains("HTTP 503"),
-            "Other detail must contain the inner error",
-        );
-        // The Ok / Unauthorized / NotWebDavRoot variants don't carry
-        // payload — detail() just emits a fuller human-readable form.
-        assert!(TestConnectionResult::Ok.detail().contains("Connection OK"));
-        assert!(TestConnectionResult::Unauthorized.detail().contains("401"));
-        assert!(TestConnectionResult::NotWebDavRoot.detail().contains("404"));
     }
 }

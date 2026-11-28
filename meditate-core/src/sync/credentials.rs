@@ -11,84 +11,27 @@
 //! username, sync-status timestamps). This module is concerned only
 //! with what the user is currently typing, not what's already on disk.
 
+use crate::sync::indicator::SyncFailureKey;
 use crate::sync::{WebDav, WebDavError};
-use std::fmt;
 
 // ── Connection test ──────────────────────────────────────────────────
-//
-// User-facing "Test connection" button in the sync settings dialog.
-// Validates a (URL, username, password) tuple by issuing a single
-// PROPFIND against the user's WebDAV root — cheap, doesn't touch the
-// local DB or keychain, doesn't write anything to the remote. Maps
-// the typed `WebDavError` variants to user-readable outcomes.
 
-/// Outcome of a connection test. Display impl is the toast text.
-#[derive(Debug, PartialEq, Eq)]
-pub enum TestConnectionResult {
-    /// PROPFIND returned 207 (Multi-Status) — auth + URL are good.
-    Ok,
-    /// 401 — credentials wrong (username, app-password, or both).
-    Unauthorized,
-    /// DNS / connection refused / timeout — couldn't reach the host.
-    /// The string is the underlying error for diagnostics.
-    Network(String),
-    /// 404 — the URL points somewhere that exists but isn't a WebDAV
-    /// folder. Almost always a typo in the path component.
-    NotWebDavRoot,
-    /// Anything else: 5xx, malformed XML, etc.
-    Other(String),
+/// The Test button: one listing of the WebDAV root, cheap and without
+/// a write. A failure is named as the sync status would name it, but a
+/// 404, which here means a wrong address. The detail goes to the log.
+pub fn test_connection_with<W: WebDav>(webdav: &W) -> Result<(), SyncFailureKey> {
+    let result = webdav.list_collection("/");
+    crate::diag::log("test_connection", &result.as_ref().map_or_else(ToString::to_string, |_| "ok".into()));
+    result.map(drop).map_err(|e| match e {
+        WebDavError::NotFound => SyncFailureKey::NotWebDavRoot,
+        e => (&e).into(),
+    })
 }
 
-impl fmt::Display for TestConnectionResult {
-    /// Toast text — kept terse so it fits on narrow viewports
-    /// (Librem 5 truncates around 30 chars). Longer diagnostic
-    /// strings live in `detail()` and go to the diagnostics log.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Ok => write!(f, "Connection OK"),
-            Self::Unauthorized => write!(f, "Authentication failed"),
-            Self::Network(_) => write!(f, "Network error"),
-            Self::NotWebDavRoot => write!(f, "Not a WebDAV folder"),
-            Self::Other(_) => write!(f, "Server error"),
-        }
-    }
-}
-
-impl TestConnectionResult {
-    /// Detailed text for the diagnostics log — includes the
-    /// underlying error string for Network/Other so post-hoc
-    /// debugging has the full picture even though the toast is short.
-    pub fn detail(&self) -> String {
-        match self {
-            Self::Ok => "Connection OK".to_string(),
-            Self::Unauthorized => "Authentication failed (HTTP 401)".to_string(),
-            Self::Network(s) => format!("Network error: {s}"),
-            Self::NotWebDavRoot => "URL is not a WebDAV folder (HTTP 404)".to_string(),
-            Self::Other(s) => format!("Server error: {s}"),
-        }
-    }
-}
-
-/// Transport-agnostic connection test. Lifts the `WebDav` trait so
-/// unit tests can pass a fake impl that produces specific error
-/// variants. The shell composes this with `HttpWebDav` via
-/// `test_connection` for the real "Test connection" button.
-pub fn test_connection_with<W: WebDav>(webdav: &W) -> TestConnectionResult {
-    match webdav.list_collection("/") {
-        Ok(_) => TestConnectionResult::Ok,
-        Err(WebDavError::Unauthorized) => TestConnectionResult::Unauthorized,
-        Err(WebDavError::Network(s)) => TestConnectionResult::Network(s),
-        Err(WebDavError::NotFound) => TestConnectionResult::NotWebDavRoot,
-        Err(e) => TestConnectionResult::Other(e.to_string()),
-    }
-}
-
-/// Real connection test against `HttpWebDav`. Synchronous — caller
-/// runs from a worker thread so the UI doesn't freeze on slow
-/// networks. Doesn't touch local state.
-pub fn test_connection(url: &str, username: &str, password: &str) -> TestConnectionResult {
-    let webdav = crate::sync::HttpWebDav::new(url, username, password);
-    test_connection_with(&webdav)
+/// `test_connection_with` against the server. Synchronous: callers run
+/// it on a worker thread. Doesn't touch local state.
+pub fn test_connection(url: &str, username: &str, password: &str) -> Result<(), SyncFailureKey> {
+    test_connection_with(&crate::sync::HttpWebDav::new(url, username, password))
 }
 
 // ── Save/Test prep ──────────────────────────────────────────────────
@@ -216,47 +159,20 @@ mod tests {
     use super::*;
     use crate::sync::fake::AlwaysErrs;
     use crate::sync::FakeWebDav;
-    use crate::test_macros::assert_matches;
-
-    // ── test_connection_with ─────────────────────────────────────────────
 
     #[test]
-    fn test_connection_with_ok_when_propfind_succeeds() {
-        let fake = FakeWebDav::new();
-        assert_eq!(test_connection_with(&fake), TestConnectionResult::Ok);
-    }
-
-    #[test]
-    fn test_connection_with_unauthorized_when_propfind_401s() {
-        let w = AlwaysErrs(WebDavError::Unauthorized);
-        assert_eq!(test_connection_with(&w), TestConnectionResult::Unauthorized);
-    }
-
-    #[test]
-    fn test_connection_with_network_error_carries_underlying_string() {
-        let w = AlwaysErrs(WebDavError::Network("Dns Failed: ...".into()));
-        assert_eq!(
-            test_connection_with(&w),
-            TestConnectionResult::Network("Dns Failed: ...".to_string()),
-        );
-    }
-
-    #[test]
-    fn test_connection_with_not_webdav_root_when_404() {
-        let w = AlwaysErrs(WebDavError::NotFound);
-        assert_eq!(
-            test_connection_with(&w),
-            TestConnectionResult::NotWebDavRoot,
-        );
-    }
-
-    #[test]
-    fn test_connection_with_other_for_server_errors() {
-        let w = AlwaysErrs(WebDavError::Server {
-            status: 500,
-            body: "internal".into(),
-        });
-        assert_matches!(test_connection_with(&w), TestConnectionResult::Other(_));
+    fn the_connection_test_names_the_sync_reasons() {
+        use SyncFailureKey as K;
+        assert_eq!(test_connection_with(&FakeWebDav::new()), Ok(()));
+        for (error, expected) in [
+            (WebDavError::from_status(401, None, ""), K::Unauthorized),
+            (WebDavError::from_status(404, None, ""), K::NotWebDavRoot),
+            (WebDavError::from_status(503, None, "<html>"), K::Server(Some(503))),
+            (WebDavError::Network("dns failed".into()), K::Network),
+            (WebDavError::from_status(302, None, ""), K::Redirected),
+        ] {
+            assert_eq!(test_connection_with(&AlwaysErrs(error)), Err(expected));
+        }
     }
 
     // ── prepare_save ────────────────────────────────────────────────

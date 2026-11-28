@@ -57,6 +57,7 @@ mod sessions;
 mod starred_order;
 mod settings;
 mod sync_state;
+mod upload_failures;
 mod uuids;
 mod vibration_patterns;
 
@@ -400,6 +401,10 @@ impl Database {
         let db = Self { conn, local_changes: LocalChanges::default(), changed: std::cell::Cell::default(), committed: std::cell::Cell::default(), depth: std::cell::Cell::new(0), broken: std::cell::Cell::new(false) };
         db.rebuild_events_from_older_builds()?;
         db.rename_unrebuilt_kansho()?;
+        // A move that fails waits for the next open; the data stays.
+        if let Err(e) = crate::sync::uploads::adopt_old_list(&db) {
+            crate::diag::log("db.open", &format!("moving the refused uploads FAILED: {e:?}"));
+        }
         Ok(db)
     }
 

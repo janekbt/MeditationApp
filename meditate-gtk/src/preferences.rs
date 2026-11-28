@@ -337,39 +337,25 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
             // so it doesn't stall the GLib main loop, then await the
             // result on the main thread to update UI directly.
             // `spawn_local` keeps !Send GTK widgets in scope; only
-            // `String`s and `TestConnectionResult` (also pure data)
-            // cross into the worker, both Send.
+            // `String`s and the result (pure data) cross into the
+            // worker, both Send. Core logs the detail.
             glib::MainContext::default().spawn_local(clone!(
                 #[weak] dialog,
                 #[weak] test_btn,
                 async move {
                     let result = gtk::gio::spawn_blocking(move || {
-                        crate::sync_runner::test_connection(
+                        meditate_core::sync::credentials::test_connection(
                             &url, &username, &password)
                     }).await;
                     test_btn.set_sensitive(true);
-                    // Toast = short Display; diag log = full detail().
-                    // Keeps the phone toast inside the visible width
-                    // while preserving the network-error specifics
-                    // for post-hoc troubleshooting.
-                    let (toast, detail) = match result {
-                        Ok(r) => {
-                            use crate::sync_runner::TestConnectionResult as T;
-                            let toast = match &r {
-                                T::Ok => gettext("Connection OK"),
-                                T::Unauthorized => gettext("Authentication failed"),
-                                T::NotWebDavRoot => gettext("Not a WebDAV folder"),
-                                T::Network(_) => gettext("Network error"),
-                                T::Other(_) => gettext("Server error"),
-                            };
-                            (toast, r.detail())
-                        }
+                    let toast = match result {
+                        Ok(Ok(())) => gettext("Connection OK"),
+                        Ok(Err(reason)) => crate::window::failure_reason_text(reason),
                         Err(_) => {
-                            let m = gettext("Test failed");
-                            (m.clone(), "worker thread panicked".to_string())
+                            meditate_core::log("test_connection", "worker thread panicked");
+                            gettext("Test failed")
                         }
                     };
-                    meditate_core::log("test_connection", &detail);
                     crate::db::show_toast(&dialog, toast);
                 }
             ));

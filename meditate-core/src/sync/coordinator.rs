@@ -124,10 +124,14 @@ impl SyncCoordinator {
     /// then free the slot. Call it only after `request()` returned
     /// `Spawn`. A request made during a pass (from any thread) gets
     /// exactly one more pass; a burst of them still gets one.
-    pub fn drain(&self, mut pass: impl FnMut()) {
+    /// `pass(new_sync)`: one flag for the whole drain, true at its start,
+    /// which the runner clears once a pass started the sync, so the
+    /// drain's passes are one sync.
+    pub fn drain(&self, mut pass: impl FnMut(&mut bool)) {
+        let mut new_sync = true;
         loop {
             self.start_pass();
-            pass();
+            pass(&mut new_sync);
             if !self.should_run_again_after_pass() && self.release() {
                 break;
             }
@@ -464,9 +468,28 @@ mod tests {
         let c = SyncCoordinator::new();
         assert_eq!(c.request(), CoordinatorAction::Spawn);
         let mut passes = 0;
-        c.drain(|| passes += 1);
+        c.drain(|_| passes += 1);
         assert_eq!(passes, 1);
         assert!(!c.is_in_flight(), "drain must free the slot");
+    }
+
+    #[test]
+    fn drain_hands_its_passes_one_new_sync_flag() {
+        let c = SyncCoordinator::new();
+        assert_eq!(c.request(), CoordinatorAction::Spawn);
+        let mut seen = Vec::new();
+        c.drain(|new_sync| {
+            if seen.is_empty() {
+                let _ = c.request();
+                *new_sync = false; // the runner started the sync
+            }
+            seen.push(*new_sync);
+        });
+        assert_eq!(seen, [false, false]);
+        assert_eq!(c.request(), CoordinatorAction::Spawn);
+        let mut first = None;
+        c.drain(|new_sync| first = Some(*new_sync));
+        assert_eq!(first, Some(true), "a new drain is a new sync");
     }
 
     #[test]
@@ -474,7 +497,7 @@ mod tests {
         let c = SyncCoordinator::new();
         assert_eq!(c.request(), CoordinatorAction::Spawn);
         let mut passes = 0;
-        c.drain(|| {
+        c.drain(|_| {
             passes += 1;
             if passes == 1 {
                 assert_eq!(c.request(), CoordinatorAction::AlreadyRunning);
@@ -489,7 +512,7 @@ mod tests {
         let c = SyncCoordinator::new();
         assert_eq!(c.request(), CoordinatorAction::Spawn);
         let mut passes = 0;
-        c.drain(|| {
+        c.drain(|_| {
             passes += 1;
             if passes == 1 {
                 for _ in 0..5 {
@@ -505,7 +528,7 @@ mod tests {
         let c = SyncCoordinator::new();
         assert_eq!(c.request(), CoordinatorAction::Spawn);
         let mut passes = 0;
-        c.drain(|| {
+        c.drain(|_| {
             passes += 1;
             if passes < 4 {
                 let _ = c.request();
@@ -519,7 +542,7 @@ mod tests {
     fn after_drain_the_next_request_spawns_again() {
         let c = SyncCoordinator::new();
         assert_eq!(c.request(), CoordinatorAction::Spawn);
-        c.drain(|| {});
+        c.drain(|_| {});
         assert_eq!(c.request(), CoordinatorAction::Spawn);
     }
 
@@ -528,7 +551,7 @@ mod tests {
         let c = SyncCoordinator::new();
         assert_eq!(c.request(), CoordinatorAction::Spawn);
         let mut seen = false;
-        c.drain(|| seen = c.is_in_flight());
+        c.drain(|_| seen = c.is_in_flight());
         assert!(seen, "the spinner must show while a pass runs");
     }
 
@@ -546,7 +569,7 @@ mod tests {
                     let passes = Arc::clone(&passes);
                     std::thread::spawn(move || {
                         if c.request() == CoordinatorAction::Spawn {
-                            c.drain(|| {
+                            c.drain(|_| {
                                 passes.fetch_add(1, Ordering::SeqCst);
                             });
                         }

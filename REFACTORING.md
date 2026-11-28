@@ -42,7 +42,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P5. Session engine | done: one-session-end (#270, #271, #273, #275, #313, the end half of #430), one-android-session (#429, #394, #395, #272, the rest of #430), bells-that-ring (#269, and OPEN-ISSUES #279, #280, #293), ring-steps (#274, measured on the Librem 5 first, and #289's `rings_before` half) | HH |
 | [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
 | [x] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); guided-choice (#480, #372's guided delete, #531, batch II); local-folder-job (#371, #481, #439, #532, batch JJ, bug #391) | JJ |
-| [ ] | P8. Sync core | #252, #253, #254, #255, #256, #257, #258, #259, #260, #261, #403 | W, Q |
+| [ ] | P8. Sync core | #253, #254, #255, #258, #259, #261 | W, Q |
 | [ ] | P9. Stats and Log | #294, #295, #296, #297, #329, #330, #332, #334, #335, #398, #456, #457, #220, #236, #496 | T; bug #308 (the Stats page) |
 | [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
 | [ ] | P11. Startup | #228, #336, #419, #483 | bugs #246, #490, #351 |
@@ -74,6 +74,10 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - local-folder-run (2026-11-28): phone, a Local Folder on Nextcloud or Drive: revoke the app's access to it in the system settings (or take the provider offline), start a file, tap Refresh on the message: "Folder not reachable"; access back, the next start walks quietly.
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a cloud Local Folder: start a file right after opening the app, while the quiet walk runs: "not found" with Refresh is the agreed answer; once the walk ends, Start plays.
 - local-folder-run (2026-11-28): both apps, delete a scanned Local Folder file outside the app and start it: "File not found in the local folder" with Refresh, which walks the folder; the file leaves the lists (on the phone in German: the snackbar's "Aktualisieren" shows in full).
+- sync-redesign (2026-11-29): phone after the app starts with Wi-Fi still asleep: the status shows synced, not the network error (core retries after 5 s and 10 s); same on the laptop with the network off for a few seconds.
+- sync-redesign (2026-11-29): both apps, Preferences, Test with a wrong password, then a wrong address path (404): the toasts read "Authentication failed" and "Not a WebDAV folder", in full at phone width (German and Russian).
+- sync-redesign (2026-11-29): both apps, updated over 26.11.1 with a file listed as not uploaded: the status still lists it; Sync Now on that list sends it again.
+- sync-redesign (2026-11-29): phone, storage full during a sync that downloads a guided file: the status says "A file couldn't be saved on this device" in full (German and Russian); the phone's new sessions still reach the laptop.
 
 ## Findings
 
@@ -184,12 +188,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
 
-#### #252 Rate-limit retry in one place
-- Related: #403 (Android's own network retry).
-- Where: `orchestrator.rs:949-1000` (`put_with_rate_limit_retry`), `1015-1035` (`put_atomic_with_rate_limit_retry`), all of `backoff.rs` (266 lines).
-- Problem: only PUT retries a 429; PROPFIND, GET, MOVE, DELETE and MKCOL don't (see #267). `BackoffState` is built fresh per PUT and dropped, so its window, reset and counters reduce to one formula; three of its eleven tests cover paths that can't happen.
-- Fix: retry inside `HttpWebDav::send` for every verb (sleep `retry_after`, else `min(1 << n, 30)` s, at most 8 tries); delete `put_with_rate_limit_retry` and most of `backoff.rs`. Fixes #267.
-
 #### #253 One pull helper, one cap, for bells and guided files
 - Where: pull loops `orchestrator.rs:716-766` and `885-918`; push `824-848` and `924-946` (push half-shared through `push_file` 782); paths and dirs `659-676`, `858-875`; caps `67` (`MAX_SOUND_GET_BYTES = 11 MB`, hard-coded) and `73`, and the second size check after the read (`758`, `910`).
 - Problem: every pull rule is written twice (create dir, skip if present, NotFound and TooLarge mean skip, cap check, write, record known). Two caps for one limit; the bell one won't follow `sound::MAX_CUSTOM_BELL_BYTES` if that changes.
@@ -205,15 +203,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: `settings.rs:79-85` (`adopt_account`) and `252-260` (`prepare_push_local_recovery`).
 - Problem: the same four or five writes, each its own transaction, already drifted (adopt also clears refusals). AGENTS.md: multi-step writes are all-or-nothing. Adopt reruns because its marker is written last; recovery has no marker (see #263).
 - Fix: `Database::reset_remote_trackers()` in one transaction, used by both. Fixes #263.
-
-#### #256 Status codes per verb, one MKCOL helper
-- Where: `webdav.rs:258-267` (`map_status_error` turns 405, 409, 412 into `Conflict` for every verb), `orchestrator.rs:647-657, 671-676, 870-875` (three `ensure_*_dir_exists`), `runner.rs:147-148`.
-- Problem: only MKCOL's 405 means "exists". A 409 or 405 on PUT or MOVE loses its status (shows as `Server(None)`); 412 can't happen (If-None-Match is never sent).
-- Fix: `mkcol()` maps 405 to `Ok(())` itself, the shared map keeps `Server{status}`; the three helpers become one `mkcol()?` per path.
-
-#### #257 A local file error isn't a bad event
-- Where: `SyncError::InvalidEvent` used for local create-dir and write failures (`orchestrator.rs:730, 892, 1077`), serialise errors (432, 569) and a corrupt manifest (558, 592); `runner.rs:144` maps it to `UnreadableReply`; `sync_with_progress` (491) gates "push anyway" on it.
-- Fix: a `SyncError::LocalFile` variant with its own failure key. Fixes #266.
 
 #### #258 Requests and reads per sync
 - Where and problem:
@@ -238,15 +227,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Problem: about 100 MB peak memory per guided file on a phone.
 - Fix: stream: ureq takes a `File` as body; pull can `io::copy` the capped reader into the `.part` file. Needs reader-based `put`/`get` on the `WebDav` trait.
 
-#### #260 The connection test has its own error mapping
-- Related: #403 (Android parks the result as a number).
-- Where: `credentials.rs:27-90` (`TestConnectionResult`, its English `Display` and `detail()`), next to `runner::failure_key` (`runner.rs:135-156`).
-- Problem: two mappings that already disagree (a redirect is "Server error" in the test, `Redirected` in the status; 404 is `NotWebDavRoot` vs `Server(Some(404))`). The English text is unused in production (both apps translate each variant) and goes against the typed-key rule. `SaveSyncPlan` (134) repeats `Credentials`' fields.
-- Fix: `test_connection` returns `Result<(), SyncFailureKey>` with the mapping on `WebDavError` (maybe a NotWebDavRoot key); delete the `Display`.
-
 #### #261 Smaller ones
 - `write_whole_file` (`orchestrator.rs:1066-1081`) re-implements `data_io::replace_file` (`data_io.rs:126-141`); one helper with the suffix as parameter (keep `.part`, the orphan sweep needs it). Superseded by #298 (one helper for all three copies).
-- `WebDavError` lacks `#[derive(Clone)]`, so `clone_err` is written twice (`fake.rs:113-136`, `meditate-gtk/src/sync_runner.rs:110-127`); GTK also copies core's `AlwaysErrs` and its `test_connection_with` tests (`sync_runner.rs:96-128`): delete the copy. Then `fake` can be `#[cfg(test)]` (the doc at `mod.rs:9-10` already says crate-private).
+- `fake` can be `#[cfg(test)]` (the doc at `mod.rs:9-10` already says crate-private).
 - `orchestrator.rs`:
   - The events listing (244-254, 525-529), the manifest read (550-564, 635-642) and the batch upload (422-447, 565-581) are each written twice: one helper each.
   - `if pushed > 0 || ...` (459) is always true.
@@ -256,7 +239,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `runner.rs:135-141`: arms of `failure_key` that `record_outcome` never reaches.
 - `webdav.rs`: the last-segment logic is written twice (408-411, 432-435); `177` can use `format!`. Hand-written base64 and percent coding (440-492, 346): the crates are already in Cargo.lock through ureq but would become direct dependencies (Cargo.toml: ask first). Low priority.
 - `clear_nextcloud_account` (`settings.rs:92`) is dead: already #58.
-- Stale docs: `orchestrator.rs:376-379` (says the runner wraps push in `BackoffState::wait_for`); `webdav.rs:36, 134, 264` (If-None-Match, never sent).
 
 #### #262 Tests
 - `orchestrator.rs`: `Sync::new(&db, &x, "Meditate", PathBuf::new(), PathBuf::new())` 82 times, so add a `sync_of(db, w)` helper using `REMOTE_BASE_PATH`. Eleven `impl WebDav` wrappers each forward five methods to override one; one `Intercept` double with per-verb closures replaces them.
@@ -533,7 +515,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 #### #380 Tests
 - Related: #432 (Android's source-text tests).
-- Copies of core's tests: `vibration_editor.rs:742-841` (`max_points_for_duration_s`, `resample_envelope`, core `vibration.rs:723-760`); `sync_runner.rs:81-229` (`test_connection_with` with a hand-copied `AlwaysErrs` and a 13-line `clone_err` that breaks on every new `WebDavError`; core has `sync::fake::AlwaysErrs` and `credentials.rs:217-260`). Move what core lacks (single sample, resample to 0, the `detail()` cases) there and delete the rest; `TestConnectionResult`'s English `Display` is shown nowhere (`preferences.rs:355-361` translates the variants).
+- Copies of core's tests: `vibration_editor.rs:742-841` (`max_points_for_duration_s`, `resample_envelope`, core `vibration.rs:723-760`). Move what core lacks (single sample, resample to 0) there and delete the rest.
 - Source-grep tests: `keychain.rs:413-425`, `data_io.rs:157-190` (checks `preferences.rs`), `sync_runner.rs:49-79` (checks other files, counts `gettext`), `labels.rs:503-558`, `sound.rs:543-580` (about 34 `contains`), `guided.rs:1652-1679`. They pin code shape and break on the refactors above; replace each with a test of a function, in core where the logic moves there.
 - Seven copies of the "read a source file" helpers and three directory walkers (`i18n.rs:47-62`, two in `sound.rs:656-684, 728-747`), the i18n tests re-walk the tree six times: one `#[cfg(test)] mod test_src` with a cached walk, while such tests remain.
 - Related: #322, #339, #361.
@@ -564,10 +546,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: ten wrappers around `list_labels_from_db` (700, 807, 845, 2603, 2615, 2670, 3230, 3280, 3294, 3420), each swallowing errors its own way; `lookup_label_uuid`, `lookup_label_name`, `first_label` scan the list for one id; the uuid-to-name map built three times (699, 806, 844); `list_starred_presets_for_mode` and `list_presets_for_mode` differ only in the query and `selected` (689-717, 798-823), and `widget_rows` is a third copy (840-871); `validate_label_name` is `validate_rename_label_name(n, 0)` (2632, 3214).
 - Fix: core `find_label_by_id` for both apps (`insert_label -> Label` landed in one-name-dialog); one `preset_items(..)`; one validator. Core's `query_one` / `uuid_by_id` (`db/mod.rs`) make the reader one line.
 
-#### #403 Sync worker results
-- The connection test result is turned into a `u8` 0-4 (producer near 9676) and decoded by a second `match` in the tick loop (4860-4869); `TestConnectionResult` is `Send`: park it and match once (typed-key rule). `OnceLock<Mutex<..>>` (74, 82) can be `static Mutex::new(None)` as the others are.
-- The retry with backoff on network errors (164-224: 5 s, then 10 s) exists only in Android; GTK and core don't retry. A sync policy: into core's runner. Related: #252, #260.
-
 #### #404 Pages as one enum
 - Related: #464 (closed pages drawn through; `visible` per page is the small step).
 - Related: #417 (Back calling each page's close first).
@@ -586,7 +564,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 ### Slice 13: android `ui.rs` lines 5628-10584 (swept 2026-11-10 at 9c72061)
 
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), the connection test as a `u8` (#403), page booleans (#404), the bell category `u8` (done in library-files), the `SyncSettingsError` mapping twice (#359), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
+/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), page booleans (#404), the bell category `u8` (done in library-files), the `SyncSettingsError` mapping twice (#359), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
 
 #### #416 Previews
 - Where: the pattern and bell preview toggles (7701-7772, 7773-7833) run the same `PreviewToggle` steps by hand (request, stop and start, a failure notice, a generation-guarded revert); `if dur_ms > 0` (7746) can't be false there; the guided preview stop is written three times (5762-5770, 5833-5839, `stop_all_previews` 10359), the bell delete stops the bell preview inline (6916-6923) while the pattern delete calls `stop_all_previews`; `VOLUME_PREVIEW_GEN` is a second hand counter next to `VE_PREVIEW_GEN`; the editor preview and the chooser preview each do `haptics::cancel`, `build_master_envelope`, `vibrate_waveform` and a revert timer (7665-7695, 7703-7745).
