@@ -1,6 +1,6 @@
 # Bundled bell sounds — sources and licenses
 
-All files in this directory are bundled into the `meditate` gresource at build time and installed under `/io/github/janekbt/Meditate/sounds/`. The `bell_sounds` table in the app references them by stable UUID (see `BUNDLED_BELL_SOUNDS` in `src/db/mod.rs`); appending new entries is a one-tuple addition with a fresh UUID — never reorder or rename existing rows, peer DBs depend on those UUIDs.
+All files in this directory are bundled into the `meditate` gresource at build time and installed under `/io/github/janekbt/Meditate/sounds/`. The `bell_sounds` table in the app references them by stable UUID (see `BUNDLED_BELL_SOUNDS` in `meditate-core/src/seeds.rs`); appending new entries is a one-tuple addition with a fresh UUID — never reorder or rename existing rows, peer DBs depend on those UUIDs.
 
 The post-import processing pipeline (run once when adding) is:
 

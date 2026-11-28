@@ -2,24 +2,31 @@
 //! flag so a re-open doesn't resurrect deleted seed rows (a fresh
 //! `*_insert` event with a newer Lamport ts would otherwise override
 //! the user's delete on every synced peer). `seed_all_non_audio`
-//! composes the platform-agnostic seed steps; `seed_bell_sounds_with_paths`
-//! takes platform-specific row data (gresource URIs on gtk, asset URIs
-//! on Android).
+//! composes the platform-agnostic seed steps; `seed_bundled_bell_sounds`
+//! seeds core's bell list at the paths each app gives.
 
 use rusqlite::params;
 
 use super::{BellSoundCategory, Phase, Database, DbError, Result};
 
 impl Database {
-    /// Seed-once bundled bell-sound orchestration: gated on
-    /// `BELLS_SEEDED_KEY` so a repeat startup is a no-op, walks the
-    /// caller-supplied rows (each `(uuid, name, file_path, mime)`),
-    /// inserts each as a bundled General-category row, then flips
-    /// the gate to "1". The platform-specific bit — the `file_path`,
-    /// which is a GResource URI on gtk and an assets:// URI on
-    /// Android — stays in the shell's row table; the orchestration
-    /// (idempotency, ordering, emit-event behavior via the
-    /// underlying `insert_bell_sound_with_uuid`) lives here.
+    /// Seed the bundled bells once, each at the path `path_of` gives
+    /// for its file (a GResource path on Linux, the extracted file on
+    /// the phone).
+    pub fn seed_bundled_bell_sounds(&self, path_of: impl Fn(&str) -> String) -> Result<()> {
+        let paths: Vec<String> = crate::seeds::BUNDLED_BELL_SOUNDS.iter().map(|(.., file)| path_of(file)).collect();
+        let rows: Vec<(&str, &str, &str, &str)> = crate::seeds::BUNDLED_BELL_SOUNDS
+            .iter()
+            .zip(&paths)
+            .map(|((uuid, name, file), path)| (*uuid, *name, path.as_str(), crate::sound::import_target(std::path::Path::new(file)).1))
+            .collect();
+        self.seed_bell_sounds_with_paths(&rows)
+    }
+
+    /// Seed-once bell-sound rows: gated on `BELLS_SEEDED_KEY` so a
+    /// repeat startup is a no-op; inserts each `(uuid, name,
+    /// file_path, mime)` as a bundled General-category row (with its
+    /// sync event), then sets the gate.
     pub fn seed_bell_sounds_with_paths(
         &self,
         rows: &[(&str, &str, &str, &str)],
@@ -139,10 +146,8 @@ impl Database {
 
     /// Composition of all non-audio seed steps — box-breath phases,
     /// default labels, default presets, bundled vibration patterns.
-    /// The bell-sound seed list stays in each shell because the
-    /// audio files are platform-specific (gtk → gresource paths,
-    /// Android → assets/raw paths); the shell calls
-    /// `seed_bell_sounds_with_paths` separately.
+    /// The bundled bells need each app's paths: the app calls
+    /// `seed_bundled_bell_sounds` separately.
     pub fn seed_all_non_audio(&self) -> Result<()> {
         self.seed_box_breath_phases()?;
         self.seed_default_labels()?;
@@ -166,11 +171,8 @@ mod tests {
     };
 
     /// Synthetic bell-sound seed list used by the tests that exercise
-    /// `seed_bell_sounds_with_paths`. Shape mirrors the shell's
-    /// production seed (tuples of uuid, name, file_path, mime_type) but
-    /// the paths are nonsense — the seeding behaviour under test is
-    /// path-agnostic, the per-shell BUNDLED_BELL_SOUNDS data is what
-    /// makes the paths real on a particular target.
+    /// `seed_bell_sounds_with_paths`: (uuid, name, file_path, mime)
+    /// with made-up paths; the seeding under test doesn't read them.
     const TEST_BELL_SOUNDS: &[(&str, &str, &str, &str)] = &[
         (BUNDLED_BOWL_UUID, "Singing Bowl", "/test/bowl.ogg", "audio/ogg"),
         (BUNDLED_BELL_UUID, "Bell",         "/test/bell.ogg", "audio/ogg"),

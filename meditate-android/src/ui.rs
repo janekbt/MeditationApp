@@ -5,7 +5,7 @@
 
 use super::*;
 
-use app::{signal_mode_from_chip_index, signal_mode_to_chip_index, AppState, ChooserTarget, TimerMode};
+use app::{import_dest, signal_mode_from_chip_index, signal_mode_to_chip_index, AppState, ChooserTarget, ImportKind, TimerMode};
 use meditate_core::bell_volume::BellSlot;
 use meditate_core::bells::SlotEdit;
 use meditate_core::preview::{PreviewAction, PreviewToggle};
@@ -96,9 +96,8 @@ static SYNC_COORDINATOR: meditate_core::sync::coordinator::SyncCoordinator =
 /// (CREATE_DOCUMENT), which copies it out and reports via
 /// `take_export_result`. `false` when either step failed.
 fn started_export() -> bool {
-    let Some(app) = android_app() else { return false; };
-    let Some(root) = app.internal_data_path() else { return false; };
-    let tmp = root.join("meditate").join("export-transient.csv");
+    let (Some(app), Some(dir)) = (android_app(), meditate_dir()) else { return false; };
+    let tmp = dir.join("export-transient.csv");
     let written = {
         let Some(db) = lock_db() else { return false; };
         meditate_core::data_io::export_csv(&db, &tmp)
@@ -175,9 +174,7 @@ fn trigger_sync(reason: &str) {
         SYNC_COORDINATOR.drain(|| {
             use meditate_core::sync::runner::RunError;
             let attempt = || -> (meditate_core::db::Refresh, Result<meditate_core::sync::SyncStats, RunError>) {
-                let Some(app) = android_app() else { return (meditate_core::db::Refresh::NONE, Err(RunError::Unconfigured)) };
-                let Some(root) = app.internal_data_path() else { return (meditate_core::db::Refresh::NONE, Err(RunError::Unconfigured)) };
-                let dir = root.join("meditate");
+                let (Some(app), Some(dir)) = (android_app(), meditate_dir()) else { return (meditate_core::db::Refresh::NONE, Err(RunError::Unconfigured)) };
                 sync_runner::run_sync_attempt(
                     app,
                     &dir.join("meditate.db"),
@@ -1039,7 +1036,6 @@ fn try_guided_pick(
     guided_import_src: &std::rc::Rc<
         std::cell::RefCell<Option<(String, u32)>>,
     >,
-    import_kind: &std::rc::Rc<std::cell::Cell<u8>>,
 ) -> Option<slint::SharedString> {
     let app = android_app()?;
     let pick = match guided::take_pending_pick(app)? {
@@ -1071,14 +1067,13 @@ fn try_guided_pick(
     // Create-from-Manage: route straight into the import dialog
     // (GTK's create row calls import_picked_file directly).
     if create_import.replace(false) {
-        import_kind.set(0);
         present_guided_import_dialog(
             ui,
             guided_import_src,
             &path,
             &name,
             dur,
-            0,
+            ImportKind::Guided,
         );
     }
     None
@@ -1095,7 +1090,7 @@ fn audio_file_error_text(
             ui.global::<Tr>().invoke_no_audio_track()
         }
         meditate_core::sound::AudioFileError::TooLargeToSync => ui.global::<Tr>().invoke_too_large_to_sync(),
-        meditate_core::sound::AudioFileError::Other(_) => {
+        meditate_core::sound::AudioFileError::Cancelled | meditate_core::sound::AudioFileError::Other(_) => {
             ui.global::<Tr>().invoke_import_failed()
         }
     }
@@ -1111,8 +1106,7 @@ enum NameTarget {
     LabelRename(i64),
     GuidedRename(String),
     BellRename(String),
-    /// 0 = guided file, 1 = bell sound.
-    Import(u8),
+    Import(ImportKind),
 }
 
 impl NameTarget {
@@ -1124,8 +1118,8 @@ impl NameTarget {
             Self::LabelRename(_) => NameKind::LabelRename,
             Self::GuidedRename(_) => NameKind::GuidedRename,
             Self::BellRename(_) => NameKind::BellRename,
-            Self::Import(1) => NameKind::BellImport,
-            Self::Import(_) => NameKind::GuidedImport,
+            Self::Import(ImportKind::Bell) => NameKind::BellImport,
+            Self::Import(ImportKind::Guided) => NameKind::GuidedImport,
         }
     }
 
@@ -1144,8 +1138,8 @@ impl NameTarget {
             Self::LabelRename(id) => is_label_name_taken_from_db(&db, name, *id),
             Self::GuidedRename(uuid) => is_guided_file_name_taken_from_db(&db, name, uuid),
             Self::BellRename(uuid) => is_bell_sound_name_taken_from_db(&db, name, uuid),
-            Self::Import(1) => is_bell_sound_name_taken_from_db(&db, name, ""),
-            Self::Import(_) => is_guided_file_name_taken_from_db(&db, name, ""),
+            Self::Import(ImportKind::Bell) => is_bell_sound_name_taken_from_db(&db, name, ""),
+            Self::Import(ImportKind::Guided) => is_guided_file_name_taken_from_db(&db, name, ""),
         }
         .unwrap_or(false)
     }
@@ -1218,20 +1212,21 @@ fn name_saved(ui: &MainWindow, tag: &str, result: Option<Result<(), meditate_cor
 /// belongs: the bell chooser's category, or the selected guided file.
 fn finish_import(
     ui: &MainWindow,
-    kind: u8,
+    kind: ImportKind,
     (uuid, name, dest, secs): (&str, &str, &str, u32),
     guided_sel: &RefCell<Option<GuidedSel>>,
 ) -> Option<Result<(), meditate_core::db::DbError>> {
     let result = lock_db().map(|db| {
-        if kind == 1 {
-            // The Android transcode is Opus-in-Ogg.
-            db.import_bell_sound(uuid, name, dest, "audio/ogg", BELL_CHOOSER_TARGET.get().category()).map(drop)
+        if kind == ImportKind::Bell {
+            // The stored type from the destination's name, a retry too.
+            let mime = meditate_core::sound::import_target(std::path::Path::new(dest)).1;
+            db.import_bell_sound(uuid, name, dest, mime, BELL_CHOOSER_TARGET.get().category()).map(drop)
         } else {
             db.import_guided_file(uuid, name, dest, secs).map(drop)
         }
     });
     if matches!(result, Some(Ok(()))) {
-        if kind == 1 {
+        if kind == ImportKind::Bell {
             refill_bell_chooser(ui);
             refresh_bell_rows(ui);
         } else {
@@ -1283,7 +1278,7 @@ fn starred_file_items(ui: &MainWindow) -> Vec<GuidedFileItem> {
                     tr.invoke_not_found().to_string()
                 };
                 GuidedFileItem {
-                    uuid: format!("local:{}", file.id).into(),
+                    uuid: meditate_core::local_folder::StarredGuidedId::Local(file.id).key().into(),
                     name: meditate_core::local_folder::file_name(&file.rel_path).into(),
                     subtitle: format!("{} · {detail}", tr.invoke_local_file()).into(),
                     is_starred: true,
@@ -1678,9 +1673,9 @@ fn poll_local_folder(ui: &MainWindow, guided_sel: &Slot<GuidedSel>) {
 /// A single-value slot shared between UI callbacks.
 type Slot<T> = std::rc::Rc<std::cell::RefCell<Option<T>>>;
 
-/// A guided import between the name-dialog confirm and the
-/// worker's result: (uuid, name, dest, secs).
-type GuidedImportFinalize = (String, String, String, u32);
+/// An import between the name-dialog confirm and the worker's
+/// result: (kind, uuid, name, dest, secs).
+type GuidedImportFinalize = (ImportKind, String, String, String, u32);
 
 /// A guided or bell import converted, whose insert failed: (uuid,
 /// dest, secs). The name dialog stays open; its next Save inserts
@@ -1699,24 +1694,20 @@ fn present_guided_import_dialog(
     src_path: &str,
     display_name: &str,
     secs: u32,
-    kind: u8,
+    kind: ImportKind,
 ) {
     meditate_core::log(
-        "guided",
+        kind.log_tag(),
         &format!("import: {display_name} ({secs}s)"),
     );
     *guided_import_src.borrow_mut() =
         Some((src_path.to_string(), secs));
-    // Default name = display name minus its extension.
-    let default_name = display_name
-        .rsplit_once('.')
-        .map(|(stem, _)| stem)
-        .unwrap_or(display_name);
+    let default_name = meditate_core::sound::display_name_from_path(std::path::Path::new(display_name));
     let subtitle = ui.global::<Tr>().invoke_importing(
         display_name.into(),
         meditate_core::format::format_duration_brief(secs).into(),
     );
-    open_name_dialog(ui, NameTarget::Import(kind), default_name, subtitle);
+    open_name_dialog(ui, NameTarget::Import(kind), &default_name, subtitle);
 }
 
 /// Resolve a starred-list tap to a `GuidedSel` (carries the uuid
@@ -3528,9 +3519,7 @@ fn bell_sound_path(uuid: &str) -> String {
     use meditate_core::audio_files::{bell_sound_file, BellSoundFile};
     let sound = {
         let Some(db) = lock_db() else { return String::new(); };
-        db.list_bell_sounds()
-            .ok()
-            .and_then(|v| v.into_iter().find(|b| b.uuid == uuid))
+        db.find_bell_sound(uuid).ok().flatten()
     };
     let (Some(sound), Some(dir)) = (sound, meditate_dir()) else {
         return String::new();
@@ -3547,7 +3536,7 @@ fn bell_sound_path(uuid: &str) -> String {
 /// `<internal data>/meditate` — where the database, the sounds and
 /// the guided files live (`open_database`, imports, sync).
 fn meditate_dir() -> Option<std::path::PathBuf> {
-    Some(android_app()?.internal_data_path()?.join("meditate"))
+    crate::drop_file::meditate_dir(android_app()?)
 }
 
 /// A guided file's audio on this device, by uuid — never the row's
@@ -3958,7 +3947,7 @@ impl GuidedSel {
 fn show_guided_sel(ui: &MainWindow, sel: Option<&GuidedSel>) {
     ui.set_guided_name(sel.map(|s| s.name.clone()).unwrap_or_default().into());
     // Same keys as the Starred Files rows; a transient Open File pick has none.
-    let key = sel.and_then(|s| s.uuid.clone().or_else(|| s.local_id.map(|id| format!("local:{id}"))));
+    let key = sel.and_then(|s| s.uuid.clone().or_else(|| s.local_id.map(|id| meditate_core::local_folder::StarredGuidedId::Local(id).key())));
     // The device remembers what is shown, for the next start; a pick
     // with no key forgets. With no database there is nothing to
     // remember into.
@@ -4152,9 +4141,6 @@ fn build_ui() -> MainWindow {
     // calling `import_picked_file` directly.
     let guided_create_import: Rc<Cell<bool>> =
         Rc::new(Cell::new(false));
-    // Which flow the shared import dialog serves: 0 = guided,
-    // 1 = bell (category from BELL_CHOOSER_TARGET at finalize).
-    let guided_import_kind: Rc<Cell<u8>> = Rc::new(Cell::new(0));
     let guided_import_converted: Slot<ImportConverted> = Rc::new(RefCell::new(None));
 
     // Session being edited via the Log card → Edit-Session
@@ -4331,7 +4317,6 @@ fn build_ui() -> MainWindow {
         let guided_import_finalize = guided_import_finalize.clone();
         let guided_create_import = guided_create_import.clone();
         let guided_import_src_tick = guided_import_src.clone();
-        let guided_import_kind_tick = guided_import_kind.clone();
         let guided_import_converted_tick = guided_import_converted.clone();
         let loaded_log_sessions_tick = loaded_log_sessions.clone();
         let pending_deletes_tick = pending_deletes.clone();
@@ -4361,7 +4346,6 @@ fn build_ui() -> MainWindow {
                     &guided_sel,
                     &guided_create_import,
                     &guided_import_src_tick,
-                    &guided_import_kind_tick,
                 );
                 // Local Folder: a chosen folder, a finished walk,
                 // lengths read.
@@ -4384,14 +4368,13 @@ fn build_ui() -> MainWindow {
                             // uploads a bigger bell sound.
                             let size = std::fs::metadata(&pick.path).map_or(0, |m| m.len());
                             if meditate_core::sound::is_within_size_limit(size) {
-                                guided_import_kind_tick.set(1);
                                 present_guided_import_dialog(
                                     &ui,
                                     &guided_import_src_tick,
                                     &pick.path,
                                     &pick.display_name,
                                     pick.duration_secs,
-                                    1,
+                                    ImportKind::Bell,
                                 );
                             } else {
                                 meditate_core::log(
@@ -4562,7 +4545,7 @@ fn build_ui() -> MainWindow {
                 // whole block (RefCell double-borrow panic).
                 let pending_finalize =
                     guided_import_finalize.borrow().clone();
-                if let Some((uuid, name, dest, secs)) =
+                if let Some((kind, uuid, name, dest, secs)) =
                     pending_finalize
                 {
                     if let Some(app) = android_app() {
@@ -4580,10 +4563,9 @@ fn build_ui() -> MainWindow {
                             }
                         }
                         if let Some(res) = result {
-                            let kind = guided_import_kind_tick.get();
                             // A guided file sync couldn't carry is
                             // refused, and removed, like GTK's.
-                            let res = if kind == 1 {
+                            let res = if kind == ImportKind::Bell {
                                 res
                             } else {
                                 res.and_then(|()| meditate_core::sound::keep_if_syncable(std::path::Path::new(&dest)))
@@ -4591,7 +4573,7 @@ fn build_ui() -> MainWindow {
                             *guided_import_finalize.borrow_mut() =
                                 None;
                             ui.set_name_dialog_busy(false);
-                            let tag = if kind == 1 { "sound.import" } else { "guided" };
+                            let tag = kind.log_tag();
                             match res {
                                 Ok(()) => {
                                     ui.set_name_dialog_progress(1.0);
@@ -4878,7 +4860,6 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         let guided_sel = guided_sel.clone();
         let guided_import_src = guided_import_src.clone();
-        let guided_import_kind = guided_import_kind.clone();
         ui.on_guided_import_tap(move || {
             if let Some(ui) = weak.upgrade() {
                 let Some((path, name, secs)) = guided_sel
@@ -4894,14 +4875,13 @@ fn build_ui() -> MainWindow {
                 else {
                     return; // no pick → button shouldn't be live
                 };
-                guided_import_kind.set(0);
                 present_guided_import_dialog(
                     &ui,
                     &guided_import_src,
                     &path,
                     &name,
                     secs,
-                    0,
+                    ImportKind::Guided,
                 );
             }
             let _ = weak.clone();
@@ -4918,7 +4898,7 @@ fn build_ui() -> MainWindow {
         ui.on_guided_file_tap(move |uuid| {
             if let Some(ui) = weak.upgrade() {
                 // A starred Local Folder file ("local:<id>").
-                if let Some(id) = uuid.strip_prefix("local:").and_then(|id| id.parse().ok()) {
+                if let meditate_core::local_folder::StarredGuidedId::Local(id) = meditate_core::local_folder::StarredGuidedId::from_key(&uuid) {
                     select_local_file(&ui, &guided_sel, id);
                     return;
                 }
@@ -4943,7 +4923,7 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_guided_local_unstar(move |uuid| {
             if let Some(ui) = weak.upgrade() {
-                if let Some(id) = uuid.strip_prefix("local:").and_then(|id| id.parse().ok()) {
+                if let meditate_core::local_folder::StarredGuidedId::Local(id) = meditate_core::local_folder::StarredGuidedId::from_key(&uuid) {
                     set_local_starred(&ui, id, false);
                 }
                 refresh_guided_files(&ui);
@@ -4956,10 +4936,8 @@ fn build_ui() -> MainWindow {
     // opens the shared import dialog from the tick poll.
     {
         let weak = ui.as_weak();
-        let guided_import_kind = guided_import_kind.clone();
         ui.on_bell_import_tap(move || {
             if let Some(app) = android_app() {
-                guided_import_kind.set(1);
                 guided::open_sound_picker(app);
             }
             let _ = weak.clone();
@@ -5066,7 +5044,7 @@ fn build_ui() -> MainWindow {
                     let converted = guided_import_converted.borrow_mut().take();
                     if let Some((uuid, dest, secs)) = converted {
                         let stored = finish_import(&ui, kind, (&uuid, &name, &dest, secs), &guided_sel);
-                        if !name_saved(&ui, if kind == 1 { "sound.import" } else { "guided" }, stored) {
+                        if !name_saved(&ui, kind.log_tag(), stored) {
                             *guided_import_converted.borrow_mut() = Some((uuid, dest, secs));
                         }
                         return;
@@ -5077,12 +5055,9 @@ fn build_ui() -> MainWindow {
                     // button spawning `do_import_io`.
                     let Some((src, secs)) = guided_import_src.borrow_mut().take() else { return; };
                     let Some(app) = android_app() else { return; };
-                    let Some(data_root) = app.internal_data_path() else { return; };
+                    let Some(dir) = meditate_dir() else { return; };
                     let uuid = meditate_core::db::mint_uuid();
-                    let dest = data_root
-                        .join("meditate")
-                        .join(if kind == 1 { "sounds" } else { "guided" })
-                        .join(format!("{uuid}.ogg"));
+                    let dest = import_dest(&dir, kind, &uuid, std::path::Path::new(&src));
                     let dest_str = dest.to_string_lossy().to_string();
                     ui.set_name_dialog_progress(0.0);
                     if !guided::start_import(app, &src, &dest_str, secs) {
@@ -5092,7 +5067,7 @@ fn build_ui() -> MainWindow {
                         show_notice(&ui, ui.global::<Tr>().invoke_import_failed(), None, 4);
                         return;
                     }
-                    *guided_import_finalize.borrow_mut() = Some((uuid, name, dest_str, secs));
+                    *guided_import_finalize.borrow_mut() = Some((kind, uuid, name, dest_str, secs));
                     ui.set_name_dialog_busy(true);
                 }
             }
@@ -5119,7 +5094,7 @@ fn build_ui() -> MainWindow {
             if let Some(app) = android_app() {
                 // Tell the worker to stop and the tick poll to stop
                 // waiting; a result it wrote just before is dropped.
-                if let Some((uuid, ..)) = guided_import_finalize.borrow_mut().take() {
+                if let Some((_, uuid, ..)) = guided_import_finalize.borrow_mut().take() {
                     guided::request_import_cancel(app, &uuid);
                     let _ = guided::take_import_result(app, &uuid);
                 }
@@ -6085,20 +6060,19 @@ fn build_ui() -> MainWindow {
             if let Some(ui) = weak.upgrade() {
                 let Some(uuid) = bell_edit_uuid.borrow().clone() else { return; };
                 // A preview of the sound being deleted stops with it.
-                if ui.get_bell_preview_uuid().as_str() == uuid {
-                    let _ = BELL_PREVIEW.with_borrow_mut(PreviewToggle::stop);
+                if BELL_PREVIEW.with_borrow_mut(|p| p.stop_if(&uuid)) == PreviewAction::StopOnly {
                     if let Some(app) = android_app() {
                         audio::stop(app);
                     }
                     ui.set_bell_preview_uuid(slint::SharedString::new());
                 }
-                let deleted = lock_db().map(|db| db.delete_bell_sound(&uuid));
+                let deleted = lock_db().map(|db| match meditate_dir() {
+                    Some(dir) => db.delete_bell_sound_with_files(&uuid, &dir.join("sounds")),
+                    None => db.delete_bell_sound(&uuid),
+                });
                 close_modal(&ui, Modal::BellDelete);
                 if !delete_ok(&ui, "bell_sound.delete", deleted) {
                     return;
-                }
-                if let Some(dir) = meditate_dir() {
-                    meditate_core::audio_files::remove_sound_files(&dir.join("sounds"), &uuid);
                 }
                 bell_names_changed(&ui);
             }

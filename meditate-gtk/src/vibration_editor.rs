@@ -559,13 +559,13 @@ pub fn push_pattern_editor(
     // Toggle / supersede / auto-revert state lives in core. The
     // single-slot id used to address this editor's playback is the
     // file-scope `EDITOR_SLOT` constant.
-    let preview_toggle: Rc<RefCell<meditate_core::vibration::PreviewToggle>> =
-        Rc::new(RefCell::new(meditate_core::vibration::PreviewToggle::new()));
+    let preview_toggle: Rc<RefCell<meditate_core::preview::PreviewToggle>> =
+        Rc::new(RefCell::new(meditate_core::preview::PreviewToggle::new()));
     let editor_for_preview = editor.clone();
     let app_for_preview = app.clone();
     let btn_for_preview = preview_btn.clone();
     preview_btn.connect_clicked(move |_| {
-        use meditate_core::vibration::PreviewAction;
+        use meditate_core::preview::PreviewAction;
         let action = preview_toggle.borrow_mut().request(EDITOR_SLOT);
         match action {
             PreviewAction::StopOnly => {

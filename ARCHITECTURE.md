@@ -96,7 +96,8 @@ is a plain file (`<data>/diagnostics.log`) and does not sync either.
 `Database::open` applies the schema, turns on WAL, and sets a 1 s
 busy timeout (the sync worker raises its own connection's timeout).
 Bundled rows are seeded by the caller after open:
-`seed_all_non_audio` plus the shell's `seed_bell_sounds_with_paths`.
+`seed_all_non_audio` plus `seed_bundled_bell_sounds`, which seeds
+core's bundled bell list at the paths the app gives.
 A `Database` wraps a single connection and is not thread-safe.
 
 ## Sync

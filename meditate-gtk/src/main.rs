@@ -15,6 +15,7 @@ mod mpris;
 mod preferences;
 pub mod preset_subtitle;
 pub mod presets;
+mod preview_button;
 mod recovery_dialog;
 pub mod sound;
 pub mod sounds;
@@ -108,6 +109,21 @@ fn setup_gettext() {
         let msg = format!("textdomain failed ({e}); strings will stay in source language.");
         eprintln!("note: {msg}");
         meditate_core::log("gettext", &msg);
+    }
+}
+
+/// Source-text checks for what can't run on the host (audio, dialogs).
+#[cfg(test)]
+mod source_test {
+    pub fn source(rel: &str) -> String {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
+    }
+
+    /// The body of `fn name` in `src`, up to the next top-level item.
+    pub fn fn_body<'a>(src: &'a str, name: &str) -> &'a str {
+        let start = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no fn {name}"));
+        let end = src[start..].find("\n}\n").map_or(src.len(), |e| start + e);
+        &src[start..end]
     }
 }
 

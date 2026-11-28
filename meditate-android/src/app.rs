@@ -289,6 +289,33 @@ pub fn signal_mode_to_chip_index(m: meditate_core::SignalMode) -> i32 {
     }
 }
 
+/// What a picked audio file is imported as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportKind {
+    Guided,
+    Bell,
+}
+
+impl ImportKind {
+    /// The diagnostics scope its import logs under.
+    pub fn log_tag(self) -> &'static str {
+        match self {
+            Self::Guided => "guided",
+            Self::Bell => "sound.import",
+        }
+    }
+}
+
+/// Where an imported file goes under the app's `meditate` folder.
+pub fn import_dest(meditate_dir: &std::path::Path, kind: ImportKind, uuid: &str, src: &std::path::Path) -> std::path::PathBuf {
+    use meditate_core::audio_files::{custom_sound_path, guided_file_path};
+    match kind {
+        ImportKind::Guided => guided_file_path(&meditate_dir.join("guided"), uuid),
+        ImportKind::Bell => custom_sound_path(&meditate_dir.join("sounds"), uuid, meditate_core::sound::import_target(src).0),
+    }
+}
+
+
 /// Who opened the bell-sound or pattern chooser, so a pick (and a
 /// sound preview's volume) goes back to that bell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1635,6 +1662,17 @@ mod tests {
         assert!(probe[..probe.find("\n    }\n").unwrap()].contains("finally { ex.release() }"));
     }
 
+    /// Every bell core seeds is compiled into the phone app, so none is
+    /// seeded with no file to extract.
+    #[test]
+    fn every_bundled_bell_is_compiled_in() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let sounds = std::fs::read_to_string(root.join("src/sounds.rs")).unwrap();
+        for (.., file) in meditate_core::seeds::BUNDLED_BELL_SOUNDS {
+            assert!(sounds.contains(&format!("(\"{file}\", include_bytes!(\"../assets/sounds/{file}\")),")), "{file}");
+        }
+    }
+
     /// Deleting a custom bell left its audio on disk.
     #[test]
     fn a_deleted_bell_takes_its_file() {
@@ -1642,7 +1680,10 @@ mod tests {
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let at = lib.find("ui.on_bell_delete_confirm(").unwrap();
         let body = &lib[at..at + lib[at..].find("\n        });\n").unwrap()];
-        assert!(body.contains("meditate_core::audio_files::remove_sound_files("));
+        assert!(body.contains("db.delete_bell_sound_with_files(&uuid, &dir.join(\"sounds\"))"), "the row, then its file");
+        // Its preview stops first, also when the delete then fails.
+        let stop = body.find("BELL_PREVIEW.with_borrow_mut(|p| p.stop_if(&uuid)) == PreviewAction::StopOnly").expect("stops its preview");
+        assert!(stop < body.find("delete_bell_sound_with_files(").unwrap());
     }
 
     /// The recovery buttons ran off their card and the interval Kind
@@ -1955,8 +1996,9 @@ mod tests {
         // synced its row and never its audio, and nothing said why.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateGuidedImport.kt")).unwrap();
-        assert!(kt.contains("val guided = File(dest).parentFile?.name == \"guided\""));
-        assert!(kt.contains("if (ext == \"ogg\" || (ext == \"wav\" && (!guided || !canConvert))) {"));
+        // Rust names the destination (a guided WAV gets `.ogg`, pinned by
+        // a_wav_bell_import_keeps_its_wav_name); Kotlin keeps only a same-extension file.
+        assert!(kt.contains("if (ext == dest.substringAfterLast('.', \"\") || (ext == \"wav\" && !canConvert)) {"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(lib.contains("meditate_core::sound::keep_if_syncable(std::path::Path::new(&dest))"));
         assert!(lib.contains("AudioFileError::TooLargeToSync => ui.global::<Tr>().invoke_too_large_to_sync()"));
@@ -2297,6 +2339,22 @@ mod tests {
     }
 
     use super::*;
+
+    /// A bell keeps a WAV or OGG as what it is and converts the rest to
+    /// OGG, as on Linux; a guided file is always `<uuid>.ogg`.
+    #[test]
+    fn a_wav_bell_import_keeps_its_wav_name() {
+        let dir = std::path::Path::new("/data/meditate");
+        let at = |kind, src: &str| import_dest(dir, kind, "u1", std::path::Path::new(src));
+        assert_eq!(at(ImportKind::Bell, "/x/transient.wav"), dir.join("sounds/u1.wav"));
+        assert_eq!(at(ImportKind::Bell, "/x/transient.WAV"), dir.join("sounds/u1.wav"));
+        assert_eq!(at(ImportKind::Bell, "/x/transient.ogg"), dir.join("sounds/u1.ogg"));
+        assert_eq!(at(ImportKind::Bell, "/x/transient.mp3"), dir.join("sounds/u1.ogg"));
+        assert_eq!(at(ImportKind::Guided, "/x/transient.wav"), dir.join("guided/u1.ogg"));
+        let mime = |p: &str| meditate_core::sound::import_target(&dir.join(p)).1;
+        assert_eq!(mime("sounds/u1.wav"), "audio/wav");
+        assert_eq!(mime("sounds/u1.ogg"), "audio/ogg");
+    }
     use meditate_core::session::SessionShape;
 
     // ── start_session: what plays at the start ─────────────────
@@ -3422,7 +3480,7 @@ mod tests {
         assert!(lib[populate..populate + 1500].contains("deletable: !b.is_bundled,"));
         assert!(lib.contains("Self::BellRename(uuid) => is_bell_sound_name_taken_from_db(&db, name, uuid),"));
         for (handler, call) in [("NameTarget::BellRename(uuid) => {", "db.rename_bell_sound("),
-                                ("ui.on_bell_delete_confirm(", "db.delete_bell_sound(")] {
+                                ("ui.on_bell_delete_confirm(", "db.delete_bell_sound_with_files(")] {
             let at = lib.find(handler).unwrap_or_else(|| panic!("{handler}"));
             let body = &lib[at..at + 3000];
             assert!(body.contains(call), "{handler}");
@@ -3594,7 +3652,7 @@ mod tests {
         // file for the next Save (#428), and Cancel removes the file.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        let at = lib.find("let tag = if kind == 1 { \"sound.import\" } else { \"guided\" };").unwrap();
+        let at = lib.find("let tag = kind.log_tag();").unwrap();
         let rest = &lib[at..at + 3000];
         let failed = rest.find("Err(e) => {").unwrap();
         assert!(rest[failed..].starts_with("Err(e) => {\n                                    meditate_core::log(tag, &format!(\"import failed: {e:?}\"));\n                                    NAME_DIALOG.set(None);\n                                    close_modal(&ui, Modal::Name);\n                                    show_notice(&ui, audio_file_error_text(&ui, &e), None, 4);"));
@@ -5628,7 +5686,7 @@ mod tests {
         assert!(ui_fn(&code, "fn open_bell_chooser(").contains("BELL_CHOOSER_TARGET.set(target);\n    refill_bell_chooser(ui);"), "opening fills the same way, for the new target");
         assert!(names.contains("refill_bell_chooser(ui);"));
         let import = ui_fn(&code, "fn finish_import(");
-        assert!(import.contains("refill_bell_chooser(ui);") && import.contains("import_bell_sound(uuid, name, dest, \"audio/ogg\", BELL_CHOOSER_TARGET.get().category())"), "an import lands in the open chooser's list");
+        assert!(import.contains("refill_bell_chooser(ui);") && import.contains("import_bell_sound(uuid, name, dest, mime, BELL_CHOOSER_TARGET.get().category())"), "an import lands in the open chooser's list");
         assert!(names.contains("populate_pattern_chooser("));
         let at = code.find("fn follow_guided_sel(").expect("one rule for rename and delete");
         let follow = &code[at..at + code[at..].find("\n}\n").unwrap()];

@@ -231,6 +231,12 @@ ship ("finish it up", "push it tonight") given before they tested is
 not approval either: reply with the test steps and wait.
 ```
 
+A refactor change (a REFACTORING.md package) is the exception: its
+hardware-only checks go into REFACTORING.md "Hardware tests after the
+refactoring" and are done once after the last package; a failure is
+fixed right there. It commits after
+the simulated tests and the maintainer's go on the commit message.
+
 ### 7. Ship
 
 1. Merge the deltas into the living specs (formats.md, "Archive"), move

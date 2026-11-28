@@ -38,17 +38,8 @@ use crate::application::MeditateApplication;
 use crate::db::{write_ok, Failed, GuidedFile};
 use crate::i18n::gettext;
 use crate::name_dialog::{name_dialog, taken_in, NameRow};
+use crate::preview_button::{add_preview_button, Preview, RevertWhen};
 use meditate_core::sound::AudioFileError;
-
-/// Shared preview state for the guided-files chooser. Mirrors the
-/// equivalent struct in `vibrations.rs` and `sounds.rs` so all three
-/// choosers route through the same `PreviewToggle` protocol — one
-/// shape for the gtk shell and the eventual Android shell to share.
-#[derive(Default)]
-struct PreviewState {
-    toggle: meditate_core::sound::PreviewToggle,
-    active_btn: Option<gtk::Button>,
-}
 
 /// Transient selection from "Open File". Lives in the Setup view's
 /// state until the session starts, the user picks something else, or
@@ -127,11 +118,7 @@ pub fn pick_file_for_open(
             crate::db::show_toast(&anchor_for_toast, gettext("Picked file has no local path"));
             return;
         };
-        let display_name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Untitled")
-            .to_string();
+        let display_name = meditate_core::sound::display_name_from_path(&path);
         match probe_duration_secs(&path) {
             Ok(duration_secs) => {
                 on_picked(GuidedFilePick {
@@ -142,9 +129,7 @@ pub fn pick_file_for_open(
                     folder: None,
                 });
             }
-            Err(AudioFileError::NoAudioTrack) => crate::db::show_toast(&anchor_for_toast, gettext("This file has no audio track")),
-            Err(AudioFileError::TooLargeToSync) => crate::db::show_toast(&anchor_for_toast, too_large_to_sync()),
-            Err(AudioFileError::Other(e)) => crate::db::show_toast(&anchor_for_toast, gettext("Couldn't read audio file: {error}").replace("{error}", &e.to_string())),
+            Err(e) => crate::db::show_toast(&anchor_for_toast, crate::sound::audio_error_text(&e)),
         }
     });
 }
@@ -268,16 +253,7 @@ pub fn import_picked_file(
         row_for_click.entry.set_sensitive(false);
         btn.set_sensitive(false);
 
-        let spinner = adw::Spinner::new();
-        let label = gtk::Label::new(Some(&gettext("Converting…")));
-        let busy_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .spacing(8)
-            .halign(gtk::Align::Center)
-            .build();
-        busy_box.append(&spinner);
-        busy_box.append(&label);
-        btn.set_child(Some(&busy_box));
+        crate::sounds::show_converting(btn);
 
         let parent = anchor_for_click.clone();
         let pick = pick_for_click.clone();
@@ -299,12 +275,9 @@ pub fn import_picked_file(
                 return;
             }
 
-            match import_result {
-                Ok(Ok((new_uuid, dest_path))) => return store(new_uuid, dest_path),
-                Ok(Err(AudioFileError::NoAudioTrack)) => crate::db::show_toast(&parent, gettext("This file has no audio track")),
-                Ok(Err(AudioFileError::TooLargeToSync)) => crate::db::show_toast(&parent, too_large_to_sync()),
-                Ok(Err(AudioFileError::Other(e))) => crate::db::show_toast(&parent, gettext("Import failed: {error}").replace("{error}", &e.to_string())),
-                Err(_) => crate::db::show_toast(&parent, gettext("Import worker died")),
+            match import_result.unwrap_or_else(|_| Err(AudioFileError::Other("import worker died".into()))) {
+                Ok((new_uuid, dest_path)) => return store(new_uuid, dest_path),
+                Err(e) => crate::db::show_toast(&parent, crate::sound::audio_error_text(&e)),
             }
             // A failed conversion used up its pick: a retry starts anew.
             dialog.force_close();
@@ -316,14 +289,12 @@ pub fn import_picked_file(
     row.entry.select_region(0, -1);
 }
 
-/// Worker-thread half of the import: copies (OGG passthrough) or
-/// transcodes the source into `<dest_dir>/<uuid>.ogg` and returns
-/// the generated UUID + destination path. A result too large to sync
-/// is removed and refused.
-/// Mirrors `sounds::do_import_io` but always lands as OGG and
-/// preserves source channel layout (no `-ac 1` step). `cancel` is
-/// checked at every coarse boundary (around the file copy + inside
-/// the transcode pipeline's bus loop); a triggered cancel cleans up
+/// Worker-thread half of the import: copies an OGG, or converts
+/// anything else with `sounds::transcode_to_ogg`, into
+/// `<dest_dir>/<uuid>.ogg` and returns the generated UUID +
+/// destination path. A result too large to sync is removed and
+/// refused. `cancel` is checked around the file copy and inside
+/// the transcode pipeline's bus loop; a triggered cancel cleans up
 /// the partial dest file before returning so the caller can ignore
 /// the result without leaking on-disk state.
 fn do_import_io(
@@ -339,7 +310,7 @@ fn do_import_io(
 
     let new_uuid = crate::db::mint_uuid();
     std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
-    let dest_path = dest_dir.join(format!("{new_uuid}.ogg"));
+    let dest_path = meditate_core::audio_files::guided_file_path(dest_dir, &new_uuid);
 
     if meditate_core::sound::is_guided_passthrough_ext(&source_ext) {
         // OGG passthrough: a plain copy. Don't use std::fs::copy —
@@ -350,17 +321,17 @@ fn do_import_io(
         // destination. Cancel-flag is still checked before and
         // after; the copy itself is a single fast syscall sequence.
         if cancel.load(Ordering::Relaxed) {
-            return Err(AudioFileError::Other(CANCELLED.into()));
+            return Err(AudioFileError::Cancelled);
         }
         meditate_core::sound::safe_copy_no_follow(source, &dest_path)
             .map_err(|e| e.to_string())?;
-    } else if let Err(e) = transcode_to_ogg_preserve_channels(source, &dest_path, cancel) {
+    } else if let Err(e) = crate::sounds::transcode_to_ogg(source, &dest_path, Some(cancel)) {
         let _ = std::fs::remove_file(&dest_path);
         return Err(e);
     }
     if cancel.load(Ordering::Relaxed) {
         let _ = std::fs::remove_file(&dest_path);
-        return Err(AudioFileError::Other(CANCELLED.into()));
+        return Err(AudioFileError::Cancelled);
     }
     meditate_core::sound::keep_if_syncable(&dest_path)?;
     Ok((new_uuid, dest_path))
@@ -370,118 +341,6 @@ fn do_import_io(
 /// sync carries.
 pub(crate) fn too_large_to_sync() -> String {
     gettext("Over 100 MB, too large to sync")
-}
-
-/// Sentinel error string used by the cancel path. The caller branches
-/// on `cancel.load()` rather than the error string itself, but having
-/// a stable message keeps logs readable when an unexpected `Err` does
-/// surface.
-const CANCELLED: &str = "cancelled";
-
-/// Like `sounds::transcode_to_ogg`, but for guided meditations:
-/// preserves source channel layout (no forced mono) and skips
-/// `audioloudnorm` (preserves the artist's intentional voice-vs-music
-/// mix). Vorbis quality 0.4 is plenty for spoken-word + ambient
-/// content; a 30-min stereo guide lands ~25 MB.
-///
-/// `cancel` is polled inside the bus loop on a 250 ms timeout — when
-/// it flips to true the pipeline transitions to Null and the function
-/// returns Err with the CANCELLED sentinel.
-fn transcode_to_ogg_preserve_channels(
-    source: &Path,
-    dest: &Path,
-    cancel: &AtomicBool,
-) -> std::result::Result<(), AudioFileError> {
-    use gst::prelude::*;
-    use gst::MessageView::{Eos, Error};
-    use gstreamer as gst;
-
-    gst::init().map_err(|e| format!("gst init failed: {e}"))?;
-
-    let pipeline = gst::Pipeline::new();
-    let make = |name: &str| -> Result<gst::Element, String> {
-        gst::ElementFactory::make(name)
-            .build()
-            .map_err(|e| format!("create {name}: {e}"))
-    };
-    let filesrc = gst::ElementFactory::make("filesrc")
-        .property("location", source.to_string_lossy().as_ref())
-        .build()
-        .map_err(|e| format!("create filesrc: {e}"))?;
-    let decodebin = make("decodebin")?; // legacy decodebin, see sounds.rs note
-    let audioconvert = make("audioconvert")?;
-    let audioresample = make("audioresample")?;
-    let vorbisenc = gst::ElementFactory::make("vorbisenc")
-        .property("quality", 0.4f32)
-        .build()
-        .map_err(|e| format!("create vorbisenc: {e}"))?;
-    let oggmux = make("oggmux")?;
-    let filesink = gst::ElementFactory::make("filesink")
-        .property("location", dest.to_string_lossy().as_ref())
-        .build()
-        .map_err(|e| format!("create filesink: {e}"))?;
-
-    pipeline.add(&filesrc).map_err(|e| e.to_string())?;
-    pipeline.add(&decodebin).map_err(|e| e.to_string())?;
-    for el in [&audioconvert, &audioresample, &vorbisenc, &oggmux, &filesink] {
-        pipeline.add(el).map_err(|e| e.to_string())?;
-    }
-    filesrc.link(&decodebin).map_err(|e| e.to_string())?;
-    gst::Element::link_many([
-        &audioconvert,
-        &audioresample,
-        &vorbisenc,
-        &oggmux,
-        &filesink,
-    ])
-    .map_err(|e| e.to_string())?;
-
-    // decodebin produces its source pads lazily once typefind
-    // resolves the input — the audio one is linked in pad-added.
-    crate::sounds::connect_audio_pads(&decodebin, &audioconvert)?;
-
-    pipeline
-        .set_state(gst::State::Playing)
-        .map_err(|e| e.to_string())?;
-
-    let bus = pipeline
-        .bus()
-        .ok_or_else(|| "pipeline missing bus".to_string())?;
-    let mut transcode_err: Option<AudioFileError> = None;
-    // Bus poll loop with 250 ms timeout so the cancel flag is
-    // observed on a sub-second cadence. `iter_timed(NONE)` would
-    // block until the next message — fine for hands-off transcodes
-    // but useless for honouring user cancellation. 250 ms is
-    // imperceptible UX-side and barely measurable in throughput.
-    let timeout = gst::ClockTime::from_mseconds(250);
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = pipeline.set_state(gst::State::Null);
-            return Err(AudioFileError::Other(CANCELLED.into()));
-        }
-        let Some(msg) = bus.timed_pop(timeout) else {
-            // Timeout — re-check cancel flag and keep polling.
-            continue;
-        };
-        if crate::sounds::is_no_audio_message(&msg) {
-            transcode_err = Some(AudioFileError::NoAudioTrack);
-            break;
-        }
-        match msg.view() {
-            Eos(..) => break,
-            Error(err) => {
-                transcode_err = Some(AudioFileError::Other(format!(
-                    "{} ({})",
-                    err.error(),
-                    err.debug().unwrap_or_default()
-                )));
-                break;
-            }
-            _ => {}
-        }
-    }
-    let _ = pipeline.set_state(gst::State::Null);
-    transcode_err.map_or(Ok(()), Err)
 }
 
 // ── 3. Manage Files chooser ──────────────────────────────────────────
@@ -527,7 +386,7 @@ pub fn push_guided_files_chooser<F>(
     // the toggle stays consistent across rebuilds within the page's
     // lifetime. `connect_hidden` below stops in-flight playback so a
     // preview doesn't outlast the user's choice to leave.
-    let preview: Rc<RefCell<PreviewState>> = Rc::new(RefCell::new(PreviewState::default()));
+    let preview = Preview::default();
 
     let group_for_init = group.clone();
     let rows_for_init = rows.clone();
@@ -571,7 +430,7 @@ fn rebuild_chooser_rows(
     rebuilder: crate::Rebuilder,
     on_changed: impl Fn() + Clone + 'static,
     toast_overlay: &adw::ToastOverlay,
-    preview: Rc<RefCell<PreviewState>>,
+    preview: Preview,
 ) {
     for row in rows.borrow_mut().drain(..) {
         group.remove(&row);
@@ -670,7 +529,7 @@ fn build_guided_file_row(
     rebuilder: crate::Rebuilder,
     on_changed: impl Fn() + Clone + 'static,
     toast_overlay: &adw::ToastOverlay,
-    preview: Rc<RefCell<PreviewState>>,
+    preview: Preview,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(&file.name)
@@ -715,7 +574,10 @@ fn build_guided_file_row(
     });
     row.add_prefix(&star_btn);
 
-    add_play_button(&row, file, preview.clone());
+    let playing = file.clone();
+    add_preview_button(&row, &file.uuid.0, gettext("Preview"), &preview, crate::sound::stop_preview, move || {
+        RevertWhen::NotPlaying(crate::sound::play_guided_preview(&playing))
+    });
 
     // Rename suffix.
     let rename_btn = gtk::Button::builder()
@@ -774,75 +636,6 @@ fn build_guided_file_row(
     row.add_suffix(&delete_btn);
 
     row
-}
-
-/// Per-row Play/Stop preview affordance. Routes the user's click
-/// through the shared `meditate_core::sound::PreviewToggle` so this
-/// chooser plays nicely with the bell-sound + vibration choosers'
-/// supersede semantics — only one preview audio source is ever
-/// active at a time. A guided meditation is typically several
-/// minutes; the user is expected to tap Stop after a snippet rather
-/// than listen through. The MediaFile's notify::playing signal feeds
-/// `timer_should_revert` for the natural-end case (which in practice
-/// only matters if the user really did wait it out).
-fn add_play_button(
-    row: &adw::ActionRow,
-    file: &GuidedFile,
-    preview: Rc<RefCell<PreviewState>>,
-) {
-    let play_btn = gtk::Button::builder()
-        .icon_name("media-playback-start-symbolic")
-        .tooltip_text(gettext("Preview"))
-        .css_classes(["flat", "circular"])
-        .valign(gtk::Align::Center)
-        .build();
-    let file_clone = file.clone();
-    let preview_for_click = preview.clone();
-    let btn_for_click = play_btn.clone();
-    play_btn.connect_clicked(move |_| {
-        use meditate_core::sound::PreviewAction;
-        let action = preview_for_click
-            .borrow_mut()
-            .toggle
-            .request(file_clone.uuid.as_str());
-        // The previously-active Stop-icon button (if any) reverts
-        // first — either we're toggling it off, or switching rows.
-        if let Some(prev_btn) = preview_for_click.borrow_mut().active_btn.take() {
-            prev_btn.set_icon_name("media-playback-start-symbolic");
-            prev_btn.set_tooltip_text(Some(&gettext("Preview")));
-        }
-        match action {
-            PreviewAction::StopOnly => {
-                crate::sound::stop_preview();
-            }
-            PreviewAction::StopAndStart { generation, .. } => {
-                let media = crate::sound::play_preview_for_guided_file(&file_clone);
-                btn_for_click.set_icon_name("media-playback-stop-symbolic");
-                btn_for_click.set_tooltip_text(Some(&gettext("Stop preview")));
-                preview_for_click.borrow_mut().active_btn = Some(btn_for_click.clone());
-
-                // Auto-revert on natural end. `timer_should_revert`
-                // returns false unless this generation is still the
-                // active one — i.e. only fires for the "let it
-                // finish" case, not for a user Stop or a row switch.
-                let preview_for_notify = preview_for_click.clone();
-                media.connect_notify_local(Some("playing"), move |m, _| {
-                    if m.is_playing() {
-                        return;
-                    }
-                    let mut state = preview_for_notify.borrow_mut();
-                    if state.toggle.timer_should_revert(generation) {
-                        if let Some(btn) = state.active_btn.take() {
-                            btn.set_icon_name("media-playback-start-symbolic");
-                            btn.set_tooltip_text(Some(&gettext("Preview")));
-                        }
-                    }
-                });
-            }
-            PreviewAction::NoOp => {}
-        }
-    });
-    row.add_suffix(&play_btn);
 }
 
 fn empty_state_row() -> adw::ActionRow {
@@ -1362,11 +1155,7 @@ mod tests {
     fn guided_transcode(name: &str) -> Result<u32, AudioFileError> {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("out.ogg");
-        transcode_to_ogg_preserve_channels(
-            &fixture(name),
-            &dest,
-            &AtomicBool::new(false),
-        )?;
+        crate::sounds::transcode_to_ogg(&fixture(name), &dest, Some(&AtomicBool::new(false)))?;
         probe_duration_secs(&dest)
     }
 

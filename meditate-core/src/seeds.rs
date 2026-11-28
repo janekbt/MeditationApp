@@ -4,11 +4,10 @@
 //! mean a synced peer and a fresh peer end up with parallel
 //! "Singing Bowl" rows after the first round-trip.
 //!
-//! Bell-sound seeds keep their resource paths in the GTK shell
-//! (each row is bundled as a GResource at `/io/github/janekbt/Meditate/sounds/...`,
-//! which is gtk-only); a future Android shell will pair these UUIDs
-//! with its own asset paths. Vibration patterns and labels are pure
-//! data and travel here in their entirety.
+//! The bundled bells are listed here by file name; each app keeps the
+//! audio itself (a GResource on Linux, an extracted file on the
+//! phone) and gives the seed its path. Vibration patterns and labels
+//! are pure data and travel here in their entirety.
 
 use crate::db::{ChartKind, SessionMode};
 use crate::preset_config::{
@@ -30,6 +29,27 @@ pub const BUNDLED_GONG_UUID: &str = "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0003";
 /// Named "Kansho" in both apps: the phone's font lacks the macron.
 pub const BUNDLED_KANSHO_UUID: &str = "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0007";
 
+/// The bundled bells, in seed order: (uuid, name, file). UUIDs are
+/// stable: append new bells, never edit or reorder a row.
+pub const BUNDLED_BELL_SOUNDS: &[(&str, &str, &str)] = &[
+    (BUNDLED_BOWL_UUID, "Singing Bowl", "bowl.ogg"),
+    (BUNDLED_BELL_UUID, "Bell", "bell.ogg"),
+    (BUNDLED_GONG_UUID, "Gong", "gong.ogg"),
+    ("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0004", "Tibetan Singing Bowl", "tibetan-bowl-medium.ogg"),
+    ("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0005", "Inkin", "inkin.ogg"),
+    ("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0006", "Tingsha", "tingsha.ogg"),
+    (BUNDLED_KANSHO_UUID, "Kansho", "kansho.ogg"),
+    ("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0008", "Burmese Brass Bell", "burmese-brass.ogg"),
+    ("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0009", "Chau Gong", "chau-gong.ogg"),
+    ("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c000a", "Crystal Bowl", "crystal-bowl.ogg"),
+    (BUNDLED_WOODBLOCK_UUID, "Woodblock", "woodblock.ogg"),
+];
+
+/// A bundled bell's file name, by uuid; `None` for any other uuid.
+pub fn bundled_bell_file(uuid: &str) -> Option<&'static str> {
+    BUNDLED_BELL_SOUNDS.iter().find(|(u, ..)| *u == uuid).map(|(.., file)| *file)
+}
+
 // ── Default-label UUIDs ───────────────────────────────────────────
 // Stable UUIDs for the seeded default labels. The seed runs once on
 // first open (gated by `LABELS_SEEDED_KEY`) and never again — a
@@ -40,7 +60,7 @@ pub const DEFAULT_TIMER_LABEL_UUID: &str = "e2d5a4b8-7c91-4e3f-a826-d40f1c5b9001
 pub const DEFAULT_BREATHING_LABEL_UUID: &str = "e2d5a4b8-7c91-4e3f-a826-d40f1c5b9002";
 pub const DEFAULT_GUIDED_LABEL_UUID: &str = "e2d5a4b8-7c91-4e3f-a826-d40f1c5b9003";
 
-/// Seed list mirrors `BUNDLED_BELL_SOUNDS` — uuid + display name.
+/// The default labels: (uuid, name).
 /// Append-only on UUID; the user can rename or delete the row from
 /// the chooser like any other label.
 pub const DEFAULT_LABELS: &[(&str, &str)] = &[

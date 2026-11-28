@@ -247,7 +247,7 @@ impl Database {
     /// every unit test in the workspace as the standard fixture.
     ///
     /// Like `open`, the caller still has to drive the seeds
-    /// (`seed_all_non_audio`, `seed_bell_sounds_with_paths`) —
+    /// (`seed_all_non_audio`, `seed_bundled_bell_sounds`) —
     /// `Database::open*` does the schema + integrity check only.
     ///
     /// # Example
@@ -280,10 +280,9 @@ impl Database {
     ///
     /// Seed data (default labels, presets, vibration patterns,
     /// bell sounds) is NOT inserted here — the caller drives those
-    /// via `seed_all_non_audio` + the shell-specific
-    /// `seed_bell_sounds_with_paths` after open returns. This
-    /// keeps the platform-specific bits (gresource paths on gtk,
-    /// asset URIs on Android) out of core.
+    /// via `seed_all_non_audio` + `seed_bundled_bell_sounds` after
+    /// open returns, the latter with each app's paths (a GResource
+    /// on Linux, an extracted file on the phone).
     ///
     /// Not thread-safe: a `Database` value wraps a single rusqlite
     /// `Connection`; callers needing cross-thread access wrap the

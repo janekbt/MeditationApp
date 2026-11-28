@@ -1,11 +1,8 @@
 //! Single-slot preview state machine: toggle / supersede / auto-revert.
 //!
-//! The vibration-pattern chooser uses this today. The bell-sound
-//! chooser ships its own thinner mono-slot equivalent (`src/sound.rs`
-//! `play_preview` / `stop_preview` over `PREVIEW_MEDIA`); the typed
-//! state machine here is what both choosers want to converge on so
-//! the Android shell can share one preview protocol. Both contexts
-//! follow the same rules:
+//! The preview lists use it: on Linux the sound, guided-file and
+//! pattern lists through `preview_button.rs`, on the phone the bell
+//! and pattern previews. The rules:
 //!
 //! - Tap on an inactive row/button → start playback, flip icon to Stop.
 //! - Tap on the active row/button → stop playback, flip back to Play.
@@ -22,9 +19,7 @@
 //! for the auto-revert callback. The shell does the actual playback
 //! (`PatternPlayback` / `MediaPlayer`) and the icon swap.
 //!
-//! Lives in its own module so both `meditate_core::vibration` and
-//! `meditate_core::sound` can re-export it without one importing the
-//! other.
+//! Its own module: sound and vibration previews share it.
 
 #[derive(Debug, Clone, Default)]
 pub struct PreviewToggle {
@@ -100,6 +95,12 @@ impl PreviewToggle {
         } else {
             PreviewAction::NoOp
         }
+    }
+
+    /// `stop`, but only while `id` is the one playing: a deleted item
+    /// stops its own preview, never another's.
+    pub fn stop_if(&mut self, id: &str) -> PreviewAction {
+        if self.active_id.as_deref() == Some(id) { self.stop() } else { PreviewAction::NoOp }
     }
 
     /// Called from the natural-end auto-revert timer with the
@@ -204,5 +205,17 @@ mod tests {
         let _ = p.request("pattern-b");
         assert!(!p.timer_should_revert(gen_a), "old gen no-ops");
         assert_eq!(p.active_id(), Some("pattern-b"));
+    }
+
+    /// Deleting sound "a" stops a preview of "a", never one of "b".
+    #[test]
+    fn deleting_a_sound_stops_only_its_own_preview() {
+        let mut p = PreviewToggle::new();
+        let _ = p.request("a");
+        assert_eq!(p.stop_if("a"), PreviewAction::StopOnly);
+        assert!(!p.is_playing());
+        let _ = p.request("b");
+        assert_eq!(p.stop_if("a"), PreviewAction::NoOp);
+        assert_eq!(p.active_id(), Some("b"));
     }
 }

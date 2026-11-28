@@ -237,6 +237,14 @@ impl Database {
         self.delete_synced_row("bell_sounds", uuid_str, EventKind::BellSoundDelete).map(drop)
     }
 
+    /// Delete a custom bell sound and then its audio in `sounds_dir`;
+    /// a delete that fails keeps the file.
+    pub fn delete_bell_sound_with_files(&self, uuid_str: &str, sounds_dir: &std::path::Path) -> Result<()> {
+        self.delete_bell_sound(uuid_str)?;
+        crate::audio_files::remove_sound_files(sounds_dir, uuid_str);
+        Ok(())
+    }
+
     /// Every bell sound: custom imports first (the chooser puts them
     /// right under "Choose your own"), then the bundled set, each in
     /// creation order, which syncs, so every device lists them alike.
@@ -261,7 +269,8 @@ impl Database {
         )
     }
 
-    pub(crate) fn find_bell_sound(&self, uuid: &str) -> Result<Option<BellSound>> {
+    /// The bell sound with `uuid`, by its key: playing a bell reads one row.
+    pub fn find_bell_sound(&self, uuid: &str) -> Result<Option<BellSound>> {
         self.query_one(&format!("SELECT {COLUMNS} FROM bell_sounds WHERE uuid = ?1"), params![uuid], from_row)
     }
 
@@ -352,6 +361,27 @@ mod tests {
 
     fn name_of(db: &Database, uuid: &str) -> String {
         db.find_bell_sound(uuid).unwrap().unwrap().name
+    }
+
+    #[test]
+    fn a_deleted_sound_takes_its_file_only_when_the_delete_worked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let db = Database::open(&path).unwrap();
+        let file = dir.path().join("b-1.wav");
+        std::fs::write(&file, b"RIFF").unwrap();
+        db.import_bell_sound("b-1", "Chime", "/x/b-1.wav", "audio/wav", BellSoundCategory::General).unwrap();
+
+        let sync = Database::open(&path).unwrap();
+        crate::db::test_helpers::sql(&sync, "BEGIN IMMEDIATE; INSERT INTO sync_state (key, value) VALUES ('busy', '1');");
+        db.set_busy_timeout(std::time::Duration::ZERO).unwrap();
+        assert!(db.delete_bell_sound_with_files("b-1", dir.path()).is_err());
+        assert!(file.exists(), "a failed delete keeps the audio");
+        crate::db::test_helpers::sql(&sync, "COMMIT;");
+
+        db.delete_bell_sound_with_files("b-1", dir.path()).unwrap();
+        assert!(db.find_bell_sound("b-1").unwrap().is_none());
+        assert!(!file.exists());
     }
 
     #[test]

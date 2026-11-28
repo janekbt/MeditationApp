@@ -726,7 +726,7 @@ mod tests {
     fn a_deleted_bell_takes_its_file() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let sounds = std::fs::read_to_string(root.join("src/sounds.rs")).unwrap();
-        assert!(sounds.contains("meditate_core::audio_files::remove_sound_files("));
+        assert!(sounds.contains("db.delete_bell_sound_with_files(&uuid, &crate::sync_runner::local_sounds_dir())"));
     }
 
     /// The sync Test toast showed core's English text; Russian Discard

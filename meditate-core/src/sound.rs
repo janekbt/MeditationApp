@@ -4,14 +4,6 @@
 //! the gating predicates and the small bit of metadata derivation
 //! that any shell's import path needs.
 
-/// Shared preview-toggle state machine. The bell-sound chooser's
-/// current shell-side `play_preview` / `stop_preview` pair (mono
-/// `gtk::MediaFile` slot) is the thin equivalent; promoting it to
-/// `PreviewToggle` gives the typed toggle / supersede / auto-revert
-/// protocol the vibration chooser already uses, and one shape both
-/// the gtk and Android shells can share.
-pub use crate::preview::{PreviewAction, PreviewToggle};
-
 /// Cap on imported custom-bell file size. 10 MB is comfortably
 /// larger than any reasonable transient bell sound and keeps the
 /// data directory from growing without bound.
@@ -24,9 +16,8 @@ pub const MAX_CUSTOM_GUIDED_BYTES: u64 = 100 * 1024 * 1024;
 /// Audio extensions the importer accepts at the file-picker filter
 /// level. Pinned across shells so the gtk file dialog and an
 /// eventual Android SAF MIME filter agree on the same allow-list,
-/// and the `do_import_io` transcode branch (passthrough vs.
-/// transcode-to-ogg) can be derived from the same source via
-/// `is_passthrough_ext`. Lowercase, no leading dot.
+/// and what an import keeps as it is follows from the same list
+/// (`target_extension_and_mime`). Lowercase, no leading dot.
 pub const IMPORTABLE_EXTENSIONS: &[&str] = &[
     "wav", "ogg", "mp3", "opus", "flac", "m4a", "aac", "mp4",
 ];
@@ -42,24 +33,6 @@ pub const ANDROID_PICKER_MIME_TYPES: &[&str] = &[
     "audio/*", "video/mp4", "application/ogg",
 ];
 
-/// True when `mime` matches `pattern`, where `pattern` is a concrete
-/// type (`video/mp4`) or a wildcard-subtype one (`audio/*`, `*/*`).
-/// Case-insensitive, surrounding whitespace ignored; anything that
-/// isn't a non-empty `type/subtype` never matches.
-pub fn mime_matches(pattern: &str, mime: &str) -> bool {
-    fn split(s: &str) -> Option<(String, String)> {
-        let (ty, sub) = s.trim().split_once('/')?;
-        if ty.is_empty() || sub.is_empty() {
-            return None;
-        }
-        Some((ty.to_ascii_lowercase(), sub.to_ascii_lowercase()))
-    }
-    let (Some((pty, psub)), Some((mty, msub))) = (split(pattern), split(mime)) else {
-        return false;
-    };
-    (pty == "*" || pty == mty) && (psub == "*" || psub == msub)
-}
-
 /// Why a picked or imported audio file can't be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioFileError {
@@ -70,6 +43,8 @@ pub enum AudioFileError {
     /// An imported guided file over `MAX_CUSTOM_GUIDED_BYTES`, even
     /// compressed: sync couldn't carry it to the other devices.
     TooLargeToSync,
+    /// The user cancelled the import; the caller shows nothing.
+    Cancelled,
     /// Anything else; the message is for Diagnostics, not the user.
     Other(String),
 }
@@ -130,16 +105,6 @@ pub fn parse_pick(raw: &str) -> Option<Result<PickedFile, AudioFileError>> {
     Some(Ok(PickedFile { path, display_name, duration_secs }))
 }
 
-/// True when the importer should copy the source file as-is rather
-/// than transcoding to ogg/vorbis. `gtk::MediaFile` plays both
-/// `wav` and `ogg` natively on every runtime we ship to; everything
-/// else routes through the gstreamer pipeline. Case-insensitive on
-/// the source extension.
-pub fn is_passthrough_ext(ext: &str) -> bool {
-    let lower = ext.to_ascii_lowercase();
-    matches!(lower.as_str(), "wav" | "ogg")
-}
-
 /// Refuse an imported guided file sync couldn't carry, removing it.
 pub fn keep_if_syncable(path: &std::path::Path) -> Result<(), AudioFileError> {
     match std::fs::metadata(path) {
@@ -170,22 +135,23 @@ pub fn is_within_size_limit(bytes: u64) -> bool {
 /// runtime we ship to; everything else converts to `ogg/vorbis` on
 /// import.
 pub fn target_extension_and_mime(source_ext: &str) -> (&'static str, &'static str) {
-    match source_ext.to_ascii_lowercase().as_str() {
-        "wav" => ("wav", "audio/wav"),
-        "ogg" => ("ogg", "audio/ogg"),
-        _ => ("ogg", "audio/ogg"),
+    if source_ext.eq_ignore_ascii_case("wav") {
+        ("wav", "audio/wav")
+    } else {
+        ("ogg", "audio/ogg")
     }
 }
 
-/// Pull a display name from an imported file's path. Uses the file
-/// stem when it parses as UTF-8; falls back to a generic
-/// "Custom sound" otherwise.
+/// `target_extension_and_mime` for a file's path; no extension
+/// means converted.
+pub fn import_target(path: &std::path::Path) -> (&'static str, &'static str) {
+    target_extension_and_mime(path.extension().and_then(|e| e.to_str()).unwrap_or(""))
+}
+
+/// The name an imported file starts with: its file stem, or empty
+/// (the user types one) when the path has none.
 pub fn display_name_from_path(source_path: &std::path::Path) -> String {
-    source_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Custom sound")
-        .to_string()
+    source_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// Copy a source file to a destination that **must not exist yet**.
@@ -210,7 +176,6 @@ pub fn safe_copy_no_follow(
     dest: &std::path::Path,
 ) -> std::io::Result<u64> {
     use std::fs::OpenOptions;
-    use std::io::{Read, Write};
     use std::os::unix::fs::OpenOptionsExt;
 
     let mut src = std::fs::File::open(source)?;
@@ -219,19 +184,7 @@ pub fn safe_copy_no_follow(
         .create_new(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(dest)?;
-    let mut buf = [0u8; 64 * 1024];
-    let mut total: u64 = 0;
-    let copied = loop {
-        let n = match src.read(&mut buf) {
-            Ok(0) => break Ok(total),
-            Ok(n) => n,
-            Err(e) => break Err(e),
-        };
-        if let Err(e) = dst.write_all(&buf[..n]) {
-            break Err(e);
-        }
-        total += n as u64;
-    };
+    let copied = std::io::copy(&mut src, &mut dst);
     // A half-written file (a full disk) would belong to no row.
     if copied.is_err() {
         let _ = std::fs::remove_file(dest);
@@ -243,16 +196,22 @@ pub fn safe_copy_no_follow(
 mod tests {
     use super::*;
 
-    #[test]
-    fn is_passthrough_ext_accepts_wav_ogg_only() {
-        assert!(is_passthrough_ext("wav"));
-        assert!(is_passthrough_ext("ogg"));
-        assert!(is_passthrough_ext("WAV"), "case-insensitive");
-        assert!(is_passthrough_ext("Ogg"), "case-insensitive");
-        assert!(!is_passthrough_ext("mp3"));
-        assert!(!is_passthrough_ext("flac"));
-        assert!(!is_passthrough_ext("m4a"));
-        assert!(!is_passthrough_ext(""));
+    /// True when `mime` matches `pattern`, where `pattern` is a concrete
+    /// type (`video/mp4`) or a wildcard-subtype one (`audio/*`, `*/*`).
+    /// Case-insensitive, surrounding whitespace ignored; anything that
+    /// isn't a non-empty `type/subtype` never matches.
+    fn mime_matches(pattern: &str, mime: &str) -> bool {
+        fn split(s: &str) -> Option<(String, String)> {
+            let (ty, sub) = s.trim().split_once('/')?;
+            if ty.is_empty() || sub.is_empty() {
+                return None;
+            }
+            Some((ty.to_ascii_lowercase(), sub.to_ascii_lowercase()))
+        }
+        let (Some((pty, psub)), Some((mty, msub))) = (split(pattern), split(mime)) else {
+            return false;
+        };
+        (pty == "*" || pty == mty) && (psub == "*" || psub == msub)
     }
 
     #[test]
@@ -263,15 +222,12 @@ mod tests {
     }
 
     #[test]
-    fn target_extension_passthrough_matches_is_passthrough_ext() {
+    fn only_wav_and_ogg_keep_their_extension() {
         for &ext in IMPORTABLE_EXTENSIONS {
             let (out_ext, _) = target_extension_and_mime(ext);
-            assert_eq!(
-                is_passthrough_ext(ext),
-                out_ext == ext,
-                "{ext}: passthrough predicate must agree with target_extension",
-            );
+            assert_eq!(out_ext == ext, matches!(ext, "wav" | "ogg"), "{ext}");
         }
+        assert_eq!(target_extension_and_mime("WAV"), ("wav", "audio/wav"));
     }
 
     #[test]
@@ -305,12 +261,9 @@ mod tests {
     }
 
     #[test]
-    fn display_name_from_path_falls_back_for_pathless_input() {
-        // An empty path has no file stem.
-        assert_eq!(
-            display_name_from_path(std::path::Path::new("")),
-            "Custom sound"
-        );
+    fn display_name_from_path_has_no_english_fallback() {
+        // An empty path has no file stem: the name field starts empty.
+        assert_eq!(display_name_from_path(std::path::Path::new("")), "");
     }
 
     #[test]
@@ -421,8 +374,6 @@ mod tests {
 
     #[test]
     fn mp4_is_transcoded_to_ogg_never_copied() {
-        assert!(!is_passthrough_ext("mp4"));
-        assert!(!is_passthrough_ext("MP4"));
         assert_eq!(target_extension_and_mime("mp4"), ("ogg", "audio/ogg"));
         assert_eq!(target_extension_and_mime("Mp4"), ("ogg", "audio/ogg"));
     }

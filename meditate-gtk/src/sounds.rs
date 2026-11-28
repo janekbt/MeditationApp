@@ -9,7 +9,6 @@
 //! B.4.5 reuses the same module's row builder for the Preferences
 //! tab in management mode (no selection, delete + rename).
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -18,24 +17,8 @@ use crate::application::MeditateApplication;
 use crate::db::{write_ok, Failed, BellSound, BellSoundCategory};
 use crate::i18n::gettext;
 use crate::name_dialog::{name_dialog, taken_in, NameRow};
+use crate::preview_button::{add_preview_button, Preview, RevertWhen};
 use meditate_core::sound::AudioFileError;
-
-/// Which sound is currently previewing + the play-button widget
-/// showing the Stop icon. Mirrors the `PreviewState` in `vibrations.rs`
-/// so both choosers share the same toggle / supersede / auto-revert
-/// protocol. The portable state machine (which uuid is active, the
-/// auto-revert generation counter) lives in
-/// `meditate_core::sound::PreviewToggle`; this struct adds the
-/// shell-only "which gtk::Button is the active Stop icon" handle so
-/// we know which row to revert.
-#[derive(Default)]
-struct PreviewState {
-    toggle: meditate_core::sound::PreviewToggle,
-    active_btn: Option<gtk::Button>,
-    /// The volume of the bell the chooser is open for: previews play
-    /// at it.
-    volume: meditate_core::bell_volume::BellVolume,
-}
 
 /// Push the bell-sound chooser onto the navigation view in selection
 /// mode. `current_uuid` is the row to mark with a checkmark when
@@ -91,6 +74,8 @@ pub fn push_sounds_chooser(
     let current_uuid_for_rb = current_uuid.clone();
     let on_selected_for_rb = on_selected.clone();
     let rebuilder_for_self = rebuilder.clone();
+    // One for the page: the sound playing outlives a rebuild of the rows.
+    let preview = Preview::default();
     *rebuilder.borrow_mut() = Some(Box::new(move || {
         rebuild_chooser_rows(
             &group_for_rb,
@@ -98,6 +83,7 @@ pub fn push_sounds_chooser(
             &app_for_rb,
             category,
             current_uuid_for_rb.as_deref(),
+            &preview,
             volume,
             &nav_view_for_rb,
             on_selected_for_rb.clone(),
@@ -125,6 +111,7 @@ fn rebuild_chooser_rows(
     app: &MeditateApplication,
     category: BellSoundCategory,
     current_uuid: Option<&str>,
+    preview: &Preview,
     volume: meditate_core::bell_volume::BellVolume,
     nav_view: &adw::NavigationView,
     on_selected: Rc<dyn Fn(String)>,
@@ -168,7 +155,8 @@ fn rebuild_chooser_rows(
         current_uuid: current_uuid.map(std::string::ToString::to_string),
         on_selected,
         nav_view: nav_view.clone(),
-        preview: Rc::new(RefCell::new(PreviewState { volume, ..PreviewState::default() })),
+        preview: preview.clone(),
+        volume,
     };
 
     let sounds = app
@@ -205,10 +193,10 @@ pub struct SelectionContext {
     pub current_uuid: Option<String>,
     pub on_selected: Rc<dyn Fn(String)>,
     pub nav_view: adw::NavigationView,
-    /// Shared across all rows so tapping a different row's Play
-    /// supersedes the previous (single playback slot, single Stop
-    /// icon at any time).
-    preview: Rc<RefCell<PreviewState>>,
+    /// One preview for all rows: another row's Play supersedes it.
+    preview: Preview,
+    /// The volume of the bell the chooser is open for: previews play at it.
+    volume: meditate_core::bell_volume::BellVolume,
 }
 
 /// Build a sound-library row for the chooser: tap-to-pick body
@@ -239,13 +227,17 @@ fn build_sound_row(
         row.add_suffix(&check);
     }
 
-    add_play_button(&row, sound, selection.preview.clone());
+    let playing = sound.clone();
+    let volume = selection.volume;
+    add_preview_button(&row, &sound.uuid.0, gettext("Preview sound"), &selection.preview, crate::sound::stop_preview, move || {
+        RevertWhen::NotPlaying(crate::sound::play_preview(&playing, volume))
+    });
     add_rename_button(&row, sound, app, rebuilder.clone());
     if !sound.is_bundled {
         // Bundled rows stay permanent — the seed re-creates them on
         // every open anyway, and an accidental tombstone could
         // confuse a peer.
-        add_delete_button(&row, sound, app, rebuilder);
+        add_delete_button(&row, sound, app, rebuilder, &selection.preview);
     }
 
     let uuid = sound.uuid.0.clone();
@@ -256,82 +248,6 @@ fn build_sound_row(
         nav_view.pop();
     });
     row
-}
-
-fn add_play_button(
-    row: &adw::ActionRow,
-    sound: &BellSound,
-    preview: Rc<RefCell<PreviewState>>,
-) {
-    // Per-row preview button. Toggle / supersede / auto-revert
-    // protocol via the shared `meditate_core::sound::PreviewToggle`:
-    //   - Tap while idle → start playback, this row's icon flips to
-    //     Stop, recorded as `active_btn`.
-    //   - Tap while playing → toggle off, this row's icon flips
-    //     back to Play.
-    //   - Tap a different row's button while one is playing →
-    //     `active_btn` (the previous row's button) reverts first;
-    //     this row's Play starts and becomes the new `active_btn`.
-    //   - MediaFile transitions to not-playing (natural end / user
-    //     stop / supersede) → `timer_should_revert(gen)` only
-    //     returns true for the natural-end case (no other action
-    //     has bumped the generation), and the icon flips back.
-    let play_btn = gtk::Button::builder()
-        .icon_name("media-playback-start-symbolic")
-        .tooltip_text(gettext("Preview sound"))
-        .css_classes(["flat", "circular"])
-        .valign(gtk::Align::Center)
-        .build();
-    let sound_clone = sound.clone();
-    let preview_for_click = preview.clone();
-    let btn_for_click = play_btn.clone();
-    play_btn.connect_clicked(move |_| {
-        use meditate_core::sound::PreviewAction;
-        let action = preview_for_click
-            .borrow_mut()
-            .toggle
-            .request(sound_clone.uuid.as_str());
-        // The previous Stop-icon button (if any) always reverts
-        // first — either we're toggling it off, or switching to a
-        // different row.
-        if let Some(prev_btn) = preview_for_click.borrow_mut().active_btn.take() {
-            prev_btn.set_icon_name("media-playback-start-symbolic");
-            prev_btn.set_tooltip_text(Some(&gettext("Preview sound")));
-        }
-        match action {
-            PreviewAction::StopOnly => {
-                crate::sound::stop_preview();
-            }
-            PreviewAction::StopAndStart { generation, .. } => {
-                let volume = preview_for_click.borrow().volume;
-                let media = crate::sound::play_preview(&sound_clone, volume);
-                btn_for_click.set_icon_name("media-playback-stop-symbolic");
-                btn_for_click.set_tooltip_text(Some(&gettext("Stop preview")));
-                preview_for_click.borrow_mut().active_btn = Some(btn_for_click.clone());
-
-                // Auto-revert when this play's MediaFile reaches
-                // not-playing. `timer_should_revert` no-ops if the
-                // user already tapped Stop / a different row in the
-                // meantime — generation will have advanced past
-                // `generation` and the call returns false.
-                let preview_for_notify = preview_for_click.clone();
-                media.connect_notify_local(Some("playing"), move |m, _| {
-                    if m.is_playing() {
-                        return;
-                    }
-                    let mut state = preview_for_notify.borrow_mut();
-                    if state.toggle.timer_should_revert(generation) {
-                        if let Some(btn) = state.active_btn.take() {
-                            btn.set_icon_name("media-playback-start-symbolic");
-                            btn.set_tooltip_text(Some(&gettext("Preview sound")));
-                        }
-                    }
-                });
-            }
-            PreviewAction::NoOp => {}
-        }
-    });
-    row.add_suffix(&play_btn);
 }
 
 fn add_rename_button(
@@ -360,6 +276,7 @@ fn add_delete_button(
     sound: &BellSound,
     app: &MeditateApplication,
     rebuilder: crate::Rebuilder,
+    preview: &Preview,
 ) {
     let delete_btn = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
@@ -369,8 +286,9 @@ fn add_delete_button(
         .build();
     let app = app.clone();
     let uuid = sound.uuid.0.clone();
+    let preview = preview.clone();
     delete_btn.connect_clicked(move |btn| {
-        present_delete_dialog(btn, &app, &uuid, rebuilder.clone());
+        present_delete_dialog(btn, &app, &uuid, rebuilder.clone(), preview.clone());
     });
     row.add_suffix(&delete_btn);
 }
@@ -569,16 +487,7 @@ fn present_import_confirm_dialog(
         row_for_click.entry.set_sensitive(false);
         btn.set_sensitive(false);
 
-        let spinner = adw::Spinner::new();
-        let label = gtk::Label::new(Some(&gettext("Converting…")));
-        let busy_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .spacing(8)
-            .halign(gtk::Align::Center)
-            .build();
-        busy_box.append(&spinner);
-        busy_box.append(&label);
-        btn.set_child(Some(&busy_box));
+        show_converting(btn);
 
         // Off-thread: copy or transcode the file. !Send GTK widgets
         // stay on the main thread inside the spawn_local closure;
@@ -591,14 +500,9 @@ fn present_import_confirm_dialog(
                 do_import_io(&source)
             }).await;
 
-            match import_result {
-                Ok(Ok((new_uuid, dest_path, mime))) => return store(new_uuid, dest_path, mime),
-                Ok(Err(AudioFileError::NoAudioTrack)) => {
-                    crate::db::show_toast(&anchor, gettext("This file has no audio track"));
-                }
-                Ok(Err(AudioFileError::TooLargeToSync)) => crate::db::show_toast(&anchor, crate::guided::too_large_to_sync()),
-                Ok(Err(AudioFileError::Other(e))) => crate::db::show_toast(&anchor, gettext("Import failed: {error}").replace("{error}", &e)),
-                Err(_) => crate::db::show_toast(&anchor, gettext("Import worker died")),
+            match import_result.unwrap_or_else(|_| Err(AudioFileError::Other("import worker died".into()))) {
+                Ok((new_uuid, dest_path, mime)) => return store(new_uuid, dest_path, mime),
+                Err(e) => crate::db::show_toast(&anchor, crate::sound::audio_error_text(&e)),
             }
             // A failed conversion used up its pick: a retry starts anew.
             dialog.force_close();
@@ -629,11 +533,9 @@ fn do_import_io(
     let (dest_ext, mime) = meditate_core::sound::target_extension_and_mime(&source_ext);
 
     let new_uuid = crate::db::mint_uuid();
-    let dest_dir = gtk::glib::user_data_dir()
-        .join("meditate")
-        .join("sounds");
+    let dest_dir = crate::sync_runner::local_sounds_dir();
     std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let dest_path = dest_dir.join(format!("{new_uuid}.{dest_ext}"));
+    let dest_path = meditate_core::audio_files::custom_sound_path(&dest_dir, &new_uuid, dest_ext);
 
     if dest_ext == source_ext.as_str() {
         // Don't use std::fs::copy — it follows symlinks at the
@@ -643,7 +545,7 @@ fn do_import_io(
         // pre-existing or symlinked destination.
         meditate_core::sound::safe_copy_no_follow(source, &dest_path)
             .map_err(|e| e.to_string())?;
-    } else if let Err(e) = transcode_to_ogg(source, &dest_path) {
+    } else if let Err(e) = transcode_to_ogg(source, &dest_path, None) {
         let _ = std::fs::remove_file(&dest_path);
         return Err(e);
     }
@@ -651,28 +553,37 @@ fn do_import_io(
     Ok((new_uuid, dest_path, mime))
 }
 
-/// Build a one-shot gst pipeline that decodes `source` (any format
-/// gst can read), re-encodes it to OGG/Vorbis at quality 0.4, and
-/// writes the result to `dest`. Runs synchronously on the calling
-/// thread — for ~10 MB inputs this is a few seconds even on the
-/// Librem 5, which is acceptable for a one-time import flow.
+/// The import button while its file converts: a spinner and "Converting…".
+pub(crate) fn show_converting(btn: &gtk::Button) {
+    let busy = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .halign(gtk::Align::Center)
+        .build();
+    busy.append(&adw::Spinner::new());
+    busy.append(&gtk::Label::new(Some(&gettext("Converting…"))));
+    btn.set_child(Some(&busy));
+}
+
+/// Decode `source` (any format gst reads) and write it to `dest` as
+/// OGG/Vorbis at quality 0.4, keeping its channels; runs on the
+/// calling thread. `cancel` is polled every 250 ms: when it flips the
+/// pipeline stops and this returns `Cancelled`.
 ///
-/// Pipeline:
 ///   filesrc ! decodebin ! audioconvert ! audioresample !
 ///   vorbisenc quality=0.4 ! oggmux ! filesink
 ///
-/// Crucially uses `decodebin` (legacy), not `decodebin3`. The newer
-/// element has a known race in `mq_slot_handle_stream_start` that
-/// aborts the process on certain MP3 streams (gst 1.26.x). Since
-/// `vorbisenc` + `oggmux` produce a clean single-stream OGG, the
-/// transcoded file then plays back through gtk::MediaFile without
-/// touching the buggy code path.
-fn transcode_to_ogg(
+/// Legacy `decodebin`, not `decodebin3`: the newer element has a race
+/// in `mq_slot_handle_stream_start` that aborts the process on some
+/// MP3 streams (gst 1.26.x).
+pub(crate) fn transcode_to_ogg(
     source: &std::path::Path,
     dest: &std::path::Path,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> std::result::Result<(), AudioFileError> {
-    use gstreamer as gst;
     use gst::prelude::*;
+    use gst::MessageView::{Eos, Error};
+    use gstreamer as gst;
 
     gst::init().map_err(|e| format!("gst init failed: {e}"))?;
 
@@ -688,27 +599,6 @@ fn transcode_to_ogg(
         .map_err(|e| format!("create filesrc: {e}"))?;
     let decodebin = make("decodebin")?;
     let audioconvert = make("audioconvert")?;
-    // EBU R128 loudness normalisation — same -16 LUFS / 11 LU range /
-    // -1.5 dBTP target the bundled set is encoded at, so an imported
-    // metal singing bowl can't end up twice as loud as a bundled
-    // woodblock click. Optional: the element ships in gst-plugins-bad
-    // and is present in the freedesktop-sdk flatpak runtime we deploy
-    // to, but Debian Trixie's 1.26.2 packages plugins-bad without it.
-    // Falling through silently keeps `cargo run` working on the dev
-    // laptop; the production import path on the phone gets the
-    // normalisation.
-    let audioloudnorm = gst::ElementFactory::make("audioloudnorm")
-        .property("loudness-target", -16.0_f64)
-        .property("loudness-range-target", 11.0_f64)
-        .property("true-peak-target", -1.5_f64)
-        .build()
-        .ok();
-    if audioloudnorm.is_none() {
-        meditate_core::log(
-            "transcode.to_ogg",
-            "audioloudnorm element not registered — skipping loudness-normalisation step",
-        );
-    }
     let audioresample = make("audioresample")?;
     let vorbisenc = gst::ElementFactory::make("vorbisenc")
         .property("quality", 0.4f32)
@@ -720,26 +610,17 @@ fn transcode_to_ogg(
         .build()
         .map_err(|e| format!("create filesink: {e}"))?;
 
-    // Build the post-decodebin chain dynamically so the pipeline
-    // is identical whether or not audioloudnorm is in the registry.
-    let mut chain: Vec<&gst::Element> = vec![&audioconvert];
-    if let Some(ln) = audioloudnorm.as_ref() {
-        chain.push(ln);
-    }
-    chain.extend([&audioresample, &vorbisenc, &oggmux, &filesink]);
-
-    pipeline
-        .add(&filesrc).map_err(|e| e.to_string())?;
-    pipeline
-        .add(&decodebin).map_err(|e| e.to_string())?;
-    for el in &chain {
-        pipeline.add(*el).map_err(|e| e.to_string())?;
+    let chain = [&audioconvert, &audioresample, &vorbisenc, &oggmux, &filesink];
+    pipeline.add(&filesrc).map_err(|e| e.to_string())?;
+    pipeline.add(&decodebin).map_err(|e| e.to_string())?;
+    for el in chain {
+        pipeline.add(el).map_err(|e| e.to_string())?;
     }
     filesrc.link(&decodebin).map_err(|e| e.to_string())?;
-    gst::Element::link_many(&chain).map_err(|e| e.to_string())?;
+    gst::Element::link_many(chain).map_err(|e| e.to_string())?;
 
-    // decodebin produces its source pad lazily once the input is
-    // typefind-ed, so we link it to audioconvert's sink in pad-added.
+    // decodebin adds its source pads once typefind knows the input;
+    // the audio one is linked in pad-added.
     connect_audio_pads(&decodebin, &audioconvert)?;
 
     pipeline
@@ -748,10 +629,15 @@ fn transcode_to_ogg(
 
     let bus = pipeline
         .bus()
-        .ok_or("pipeline missing bus".to_string())?;
+        .ok_or_else(|| "pipeline missing bus".to_string())?;
     let mut transcode_err: Option<AudioFileError> = None;
-    for msg in bus.iter_timed(gst::ClockTime::NONE) {
-        use gst::MessageView::*;
+    let timeout = gst::ClockTime::from_mseconds(250);
+    loop {
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(AudioFileError::Cancelled);
+        }
+        let Some(msg) = bus.timed_pop(timeout) else { continue };
         if is_no_audio_message(&msg) {
             transcode_err = Some(AudioFileError::NoAudioTrack);
             break;
@@ -855,6 +741,7 @@ fn present_delete_dialog(
     app: &MeditateApplication,
     uuid: &str,
     rebuilder: crate::Rebuilder,
+    preview: Preview,
 ) {
     let dialog = adw::AlertDialog::builder()
         .heading(gettext("Delete Sound?"))
@@ -871,10 +758,11 @@ fn present_delete_dialog(
     let anchor_for_failure = anchor.clone();
     dialog.connect_response(None, move |_, id| {
         if id != "delete" { return; }
-        let deleted = app.with_db(|db| db.delete_bell_sound(&uuid));
-        if write_ok(&anchor_for_failure, "sound.delete", deleted, Failed::Delete) {
-            meditate_core::audio_files::remove_sound_files(&crate::sync_runner::local_sounds_dir(), &uuid);
+        if preview.borrow_mut().stop_if(&uuid) {
+            crate::sound::stop_preview();
         }
+        let deleted = app.with_db(|db| db.delete_bell_sound_with_files(&uuid, &crate::sync_runner::local_sounds_dir()));
+        write_ok(&anchor_for_failure, "sound.delete", deleted, Failed::Delete);
         if let Some(rb) = rebuilder.borrow().as_ref() {
             rb();
         }
@@ -887,15 +775,30 @@ fn present_delete_dialog(
 mod tests {
     use super::*;
 
-    // mp4 import (issue #2): the bell transcode path (mono +
-    // loudness-normalised) on the same fixtures as guided.rs.
+    /// A deleted sound's preview stops before the write, as on the
+    /// phone, so it also stops when the delete fails.
+    #[test]
+    fn the_sound_delete_stops_its_preview_first() {
+        use crate::source_test::{fn_body, source};
+        let src = source("src/sounds.rs");
+        let body = fn_body(&src, "present_delete_dialog");
+        let stop = body.find("if preview.borrow_mut().stop_if(&uuid) {\n            crate::sound::stop_preview();").expect("stops its preview");
+        assert!(stop < body.find("db.delete_bell_sound").unwrap());
+        // One preview per page: a rebuild after a rename, import or
+        // delete keeps knowing what plays.
+        assert!(!fn_body(&src, "rebuild_chooser_rows").contains("Preview::default()"));
+        assert_eq!(fn_body(&src, "push_sounds_chooser").matches("Preview::default()").count(), 1);
+    }
+
+    // mp4 import (issue #2): the transcode without a cancel, as bells
+    // run it, on the same fixtures as guided.rs.
     fn bell_transcode(name: &str) -> Result<u32, AudioFileError> {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
             .join(name);
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("out.ogg");
-        transcode_to_ogg(&src, &dest)?;
+        transcode_to_ogg(&src, &dest, None)?;
         crate::guided::probe_duration_secs(&dest)
     }
 

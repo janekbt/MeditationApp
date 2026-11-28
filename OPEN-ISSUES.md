@@ -23,12 +23,12 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
 | [ ] | W. Sync that stops on one bad item | #164, #165, #172, #173, #188, #192, #263-#268 | one bad file or event blocks sync |
 | [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
-| [ ] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #390, #493 | freezes and silent audio errors |
+| [ ] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [ ] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
 | [ ] | KK. Android screen recreate and widget (manifest: ask first) | #406, #424, #435, #445, #449, #450 | rotation, recreate and widget taps |
 | [ ] | T. Text that doesn't fit | #159, #434, #452, #462, #463, #436 | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #517, #477, #511, #147 | controls some users can't reach |
-| [ ] | MM. Linux small ones | #348, #391, #492, #350, #393 | stale screens, leaks, warnings |
+| [ ] | MM. Linux small ones | #348, #391, #492, #350, #393, #529, #530 | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
 | [ ] | X. Release pipeline (ask first) | #168, #169, #201, #209 | builds that aren't what F-Droid or users get |
 | [ ] | Y2. Slint text fields (upstream) | #196, #198, #210 | a long press that selects nothing, a key that does nothing |
@@ -44,11 +44,11 @@ Answer these once; each batch waits only for its own.
 - #436 (T): should pt-PT get the pt_BR translation, and zh-Hant/zh-TW the zh_CN one, or stay English?
 - #473 (GG): fix the 12-hour AM/PM at Meditate's call site now, or wait for the Slint AM/PM fix upstream (parked)?
 - #490 (P11): a failed seed at startup: open anyway and tell the user, or refuse the database as Linux does?
-- #493 (II): normalise imported bells to -16 LUFS on both apps, or on neither?
+- #493 (II): normalise imported bells to -16 LUFS on both apps (a new GStreamer module and Android code), or leave them as they are, as today on both?
 - #164 (W): should a newer peer's unknown value keep blocking the pull on purpose, or be skipped and kept for a later build?
 - #445 (KK): fix the rotation during a file pick in the manifest (protected) or in Kotlin only?
-- REFACTORING #85: should a ringing end bell keep ringing when its settings change? #197: plain show/hide without the slide? #171: `synchronous=FULL` around Save and Edit?
-- Protected build files (ask first): REFACTORING #167 and #175, #440 (bells as Gradle assets), #441 (Kotlin tests in Gradle), batches X and AA.
+- REFACTORING #197: plain show/hide without the slide? #171: `synchronous=FULL` around Save and Edit?
+- Protected build files (ask first): REFACTORING #167 and #175, the bundled bell OGGs as Gradle assets instead of compiled in (left from REFACTORING #440), #441 (Kotlin tests in Gradle), batches X and AA.
 - REFACTORING "Considered and rejected": now that every refactor gets done eventually, should any of those come back?
 
 ---
@@ -386,13 +386,8 @@ GStreamer work on the main thread, previews and errors that are lost.
 - Scenario (plausible, not measured): in the Flatpak without the pulse provider, each interval bell rings late and the timer display stutters.
 - Fix: cache the answer and update it from device-changed messages, or query off the main thread before the bell.
 
-### #390 A guided preview skips the Bluetooth lead-in and leaves the previous row's button on Stop
-- Where: `play_preview_for_guided_file` (`sound.rs:165-181`) calls `set_playing(true)` instead of `start()` and doesn't `notify("playing")` on the media it replaces; `play_preview` (135-150) does both.
-- Scenario: on Bluetooth headphones the first second of a guided preview is lost; a bell preview replaced by a guided one keeps its Stop icon.
-- Fix: one `play_in_preview_slot` (#375).
-
-### #493 A bell imported on Linux is louder than the same file imported on Android
-- GTK normalises to -16 LUFS (`audioloudnorm`, `sounds.rs:742-846`); Android's `MeditateGuidedImport.transcodeToOpusOgg` doesn't. The synced file depends on the importing device. Decide the rule in core (#441's import passthrough, #372).
+### #493 Imported bells are not loudness-normalised
+- Neither app normalises an imported bell: Linux's `audioloudnorm` branch never ran (the element is missing from the GNOME 51 runtime, checked 2026-11-28) and went in library-files; Android's `transcodeToOpusOgg` never did. The bundled bells are at -16 LUFS, so a loud import can stand out. Normalising would need a GStreamer module in the Flatpak manifest and the same on Android.
 
 ## JJ. Guided files and Local Folder
 
@@ -527,6 +522,14 @@ Z (#147, small touch targets) is part of this package.
 
 ### #492 Linux never withdraws "Meditation Complete"
 - It is sent with the id `timer-done` (`timer/imp.rs:2559`) and never withdrawn; Android clears it when the app comes back (`service::clear_complete`). After saving, the notification stays in GNOME's list (plausible: not checked on the desktop).
+
+### #529 A bell file without an extension is stored as WAV on Linux
+- Where: `sounds.rs::do_import_io` defaults a missing extension to `wav`, so the file is copied unchanged as `<uuid>.wav` with `audio/wav`, whatever it holds; the phone (`app.rs::import_dest`) converts it to `.ogg`. Found by /code-review of library-files (2026-11-28).
+- Fix: default to an empty extension, so it is converted as on the phone.
+
+### #530 Deleting a guided file or a pattern on Linux keeps its preview playing
+- Where: `guided.rs` and `vibrations.rs` delete handlers never stop the list's preview; the sound list does since library-files (`PreviewState::stop_if`), and the phone stops a guided preview on delete. Found by /code-review of library-files (2026-11-28).
+- Fix: `if preview.borrow_mut().stop_if(&uuid) { stop }` before each delete, as `sounds.rs::present_delete_dialog`.
 
 ### #350 Two `#[allow(deprecated)]`, against the no-suppression rule
 - `window/imp.rs:1065` (`set_help_overlay`/`ShortcutsWindow`) and `application.rs:215` (`style_context_add_provider_for_display`, which is the non-deprecated function, so that one is stale). Fix the cause or drop it. Same class: #393.

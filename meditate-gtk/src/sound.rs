@@ -4,16 +4,15 @@ use gtk::{glib, prelude::*};
 
 use crate::application::MeditateApplication;
 use crate::db::BellSound;
-use meditate_core::bell_volume::{BellSlot, BellVolume};
+use meditate_core::bell_volume::BellVolume;
 use crate::i18n::gettext;
 
 thread_local! {
-    /// Keeps the currently-playing (or pre-warmed) end-sound MediaFile alive.
+    /// Keeps the playing end bell's MediaFile alive.
     static CURRENT_MEDIA: RefCell<Option<gtk::MediaFile>> = const { RefCell::new(None) };
     /// Holds the active starting-bell MediaFile so the playback isn't
-    /// dropped before the bell finishes. Kept separate from
-    /// CURRENT_MEDIA so playing the starting bell doesn't clobber the
-    /// pre-warmed end-sound MediaFile that lives there.
+    /// dropped before the bell finishes; separate from CURRENT_MEDIA so
+    /// the two never stop each other.
     static STARTING_MEDIA: RefCell<Option<gtk::MediaFile>> = const { RefCell::new(None) };
     /// Vec of in-flight interval-bell MediaFiles. Two bells whose
     /// boundaries land on the same second both play to completion —
@@ -22,11 +21,10 @@ thread_local! {
     /// itself from this vec via notify::ended once playback finishes.
     /// stop_all drains the vec on Save/Discard. Kept separate from
     /// CURRENT_MEDIA and STARTING_MEDIA so in-session bells don't
-    /// clobber the completion-sound preload or the starting bell.
+    /// cut the end or starting bell.
     static INTERVAL_MEDIA: RefCell<Vec<gtk::MediaFile>> = const { RefCell::new(Vec::new()) };
-    /// Single slot for the bell-sound chooser's per-row preview.
-    /// Mono playback (one preview at a time) — tapping a different
-    /// row's play button stops the previous. Kept separate from the
+    /// The one preview slot: a sound or guided file's row, a Volume
+    /// row. One preview at a time, a new one stops the previous. Kept separate from the
     /// in-session slots so a preview in Settings can't fight with a
     /// running session's audio.
     static PREVIEW_MEDIA: RefCell<Option<gtk::MediaFile>> = const { RefCell::new(None) };
@@ -119,22 +117,29 @@ pub fn stop_all() {
     stop_preview();
 }
 
-/// Play a bell-sound row as a preview. Used by the bell-sound
-/// chooser's per-row Play/Stop button. Mono — a new preview stops
-/// the previous, so users can scrub through a list without stacking
-/// sounds. Uses `media_for_bell_sound` so custom rows resolve to
-/// the canonical local path derived from uuid+mime, not the stored
-/// `file_path` (which is the importing device's absolute path and
-/// doesn't resolve on a peer that synced the row).
-///
-/// Returns the MediaFile so the caller can connect a notify::playing
-/// listener and revert its button icon when playback ends (whether
-/// via user stop, end of file, or a different row's Play taking
-/// over the slot).
+/// Play a bell sound at `volume` as the preview: a chooser row's Play.
+/// Custom rows resolve to the local path from uuid and mime, never the
+/// stored `file_path` (the importing device's path). The caller watches
+/// the returned player to turn its button back.
 pub fn play_preview(sound: &BellSound, volume: BellVolume) -> gtk::MediaFile {
+    let media = media_for_bell_sound(sound, volume);
+    play_in_preview_slot(&media);
+    media
+}
+
+/// Play a guided file's local audio as the preview.
+pub fn play_guided_preview(file: &crate::db::GuidedFile) -> gtk::MediaFile {
+    let path = meditate_core::audio_files::guided_file_path(&crate::sync_runner::local_guided_dir(), file.uuid.as_str());
+    let media = gtk::MediaFile::for_file(&gtk::gio::File::for_path(&path));
+    wire_audio_error_handler(&media, &file.name);
+    play_in_preview_slot(&media);
+    media
+}
+
+/// One preview at a time: `media` replaces the previous one and starts.
+fn play_in_preview_slot(media: &gtk::MediaFile) {
     // Each preview is one tap: it may tell of its own failure.
     rearm_audio_error_toast();
-    let media = media_for_bell_sound(sound, volume);
     PREVIEW_MEDIA.with(|cell| {
         if let Some(old) = cell.replace(Some(media.clone())) {
             old.set_playing(false);
@@ -142,42 +147,21 @@ pub fn play_preview(sound: &BellSound, volume: BellVolume) -> gtk::MediaFile {
             old.notify("playing");
         }
     });
-    start(&media);
-    media
+    start(media);
 }
 
-/// Play a guided-meditation file as a preview. Used by the guided-
-/// files chooser's per-row Play/Stop button. Shares the chooser
-/// preview slot with bell-sound previews (the user only has one
-/// chooser open at a time; if both somehow overlapped the supersede
-/// semantics still hold).
-///
-/// Derives the local path from `uuid` rather than trusting the
-/// stored `file_path` — the import path writes to
-/// `$XDG_DATA_HOME/meditate/guided/<uuid>.ogg`, but the row's
-/// `file_path` column is the *importing* device's absolute path at
-/// that moment, which doesn't resolve cleanly after a sync from a
-/// peer or after an XDG-dir relocation. Same trick as
-/// `media_for_bell_sound`.
-///
-/// Returns the MediaFile so the caller can listen for notify::playing
-/// transitions through the shared `PreviewToggle` and revert the
-/// row's icon.
-pub fn play_preview_for_guided_file(file: &crate::db::GuidedFile) -> gtk::MediaFile {
-    rearm_audio_error_toast();
-    let local_path = meditate_core::audio_files::guided_file_path(
-        &crate::sync_runner::local_guided_dir(),
-        file.uuid.as_str(),
-    );
-    let media = gtk::MediaFile::for_file(&gtk::gio::File::for_path(&local_path));
-    wire_audio_error_handler(&media, &file.name);
-    PREVIEW_MEDIA.with(|cell| {
-        if let Some(old) = cell.replace(Some(media.clone())) {
-            old.set_playing(false);
+/// What the user reads when importing an audio file failed.
+pub fn audio_error_text(e: &meditate_core::sound::AudioFileError) -> String {
+    use meditate_core::sound::AudioFileError;
+    match e {
+        AudioFileError::NoAudioTrack => gettext("This file has no audio track"),
+        AudioFileError::TooLargeToSync => crate::guided::too_large_to_sync(),
+        AudioFileError::Cancelled => gettext("Import failed"),
+        AudioFileError::Other(e) => {
+            meditate_core::log("audio.import", e);
+            gettext("Import failed")
         }
-    });
-    media.set_playing(true);
-    media
+    }
 }
 
 /// Stop the active preview, if any. Called by the chooser page
@@ -200,19 +184,10 @@ pub fn stop_preview() {
     });
 }
 
-/// Resolve a bell-sound UUID through the bell_sounds library.
-/// Returns `None` if the uuid is empty or no row has it (e.g.,
-/// post-wipe a stale "bowl" string would miss every UUID, and
-/// playback silently no-ops — the user re-picks via the chooser).
+/// The bell sound with `uuid`, or `None` when no row has it (a stale
+/// uuid after a wipe plays nothing; the user picks again).
 fn lookup_bell_sound_by_uuid(app: &MeditateApplication, uuid: &str) -> Option<BellSound> {
-    if uuid.is_empty() {
-        return None;
-    }
-    app.with_db(super::db::Database::list_bell_sounds)
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|s| s.uuid == uuid)
+    app.with_db(|db| db.find_bell_sound(uuid)).and_then(|r| r.ok().flatten())
 }
 
 /// Build a MediaFile from a BellSound row.
@@ -233,7 +208,7 @@ fn media_for_bell_sound(sound: &BellSound, volume: BellVolume) -> gtk::MediaFile
         &crate::sync_runner::local_sounds_dir(),
         crate::db::bundled_bell_resource,
     ) {
-        Some(BellSoundFile::Bundled(resource)) => gtk::MediaFile::for_resource(resource),
+        Some(BellSoundFile::Bundled(resource)) => gtk::MediaFile::for_resource(&resource),
         Some(BellSoundFile::Local(path)) => {
             gtk::MediaFile::for_file(&gtk::gio::File::for_path(&path))
         }
@@ -278,30 +253,8 @@ pub fn rearm_audio_error_toast() {
     AUDIO_ERROR_TOASTED.with(|c| c.set(false));
 }
 
-/// Construct the MediaFile for the configured end bell and cache
-/// it. Called at startup and whenever the sound setting changes.
-/// We deliberately do NOT start playback here — earlier attempts to
-/// "pre-warm" the pipeline with `set_playing(true)` + idle-pause
-/// could produce an audible click on some PipeWire configurations
-/// because playback starts before the idle pause fires. The first
-/// `play_end_bell()` call pays a small cold-start delay (~200 ms),
-/// which is imperceptible at the end of a meditation session.
-pub fn preload_end_bell(app: &MeditateApplication, mode: meditate_core::SessionMode) {
-    let Some(bell) = app.with_db(|db| meditate_core::bells::slot_bell_or_default(db, BellSlot::End(mode))) else { return; };
-    let (uuid, volume) = (bell.cue.sound_uuid.0, bell.cue.volume);
-    let media_opt = lookup_bell_sound_by_uuid(app, &uuid).map(|s| media_for_bell_sound(&s, volume));
-    CURRENT_MEDIA.with(|cell| {
-        if let Some(old) = cell.replace(media_opt) {
-            old.set_playing(false);
-        }
-    });
-}
 
-/// Play the end bell by an explicit `uuid` — the post-migration
-/// path where the Session's end bell effect carries the
-/// resolved sound uuid. Loads on the spot (no pre-warm reuse;
-/// that's reserved for the `play_end_bell` entry the gtk app
-/// preloads against the user's currently-configured uuid).
+/// Play the end bell `uuid` at `volume`, in the end-bell slot.
 pub fn play_end_bell_uuid(uuid: &str, volume: BellVolume, app: &MeditateApplication) -> Duration {
     let Some(sound) = lookup_bell_sound_by_uuid(app, uuid) else {
         return Duration::ZERO;
@@ -310,9 +263,8 @@ pub fn play_end_bell_uuid(uuid: &str, volume: BellVolume, app: &MeditateApplicat
     swap_and_play(media)
 }
 
-/// Play the starting bell by an explicit `uuid`. Mirror of
-/// `play_end_bell_uuid` but routed through `STARTING_MEDIA` so the
-/// pre-warmed end-bell pipeline in `CURRENT_MEDIA` isn't disturbed.
+/// Play the starting bell `uuid` at `volume`, in its own slot so the
+/// end bell in `CURRENT_MEDIA` isn't stopped.
 pub fn play_starting_uuid(uuid: &str, volume: BellVolume, app: &MeditateApplication) -> Duration {
     let Some(sound) = lookup_bell_sound_by_uuid(app, uuid) else {
         return Duration::ZERO;
@@ -529,17 +481,7 @@ fn monitor_devices() -> Option<gstreamer::glib::List<gstreamer::Device>> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-
-    fn source(rel: &str) -> String {
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
-    }
-
-    /// The body of `fn name` in `src`, up to the next top-level item.
-    fn fn_body<'a>(src: &'a str, name: &str) -> &'a str {
-        let start = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no fn {name}"));
-        let end = src[start..].find("\n}\n").map_or(src.len(), |e| start + e);
-        &src[start..end]
-    }
+    use crate::source_test::{fn_body, source};
 
     /// A player in the error state never plays again, so restarting it
     /// would leave the bell silent; one another preview took over is
@@ -585,7 +527,7 @@ mod tests {
         assert!(stop.contains("lead.waiting.retain(|w| w != &m);"));
         // A preview stopped while it waits never played; its button still hears it.
         assert!(stop.contains("m.notify(\"playing\");"));
-        assert!(fn_body(&src, "play_preview").contains("old.notify(\"playing\");"), "a replaced waiting preview too");
+        assert!(fn_body(&src, "play_in_preview_slot").contains("old.notify(\"playing\");"), "a replaced waiting preview too");
         let bt = fn_body(&src, "default_output_is_bluetooth");
         // The sound server only: the full monitor opens every ALSA card in the sandbox (2 s for a sleeping HDMI one).
         assert!(bt.contains("gstreamer::DeviceProviderFactory::by_name(\"pulsedeviceprovider\")"));
@@ -668,6 +610,34 @@ mod tests {
         }
     }
 
+    /// An unexpected import error says "Import failed" and leaves its
+    /// technical text to Diagnostics (the log is process-wide, so its
+    /// call is checked in the source).
+    #[test]
+    fn an_unexpected_audio_error_says_import_failed() {
+        use meditate_core::sound::AudioFileError;
+        assert_eq!(super::audio_error_text(&AudioFileError::Other("qtdemux: bad atom".into())), "Import failed");
+        assert_eq!(super::audio_error_text(&AudioFileError::NoAudioTrack), "This file has no audio track");
+        assert_eq!(super::audio_error_text(&AudioFileError::TooLargeToSync), "Over 100 MB, too large to sync");
+        let src = source("src/sound.rs");
+        assert!(fn_body(&src, "audio_error_text").contains("meditate_core::log(\"audio.import\", e);"));
+    }
+
+    /// A guided preview takes the preview slot the way a bell preview
+    /// does: the replaced one hears it stopped, and it starts through
+    /// `start`, so a Bluetooth output gets its lead-in first (#390).
+    #[test]
+    fn every_preview_plays_through_one_slot() {
+        let src = source("src/sound.rs");
+        let slot = fn_body(&src, "play_in_preview_slot");
+        assert!(slot.contains("old.set_playing(false);\n            // One still waiting for its lead-in never played; its row hears it.\n            old.notify(\"playing\");"));
+        assert!(slot.contains("start(media);"));
+        assert!(fn_body(&src, "play_preview").contains("play_in_preview_slot(&media);"));
+        assert!(fn_body(&src, "play_guided_preview").contains("play_in_preview_slot(&media);"));
+        assert_eq!(src.matches("PREVIEW_MEDIA.with(|cell| {\n        if let Some(old) = cell.replace(").count(), 1, "one slot swap");
+        assert!(source("src/guided.rs").contains("crate::sound::play_guided_preview(&playing)"));
+    }
+
     /// Every bell player comes from `media_for_bell_sound`, which applies
     /// the bell volume, so no bell path can skip it. The only other
     /// player is the guided-file preview: voice audio, not a bell.
@@ -686,7 +656,7 @@ mod tests {
             .collect();
         assert!(
             // The lead-in noise plays at its own fixed level, not a bell's.
-            creators.iter().all(|f| ["media_for_bell_sound", "play_preview_for_guided_file", "lead_in"].contains(f)),
+            creators.iter().all(|f| ["media_for_bell_sound", "play_guided_preview", "lead_in"].contains(f)),
             "MediaFile created outside media_for_bell_sound: {creators:?}",
         );
         assert!(

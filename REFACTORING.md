@@ -41,7 +41,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P4. Names and dialogs | done: one-name-dialog (#358, #374, #415, #486), one-dialog-frame (#465) | DD, FF |
 | [x] | P5. Session engine | done: one-session-end (#270, #271, #273, #275, #313, the end half of #430), one-android-session (#429, #394, #395, #272, the rest of #430), bells-that-ring (#269, and OPEN-ISSUES #279, #280, #293), ring-steps (#274, measured on the Librem 5 first, and #289's `rings_before` half) | HH |
 | [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
-| [ ] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); open: #355, #356, #371, #372, #402, #440, #480, #481, #439, #375, #288 | JJ, II |
+| [ ] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); open: #480, #371, #481, #439, #372's guided delete | JJ, II |
 | [ ] | P8. Sync core | #252, #253, #254, #255, #256, #257, #258, #259, #260, #261, #403 | W, Q |
 | [ ] | P9. Stats and Log | #294, #295, #296, #297, #329, #330, #332, #334, #335, #398, #456, #457, #220, #236, #496 | T; bug #308 (the Stats page) |
 | [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
@@ -52,6 +52,15 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308 (the other reads), the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #87, #157, #167, #171, #175, #197, R12 |  |
+
+## Hardware tests after the refactoring
+
+Checks only a person with the device can do (sound, vibration, Bluetooth, a real phone) are collected here and done once, after the last package, instead of after each change. A refactor change commits after its simulated tests; its hardware-only checks go here with the change's name. Remove a line once it passed; a failure is fixed right there, during that test round.
+
+- one-breath-rule (2026-11-27), if not done yet: phone, Box Breath, Bells page: switch on "Cues during phases", give Inhale a sound and Exhale a vibration, start a short session: each phase change rings or vibrates as set, Inhale from the first second.
+- library-files (2026-11-28): Linux, Bluetooth headphones, lead-in on (Preferences): import a guided file in Manage Files, press its Play: the start is heard in full after the short noise. Preview a bell in a bell chooser first, then the guided file: the bell's row shows Play again.
+- library-files (2026-11-28): Linux, bell chooser: preview a sound, rename another one: the playing row shows Stop; delete the playing sound: it goes quiet.
+- library-files (2026-11-28): phone: import a WAV as a bell sound, preview it; after a sync it plays on the laptop too.
 
 ## Findings
 
@@ -263,13 +272,6 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 - Where: `vibration.rs:339-415` (`EDITOR_HIT_RADIUS_PX`, `nearest_point`, `snap_intensity`) is used only by Android; gtk `vibration_editor.rs:38, 350-363, 391` keeps its own radius, hit test and snap. Two snaps to the 10 % grid: `quantise_amplitude` (78, with a `+1e-6` bias) and `snap_intensity` (390, without), which can differ at a half step; the lerp exists twice (`sample_line_at` 196, `resample_envelope` 271-279, which also repeats `point_x_fraction` 343). `chunk_start_offset_ms` (184) recomputes the stride `split_into_chunks` (159) uses; its only caller (gtk `vibration.rs:221`) calls both.
 - Fix: GTK uses the core helpers; one snap; one `lerp_at`; `split_into_chunks` returns `(offset_ms, chunk)` pairs.
 
-#### #288 sound.rs
-- Related: #355 (bell-sound import, delete and name checks into core: do the name rule there).
-- `is_passthrough_ext` (140) is called only by tests; `target_extension_and_mime` (174) repeats the wav/ogg rule with a redundant `"ogg"` arm. Kotlin re-decides it from the folder name (`MeditateGuidedImport.kt:111-118`); Rust could hand Kotlin the decision.
-- `safe_copy_no_follow` (240-273) is `std::io::copy` by hand, and unlike it stops on `Interrupted` (then deletes the half copy).
-- `display_name_from_path` (215) is dead and returns English "Custom sound" (typed-key rule); `mime_matches` (51) is test-only; extension checks allocate lowercase strings where `eq_ignore_ascii_case` (as at 159) does.
-- `sound.rs:15` and `vibration.rs:43` re-export `preview::{PreviewAction, PreviewToggle}` "for back-compat"; four gtk files use them, android imports `preview` directly.
-
 #### #289 Smaller ones
 - Done in one-bell-address (2026-11-13) except three, kept on purpose there (a reason each); moved to P15 when P6 closed (2026-11-27):
   - `ModeSetupVisibility` (`preset_config.rs`) has eight fields from three booleans; each names one Setup row's decision, three booleans would move the row rules into both apps.
@@ -458,19 +460,6 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 - Problem: reference cycles, so these pages and dialogs are never freed; memory grows with every visit (Librem 5). Seen in the code, not measured.
 - Fix: `Rc::downgrade` for the rebuilder, `#[weak]` in `clone!` for widgets (as `preferences.rs:275` does). Check with a heap or refcount test before and after. labels.rs and vibrations.rs use the same Rebuilder pattern (slice 11).
 
-#### #355 Bell-sound import, delete and name checks in core
-- Related: #440 (the bundled bell list kept in both apps).
-- Related: #402 (Android's import flow).
-- Related: #372 (the same for guided files: one core helper for both).
-- Where: "insert the row, delete the orphaned file if the insert fails" (`sounds.rs:624-648`; Android `insert_bell_sound_import`, `ui.rs:1619-1653`, with the mime hard-coded as `audio/ogg`); "delete the row, then the files" (`sounds.rs:997-1000`, Android `ui.rs:6930`); the import folder rebuilt by hand (`sounds.rs:704-706`) next to `sync_runner::local_sounds_dir()`; name checks load the whole library on every keystroke (`sounds.rs:547-551, 936-942`), and the import dialog skips `validate` (539-560), while presets use one `is_preset_name_taken` query.
-- Fix: core `import_bell_sound`, `delete_bell_sound_with_files`, `is_bell_sound_name_taken(name, except)`; `local_sounds_dir()` everywhere; `validate` in every dialog. Related: #288 (the name rule).
-
-#### #356 One preview button, one transcode
-- Related: #416 (Android's preview toggles).
-- Related: #375 (the guided preview slot and `PreviewState`).
-- Where: `sounds.rs:260-334` (`add_play_button`, `PreviewState` 30-37) is a near copy of `guided.rs:871-930`, and `vibrations.rs:286-331` is a third; the "revert to Play" pair twice (296-299, 322-326). The transcode copy (`sounds.rs:742-846` vs `guided.rs:461-556`) is already #61; the busy spinner (597-606) copies `guided.rs:302`.
-- Fix: one preview-button helper with a play closure and a tooltip. Related: #61.
-
 #### #359 Preferences
 - The `SyncSettingsError` toast mapping twice (`preferences.rs:305-326, 416-435`; Android twice more, `ui.rs:9119-9140, 9638-9660`); the keychain read wrapped in a 10-line match for an MSRV note that no longer applies (291-303 vs 411-415).
 - The lead-in is read through core but written raw (118-121, 137-140; Android `ui.rs:6644-6658`): core writers like `goal::write_daily_goal_mins`. `f64::from(lead_ms) / 1000.0` (127) next to `ms()` (102).
@@ -509,19 +498,9 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 - Where: every scan step and every length read calls `notify()` (`local_folder.rs:103, 115, 140, 171, 287`), and every live page's listener runs a full `fill_page`: four DB reads (folder, `files_of`, list view, sort) and every row rebuilt, so reading N lengths costs N full rebuilds of N rows. The focus and scroll repair (453-461, 493-509, `named` 612-618) exists to undo that rebuild. The queue dedup is `q.iter().any` per file (128-133). The toggle and sort handlers carry a weak self-rebuild (365-381) where `notify()` re-fills every page anyway.
 - Fix: rebuild on scan, sort and view toggle only; update a length on its row (`file-{id}`) in place, or coalesce into one idle; a `HashSet` for the queue; toggle and sort call `notify()`. Then the refocus code goes. For slice 18: the job state (scanning, queue, failed, unreachable, the "folder changed during the walk" rule) is kept again in android `ui.rs:1270-1290`; only `RefreshProgress` is in core. Related: #391.
 
-#### #372 Guided import, delete and transcode
-- Related: #402 (Android's import flow).
-- Where: "insert, remove the orphan if the insert fails, read the row back" (`guided.rs:312-345`) and "delete the row, remove the file when the Undo toast ends" (1094-1210) are written again in Android (`ui.rs:1166-1185, 5840, 10179`), with different error formatting; #355 moves the same into core for bell sounds only. `transcode_to_ogg_preserve_channels` (461-556) and `do_import_io` (400) copy `sounds.rs:742, 691` (#61). The `AudioFileError` to toast text is written three times (`guided.rs:155-163, 351-361`, `sounds.rs:649-653`; Android has one `audio_file_error_text`, `ui.rs:1123`), and cancel travels as `AudioFileError::Other("cancelled")` (450). The display name is built by hand (141-145) where `sounds.rs:472` uses `display_name_from_path`; `format!("{new_uuid}.ogg")` (413) copies `guided_file_path`, which 1166 uses.
-- Fix: widen #355 to one core library-file helper for both kinds (`import_* -> Row`, and a delete that names the file to drop when Undo expires); one `transcode_to_ogg(src, dest, normalise, cancel)`; one `audio_error_text`; an `AudioFileError::Cancelled` variant. Related: #355, #61, #356.
-
-#### #375 sound.rs
-- Related: #85 (`preload_end_bell` was listed there first; do it once).
-- Folded in from #397 (2026-11-10): Android's `bell_sound_path` lists the library for every bell that rings; the same keyed lookup fixes it.
-- `preload_end_bell` (294-305) builds a `MediaFile` that is never played: `play_end_bell()` is gone and `play_end_bell_uuid` makes its own; four callers pay two DB reads and a player build each (window/imp.rs:126, timer/imp.rs:745, 792, 1284); stale comments at 286-293, 311-315, 326 and timer/imp.rs:742. Delete it.
-- `lookup_bell_sound_by_uuid` (205-216) lists and decodes the whole bell library for every bell played, and Android does the same (`ui.rs:4032-4035`): make core's private keyed `find_bell_sound` (`db/bell_sounds.rs`, one-path-per-table) public, as vibration patterns and guided files have theirs.
-- `play_preview_for_guided_file` (165-181) copies `play_preview`'s slot swap and has drifted (#390): one `play_in_preview_slot(media)`. Related: #356.
-- `PreviewState` is defined three times (`guided.rs:55`, `vibrations.rs:178`, `sounds.rs:31`) over the same core `PreviewToggle`; the "set Play icon and tooltip" pair appears about 8 times: part of #356's one preview button.
-- The end-bell uuid read by hand (`get_setting(end_bell_sound_key_for_mode ..)`, 295-299) is `bell_volume::sound_uuid(.., BellSlot::End(mode))`.
+#### #372 Guided delete with Undo in core
+- Left from the guided half of #372 after library-files (2026-11-28), which did the paths, the one transcode, the error text and `Cancelled`: "delete the row, remove the file when the Undo offer ends, put it back on Undo" is written in both apps (GTK `guided.rs` delete and `offer_guided_undo`; Android `ui.rs` guided delete and `commit_undo`), with different failure messages (GTK names a name clash, Android says "Save failed").
+- Fix: a core delete that returns the file to drop when Undo expires, and one restore. Related: #513.
 
 #### #376 keychain.rs
 - `store`, `read` and `delete` repeat "open the chosen backend, mark it, on `WeakKey` log and retry on the file backend" (105-156): one `async fn with_backend(may_fall_back, op)`, and a `BackendChoice` enum for the three `u8` constants; the store-only fallback rule is then a signature instead of a source-grep test (413-425).
@@ -583,13 +562,6 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 - Where: ten wrappers around `list_labels_from_db` (700, 807, 845, 2603, 2615, 2670, 3230, 3280, 3294, 3420), each swallowing errors its own way; `lookup_label_uuid`, `lookup_label_name`, `first_label` scan the list for one id; the uuid-to-name map built three times (699, 806, 844); `list_starred_presets_for_mode` and `list_presets_for_mode` differ only in the query and `selected` (689-717, 798-823), and `widget_rows` is a third copy (840-871); `validate_label_name` is `validate_rename_label_name(n, 0)` (2632, 3214).
 - Fix: core `find_label_by_id` for both apps (`insert_label -> Label` landed in one-name-dialog); one `preset_items(..)`; one validator. Core's `query_one` / `uuid_by_id` (`db/mod.rs`) make the reader one line.
 
-#### #402 The import flow
-- Related: #480 (one Guided selection in core).
-- Where: one import is spread over five cells (4369-4385: source, finalize, kind, category, create-import) with the kind and the bell category as bare `u8`s (`kind == 1`, `category == 1` about ten times: 1629, 1669, 1686, 4094, 4975, 4989, 5033, 5575); the `u8` to `BellSoundCategory` mapping three times; each caller sets the kind cell and passes the same literal to `present_guided_import_dialog` (1108-1116, 4774-4782, 5450-5457).
-- "Insert, or remove the orphaned file" twice (`insert_guided_file` 1167-1186, `insert_bell_sound_import` 1623-1654).
-- The storage layout by hand: `internal_data_path().join("meditate")` (99, 171-172, 5568-5576) next to `meditate_dir()` (3634), and `<uuid>.ogg` (5573-5576) next to `audio_files::guided_file_path`; the `local:{id}` key built and parsed by hand (1221, 4199, 5474, 5499) where `StarredGuidedId::key`/`from_key` exist (used at 855); the default name strips the extension with `rsplit_once('.')` (1697-1702) where core has `display_name_from_path`.
-- Fix: `enum ImportKind { Guided, Bell(BellSoundCategory) }` in the finalize slot; the dialog sets it; the core import helper of #355/#372; the core path and key helpers. Related: #355, #372.
-
 #### #403 Sync worker results
 - The connection test result is turned into a `u8` 0-4 (producer near 9676) and decoded by a second `match` in the tick loop (4860-4869); `TestConnectionResult` is `Send`: park it and match once (typed-key rule). `OnceLock<Mutex<..>>` (74, 82) can be `static Mutex::new(None)` as the others are.
 - The retry with backoff on network errors (164-224: 5 s, then 10 s) exists only in Android; GTK and core don't retry. A sync policy: into core's runner. Related: #252, #260.
@@ -612,11 +584,11 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 ### Slice 13: android `ui.rs` lines 5628-10584 (swept 2026-11-10 at 9c72061)
 
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), the connection test as a `u8` (#403), page booleans (#404), the bell category `u8` (#402), the `SyncSettingsError` mapping twice (#359), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
+/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), the connection test as a `u8` (#403), page booleans (#404), the bell category `u8` (done in library-files), the `SyncSettingsError` mapping twice (#359), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
 
 #### #416 Previews
 - Where: the pattern and bell preview toggles (7701-7772, 7773-7833) run the same `PreviewToggle` steps by hand (request, stop and start, a failure notice, a generation-guarded revert); `if dur_ms > 0` (7746) can't be false there; the guided preview stop is written three times (5762-5770, 5833-5839, `stop_all_previews` 10359), the bell delete stops the bell preview inline (6916-6923) while the pattern delete calls `stop_all_previews`; `VOLUME_PREVIEW_GEN` is a second hand counter next to `VE_PREVIEW_GEN`; the editor preview and the chooser preview each do `haptics::cancel`, `build_master_envelope`, `vibrate_waveform` and a revert timer (7665-7695, 7703-7745).
-- Fix: one `toggle_preview(..)` over `PreviewToggle`; `stop_bell_preview`, `stop_guided_preview`; one `vibrate_preview(app, &pattern) -> u32`. Related: #356, #375.
+- Fix: one `toggle_preview(..)` over `PreviewToggle`; `stop_bell_preview`, `stop_guided_preview`; one `vibrate_preview(app, &pattern) -> u32`. Linux has one preview button since library-files (`preview_button.rs`).
 
 #### #417 Back calls each page's own close
 - Where: `on_back_pressed` (9840-9938) calls `invoke_*` for diag, preferences, guided manage, local and the interval editor, but copies the bodies of edit cancel, labels back, preset, bell and pattern chooser back, interval bells back and vibration editor cancel. They already differ: Back stops all previews in the editor, Cancel only the editor's.
@@ -686,13 +658,8 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 - Kotlin builds `File(File(filesDir, "meditate"), name)` about 13 times (`MeditateLocalFolder.kt:29` has a private helper); Rust rebuilds the folder in `guided.rs:294, 307` and `widget.rs:113` next to `drop_file::take`; `markEos` and `markFocusLoss` write with plain `writeText`; `take_pending_launch` and `take_folder_pick` both "take, trim, None if empty".
 - Fix: one Kotlin `MeditateEvents` queue (plus a progress map and a cancel set) drained by one JNI `take()` per tick; files only for the widget launch and picker, export and CSV results; `MeditateDropFile.file(context, name)`/`write(context, name, text)` and Rust `drop_file::{path, put}`. The general form of #396's polling item. Related: #396, #413, #371.
 
-#### #440 Bundled bells in core
-- Where: the eleven bundled bells (uuid, name, file, mime) are listed in `src/sounds.rs:40-118` and again in `meditate-gtk/src/db/mod.rs:189-256`; the uuids repeat core's `seeds.rs:25-29`; mime is `audio/ogg` for all; both apps look audio up by uuid and never read the stored path; the names differ ("Kansho" here on purpose for the phone's font, "Kanshō" in GTK, #444); `bundled_file(&dir, b.uuid)` searches the table for the row in hand (146); the OGGs are both compiled in with `include_bytes!` and extracted (1.2 MB twice; shipping them as Gradle assets **needs maintainer approval**); only the size decides whether an extracted file is current.
-- Fix: `seeds::BUNDLED_BELL_SOUNDS: &[(uuid, name, file_stem)]` in core and a seed without paths; each app joins its folder or resource prefix; one name decision (#444).
-
 #### #441 Decisions in Kotlin
 - Bell volume: raise, taken over, restore and per-output keys (`MeditateAudio.kt:474-551`) are the most data-sensitive logic here, covered only by about 230 lines of source-text tests in `alarm_volume.rs:152-382`; `LEAD_RATE`/`LATE_MS` copy core's `lead_in` constants under a grep test (366). Move the decision to a pure `alarm_volume` function tested by value; Kotlin only sets the stream and writes prefs. The first raise commits `SharedPreferences` two or three times per bell on the UI thread (410-443); the route is looked up again in `applyLocked` though `startLocked` has it.
-- Import passthrough: `MeditateGuidedImport.kt:109-121` decides `ogg` or `wav` passthrough itself (inferring "guided" from the destination folder name) where core has `is_guided_passthrough_ext`, which GTK calls. Decide in Rust and pass a flag.
 - Void-Controls gesture detection (`MeditateSessionService.kt:76-86, 579-639`): a state machine with seven tuning constants and no test. A pure Rust `Detector::feed(t_ms, x, y, z)`, fed through a native method in `lib.rs` (not the protected `main.rs`); Kotlin unit tests instead would need Gradle changes (**maintainer approval**).
 - Picker routing: Rust sends `"import-insight"`, Kotlin maps it to `"insight"` and writes it back (`MeditateFilePickerActivity.kt:138-156, 208-221`); the CSV targets are listed twice (64, 140-142). Name the drop file after the target.
 - Notification texts: buttons and line come translated from Rust, but the fallback title and line, the channel names and "Meditation complete" come from `res/values*/strings.xml` (9 languages), so one surface has two catalogues. Send them in the payload; `strings.xml` keeps `app_name` and `widget_empty`.
@@ -808,7 +775,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 #### #480 One Guided selection in core
 - Where: the pick type is kept twice with the same fields and the same `reading_length()` (`local_id.is_some() && duration_secs == 0`, which holds Start): gtk `guided.rs:65-90` `GuidedFilePick`, android `ui.rs:4166-4191` `GuidedSel`. Applying `follow_selection` (gtk `timer/imp.rs:3747-3777`, android `ui.rs:1749-1773`, both with one `Follow::Refresh | Follow::Reselect(_)` arm, so the payload is never read), the remember key (gtk 3690-3696, android 4199-4206), the restore (gtk 3704-3733; android 4325-4328 and 9936-9947, which turns the id into a key and parses it back) and the Local Folder pick (gtk `local_folder.rs:182-195`, android `ui.rs:1400-1432`) are each written twice. GTK builds `local:{id}` by hand too (`timer/imp.rs:3522`, where the loop already holds `entry.id().key()` at 3515, and 3548). The "found" rule is in core twice and android once (`ui.rs:1405`); GTK's restore doesn't check it.
-- Fix: core `GuidedPick` (`from_library`, `from_local` holding the found rule, `reading_length`, `key`) and `GuidedChoice` (`follow`, `select` which remembers, `restore`); merge `Refresh` and `Reselect`. Each app keeps only its rows. Related: #402, #405, #312.
+- Fix: core `GuidedPick` (`from_library`, `from_local` holding the found rule, `reading_length`, `key`) and `GuidedChoice` (`follow`, `select` which remembers, `restore`); merge `Refresh` and `Reselect`. Each app keeps only its rows. Related: #405, #312.
 
 #### #481 The Local Folder job in core
 - Where: the job state (scanning, queue, reading, failed, unreachable), "another folder was chosen during the walk, scan again" and the unread filter `!f.missing && f.duration_secs.is_none()` are in gtk `local_folder.rs:14-34, 98-180` and android `ui.rs:1272-1296, 1354-1366, 1515-1608`; both re-read the whole table right after `apply_local_scan`, which had every row in its transaction. They already differ: after a failed write GTK reads the lengths anyway (`unwrap_or(true)`, 117), Android doesn't (1546). The "a failed write says Save failed" helper is written twice (gtk 73-82, android 1310-1328).
@@ -821,7 +788,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 #### #483 Startup in core
 - Where: open, seed non-audio rows, seed the bundled bells, `finalize_session_in_progress` with its Undo toast, `remove_orphan_files` and the log lines are written in gtk `application.rs:137-197` with `db/mod.rs:405-420` and android `ui.rs:10479-10584`. They drift: a failed seed fails the whole open on Linux and is only logged on Android (#490); the seed order differs.
-- Fix: core `open_for_app(path, sounds_dir, guided_dir, bundled) -> Result<Opened { db, recovered }, DbOpenFailureKey>`; the orphan sweep then has one place to move after the first frame. Related: #419, #336, #440, #228, #85.
+- Fix: core `open_for_app(path, sounds_dir, guided_dir, bundled) -> Result<Opened { db, recovered }, DbOpenFailureKey>`; the orphan sweep then has one place to move after the first frame. Related: #419, #336, #228, #85.
 
 #### #487 Smaller ones
 - Android builds the lead-in noise for every bell (`lead_in()`, `ui.rs:10376-10379`: DB lock, up to about 480k samples, a 1 MB JNI copy, `audio.rs:147, 175`), but Kotlin uses it only on Bluetooth (`MeditateAudio.kt:265`); GTK checks the route first and caches one WAV per length (`sound.rs:395-420`). Pass it only on a Bluetooth route, or the length and let Kotlin cache. Related: #303.
@@ -849,17 +816,14 @@ Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base su
 - gtk `keychain::delete_password` (141-156) with `Backend::delete` (313-325) has no caller (edit the source-text test at `keychain.rs:422`); core `settings::clear_nextcloud_account` (`sync/settings.rs:91-95`) has none either; then fix the comment at android `keychain.rs:63-67`. Stale `chooser_bell_volume` doc (`ui.rs:10016-10018`, talks of integer targets 0..6).
 - `service.rs::call` (105-152) repeats `jni_call::load_class` (112-125).
 
-### #61 GTK dead code and the duplicated transcode pipeline
-- Related: #372 (the guided transcode and import, widened).
-Related: #356 (the preview button is copied the same way) and #318 and #315 (more dead parts of the timer page; do the `timer/imp.rs` bullet with them).
+### #61 GTK dead code
+- Related: #318 and #315 (more dead parts of the timer page; do the `timer/imp.rs` bullet with them).
 - Dead: in `bells.rs` the `populating` guards at 760 and 872 can only fire on re-entry (it is set at 770/773 for the guard at 788), and the comment at 926-930 with `let _ = populating;` (931) is stale. Unused `toast_slot` (`presets.rs:332, 357-359`, one call site near 239); `chart_h` (`stats/imp.rs:443, 474`); `area` (`stats/imp.rs:669, 679`, caller 101); `let _ = BellSoundCategory::General` (`db/mod.rs:431`; check the import). Half-deleted "Throwaway" comments at `timer/imp.rs:1175-1180` and 153 (`setup_vibration_proto` no longer exists).
-- Duplicate: `sounds.rs:742-846` (`transcode_to_ogg`) and `guided.rs:461-556` (`transcode_to_ogg_preserve_channels`) differ only in the `audioloudnorm` branch and guided's cancel-aware 250 ms `timed_pop` loop. `audioloudnorm` never runs (not in the runtime, the manifest adds no GStreamer module): delete `sounds.rs:763-783, 795-801`; then one `transcode_to_ogg(source, dest, cancel: Option<&AtomicBool>)` with the polling loop. Fix guided's doc (452-455, claims the sounds version forces mono). Tests: `sounds.rs:1019-1045`, `guided.rs:1601-1641`.
 - `timer/imp.rs` (related: #281, one reader per bell slot): the `starting_bell_sound` read with its `"bowl"` fallback bound to `_starting_bell_sound_legacy` (3110-3112, 3133, 3141, 3167); `apply_preferred_label_for_mode(_mode)` (4451, callers 1891, 3230); `build_breathing_setup` (4268) and `breath_elapsed` (3040; keep the public wrapper `timer/mod.rs:126`) only pass through; 2484-2486 and 2717-2719 hand-copy `From<TimerMode>` (55-61). `PKGDATADIR` (`config.rs:6-7`, `#[allow(dead_code)]`) has no reader; it is also set in `build.rs:49-50`, `src/meson.build:14` and the Flatpak manifest (37).
 
 ### #85 Dead code, duplicates and a test that cannot fail
-- Related: #375 (`preload_end_bell`), #399, #401, #405.
+- Related: #399, #401, #405.
 - Core: `tick_running` rings `ring_due_bells` for Box Breath too, though core never gives Box Breath bells (test `box_breath_session_fires_interval_bells` 1541 injects them). `Stopwatch` serde derives (`timer.rs:5-12`) and the restart test (86-113) are unused and assert a false claim (`Stopwatch` is `Copy` since one-session-end). `list_box_breath_phases` (`box_breath_phases.rs:17-48`) repeats `get_box_breath_phase` (52-76; the readers of all four use the list since one-breath-rule); seed uuids hard-coded at 142, 144 (use `seeds::BUNDLED_BOWL_UUID`, `BUNDLED_PATTERN_PULSE_UUID`). `list_bell_sounds_for_category` (`bell_sounds.rs:240-264`) copies `list_bell_sounds` (206-233) except the WHERE. `count_labels_from_db` (`labels.rs:65`, export `db/mod.rs:80`) is test-only.
-- GTK: `preload_end_bell` (`sound.rs:294`; calls `timer/imp.rs:745, 792, 1284`, `window/imp.rs:126`) builds media that `play_end_bell_uuid` (322) never uses; its only effect is stopping a ringing end bell when its settings change (decide). Stale preload docs: `sound.rs:10-15, 289-290, 331-332`, `timer/imp.rs:677-679, 1218`.
 - Android: `read_signal_mode_for_mode` (`ui.rs:542-550`) repeats core `bells::signal_mode_override_from_db`.
 - Test: `bell_rng_state_advances_deterministically_from_seed` (`mod.rs:1553-1584`) uses `jitter_secs: 0` (helper at 1090), so the RNG never moves a ring time; set a jitter and assert a different seed differs, or delete it.
 - Android: `validate_label_name` (2485) is `validate_rename_label_name(n, 0)` (3043); `bell_name_taken` (1535) is `bell_sound_name_taken(n, "")` (3933); `read_global_setting` (3402-3406) is core `read_str` and its four `== "true"` callers (3541, 3594, 3619, 3719) are `read_bool`; the label-name map is built three times (609, 716, 763; a helper must take `&db`, a second `lock_db()` deadlocks); 4256-4259 repeats `push_session_length_to_ui` (2435-2438); 2644-2649 repeats `refresh_setup_label_name` (1795-1802).
@@ -871,7 +835,6 @@ Related: #298 (one atomic-write helper keeps the mode) and #307.
 
 ### #157 Wrong or misplaced docs and comments
 - `orchestrator.rs:373` says the batch file is `<batch_uuid>.json`; it is `<min_lamport:014>__<batch_uuid>.json` (as the header at 7 says).
-- gtk `db/mod.rs:167-171` says new bundled sounds reach existing installs, but the seed is one-shot (`seeds.rs:23-37`); it also sits on `bundled_bell_resource` instead of `BUNDLED_BELL_SOUNDS` (182).
 - core `db/mod.rs:191` says `busy_timeout=8s`; the app uses `APP_BUSY_TIMEOUT` = 1 s (33), 8 s is sync's (35).
 - android `ui.rs`, docs on the wrong item: 492-496 (an in-flight session struct that no longer exists: delete), 803-823 (belongs on `try_widget_deep_link` 865; also say it drops the tap on an unsaved ended session and brings Timer forward), 1488-1492 (belongs on `present_guided_import_dialog` 1551), 3130-3135 (belongs on `delete_label_impact_text` 3168). False claims: 1805-1806 (sync is real, uses `is_in_flight`), 1862-1867 (renders through `Tr`), 4123-4129 (Timer length persists to the DB), 4274-4275 (Guided ships), 6189-6192 (keep-awake is real, `screen.rs:23`), 6226-6229 (the engines exist), 10077-10078 (asset paths done, `sounds.rs:166`).
 
@@ -908,7 +871,7 @@ Only together with other work in the same area; none has a bug behind it.
 - **#508, the widget built once per change** (2026-11-10, /simplify of change one-refresh-per-change): `refresh_guided_files` (android `ui.rs`) rebuilds the widget inside itself, so the pull can't combine `presets_changed` and `guided_files_changed` without building it twice and still writes the preset refresh out by hand (a third copy of what a preset change refreshes). Take `refresh_widget` out of `refresh_guided_files`, let the change helpers refresh lists only, and build the widget once at the end of each change; every `refresh_guided_files` caller (the Local star, the unstar, the moves) then calls it. Gain: one list of what a preset change refreshes.
 - **#510, one seeded opener in core** (2026-11-11, /simplify of change one-database-type-linux): GTK `db::open` (`meditate-gtk/src/db/mod.rs`) and Android `ui.rs` (~10302) each create the folder, call core's `Database::open`, seed the bells from their own path table and then `seed_all_non_audio`; a mkdir failure is squeezed into `DbError::Decode`. A core `Database::open_seeded(path, bells)` that creates the folder (an `Io` variant) and seeds would remove both copies and the GTK source test `the_app_opens_its_database_with_the_bundled_bells`. Related: #410 (a core create-label that returns the `Label`, also from this /simplify).
 - **#512, one naming target in core** (2026-11-11, /simplify of change one-name-dialog): Android's `NameTarget` is matched four times: `kind`, `taken`, the create-or-rename choice in `open_name_dialog`, and the write in `name_dialog_confirm`. GTK pairs `taken_in(..)` with a save closure at each of its eight call sites. A core enum (`Preset(Option<uuid>)`, `Label(Option<id>)`, `Guided(uuid)`, `Bell(uuid)`, `Import(ImportKind)`) with `is_taken(db, name)`, `is_rename()` and `write(db, name)` would leave the apps only the refresh after a save. `Import(u8)` (0 guided, 1 bell) and its `if kind == 1` tags would become a real enum. The `guided_import_kind` Cell can't simply go, since it also remembers the kind across the file picker. Related: #415, #486.
-- **#513, a pending import in core** (2026-11-11, /simplify of change one-name-dialog): "a converted file whose store failed is kept for the next Save and deleted on Cancel" is written in GTK guided, GTK sounds (both through `name_dialog::pending_import`) and Android (`guided_import_converted`). A core `PendingImport { uuid, path, kind, secs/mime }` with `store(db, name)` and `discard()` would make it one rule, and the two GTK import dialogs could become one. Related: #355, #372.
+- **#513, a pending import in core** (2026-11-11, /simplify of change one-name-dialog): "a converted file whose store failed is kept for the next Save and deleted on Cancel" is written in GTK guided, GTK sounds (both through `name_dialog::pending_import`) and Android (`guided_import_converted`). A core `PendingImport { uuid, path, kind, secs/mime }` with `store(db, name)` and `discard()` would make it one rule, and the two GTK import dialogs could become one.
 - **#514, the GTK name dialog's own Save button** (2026-11-11, /simplify of change one-name-dialog): `name_dialog` keeps a failed save open with `can-close` false, a close-attempt idle and two flags (`answered`, `closing`), which depends on libadwaita's signal order (pinned by its two tests). A Save button inside the dialog, as the import dialogs have, would let responses close normally. Open question: Enter and the default-response styling must be rebuilt.
 - **#515, the pattern editors on the shared name field** (2026-11-11, /simplify of change one-name-dialog): GTK `vibration_editor.rs` `gate_name` builds a fresh `NameField` per keystroke and draws its own hint label, because its Name is an `AdwEntryRow`, not `NameRow`'s `gtk::Entry`. Android's `ve_recompute_save` does the same, and its save failure builds a throwaway field. Keeping one `NameField` per editor (GTK: `NameRow` over an existing editable) removes both copies. Also Slint's `name-dialog-taken`/`name-dialog-failed` pair could be one `NameNote` property.
 - **#516, StepperRow follows the typing too** (2026-11-11, /simplify review of change one-dialog-frame): VerticalSpinBox's value now follows each keystroke (an emptied field goes back to its number), so a dialog's Set needs no `commit()`. StepperRow still commits on blur and keeps a public `commit()` that the interval editor's and the vibration editor's Save must call (five call sites); the same `edited`/`shown` approach would drop them and the chance of a Save that forgets one.
@@ -921,6 +884,8 @@ Only together with other work in the same area; none has a bug behind it.
 - **#526, Android bell volume range as a global** (2026-11-27, /simplify of change one-bell-block): the four `SignalBody` users (`main.slint` Starting Bell, End Bell, the phase `for`, the interval editor) each pass `volume-min/max/step: root.bell-volume-*` and the same stop callback; `RevealVolume` is now used only inside `SignalBody`. An `export global BellVolume { min, max, step }` set once in `ui.rs` drops 3 properties from `SignalBody`, 3 from `MainWindow` and 12 binding lines. Keep the per-tag `volume-changed`/`volume-released` call sites: `the_ui_uses_only_known_volume_slots` reads them.
 - **#528, Android: one "target's cue" for the choosers** (2026-11-27, /simplify of change one-chooser-category): `refill_bell_chooser`, `open_pattern_chooser` and `chooser_bell_volume` (`ui.rs`) each match `ChooserTarget` into "the Setup slot's stored cue" (`setup_slot_bell(slot).cue`) or "the editor's staged `ie_*` property". One `chooser_cue(ui, target)` returning sound, pattern and volume folds the three matches, so a new editor field or slot read changes one place. Related: #527 (the pattern chooser's target and refill, the natural moment for it).
 - **R12, one blob routine for sounds and guided files** (the runner half moved to core in batch F): about -90 in the orchestrator; the remote paths must stay byte-identical.
+
+- **#531, the pattern editor's Preview through the one preview button** (2026-11-28, /simplify of change library-files): `vibration_editor.rs` hand-writes the Play/Stop icon, tooltip and timed revert that `preview_button.rs` holds for the three lists; `add_preview_button` takes an `adw::ActionRow`, the editor has a lone button. A button-only variant (`preview_button_for(button, ..)`, the row version calling it) would leave one copy of "Stop preview" and the revert.
 
 ## Considered and rejected
 

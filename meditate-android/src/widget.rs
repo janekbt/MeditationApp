@@ -106,11 +106,10 @@ pub fn build_projection_json(rows: &[WidgetRow]) -> String {
 /// short-circuits on an empty id list).
 #[cfg(target_os = "android")]
 pub fn publish(app: &AndroidApp, rows: Vec<WidgetRow>) {
-    let Some(data_root) = app.internal_data_path() else {
+    let Some(dir) = crate::drop_file::meditate_dir(app) else {
         meditate_core::log("widget", "publish: no internal_data_path");
         return;
     };
-    let dir = data_root.join("meditate");
     let final_path = dir.join(PROJECTION_FILENAME);
     let tmp_path = dir.join(format!("{PROJECTION_FILENAME}.tmp"));
     let json = build_projection_json(&rows);

@@ -108,14 +108,12 @@ object MeditateGuidedImport {
     ) {
         File(dest).parentFile?.mkdirs()
         val ext = src.substringAfterLast('.', "").lowercase()
-        // Passthrough matches meditate_core::sound: a bell keeps wav
-        // and ogg (is_passthrough_ext), a guided file only ogg
-        // (is_guided_passthrough_ext), since an uncompressed WAV soon
-        // outgrows what sync carries. Before Android 10 nothing can be
-        // converted: there a WAV is kept and the size check decides.
-        val guided = File(dest).parentFile?.name == "guided"
+        // Rust names the destination (app.rs import_dest): the same
+        // extension means keep the file as it is. Before Android 10
+        // nothing can be converted: there a WAV is kept and the size
+        // check decides.
         val canConvert = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        if (ext == "ogg" || (ext == "wav" && (!guided || !canConvert))) {
+        if (ext == dest.substringAfterLast('.', "") || (ext == "wav" && !canConvert)) {
             if (isCancelled()) return
             File(src).copyTo(File(dest), overwrite = true)
             return

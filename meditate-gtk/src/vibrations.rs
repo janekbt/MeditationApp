@@ -18,6 +18,7 @@ use adw::prelude::*;
 use crate::application::MeditateApplication;
 use crate::db::{write_ok, Failed, VibrationPattern};
 use crate::i18n::gettext;
+use crate::preview_button::{add_preview_button, Preview, RevertWhen};
 
 /// Push the vibration-pattern chooser onto `nav_view` in selection
 /// mode. `current_uuid` is the row to mark with a checkmark when the
@@ -65,7 +66,7 @@ pub fn push_vibrations_chooser(
     // cancel for any in-flight preview.
     let play_slot: Rc<RefCell<Option<crate::vibration::PatternPlayback>>> =
         Rc::new(RefCell::new(None));
-    let preview: Rc<RefCell<PreviewState>> = Rc::new(RefCell::new(PreviewState::default()));
+    let preview = Preview::default();
 
     let group_for_rb = group.clone();
     let rows_for_rb = rows.clone();
@@ -112,7 +113,7 @@ fn rebuild_chooser_rows(
     rebuilder: crate::Rebuilder,
     toast_overlay: &adw::ToastOverlay,
     play_slot: Rc<RefCell<Option<crate::vibration::PatternPlayback>>>,
-    preview: Rc<RefCell<PreviewState>>,
+    preview: Preview,
 ) {
     for row in rows.borrow_mut().drain(..) {
         group.remove(&row);
@@ -157,23 +158,8 @@ struct SelectionContext {
     on_selected: Rc<dyn Fn(String)>,
     nav_view: adw::NavigationView,
     play_slot: Rc<RefCell<Option<crate::vibration::PatternPlayback>>>,
-    preview: Rc<RefCell<PreviewState>>,
+    preview: Preview,
     toast_overlay: adw::ToastOverlay,
-}
-
-/// Which pattern is currently previewing + the play-button widget
-/// showing the Stop icon. Used to flip the icon back to Play when
-/// the preview ends — either because the user tapped the Stop
-/// button, started a different pattern, or the natural duration
-/// timeout fired. The portable state machine (which uuid is
-/// active, the auto-revert generation counter) lives in
-/// `meditate_core::vibration::PreviewToggle`; this struct adds the
-/// shell-only "which gtk::Button is the active Stop icon" handle
-/// so we know which row to revert.
-#[derive(Default)]
-struct PreviewState {
-    toggle: meditate_core::vibration::PreviewToggle,
-    active_btn: Option<gtk::Button>,
 }
 
 fn build_create_row(
@@ -231,12 +217,20 @@ fn build_pattern_row(
 
     // Play button comes before edit/delete so it's the
     // leftmost suffix — primary "test this on the motor" affordance.
-    add_play_button(
+    let (stop_slot, play_slot) = (selection.play_slot.clone(), selection.play_slot.clone());
+    let (app_for_play, playing) = (app.clone(), pattern.clone());
+    add_preview_button(
         &row,
-        pattern,
-        app,
-        selection.play_slot.clone(),
-        selection.preview.clone(),
+        &pattern.uuid.0,
+        gettext("Preview pattern"),
+        &selection.preview,
+        // Clearing the slot drops the handle, whose Drop cancels the buzz.
+        move || *stop_slot.borrow_mut() = None,
+        move || {
+            let handle = crate::vibration::PatternPlayback::play(&app_for_play, &playing);
+            crate::vibration::replace_playback(&mut play_slot.borrow_mut(), Some(handle));
+            RevertWhen::After(std::time::Duration::from_millis(u64::from(playing.duration_ms)))
+        },
     );
 
     // Edit covers rename + curve + duration + chart kind. A bundled
@@ -264,72 +258,6 @@ fn build_pattern_row(
         nav_view.pop();
     });
     row
-}
-
-fn add_play_button(
-    row: &adw::ActionRow,
-    pattern: &VibrationPattern,
-    app: &MeditateApplication,
-    play_slot: Rc<RefCell<Option<crate::vibration::PatternPlayback>>>,
-    preview: Rc<RefCell<PreviewState>>,
-) {
-    let play_btn = gtk::Button::builder()
-        .icon_name("media-playback-start-symbolic")
-        .tooltip_text(gettext("Preview pattern"))
-        .css_classes(["flat", "circular"])
-        .valign(gtk::Align::Center)
-        .build();
-    let app = app.clone();
-    let pattern = pattern.clone();
-    let preview_for_click = preview.clone();
-    let btn_for_click = play_btn.clone();
-    play_btn.connect_clicked(move |_| {
-        use meditate_core::vibration::PreviewAction;
-        let action = preview_for_click.borrow_mut().toggle.request(pattern.uuid.as_str());
-        // The previous Stop-icon button (if any) always reverts
-        // first — either we're toggling it off, or switching to a
-        // different row.
-        if let Some(prev_btn) = preview_for_click.borrow_mut().active_btn.take() {
-            prev_btn.set_icon_name("media-playback-start-symbolic");
-            prev_btn.set_tooltip_text(Some(&gettext("Preview pattern")));
-        }
-        match action {
-            PreviewAction::StopOnly => {
-                // Toggle off — clear the slot, its Drop fires the
-                // empty-array cancel at feedbackd.
-                *play_slot.borrow_mut() = None;
-            }
-            PreviewAction::StopAndStart { generation, .. } => {
-                // Start new preview. disarm-on-replace hands off
-                // cleanly to feedbackd's per-app supersede; no
-                // cancel race.
-                let new_handle = crate::vibration::PatternPlayback::play(&app, &pattern);
-                crate::vibration::replace_playback(&mut play_slot.borrow_mut(), Some(new_handle));
-                btn_for_click.set_icon_name("media-playback-stop-symbolic");
-                btn_for_click.set_tooltip_text(Some(&gettext("Stop preview")));
-                preview_for_click.borrow_mut().active_btn = Some(btn_for_click.clone());
-
-                // Auto-revert on natural completion. Core's
-                // `timer_should_revert` no-ops if the user already
-                // tapped Stop or switched rows in the meantime.
-                let preview_for_timeout = preview_for_click.clone();
-                glib::timeout_add_local_once(
-                    std::time::Duration::from_millis(u64::from(pattern.duration_ms)),
-                    move || {
-                        let mut state = preview_for_timeout.borrow_mut();
-                        if state.toggle.timer_should_revert(generation) {
-                            if let Some(btn) = state.active_btn.take() {
-                                btn.set_icon_name("media-playback-start-symbolic");
-                                btn.set_tooltip_text(Some(&gettext("Preview pattern")));
-                            }
-                        }
-                    },
-                );
-            }
-            PreviewAction::NoOp => {}
-        }
-    });
-    row.add_suffix(&play_btn);
 }
 
 fn add_edit_button(

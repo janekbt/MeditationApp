@@ -19,6 +19,7 @@ src/mpris.rs
 src/preferences.rs
 src/preset_subtitle.rs
 src/presets.rs
+src/preview_button.rs
 src/recovery_dialog.rs
 src/sound.rs
 src/sounds.rs

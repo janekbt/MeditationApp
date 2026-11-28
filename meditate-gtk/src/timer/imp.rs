@@ -917,24 +917,16 @@ impl TimerView {
             let view = obj.downgrade();
             let target = {
                 let view = view.clone();
-                move || {
-                    let mode: meditate_core::SessionMode = view.upgrade()?.imp().current_mode().into();
-                    Some((key.slot(mode), mode))
-                }
+                move || Some(key.slot(view.upgrade()?.imp().current_mode().into()))
             };
-            let save = move |&(slot, mode): &(meditate_core::bell_volume::BellSlot, meditate_core::SessionMode), volume| {
+            let save = move |&slot: &BellSlot, volume| {
                 let app = view.upgrade()?.imp().get_app()?;
                 let this = view.upgrade()?;
                 // No preview of a level that springs back.
                 if !setting_saved(key.expander(this.imp()), "bell_volume.write", app.with_db(|db| edit_slot_bell(db, slot, &SlotEdit { volume: Some(volume), ..Default::default() }))) {
                     return None;
                 }
-                let sound = Some(setup_slot_bell(&app, slot).cue.sound_uuid.0);
-                if key == SetupBell::End {
-                    // The end bell is preloaded; reload it at the new level.
-                    crate::sound::preload_end_bell(&app, mode);
-                }
-                sound
+                Some(setup_slot_bell(&app, slot).cue.sound_uuid.0)
             };
             installed.push((key, crate::volume_row::VolumeRow::install(row, target, save)));
         }
@@ -1013,10 +1005,6 @@ impl TimerView {
         let Some(app) = self.get_app() else { return; };
         // On the Bells page, so a failed save says so there.
         setting_saved(key.expander(self), "timer.setting", app.with_db(|db| edit_slot_bell(db, slot, edit)));
-        if let BellSlot::End(mode) = slot {
-            // The end bell is preloaded; reload what it plays now.
-            crate::sound::preload_end_bell(&app, mode);
-        }
     }
 
     /// Open the sound or pattern chooser for a Setup bell; a pick is
@@ -3697,7 +3685,7 @@ mod tests {
             assert!(streak.contains(f), "{f}");
         }
         // A volume that didn't save plays no preview: `save` gives no sound.
-        let volume = body(&code, "let save = move |&(slot, mode)");
+        let volume = body(&code, "let save = move |&slot: &BellSlot, volume|");
         assert!(volume.contains("setting_saved(") && volume.contains("return None"));
         // A failed save says so on the Bells page while it shows (#20).
         assert!(volume.contains("setting_saved(key.expander(this.imp()),"));

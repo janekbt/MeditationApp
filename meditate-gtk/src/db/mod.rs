@@ -185,94 +185,20 @@ pub use meditate_core::db::{
     mint_uuid, BellSound, BellSoundCategory, Phase, ChartKind, GuidedFile, IntervalBell, IntervalBellKind, Label, Preset, SessionMode, SignalMode, VibrationPattern,
 };
 
+/// Where this build keeps its bundled bells.
+const BUNDLED_RESOURCE_DIR: &str = "/io/github/janekbt/Meditate/sounds/";
+
 /// The GResource path of a bundled bell this build ships, by uuid.
 /// Bundled audio is always found here, never through the row's
 /// stored `file_path` (sync can leave another platform's path there).
-pub fn bundled_bell_resource(uuid: &str) -> Option<&'static str> {
-    BUNDLED_BELL_SOUNDS
-        .iter()
-        .find(|(u, ..)| *u == uuid)
-        .map(|(_, _, path, _)| *path)
+pub fn bundled_bell_resource(uuid: &str) -> Option<String> {
+    meditate_core::seeds::bundled_bell_file(uuid).map(resource_path)
 }
 
-/// Bundled bell-sound seed: hardcoded (uuid, display name, GResource
-/// path, MIME). UUIDs are STABLE across versions — never edit a row
-/// here. New bundles get appended (never replace) so a peer that
-/// already seeded the old set picks up the new ones via insert-or-
-/// ignore. Adding a sound is a 1-tuple addition; no migration code.
-const BUNDLED_BELL_SOUNDS: &[(&str, &str, &str, &str)] = &[
-    (
-        "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0001",
-        "Singing Bowl",
-        "/io/github/janekbt/Meditate/sounds/bowl.ogg",
-        "audio/ogg",
-    ),
-    (
-        "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0002",
-        "Bell",
-        "/io/github/janekbt/Meditate/sounds/bell.ogg",
-        "audio/ogg",
-    ),
-    (
-        "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0003",
-        "Gong",
-        "/io/github/janekbt/Meditate/sounds/gong.ogg",
-        "audio/ogg",
-    ),
-    // ── B.* expansion: curated meditation-bell library. All OGG/Vorbis,
-    // mono 48 kHz, EBU R128 loudness-normalised to -16 LUFS so the
-    // 0.3 s woodblock click and the 30 s bonshō tail land at comparable
-    // perceived volume. Sources + license attribution in
-    // data/sounds/CREDITS.md.
-    (
-        "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0004",
-        "Tibetan Singing Bowl",
-        "/io/github/janekbt/Meditate/sounds/tibetan-bowl-medium.ogg",
-        "audio/ogg",
-    ),
-    (
-        "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0005",
-        "Inkin",
-        "/io/github/janekbt/Meditate/sounds/inkin.ogg",
-        "audio/ogg",
-    ),
-    (
-        "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0006",
-        "Tingsha",
-        "/io/github/janekbt/Meditate/sounds/tingsha.ogg",
-        "audio/ogg",
-    ),
-    (
-        meditate_core::seeds::BUNDLED_KANSHO_UUID,
-        "Kansho",
-        "/io/github/janekbt/Meditate/sounds/kansho.ogg",
-        "audio/ogg",
-    ),
-    (
-        "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0008",
-        "Burmese Brass Bell",
-        "/io/github/janekbt/Meditate/sounds/burmese-brass.ogg",
-        "audio/ogg",
-    ),
-    (
-        "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0009",
-        "Chau Gong",
-        "/io/github/janekbt/Meditate/sounds/chau-gong.ogg",
-        "audio/ogg",
-    ),
-    (
-        "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c000a",
-        "Crystal Bowl",
-        "/io/github/janekbt/Meditate/sounds/crystal-bowl.ogg",
-        "audio/ogg",
-    ),
-    (
-        "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c000b",
-        "Woodblock",
-        "/io/github/janekbt/Meditate/sounds/woodblock.ogg",
-        "audio/ogg",
-    ),
-];
+/// A bundled file's GResource path: what the seed stores and playback finds.
+fn resource_path(file: &str) -> String {
+    format!("{BUNDLED_RESOURCE_DIR}{file}")
+}
 
 pub use meditate_core::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, BUNDLED_WOODBLOCK_UUID};
 
@@ -352,9 +278,7 @@ pub fn open(path: &Path) -> Result<Database> {
             .map_err(|e| DbError::Decode(format!("mkdir {}: {e}", parent.display())))?;
     }
     let db = Database::open(path)?;
-    // Bell sounds stay shell-side: the seed list carries gresource
-    // paths that don't exist on Android.
-    db.seed_bell_sounds_with_paths(BUNDLED_BELL_SOUNDS)?;
+    db.seed_bundled_bell_sounds(resource_path)?;
     db.seed_all_non_audio()?;
     Ok(db)
 }

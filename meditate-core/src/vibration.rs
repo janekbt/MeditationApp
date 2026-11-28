@@ -38,11 +38,6 @@ impl ChartKind {
     }
 }
 
-// Preview state machine lives in `crate::preview` so the sound
-// chooser can share it; re-exported below for back-compat with
-// callers that already reach for `meditate_core::vibration::*`.
-pub use crate::preview::{PreviewAction, PreviewToggle};
-
 /// feedbackd's `Vibrate` accepts up to 10 (amplitude, duration_ms)
 /// tuples per call (silent truncation past `MAX_ITEMS = 10` in
 /// `fbd-haptic-manager.c`). Patterns longer than that are split

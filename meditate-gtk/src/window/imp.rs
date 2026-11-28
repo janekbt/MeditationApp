@@ -82,11 +82,11 @@ impl ObjectImpl for MeditateWindow {
         // compiler versions.  Set it explicitly here so we bypass that.
         self.view_stack.page(&*self.stats_view).set_icon_name(Some("chart-bar-symbolic"));
 
-        // Refresh streak, pre-warm the stats/log views, and pre-load the
-        // end-of-session audio once the window is mapped. Each step yields
+        // Refresh streak and pre-warm the stats/log views once the
+        // window is mapped. Each step yields
         // back to the frame clock before the next runs, so the compositor
         // can commit frames in between and touch input stays responsive.
-        // Previously all four ran inside one idle callback — ~290 ms of
+        // Previously all of them ran inside one idle callback — ~290 ms of
         // Rust work on the main thread blocking frame 2 on Librem 5.
         let obj = self.obj();
         obj.connect_map(|window| {
@@ -117,18 +117,6 @@ impl ObjectImpl for MeditateWindow {
 
                     if let Some(w) = weak.upgrade() {
                         w.imp().log_view.refresh();
-                    }
-                    yield_frame().await;
-
-                    if let Some(w) = weak.upgrade() {
-                        if let Some(app) = w.application()
-                            .and_then(|a| a.downcast::<crate::application::MeditateApplication>().ok())
-                        {
-                            crate::sound::preload_end_bell(
-                                &app,
-                                w.imp().timer_view.imp().current_mode().into(),
-                            );
-                        }
                     }
                 });
             });

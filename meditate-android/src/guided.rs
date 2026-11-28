@@ -292,10 +292,7 @@ pub fn start_import(
 /// no progress file exists yet. Not consumed: the worker rewrites it
 /// in place and removes it when done.
 pub fn import_progress(app: &AndroidApp, uuid: &str) -> Option<u8> {
-    let path = app
-        .internal_data_path()?
-        .join("meditate")
-        .join(format!("{IMPORT_PROGRESS_FILENAME}.{uuid}"));
+    let path = crate::drop_file::meditate_dir(app)?.join(format!("{IMPORT_PROGRESS_FILENAME}.{uuid}"));
     let raw = std::fs::read_to_string(&path).ok()?;
     raw.trim().parse::<u8>().ok().map(|p| p.min(100))
 }
@@ -305,11 +302,8 @@ pub fn import_progress(app: &AndroidApp, uuid: &str) -> Option<u8> {
 /// partial dest and exits without writing "ok". Mirrors GTK's
 /// `cancel.store(true)`.
 pub fn request_import_cancel(app: &AndroidApp, uuid: &str) {
-    if let Some(data_root) = app.internal_data_path() {
-        let path = data_root
-            .join("meditate")
-            .join(format!("{IMPORT_CANCEL_FILENAME}.{uuid}"));
-        let _ = std::fs::write(&path, b"1");
+    if let Some(dir) = crate::drop_file::meditate_dir(app) {
+        let _ = std::fs::write(dir.join(format!("{IMPORT_CANCEL_FILENAME}.{uuid}")), b"1");
     }
 }
 
