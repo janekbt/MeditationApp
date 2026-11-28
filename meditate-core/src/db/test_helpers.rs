@@ -263,6 +263,16 @@ pub(crate) fn release_v26_11_0_database() -> super::Database {
     super::Database::init(conn).unwrap()
 }
 
+/// A walked Local Folder file: one byte, dated 1, no document id.
+pub(crate) fn scanned(rel_path: &str) -> super::ScannedFile {
+    super::ScannedFile { rel_path: rel_path.into(), size: 1, mtime: 1, doc_id: None }
+}
+
+/// A walk that found `rel_paths`, each `scanned`.
+pub(crate) fn found(rel_paths: &[&str]) -> super::FolderScan {
+    super::FolderScan::Found(rel_paths.iter().map(|r| scanned(r)).collect())
+}
+
 /// Make every `what` write to the Local Folder table fail as a full
 /// disk would (`what`: "INSERT", "UPDATE OF duration_secs").
 pub(crate) fn fail_local_files(db: &Database, what: &str) {

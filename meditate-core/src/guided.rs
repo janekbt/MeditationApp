@@ -274,13 +274,12 @@ pub fn drop_deleted(file: &crate::db::GuidedFile) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{Database, FolderScan, ScannedFile};
+    use crate::db::Database;
     use crate::local_folder::StarredGuidedId;
 
     fn with_local(db: &Database, files: &[&str]) -> Vec<i64> {
         db.set_local_folder("/music").unwrap();
-        let scan: Vec<ScannedFile> = files.iter().map(|f| ScannedFile { rel_path: f.to_string(), size: 1, mtime: 1, doc_id: None }).collect();
-        db.apply_local_scan("/music", &FolderScan::Found(scan)).unwrap();
+        db.apply_local_scan("/music", &crate::db::test_helpers::found(files)).unwrap();
         let all = crate::db::list_local_files_from_db(db, "/music").unwrap();
         files.iter().map(|f| all.iter().find(|x| x.rel_path == *f).unwrap().id).collect()
     }
@@ -322,7 +321,7 @@ mod tests {
         db.set_local_file_duration(ids[0], 600).unwrap();
         remember_guided(&db, Some(&StarredGuidedId::Local(ids[0]))).unwrap();
         // The next scan no longer finds a.ogg.
-        db.apply_local_scan("/music", &FolderScan::Found(vec![ScannedFile { rel_path: "b.ogg".into(), size: 1, mtime: 1, doc_id: None }])).unwrap();
+        db.apply_local_scan("/music", &crate::db::test_helpers::found(&["b.ogg"])).unwrap();
         assert_eq!(remembered_guided_from_db(&db), None, "missing");
         let db = Database::open_in_memory().unwrap();
         let ids = with_local(&db, &["a.ogg"]);

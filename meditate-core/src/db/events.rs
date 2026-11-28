@@ -1351,12 +1351,11 @@ mod tests {
     #[test]
     fn wipe_local_event_log_keeps_the_local_folder() {
         // Nothing can pull local-folder rows back from the server.
-        use crate::db::local_guided_files::{FolderScan, ScannedFile};
         let db = Database::open_in_memory().unwrap();
         db.set_local_folder("/music").unwrap();
         db.apply_local_scan(
             "/music",
-            &FolderScan::Found(vec![ScannedFile { rel_path: "a.ogg".into(), size: 1, mtime: 1, doc_id: None }]),
+            &crate::db::test_helpers::found(&["a.ogg"]),
         )
         .unwrap();
         let id = crate::db::list_local_files_from_db(&db, "/music").unwrap()[0].id;

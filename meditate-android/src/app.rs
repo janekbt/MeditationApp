@@ -1819,7 +1819,7 @@ mod tests {
             let arm = &name[name.find(target).expect(target)..];
             assert!(arm[..arm.find("\n                }\n").unwrap()].contains("name_saved(&ui, \"labels."), "{target} reports");
         }
-        let undo = body("ui.on_snackbar_undo_tap(");
+        let undo = body("ui.on_snackbar_action_tap(");
         // The guided one reports by offering its Undo again.
         assert_eq!(undo.matches("write_ok(").count() + undo.matches("delete_ok(").count(), 4, "every Undo write reports");
         assert!(!undo.contains("let _ = db."));
@@ -5399,7 +5399,9 @@ mod tests {
         assert!(notice[..notice.find("invoke_session_saved()").unwrap()].contains("APP_IN_FOREGROUND.load("), "no notice left waiting in the background");
         let err = save.find("Err(kind) =>").unwrap();
         assert!(save[err..].find("return;") < save[err..].find("AppState::dismiss"), "a failed auto-save stays on the running page");
-        let undo = handler(&code, "snackbar_undo_tap");
+        let undo = handler(&code, "snackbar_action_tap");
+        assert!(undo.contains("let Some(undo) = NOTICE.with_borrow_mut(app::Notice::take) else { return ui.invoke_local_refresh() };"),
+            "the action without an Undo is Refresh");
         let rec = &undo[undo.find("U::Recovery(uuid, local_file) =>").unwrap()..];
         assert!(rec[..300].contains("delete_ok(&ui, \"session.recovery.undo\""), "a failed Undo says Delete failed");
         let rec = &rec[..rec[1..].find("U::").unwrap()];
@@ -5919,7 +5921,7 @@ mod tests {
         };
         follows(handler(&code, "save_tap"), "Save");
         follows(handler(&code, "edit_save_tap"), "Edit");
-        let undo = handler(&code, "snackbar_undo_tap");
+        let undo = handler(&code, "snackbar_action_tap");
         let recovery = &undo[undo.find("U::Recovery(").unwrap()..];
         follows(&recovery[..recovery[1..].find("U::").unwrap()], "Recovery Undo");
     }
@@ -5984,7 +5986,7 @@ mod tests {
     #[test]
     fn undo_of_a_deleted_guided_file_reselects_it() {
         let code = ui_code();
-        let undo = handler(&code, "snackbar_undo_tap");
+        let undo = handler(&code, "snackbar_action_tap");
         let branch = &undo[undo.find("U::GuidedDelete(").unwrap()..];
         assert!(branch[..branch[1..].find("U::").unwrap()].contains("follow_guided_sel(&ui, &guided_sel)"));
     }
@@ -6305,7 +6307,7 @@ mod tests {
         // The audio stays until that offer ends, so the file isn't lost
         // to a sync holding the database.
         let code = ui_code();
-        let undo = handler(&code, "snackbar_undo_tap");
+        let undo = handler(&code, "snackbar_action_tap");
         let branch = &undo[undo.find("U::GuidedDelete(").unwrap()..];
         let branch = &branch[..branch[1..].find("U::").unwrap()];
         assert!(branch.contains("Some(app::PendingUndo::GuidedDelete(f))"), "the same Undo again");

@@ -1332,10 +1332,6 @@ thread_local! {
     /// When the pages were last redrawn for lengths, and whether a
     /// redraw is due (at most one a second while lengths come in).
     static LOCAL_REDRAW: Cell<(Duration, bool)> = const { Cell::new((Duration::ZERO, false)) };
-    /// The start's look at what a refresh left is done.
-    static LOCAL_STARTED: Cell<bool> = const { Cell::new(false) };
-    /// A walk couldn't start: the next tick settles and says so.
-    static LOCAL_DIRTY: Cell<bool> = const { Cell::new(false) };
 }
 
 fn local_root() -> Option<String> {
@@ -1392,12 +1388,31 @@ fn local_scan(ui: &MainWindow, tapped: bool) {
     let Some(app) = android_app() else { return };
     // The refresh is marked open first ("Save failed": nothing begins).
     let began = local_save(ui, "start walk", |db| LOCAL_JOB.with_borrow_mut(|j| j.start_walk(db, &root, tapped)));
-    // A walk that can't start shows as a folder that can't be read
-    // (the page redraws after this).
+    // A walk that can't start ends as an unreachable folder and says so
+    // (the Local Folder page draws it when it is next shown).
     if began == Some(true) && !guided::start_local_scan(app, &root) {
-        LOCAL_JOB.with_borrow_mut(|j| j.walk_failed());
-        LOCAL_DIRTY.set(true);
+        use meditate_core::db::FolderScan;
+        local_save(ui, "walk", |db| LOCAL_JOB.with_borrow_mut(|j| j.walk_finished(db, &FolderScan::Unreachable)));
+        report_local_scan(ui);
     }
+}
+
+/// Once nothing runs: say how the scan went (core's rule), when no
+/// other notice shows, so a scan's end never takes a session's Undo away.
+fn report_local_scan(ui: &MainWindow) {
+    use meditate_core::local_folder::ScanReport;
+    // Nothing to settle while it runs: no lock on the database then.
+    if LOCAL_JOB.with_borrow(|j| j.busy()) {
+        return;
+    }
+    let tr = ui.global::<Tr>();
+    let text = match lock_db().and_then(|db| LOCAL_JOB.with_borrow_mut(|j| j.settle(&db))) {
+        Some(ScanReport::Refreshed) => tr.invoke_folder_refreshed(),
+        Some(ScanReport::Unreadable(n)) => tr.invoke_n_unreadable(n as i32),
+        Some(ScanReport::Unreachable) => tr.invoke_folder_not_reachable(),
+        None => return,
+    };
+    show_notice_when_free(ui.as_weak(), text, Duration::ZERO, |_| true);
 }
 
 /// Hand every waiting length to Kotlin. When the reading can't
@@ -1507,22 +1522,11 @@ fn refresh_local_page(ui: &MainWindow) {
 /// Each tick: adopt a chosen folder, a finished walk and read
 /// lengths, then say how a finished scan went.
 fn poll_local_folder(ui: &MainWindow, events: &[app::Event]) {
-    use meditate_core::local_folder::{Read, ScanReport};
+    use meditate_core::local_folder::Read;
     let Some(app) = android_app() else { return };
-    let mut changed = LOCAL_DIRTY.take();
+    let mut changed = false;
     // A new folder or walk: its rows change, not only lengths.
     let mut rows = false;
-    // Once per start: a refresh that didn't end is walked again (core's rule).
-    if !LOCAL_STARTED.get() {
-        if let Some(walk) = lock_db().map(|db| meditate_core::local_folder::walk_at_start(&db)) {
-            LOCAL_STARTED.set(true);
-            if walk {
-                local_scan(ui, false);
-                rows = true;
-                changed = true;
-            }
-        }
-    }
     // Not saved ("Save failed"): the old folder stays as it was, as on Linux.
     let picked = guided::take_folder_pick(app);
     if picked.is_some_and(|tree| local_save(ui, "set folder", |db| db.set_local_folder(&tree)).is_some()) {
@@ -1562,18 +1566,7 @@ fn poll_local_folder(ui: &MainWindow, events: &[app::Event]) {
     if changed {
         // A file queued again while its old version was read goes now.
         read_local_lengths(ui);
-        let tr = ui.global::<Tr>();
-        let report = match LOCAL_JOB.with_borrow_mut(|j| j.settle()) {
-            Some(ScanReport::Refreshed) => Some(tr.invoke_folder_refreshed()),
-            Some(ScanReport::Unreadable(n)) => Some(tr.invoke_n_unreadable(n as i32)),
-            Some(ScanReport::Unreachable) => Some(tr.invoke_folder_not_reachable()),
-            None => None,
-        };
-        // Once no other notice shows: a scan's end (one at start, too)
-        // must not take a session's Undo away.
-        if let Some(text) = report {
-            show_notice_when_free(ui.as_weak(), text, Duration::ZERO, |_| true);
-        }
+        report_local_scan(ui);
     }
     // While lengths come in, the pages redraw at most once a second (as on Linux).
     if changed && !rows && !second_gone && LOCAL_JOB.with_borrow(|j| j.busy()) {
@@ -7394,20 +7387,13 @@ fn build_ui() -> MainWindow {
         let current_mode = current_mode.clone();
         let timer_session_secs = timer_session_secs.clone();
         let guided_sel = guided_sel.clone();
-        ui.on_snackbar_refresh_tap({
-            let weak = weak.clone();
-            move || {
-                let Some(ui) = weak.upgrade() else { return };
-                finish_notice(&ui);
-                // As the Local Folder page's refresh button.
-                ui.invoke_local_refresh();
-            }
-        });
-        ui.on_snackbar_undo_tap(move || {
+        ui.on_snackbar_action_tap(move || {
             let Some(ui) = weak.upgrade() else { return; };
             NOTICE_TIMER.with(slint::Timer::stop);
             ui.set_snackbar_visible(false);
-            let Some(undo) = NOTICE.with_borrow_mut(app::Notice::take) else { return; };
+            // Only Undo has a pending undo; the other action is Refresh, as
+            // the Local Folder page's button.
+            let Some(undo) = NOTICE.with_borrow_mut(app::Notice::take) else { return ui.invoke_local_refresh() };
             let core_mode: meditate_core::SessionMode = current_mode.get().into();
             use app::PendingUndo as U;
             match undo {
@@ -8761,6 +8747,12 @@ fn build_ui() -> MainWindow {
         }
     }
 
+    // A refresh that didn't end before the app closed is walked again
+    // (core's rule; its end comes through the tick).
+    if lock_db().is_some_and(|db| meditate_core::local_folder::walk_at_start(&db)) {
+        local_scan(&ui, false);
+    }
+
     // Crash-recovery Undo snackbar (L-6). Drain the single-shot
     // stash `open_database` parked the rescued session in; if
     // present, raise the shared Snackbar in recovery mode.
@@ -9095,13 +9087,12 @@ fn show_notice(
     undo: Option<app::PendingUndo>,
     secs: u64,
 ) {
-    let show_undo = undo.is_some();
+    let action = if undo.is_some() { ui.global::<Tr>().invoke_undo() } else { Default::default() };
     if let Some(old) = NOTICE.with_borrow_mut(|n| n.show(undo)) {
         commit_undo(ui, old);
     }
     ui.set_snackbar_text(text);
-    ui.set_snackbar_show_undo(show_undo);
-    ui.set_snackbar_show_refresh(false);
+    ui.set_snackbar_action(action);
     ui.set_snackbar_visible(true);
     let weak = ui.as_weak();
     NOTICE_WINDOW.set(weak.clone());
@@ -9118,7 +9109,7 @@ fn show_notice(
 /// the folder as the page's refresh button does.
 fn show_file_missing(ui: &MainWindow) {
     show_notice(ui, ui.global::<Tr>().invoke_file_not_found(), None, 6);
-    ui.set_snackbar_show_refresh(true);
+    ui.set_snackbar_action(ui.global::<Tr>().invoke_refresh());
 }
 
 /// Show `text` once no other notice is on screen. A commit runs

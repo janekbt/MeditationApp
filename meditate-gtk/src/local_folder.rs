@@ -37,7 +37,9 @@ pub fn on_change(f: impl Fn() -> bool + 'static) {
 }
 
 fn notify() {
-    match JOB.with(|j| j.borrow_mut().settle()) {
+    // Nothing to settle while it runs: no lock on the database then.
+    let app = MeditateApplication::get().filter(|_| !busy());
+    match app.and_then(|app| app.with_db(|db| JOB.with(|j| j.borrow_mut().settle(db)))).flatten() {
         Some(ScanReport::Refreshed) => {
             crate::db::show_in_view(gettext("Folder refreshed"));
         }

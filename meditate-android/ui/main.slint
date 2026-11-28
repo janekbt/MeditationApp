@@ -246,6 +246,8 @@ export global Tr {
     public pure function not-found() -> string { return @tr("not found"); }
     public pure function file-not-found() -> string { return @tr("File not found in the local folder"); }
     public pure function folder-not-reachable() -> string { return @tr("Folder not reachable"); }
+    public pure function undo() -> string { return @tr("Undo"); }
+    public pure function refresh() -> string { return @tr("Refresh"); }
     public pure function never-played() -> string { return @tr("never played"); }
     public pure function played-n(n: int) -> string { return @tr("played {n} time" | "played {n} times" % n); }
     public pure function n-folders(n: int) -> string { return @tr("{n} folder" | "{n} folders" % n); }
@@ -3286,14 +3288,10 @@ export component MainWindow inherits Window {
     // alongside the toggle.
     in property <string> snackbar-text: "";
     in property <bool> snackbar-visible: false;
-    // False = plain toast (no Undo affordance) — used by the
-    // Preferences save/test feedback, mirroring GTK's add_toast.
-    // Every raise site must set this explicitly (single slot).
-    in property <bool> snackbar-show-undo: true;
-    callback snackbar-undo-tap();
-    // A Local Folder file that wasn't there: walk the folder again.
-    in property <bool> snackbar-show-refresh: false;
-    callback snackbar-refresh-tap();
+    // The snackbar's one action (Undo, or Refresh for a Local Folder
+    // file that wasn't there); empty shows none.
+    in property <string> snackbar-action;
+    callback snackbar-action-tap();
 
     // Edit-Session overlay (L-4). Tapping a Log card opens a full-
     // window slide-in mirroring GTK's `show_session_dialog` in
@@ -8609,21 +8607,12 @@ export component MainWindow inherits Window {
                 wrap: word-wrap;
             }
 
-            if root.snackbar-show-undo : VerticalLayout {
+            if root.snackbar-action != "" : VerticalLayout {
                 alignment: center;
                 TextButton {
-                    text: @tr("Undo");
+                    text: root.snackbar-action;
                     inverse: true;
-                    clicked => { root.snackbar-undo-tap(); }
-                }
-            }
-
-            if root.snackbar-show-refresh : VerticalLayout {
-                alignment: center;
-                TextButton {
-                    text: @tr("Refresh");
-                    inverse: true;
-                    clicked => { root.snackbar-refresh-tap(); }
+                    clicked => { root.snackbar-action-tap(); }
                 }
             }
         }

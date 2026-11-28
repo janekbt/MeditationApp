@@ -210,7 +210,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use crate::db::{list_guided_files_from_db, Database, FolderScan, ScannedFile};
+    use crate::db::{list_guided_files_from_db, Database};
     use crate::local_folder::{starred_guided_from_db, StarredGuided, StarredGuidedId};
 
     fn starred(db: &Database) -> Vec<String> {
@@ -230,7 +230,7 @@ mod tests {
         db.conn.execute("UPDATE guided_files SET created_iso = '2026-10-02T00:00:00Z' WHERE uuid IN ('a', 'b')", []).unwrap();
         db.conn.execute("UPDATE guided_files SET created_iso = '2026-10-03T00:00:00Z' WHERE uuid = 'u'", []).unwrap();
         db.set_local_folder("/m").unwrap();
-        db.apply_local_scan("/m", &FolderScan::Found(vec![ScannedFile { rel_path: "x.ogg".into(), size: 1, mtime: 1, doc_id: None }])).unwrap();
+        db.apply_local_scan("/m", &crate::db::test_helpers::found(&["x.ogg"])).unwrap();
         let x = crate::db::list_local_files_from_db(&db, "/m").unwrap()[0].id;
         db.set_local_file_starred(x, true).unwrap();
         assert_eq!(starred(&db), ["A", "B", "x.ogg"]);
@@ -249,7 +249,7 @@ mod tests {
         db.conn.execute("UPDATE guided_files SET created_iso = '2026-10-02T00:00:00Z' WHERE uuid IN ('a', 'b')", []).unwrap();
         db.conn.execute("UPDATE guided_files SET created_iso = '2026-10-03T00:00:00Z' WHERE uuid = 'c'", []).unwrap();
         db.set_local_folder("/m").unwrap();
-        db.apply_local_scan("/m", &FolderScan::Found(vec![ScannedFile { rel_path: "x.ogg".into(), size: 1, mtime: 1, doc_id: None }])).unwrap();
+        db.apply_local_scan("/m", &crate::db::test_helpers::found(&["x.ogg"])).unwrap();
         let x = crate::db::list_local_files_from_db(&db, "/m").unwrap()[0].id;
         db.set_local_file_starred(x, true).unwrap();
         db.conn.execute("UPDATE local_guided_files SET star_key = '2026-10-02T12:00:00Z'", []).unwrap();

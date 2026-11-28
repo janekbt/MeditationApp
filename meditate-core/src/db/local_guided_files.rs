@@ -323,21 +323,22 @@ mod tests {
     #[test]
     fn a_scan_stores_each_files_document_id() {
         let db = Database::open_in_memory().unwrap();
-        let at = |doc: &str| ScannedFile { doc_id: Some(doc.into()), ..scanned("a.ogg", 1, 1) };
-        let unread = db.apply_local_scan(ROOT, &found(&[at("doc:1")])).unwrap().unwrap();
+        let at = |doc: &str| ScannedFile { doc_id: Some(doc.into()), ..crate::db::test_helpers::scanned("a.ogg") };
+        let unread = db.apply_local_scan(ROOT, &walk(&[at("doc:1")])).unwrap().unwrap();
         assert_eq!(file(&db, "a.ogg").doc_id.as_deref(), Some("doc:1"));
         assert_eq!(unread[0].doc_id.as_deref(), Some("doc:1"), "a length read opens it there");
-        db.apply_local_scan(ROOT, &found(&[at("doc:2")])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[at("doc:2")])).unwrap();
         assert_eq!(file(&db, "a.ogg").doc_id.as_deref(), Some("doc:2"), "the last walk's id counts");
     }
 
     const ROOT: &str = "/music";
 
-    fn scanned(rel_path: &str, size: u64, mtime: i64) -> ScannedFile {
-        ScannedFile { rel_path: rel_path.into(), size, mtime, doc_id: None }
+    /// A walked file of this size and date (`test_helpers::scanned`).
+    fn sized(rel_path: &str, size: u64, mtime: i64) -> ScannedFile {
+        ScannedFile { size, mtime, ..crate::db::test_helpers::scanned(rel_path) }
     }
 
-    fn found(files: &[ScannedFile]) -> FolderScan {
+    fn walk(files: &[ScannedFile]) -> FolderScan {
         FolderScan::Found(files.to_vec())
     }
 
@@ -392,7 +393,7 @@ mod tests {
     #[test]
     fn a_file_is_found_by_its_id_in_any_folder() {
         let db = Database::open_in_memory().unwrap();
-        db.apply_local_scan("/a", &found(&[scanned("x.ogg", 1, 1)])).unwrap();
+        db.apply_local_scan("/a", &crate::db::test_helpers::found(&["x.ogg"])).unwrap();
         let id = list_local_files_from_db(&db, "/a").unwrap()[0].id;
         db.set_local_folder("/b").unwrap();
         assert_eq!(find_local_file_from_db(&db, id).unwrap().map(|f| f.root), Some("/a".to_string()));
@@ -407,36 +408,36 @@ mod tests {
     #[test]
     fn a_length_read_for_a_replaced_file_is_not_stored() {
         let db = Database::open_in_memory().unwrap();
-        let first = db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100)])).unwrap().unwrap();
+        let first = db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 10, 100)])).unwrap().unwrap();
         assert_eq!(first.len(), 1);
         assert_eq!((first[0].rel_path.as_str(), first[0].size, first[0].mtime), ("a.ogg", 10, 100));
         // Replaced while its old version is read.
-        let again = db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 11, 100)])).unwrap().unwrap();
+        let again = db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 11, 100)])).unwrap().unwrap();
         assert!(!db.set_local_file_length(&first[0], 600).unwrap());
         assert_eq!(file(&db, "a.ogg").duration_secs, None);
         assert!(db.set_local_file_length(&again[0], 650).unwrap());
         assert_eq!(file(&db, "a.ogg").duration_secs, Some(650));
         // Read now: nothing left to read.
-        assert_eq!(db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 11, 100)])).unwrap(), Some(vec![]));
+        assert_eq!(db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 11, 100)])).unwrap(), Some(vec![]));
     }
 
     #[test]
     fn a_rescan_keeps_the_length_of_an_unchanged_file() {
         let db = Database::open_in_memory().unwrap();
-        db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 10, 100)])).unwrap();
         db.set_local_file_duration(file(&db, "a.ogg").id, 600).unwrap();
-        db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 10, 100)])).unwrap();
         assert_eq!(file(&db, "a.ogg").duration_secs, Some(600));
     }
 
     #[test]
     fn a_changed_file_needs_its_length_read_again() {
         let db = Database::open_in_memory().unwrap();
-        db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100), scanned("b.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 10, 100), sized("b.ogg", 10, 100)])).unwrap();
         db.set_local_file_duration(file(&db, "a.ogg").id, 600).unwrap();
         db.set_local_file_duration(file(&db, "b.ogg").id, 700).unwrap();
         // a.ogg replaced by a bigger file, b.ogg touched.
-        db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 11, 100), scanned("b.ogg", 10, 101)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 11, 100), sized("b.ogg", 10, 101)])).unwrap();
         assert_eq!(file(&db, "a.ogg").duration_secs, None);
         assert_eq!(file(&db, "b.ogg").duration_secs, None);
     }
@@ -444,9 +445,9 @@ mod tests {
     #[test]
     fn a_starred_file_gone_from_the_folder_stays_marked_missing() {
         let db = Database::open_in_memory().unwrap();
-        db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100), scanned("b.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 10, 100), sized("b.ogg", 10, 100)])).unwrap();
         db.set_local_file_starred(file(&db, "a.ogg").id, true).unwrap();
-        db.apply_local_scan(ROOT, &found(&[scanned("b.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("b.ogg", 10, 100)])).unwrap();
         let a = file(&db, "a.ogg");
         assert!(a.missing);
         assert!(a.is_starred);
@@ -456,13 +457,13 @@ mod tests {
     #[test]
     fn a_file_back_in_the_folder_keeps_its_star_and_plays() {
         let db = Database::open_in_memory().unwrap();
-        db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 10, 100)])).unwrap();
         let id = file(&db, "a.ogg").id;
         db.set_local_file_starred(id, true).unwrap();
         db.conn.execute("UPDATE local_guided_files SET play_count = 4 WHERE id = ?1", [id]).unwrap();
-        db.apply_local_scan(ROOT, &found(&[])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[])).unwrap();
         assert!(file(&db, "a.ogg").missing);
-        db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 10, 100)])).unwrap();
         let a = file(&db, "a.ogg");
         assert!(!a.missing);
         assert!(a.is_starred);
@@ -490,16 +491,16 @@ mod tests {
     fn changing_the_folder_keeps_the_old_folders_stars_and_plays() {
         let db = Database::open_in_memory().unwrap();
         db.set_local_folder("/a").unwrap();
-        db.apply_local_scan("/a", &found(&[scanned("x.ogg", 1, 1)])).unwrap();
+        db.apply_local_scan("/a", &crate::db::test_helpers::found(&["x.ogg"])).unwrap();
         let x = list_local_files_from_db(&db, "/a").unwrap()[0].id;
         db.set_local_file_starred(x, true).unwrap();
         db.insert_session_counting_local_play(&guided_session(), Some(x)).unwrap();
         db.set_local_folder("/b").unwrap();
-        db.apply_local_scan("/b", &found(&[scanned("x.ogg", 1, 1)])).unwrap();
+        db.apply_local_scan("/b", &crate::db::test_helpers::found(&["x.ogg"])).unwrap();
         assert_eq!(local_folder_from_db(&db).unwrap().as_deref(), Some("/b"));
         assert!(!list_local_files_from_db(&db, "/b").unwrap()[0].is_starred);
         db.set_local_folder("/a").unwrap();
-        db.apply_local_scan("/a", &found(&[scanned("x.ogg", 1, 1)])).unwrap();
+        db.apply_local_scan("/a", &crate::db::test_helpers::found(&["x.ogg"])).unwrap();
         assert_eq!(local_folder_from_db(&db).unwrap().as_deref(), Some("/a"));
         let back = &list_local_files_from_db(&db, "/a").unwrap()[0];
         assert!(back.is_starred);
@@ -511,7 +512,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let before = event_count(&db);
         db.set_local_folder(ROOT).unwrap();
-        db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 10, 100)])).unwrap();
         let id = file(&db, "a.ogg").id;
         db.set_local_file_starred(id, true).unwrap();
         db.set_local_file_duration(id, 600).unwrap();
@@ -529,7 +530,7 @@ mod tests {
     #[test]
     fn saving_a_session_counts_one_play_of_its_local_file() {
         let db = Database::open_in_memory().unwrap();
-        db.apply_local_scan(ROOT, &found(&[scanned("Sleep/b.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("Sleep/b.ogg", 10, 100)])).unwrap();
         let id = file(&db, "Sleep/b.ogg").id;
         db.conn.execute("UPDATE local_guided_files SET play_count = 2 WHERE id = ?1", [id]).unwrap();
         db.insert_session_counting_local_play(&guided_session(), Some(id)).unwrap();
@@ -538,7 +539,7 @@ mod tests {
     }
 
     fn saved_with_plays(db: &Database, plays: u32) -> (i64, String) {
-        db.apply_local_scan(ROOT, &found(&[scanned("Sleep/b.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("Sleep/b.ogg", 10, 100)])).unwrap();
         let id = file(db, "Sleep/b.ogg").id;
         db.conn.execute("UPDATE local_guided_files SET play_count = ?1 WHERE id = ?2", [i64::from(plays), id]).unwrap();
         let (_, saved) = db.insert_session_counting_local_play(&guided_session(), Some(id)).unwrap();
@@ -577,7 +578,7 @@ mod tests {
     #[test]
     fn a_session_that_fails_to_save_counts_no_play() {
         let db = Database::open_in_memory().unwrap();
-        db.apply_local_scan(ROOT, &found(&[scanned("b.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("b.ogg", 10, 100)])).unwrap();
         let id = file(&db, "b.ogg").id;
         db.conn
             .execute_batch(
@@ -591,7 +592,7 @@ mod tests {
     #[test]
     fn a_failed_scan_changes_no_file() {
         let db = Database::open_in_memory().unwrap();
-        db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100)])).unwrap();
+        db.apply_local_scan(ROOT, &walk(&[sized("a.ogg", 10, 100)])).unwrap();
         assert!(db.apply_local_scan(ROOT, &FolderScan::Unreachable).unwrap().is_none());
         let a = file(&db, "a.ogg");
         assert!(!a.missing);
