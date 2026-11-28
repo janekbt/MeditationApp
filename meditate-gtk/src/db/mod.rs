@@ -81,6 +81,18 @@ pub fn plain_toast(text: impl Into<gtk::glib::GString>) -> adw::Toast {
     adw::Toast::builder().custom_title(&label).build()
 }
 
+/// A toast with a button labelled `button`.
+pub fn button_toast(text: impl Into<gtk::glib::GString>, button: &str) -> adw::Toast {
+    let toast = plain_toast(text);
+    // The title takes its one-line width first: capped, it wraps and
+    // leaves the button its room at phone width.
+    if let Some(label) = toast.custom_title().and_downcast::<gtk::Label>() {
+        label.set_max_width_chars(14);
+    }
+    toast.set_button_label(Some(button));
+    toast
+}
+
 /// An Undo offer. `on_untaken` runs when it goes without Undo: timed
 /// out, closed, or replaced by a newer offer.
 pub fn undo_toast(
@@ -88,14 +100,8 @@ pub fn undo_toast(
     on_undo: impl Fn() + 'static,
     on_untaken: impl Fn() + 'static,
 ) -> adw::Toast {
-    let toast = plain_toast(text);
-    // The title takes its one-line width first: capped, it wraps and
-    // leaves Undo its room at phone width.
-    if let Some(label) = toast.custom_title().and_downcast::<gtk::Label>() {
-        label.set_max_width_chars(20);
-    }
+    let toast = button_toast(text, &gettext("Undo"));
     toast.set_timeout(5);
-    toast.set_button_label(Some(&gettext("Undo")));
     let undone = std::rc::Rc::new(std::cell::Cell::new(false));
     let undone_btn = undone.clone();
     toast.connect_button_clicked(move |_| {
@@ -439,8 +445,13 @@ mod tests {
         // A name with no space broke no line and widened the page, and a
         // one-line title left the Undo button "Rüc…" (laptop, 2026-11-11).
         assert!(plain.contains("wrap_mode(gtk::pango::WrapMode::WordChar)"), "breaks inside a long word");
-        let undo = &db[db.find("pub fn undo_toast(").unwrap()..];
-        assert!(undo[..undo.find("\n}\n").unwrap()].contains("set_max_width_chars("), "wraps before it takes Undo's room");
+        let undo = &db[db.find("pub fn button_toast(").unwrap()..];
+        assert!(undo[..undo.find("\n}\n").unwrap()].contains("set_max_width_chars("), "wraps before it takes the button's room (Undo, Refresh)");
+        let undo_fn = &db[db.find("pub fn undo_toast(").unwrap()..];
+        assert!(undo_fn[..undo_fn.find("\n}\n").unwrap()].contains("button_toast("), "Undo uses it");
+        let lf = include_str!("../local_folder.rs");
+        let missing = &lf[lf.find("pub fn show_file_missing(").unwrap()..];
+        assert!(missing[..missing.find("\n}\n").unwrap()].contains("crate::db::button_toast("), "so does Refresh");
         // The running and Local Folder pages, where a failure also comes
         // while they are in view, have an overlay of their own.
         for name in ["window/imp.rs", "local_folder.rs"] {

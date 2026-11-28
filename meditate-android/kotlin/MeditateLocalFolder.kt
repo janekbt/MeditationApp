@@ -1,6 +1,6 @@
 // Guided Local Folder (GitHub #4): walks the folder the user chose
 // (a document tree with persisted read access), reads file lengths,
-// and resolves a file for playing. Called from Rust
+// and opens a file by the document the walk found it as. Called from Rust
 // (src/guided.rs) over JNI; results come back through MeditateEvents,
 // which the Rust tick loop drains. Nothing is copied.
 
@@ -16,8 +16,8 @@ object MeditateLocalFolder {
     private const val TAG = "MeditateLocalFolder"
 
     // Walk the tree on a worker thread. Event "scan": "ok" then one
-    // "rel_path\tsize\tmtime_secs" line per file, or "err" when the
-    // folder can't be read.
+    // "rel_path\tsize\tmtime_secs\tdocument_id" line per file, or "err"
+    // when the folder can't be read.
     @JvmStatic
     fun scan(context: Context, tree: String) {
         val app = context.applicationContext
@@ -52,14 +52,14 @@ object MeditateLocalFolder {
             while (c.moveToNext()) {
                 val id = c.getString(0) ?: continue
                 val name = c.getString(1) ?: continue
-                if (name.contains('\t') || name.contains('\n')) continue
+                if (listOf(name, id).any { it.contains('\t') || it.contains('\n') }) continue
                 val rel = prefix + name
                 if (c.getString(2) == Document.MIME_TYPE_DIR) {
                     folders.add(id to "$rel/")
                 } else {
                     val size = if (c.isNull(3)) 0L else c.getLong(3)
                     val mtime = if (c.isNull(4)) 0L else c.getLong(4) / 1000
-                    out.append(rel).append('\t').append(size).append('\t').append(mtime).append('\n')
+                    out.append(rel).append('\t').append(size).append('\t').append(mtime).append('\t').append(id).append('\n')
                 }
             }
         }
@@ -70,18 +70,21 @@ object MeditateLocalFolder {
         }
     }
 
-    // Read the lengths of `rels` (ids alongside) one by one on a
-    // worker thread. Event "length" per file: "id\tsecs", 0 when
-    // unreadable.
+    // Read the lengths of the documents `docs` (ids alongside) one by
+    // one on a worker thread. Event "length" per file: "id\tsecs", 0
+    // when unreadable or no longer there.
     @JvmStatic
-    fun readLengths(context: Context, tree: String, ids: LongArray, rels: Array<String>) {
+    fun readLengths(context: Context, tree: String, ids: LongArray, docs: Array<String>) {
         val app = context.applicationContext
         Thread {
             for (i in ids.indices) {
                 // One event per file whatever happens, or Rust waits for it.
                 val secs = try {
-                    val uri = resolve(app, tree, rels[i])
-                    if (uri == null) 0L else MeditateFilePickerActivity.probeWith { it.setDataSource(app, uri, null) }.first
+                    // No check first: a gone document fails the probe all the same.
+                    if (docs[i].isEmpty()) 0L else {
+                        val uri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), docs[i])
+                        MeditateFilePickerActivity.probeWith { it.setDataSource(app, uri, null) }.first
+                    }
                 } catch (e: Throwable) {
                     Log.w(TAG, "length read failed: $e")
                     0L
@@ -91,24 +94,18 @@ object MeditateLocalFolder {
         }.start()
     }
 
-    // The document of `rel` under `tree`; null when it is gone.
-    fun resolve(context: Context, tree: String, rel: String): Uri? {
-        val treeUri = Uri.parse(tree)
-        var docId = DocumentsContract.getTreeDocumentId(treeUri)
-        for (segment in rel.split('/')) {
-            docId = child(context, treeUri, docId, segment) ?: return null
-        }
-        return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-    }
-
-    private fun child(context: Context, treeUri: Uri, parentId: String, name: String): String? {
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
-        val projection = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME)
-        context.contentResolver.query(children, projection, null, null, null)?.use { c ->
-            while (c.moveToNext()) {
-                if (c.getString(1) == name) return c.getString(0)
-            }
-        }
-        return null
+    // Document `doc` under `tree` as the walk found it; null when it is
+    // no longer there. Nothing else is looked for: a file that moved is
+    // missing until the folder is refreshed.
+    fun document(context: Context, tree: String, doc: String): Uri? {
+        if (doc.isEmpty()) return null
+        val uri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), doc)
+        // A thrown query counts as not there: gone, moved out of the tree
+        // (SecurityException), or access lost, which Refresh then shows.
+        // No cursor at all is the provider failing: a failed open.
+        val cursor = runCatching {
+            context.contentResolver.query(uri, arrayOf(Document.COLUMN_DOCUMENT_ID), null, null, null)
+        }.getOrElse { return null } ?: throw IllegalStateException("provider gave no answer")
+        return if (cursor.use { it.moveToFirst() }) uri else null
     }
 }

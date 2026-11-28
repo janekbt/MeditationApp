@@ -4,7 +4,8 @@
 //! library and the local files together. The apps draw these rows
 //! and translate their own text.
 
-use crate::db::{Database, GuidedFile, LocalGuidedFile, Result};
+use crate::db::{Database, GuidedFile, LocalGuidedFile, Result, Unread};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// One row of the Folders view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,68 +152,6 @@ pub fn folder_line(files: &[LocalGuidedFile]) -> u32 {
     files.iter().filter(|f| shown(f)).count() as u32
 }
 
-/// One refresh of the folder, as the refresh button shows it: the
-/// lengths this run has to read and how many are done, and whether
-/// the user tapped for it. Ids are kept, so a file queued twice
-/// counts once.
-#[derive(Debug, Default)]
-pub struct RefreshProgress {
-    tapped: bool,
-    failed: bool,
-    queued: std::collections::HashSet<i64>,
-    done: std::collections::HashSet<i64>,
-}
-
-impl RefreshProgress {
-    pub fn tap(&mut self) {
-        self.tapped = true;
-    }
-
-    /// A file whose length this run will read.
-    pub fn queued(&mut self, id: i64) {
-        self.queued.insert(id);
-    }
-
-    /// A length read, or failed to read.
-    pub fn finished(&mut self, id: i64) {
-        self.done.insert(id);
-    }
-
-    /// Forget the queued files that are neither done nor `waiting`.
-    fn keep(&mut self, waiting: impl Fn(i64) -> bool) {
-        let done = &self.done;
-        self.queued.retain(|id| done.contains(id) || waiting(*id));
-    }
-
-    /// A scan or length could not be saved or read; the app said so
-    /// already. Counts only for a tapped refresh waiting for its
-    /// message, so a failed pick can't silence a later refresh.
-    pub fn write_failed(&mut self) {
-        self.failed |= self.tapped;
-    }
-
-    /// Percent of this run's lengths done; None while there are none
-    /// (the folder itself is still being walked).
-    pub fn percent(&self) -> Option<u32> {
-        let total = self.queued.len();
-        let done = self.done.intersection(&self.queued).count();
-        (total > 0).then(|| (done * 100 / total) as u32)
-    }
-
-    /// Call on every redraw. When nothing is read any more, starts the
-    /// next run afresh and returns true once if the user tapped for
-    /// this one, the folder could be read and everything was saved.
-    pub fn settle(&mut self, busy: bool, unreachable: bool) -> bool {
-        if busy {
-            return false;
-        }
-        self.queued.clear();
-        self.done.clear();
-        let failed = std::mem::take(&mut self.failed);
-        std::mem::take(&mut self.tapped) && !unreachable && !failed
-    }
-}
-
 /// How a finished length read ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Read {
@@ -230,6 +169,45 @@ pub enum ScanReport {
     Refreshed,
     /// This many files couldn't be read.
     Unreadable(u32),
+    /// A tapped refresh found the folder unreachable.
+    Unreachable,
+}
+
+/// Once when the app starts: walk the chosen folder quietly when a
+/// refresh of it didn't end (the app was closed during its walk or
+/// its reads, or the folder couldn't be reached), or when the last
+/// release left no mark (its files lack the phone's document ids, and
+/// maybe lengths). Unsure: walk.
+pub fn walk_at_start(db: &Database) -> bool {
+    let open = || -> Result<bool> {
+        let Some(root) = crate::db::local_folder_from_db(db)? else { return Ok(false) };
+        Ok(crate::db::local_refresh_open_from_db(db)?.map_or(true, |open| open == root))
+    };
+    open().unwrap_or(true)
+}
+
+/// A walk running: its folder, and whether the user tapped for it (a
+/// tapped walk tries the files that failed before again).
+#[derive(Debug)]
+struct Walk {
+    root: String,
+    tapped: bool,
+}
+
+/// One refresh as the button and the end of a scan show it; it starts
+/// afresh once nothing runs.
+#[derive(Debug, Default)]
+struct Run {
+    /// The user tapped for it: its end reports.
+    tapped: bool,
+    /// A save failed while the tapped refresh ran: no success to report.
+    save_failed: bool,
+    /// The files whose read ended, for the share.
+    done: HashSet<i64>,
+    /// The files whose read failed.
+    unreadable: HashSet<i64>,
+    /// A tapped walk found the folder unreachable.
+    unreachable: bool,
 }
 
 /// The Local Folder refresh in both apps: the walk, the lengths still
@@ -239,28 +217,30 @@ pub enum ScanReport {
 /// file the last scan asked for counts.
 #[derive(Debug, Default)]
 pub struct LocalFolderJob {
-    /// The folder being walked.
-    scanning: Option<String>,
+    walk: Option<Walk>,
+    /// Tapped while a walk ran: the next walk is a tapped one.
+    next_tapped: bool,
+    /// The last walk reached the folder and was stored, and no length
+    /// it asked for was dropped since: what `ended()` needs besides
+    /// nothing left to read.
+    clean: bool,
     unreachable: bool,
-    /// What the last scan asked to read, each file at its version.
-    wanted: std::collections::HashMap<i64, crate::db::Unread>,
+    /// What the last scan asked to read, each file at its version. Each
+    /// is either queued or read at that version now.
+    wanted: HashMap<i64, Unread>,
     /// The wanted files whose read hasn't started, in the scan's order.
-    queue: std::collections::VecDeque<i64>,
+    queue: VecDeque<i64>,
     /// Each read running, with the version it reads.
-    reading: std::collections::HashMap<i64, crate::db::Unread>,
-    /// Files whose read failed in this run, with the size and date then:
+    reading: HashMap<i64, Unread>,
+    /// Files whose read failed in this run of the app, at that version:
     /// a changed file is tried again.
-    failed: std::collections::HashMap<i64, (u64, i64)>,
-    /// A tapped refresh: files that failed are tried again.
-    retry: bool,
-    /// Tapped while a walk ran: walk again once it ends.
-    rewalk: bool,
-    /// Files whose read failed since the last report.
-    unreadable: std::collections::HashSet<i64>,
-    progress: RefreshProgress,
+    failed: HashMap<i64, Unread>,
+    run: Run,
 }
 
-fn same_version(a: &crate::db::Unread, b: &crate::db::Unread) -> bool {
+/// The same version of a file: size and date. Its document id may
+/// change between walks without the file changing.
+fn same_version(a: &Unread, b: &Unread) -> bool {
     (a.size, a.mtime) == (b.size, b.mtime)
 }
 
@@ -269,103 +249,149 @@ impl LocalFolderJob {
     /// folder chosen by then, or again after a tap). `tapped`: the user
     /// asked for it, so its end reports and files that failed before
     /// are tried again.
-    pub fn begin_scan(&mut self, root: &str, tapped: bool) -> bool {
-        if tapped {
-            self.progress.tap();
-            self.retry = true;
-            self.rewalk = self.scanning.is_some();
-        }
-        if self.scanning.is_some() {
+    fn begin_scan(&mut self, root: &str, tapped: bool) -> bool {
+        self.run.tapped |= tapped;
+        if self.walk.is_some() {
+            self.next_tapped |= tapped;
             return false;
         }
-        self.scanning = Some(root.to_string());
+        let tapped = tapped || std::mem::take(&mut self.next_tapped);
+        self.clean = false;
+        self.walk = Some(Walk { root: root.to_string(), tapped });
         true
     }
 
+    /// `begin_scan`, with the refresh marked open first, so a start
+    /// after the app closed mid-way walks again. Err: the mark couldn't
+    /// be saved, and nothing began.
+    pub fn start_walk(&mut self, db: &Database, root: &str, tapped: bool) -> Result<bool> {
+        // A walk running marked it already.
+        if self.walk.is_none() {
+            db.set_local_refresh_open(root)?;
+        }
+        Ok(self.begin_scan(root, tapped))
+    }
+
+    /// The walk ended with `scan`: it is stored under the walked folder
+    /// and the walk ends, whatever fails. True when the folder must be
+    /// walked (again) next; another folder's walk reads no lengths. Err
+    /// when the walk couldn't be saved, unless another folder is chosen
+    /// by now.
+    pub fn walk_finished(&mut self, db: &Database, scan: &crate::db::FolderScan) -> Result<bool> {
+        let Some(root) = self.walking().map(str::to_string) else { return Ok(false) };
+        let stored = db.apply_local_scan(&root, scan);
+        let chosen = crate::db::local_folder_from_db(db);
+        // Unreadable counts as no folder chosen: no success, no walk.
+        let chosen_now = chosen.as_ref().ok().cloned().flatten();
+        let (saved, failed) = match stored {
+            Ok(unread) => (Ok(unread), None),
+            Err(e) => (Err(()), Some(e)),
+        };
+        let again = self.scan_done(saved, chosen_now.as_deref());
+        match (failed, chosen) {
+            // Another folder is chosen by now: nobody waits for this one.
+            (Some(e), Ok(c)) if c.as_deref() != Some(root.as_str()) => {
+                crate::log("guided.local", &format!("old folder's scan save FAILED: {e:?}"));
+                Ok(again)
+            }
+            (Some(e), _) | (None, Err(e)) => Err(e),
+            (None, Ok(_)) => {
+                // Walked and nothing left to read: the refresh ended.
+                if self.ended() {
+                    self.refresh_ended(db);
+                }
+                Ok(again)
+            }
+        }
+    }
+
     /// The walk ended, and `stored` is what saving it gave (`Err`: the
-    /// save failed and said so; `Ok(None)`: unreachable). `chosen` is
-    /// the folder chosen now. True when the folder must be walked
-    /// (again) next; another folder's walk reads no lengths.
-    pub fn scan_done(&mut self, stored: std::result::Result<Option<Vec<crate::db::Unread>>, ()>, chosen: Option<&str>) -> bool {
-        let walked = self.scanning.take();
-        if walked.is_none() || walked.as_deref() != chosen {
-            // The chosen folder's walk comes next, after any tap.
-            self.rewalk = false;
+    /// save failed; `Ok(None)`: unreachable). `chosen` is the folder
+    /// chosen now.
+    fn scan_done(&mut self, stored: std::result::Result<Option<Vec<Unread>>, ()>, chosen: Option<&str>) -> bool {
+        let Some(walk) = self.walk.take().filter(|w| Some(w.root.as_str()) == chosen) else {
+            // The chosen folder's walk comes next (its tap was cleared
+            // when it was chosen). None: its read failed, or no folder is
+            // chosen: no success.
             if chosen.is_none() {
-                // Its read failed, or no folder is chosen: no success.
-                self.retry = false;
-                self.progress.write_failed();
+                self.next_tapped = false;
+                self.write_failed();
             }
             return chosen.is_some();
-        }
-        let again = std::mem::take(&mut self.rewalk);
-        // A walk that began before the tap leaves its retry to the next.
-        let retry = !again && std::mem::take(&mut self.retry);
+        };
+        // A tap during the walk walks again, and the retry waits for that walk.
+        let again = self.next_tapped;
+        let retry = walk.tapped && !again;
         self.unreachable = matches!(stored, Ok(None));
+        self.run.unreachable |= walk.tapped && self.unreachable;
         let Ok(unread) = stored else {
-            self.progress.write_failed();
+            self.write_failed();
             return again;
         };
+        // A stored scan asks again for every file still without a length.
+        self.clean = unread.is_some();
         // The scan says what still needs a length; nothing else is read.
         let old = std::mem::take(&mut self.wanted);
-        let was_waiting: std::collections::HashSet<i64> = self.queue.drain(..).collect();
+        let was_waiting: HashSet<i64> = self.queue.drain(..).collect();
         for file in unread.unwrap_or_default() {
             let id = file.id;
             let read_now = self.reading.get(&id).is_some_and(|r| same_version(r, &file));
             let waiting = was_waiting.contains(&id) && old.get(&id).is_some_and(|w| same_version(w, &file));
-            let failed = self.failed.get(&id) == Some(&(file.size, file.mtime));
             // A tapped retry already waiting or read keeps its place.
+            let failed = self.failed.get(&id).is_some_and(|f| same_version(f, &file));
             if failed && !retry && !waiting && !read_now {
                 continue;
             }
-            self.progress.queued(id);
             if !read_now {
                 self.queue.push_back(id);
-                self.progress.done.remove(&id);
+                self.run.done.remove(&id);
             }
             self.wanted.insert(id, file);
         }
-        let wanted = &self.wanted;
-        self.progress.keep(|id| wanted.contains_key(&id));
         again
     }
 
     /// The walk couldn't start: the folder shows as unreachable, a tap
-    /// on it reports nothing later, and the reads running go on.
+    /// for it reports nothing later, and the reads running go on.
     pub fn walk_failed(&mut self) {
-        self.scanning = None;
         self.unreachable = true;
-        self.rewalk = false;
-        // A tap for this walk (an earlier tapped walk took its retry).
-        if std::mem::take(&mut self.retry) {
-            self.progress.tapped = false;
+        self.next_tapped = false;
+        if self.walk.take().is_some_and(|w| w.tapped) {
+            self.run.tapped = false;
+            self.run.unreachable = true;
         }
     }
 
     /// The next file to read, one at a time. A file whose older version
     /// is still read waits for that read to end.
-    pub fn next_read(&mut self) -> Option<crate::db::Unread> {
+    pub fn next_read(&mut self) -> Option<Unread> {
         let at = self.queue.iter().position(|id| !self.reading.contains_key(id))?;
         let id = self.queue.remove(at)?;
+        self.start_read(id)
+    }
+
+    /// Every file waiting, to read as one batch.
+    pub fn take_all(&mut self) -> Vec<Unread> {
+        let (go, wait): (Vec<i64>, Vec<i64>) = self.queue.drain(..).partition(|id| !self.reading.contains_key(id));
+        self.queue = wait.into();
+        go.into_iter().filter_map(|id| self.start_read(id)).collect()
+    }
+
+    fn start_read(&mut self, id: i64) -> Option<Unread> {
         let file = self.wanted.get(&id)?.clone();
         self.reading.insert(id, file.clone());
         Some(file)
     }
 
-    /// Every file waiting, to read as one batch.
-    pub fn take_all(&mut self) -> Vec<crate::db::Unread> {
-        std::iter::from_fn(|| self.next_read()).collect()
-    }
-
     /// The result of a read of `file` counts: the last scan asks for
     /// that version.
-    fn wants(&self, file: &crate::db::Unread) -> bool {
+    fn wants(&self, file: &Unread) -> bool {
         self.wanted.get(&file.id).is_some_and(|w| same_version(w, file))
     }
 
     /// The folder being walked.
     pub fn walking(&self) -> Option<&str> {
-        self.scanning.as_deref()
+        self.walk.as_ref().map(|w| w.root.as_str())
     }
 
     /// A read of `id` ended with its length (`None`: unreadable). The
@@ -374,12 +400,38 @@ impl LocalFolderJob {
     /// an error to show.
     pub fn finish_read(&mut self, db: &Database, id: i64, secs: Option<u32>) -> Result<()> {
         let Some(file) = self.reading.get(&id).cloned() else { return Ok(()) };
+        let open = !self.wanted.is_empty();
+        let stored = self.store_read(db, &file, secs);
+        if open && self.ended() {
+            self.refresh_ended(db);
+        }
+        stored
+    }
+
+    /// The last walk reached the folder and was stored, and every
+    /// length it asked for is; only then is the refresh over for the
+    /// next start.
+    fn ended(&self) -> bool {
+        self.clean && self.wanted.is_empty()
+    }
+
+    /// Nothing left for the next start to go on with. A mark that can't
+    /// be cleared costs one quiet walk at the next start, so only the
+    /// log hears of it; what was read is stored and said already.
+    fn refresh_ended(&self, db: &Database) {
+        if let Err(e) = db.set_local_refresh_open("") {
+            crate::log("guided.local", &format!("refresh mark clear FAILED: {e:?}"));
+        }
+    }
+
+    fn store_read(&mut self, db: &Database, file: &Unread, secs: Option<u32>) -> Result<()> {
+        let id = file.id;
         let Some(secs) = secs else {
             self.length_done(id, Read::Failed);
             return Ok(());
         };
-        let stored = db.set_local_file_length(&file, secs);
-        if !self.wants(&file) {
+        let stored = db.set_local_file_length(file, secs);
+        if !self.wants(file) {
             // Nobody waits for it: a failure means it is read again later.
             if let Err(e) = &stored {
                 crate::log("guided.local", &format!("quiet length save FAILED: {e:?}"));
@@ -403,23 +455,23 @@ impl LocalFolderJob {
             return;
         }
         self.wanted.remove(&id);
-        self.progress.finished(id);
+        self.run.done.insert(id);
         match read {
             Read::Stored => {
                 self.failed.remove(&id);
-                self.unreadable.remove(&id);
+                self.run.unreadable.remove(&id);
             }
-            Read::Dropped => {}
+            Read::Dropped => self.clean = false,
             Read::Failed => {
-                self.failed.insert(id, (file.size, file.mtime));
-                self.unreadable.insert(id);
+                self.failed.insert(id, file);
+                self.run.unreadable.insert(id);
             }
         }
     }
 
     /// The folder is walked or lengths are read whose results count.
     pub fn busy(&self) -> bool {
-        self.scanning.is_some() || !self.queue.is_empty() || self.reading.values().any(|r| self.wants(r))
+        self.walk.is_some() || !self.wanted.is_empty()
     }
 
     /// The last scan could not open the folder.
@@ -432,22 +484,25 @@ impl LocalFolderJob {
     /// known, so a file isn't read twice when the folder comes back.
     pub fn folder_chosen(&mut self) {
         self.unreachable = false;
-        self.retry = false;
-        self.rewalk = false;
+        self.next_tapped = false;
         self.wanted.clear();
         self.queue.clear();
-        self.unreadable.clear();
-        self.progress = RefreshProgress::default();
+        self.run = Run::default();
     }
 
     /// A save failed and said so: a tapped refresh doesn't say it worked.
+    /// Counts only for a tapped refresh, so a failed star can't silence
+    /// a later one.
     pub fn write_failed(&mut self) {
-        self.progress.write_failed();
+        self.run.save_failed |= self.run.tapped;
     }
 
-    /// The refresh button's share of this run's lengths.
+    /// The refresh button's share of this run's lengths; None while
+    /// there are none (the folder itself is still walked).
     pub fn percent(&self) -> Option<u32> {
-        self.progress.percent().filter(|_| self.busy())
+        let done = self.run.done.len();
+        let total = done + self.wanted.len();
+        (self.busy() && total > 0).then(|| (done * 100 / total) as u32)
     }
 
     /// Call after every change. Once nothing runs: what to tell the
@@ -456,8 +511,14 @@ impl LocalFolderJob {
         if self.busy() {
             return None;
         }
-        let refreshed = self.progress.settle(false, self.unreachable);
-        match std::mem::take(&mut self.unreadable).len() as u32 {
+        let run = std::mem::take(&mut self.run);
+        let refreshed = run.tapped && !self.unreachable && !run.save_failed;
+        // The folder first, unless a later walk reached it again: reads
+        // that failed meanwhile likely failed for it.
+        if run.unreachable && self.unreachable {
+            return Some(ScanReport::Unreachable);
+        }
+        match run.unreadable.len() as u32 {
             0 => refreshed.then_some(ScanReport::Refreshed),
             n => Some(ScanReport::Unreadable(n)),
         }
@@ -569,6 +630,7 @@ mod tests {
             play_count: plays,
             missing: false,
             star_key: None,
+            doc_id: None,
         }
     }
 
@@ -681,7 +743,7 @@ mod tests {
     fn a_starred_file_being_read_again_is_not_offered() {
         let db = Database::open_in_memory().unwrap();
         db.set_local_folder("/m").unwrap();
-        let one = |size| FolderScan::Found(vec![ScannedFile { rel_path: "a.ogg".into(), size, mtime: 1 }]);
+        let one = |size| FolderScan::Found(vec![ScannedFile { rel_path: "a.ogg".into(), size, mtime: 1, doc_id: None }]);
         db.apply_local_scan("/m", &one(1)).unwrap();
         let id = crate::db::list_local_files_from_db(&db, "/m").unwrap()[0].id;
         db.set_local_file_starred(id, true).unwrap();
@@ -701,66 +763,82 @@ mod tests {
 
     #[test]
     fn a_tapped_refresh_reports_once_when_done() {
-        let mut p = RefreshProgress::default();
-        // A refresh the page started itself: no report.
-        p.queued(1);
-        p.finished(1);
-        assert!(!p.settle(false, false));
-        p.tap();
-        assert!(!p.settle(true, false), "not while it runs");
-        assert!(p.settle(false, false));
-        assert!(!p.settle(false, false), "once");
+        let mut job = LocalFolderJob::default();
+        walked(&mut job, &[1], false);
+        job.next_read();
+        job.length_done(1, Read::Stored);
+        assert_eq!(job.settle(), None, "a walk the app started itself");
+        walked(&mut job, &[2], true);
+        assert_eq!(job.settle(), None, "not while it runs");
+        job.next_read();
+        job.length_done(2, Read::Stored);
+        assert_eq!(job.settle(), Some(ScanReport::Refreshed));
+        assert_eq!(job.settle(), None, "once");
     }
 
     #[test]
     fn an_unreachable_folder_reports_no_refresh() {
-        let mut p = RefreshProgress::default();
-        p.tap();
-        assert!(!p.settle(false, true));
-        assert!(!p.settle(false, false), "the tap was used up");
+        let mut job = LocalFolderJob::default();
+        assert!(job.begin_scan("/m", true));
+        assert!(!job.scan_done(Ok(None), Some("/m")));
+        assert!(job.unreachable());
+        assert_eq!(job.settle(), Some(ScanReport::Unreachable), "no success, and it says why");
+        assert!(job.begin_scan("/m", false));
+        job.scan_done(Ok(None), Some("/m"));
+        assert_eq!(job.settle(), None, "the tap was used up");
+        assert!(job.begin_scan("/m", true));
+        job.walk_failed();
+        assert_eq!(job.settle(), Some(ScanReport::Unreachable), "a tapped walk that can't start says so too");
     }
 
     #[test]
     fn a_failed_write_reports_no_refresh() {
-        let mut p = RefreshProgress::default();
-        p.tap();
-        p.write_failed();
-        assert!(!p.settle(false, false));
-        p.tap();
-        assert!(p.settle(false, false), "the next run starts clean");
+        let mut job = LocalFolderJob::default();
+        walked(&mut job, &[1], true);
+        job.next_read();
+        job.write_failed();
+        job.length_done(1, Read::Dropped);
+        assert_eq!(job.settle(), None);
+        walked(&mut job, &[], true);
+        assert_eq!(job.settle(), Some(ScanReport::Refreshed), "the next run starts clean");
     }
 
     #[test]
     fn a_failure_with_no_tapped_refresh_is_forgotten() {
-        let mut p = RefreshProgress::default();
-        // A picked file's length couldn't be read: no refresh waits.
-        p.queued(7);
-        p.write_failed();
-        p.tap();
-        assert!(p.settle(false, false), "the later refresh still reports");
+        let mut job = LocalFolderJob::default();
+        // A star couldn't be saved while a walk nobody tapped reads 7.
+        walked(&mut job, &[7], false);
+        job.write_failed();
+        walked(&mut job, &[7], true);
+        for u in job.take_all() {
+            job.length_done(u.id, Read::Stored);
+        }
+        assert_eq!(job.settle(), Some(ScanReport::Refreshed), "the later refresh still reports");
     }
 
     #[test]
     fn the_refresh_percentage_counts_this_runs_files() {
-        let mut p = RefreshProgress::default();
-        assert_eq!(p.percent(), None, "walking: no number");
-        for id in 1..=4 {
-            p.queued(id);
-        }
-        p.queued(2); // picked: read first, still one file
-        assert_eq!(p.percent(), Some(0));
-        p.finished(2);
-        assert_eq!(p.percent(), Some(25));
-        p.finished(1);
-        p.finished(3);
-        assert_eq!(p.percent(), Some(75));
-        p.finished(4);
-        p.settle(false, false);
-        assert_eq!(p.percent(), None, "the next run starts afresh");
+        let mut job = LocalFolderJob::default();
+        assert!(job.begin_scan("/m", false));
+        assert_eq!(job.percent(), None, "walking: no number");
+        assert!(!job.scan_done(Ok(Some((1..=4).map(|id| unread(id, 1)).collect())), Some("/m")));
+        assert_eq!(job.percent(), Some(0));
+        job.take_all();
+        job.length_done(2, Read::Stored);
+        assert_eq!(job.percent(), Some(25));
+        walked(&mut job, &[1, 3, 4], false);
+        assert_eq!(job.percent(), Some(25), "asked again while read: still four files");
+        job.length_done(1, Read::Stored);
+        job.length_done(3, Read::Stored);
+        assert_eq!(job.percent(), Some(75));
+        job.length_done(4, Read::Stored);
+        job.settle();
+        walked(&mut job, &[5], false);
+        assert_eq!(job.percent(), Some(0), "the next run starts afresh");
     }
 
     fn unread(id: i64, size: u64) -> crate::db::Unread {
-        crate::db::Unread { id, root: "/m".into(), rel_path: format!("{id}.ogg"), size, mtime: 1 }
+        crate::db::Unread { id, root: "/m".into(), rel_path: format!("{id}.ogg"), size, mtime: 1, doc_id: None }
     }
 
     fn walked(job: &mut LocalFolderJob, ids: &[i64], tapped: bool) {
@@ -782,7 +860,7 @@ mod tests {
         walked(&mut job, &[1, 2, 3], false);
         assert_eq!(job.queue.len(), 2, "1's read runs: not queued again");
         job.length_done(1, Read::Stored);
-        assert_eq!(job.progress.percent(), Some(33), "three files this run");
+        assert_eq!(job.percent(), Some(33), "three files this run");
         assert_eq!(ids(job.take_all()), vec![2, 3], "each once");
         job.length_done(2, Read::Stored);
         assert!(job.busy(), "3 still reads");
@@ -874,7 +952,7 @@ mod tests {
         assert!(job.begin_scan("/m", true), "a tapped refresh of the old folder");
         job.folder_chosen();
         assert!(job.scan_done(Ok(Some(vec![])), Some("/n")), "walk the new folder");
-        assert!(!job.retry, "the old tap doesn't retry the new folder's failures");
+        assert!(!job.next_tapped, "the old tap doesn't retry the new folder's failures");
         job.length_done(1, Read::Failed);
         assert!(!job.busy(), "nothing of the old folder waits");
         assert_eq!(job.settle(), None, "and nothing of it is reported");
@@ -886,7 +964,7 @@ mod tests {
         let mut job = LocalFolderJob::default();
         assert!(job.begin_scan("/m", true));
         job.scan_done(Ok(None), Some("/m"));
-        assert_eq!(job.settle(), None, "unreachable");
+        assert_eq!(job.settle(), Some(ScanReport::Unreachable), "unreachable");
         walked(&mut job, &[1], true);
         job.next_read();
         job.write_failed();
@@ -935,7 +1013,7 @@ mod tests {
         assert!(job.next_read().is_none(), "nothing is read from a folder that can't be reached");
         job.length_done(3, Read::Failed);
         assert_eq!(job.settle(), None, "and a read running then reports nothing");
-        assert_eq!(job.progress.percent(), None);
+        assert_eq!(job.percent(), None);
         // Android hands the whole queue over: a file deleted meanwhile.
         walked(&mut job, &[5, 6], false);
         job.take_all();
@@ -1016,7 +1094,7 @@ mod tests {
         assert!(job.begin_scan("/m", true));
         job.walk_failed();
         job.length_done(1, Read::Failed);
-        assert_eq!(job.settle(), Some(ScanReport::Unreadable(1)), "a real failure still says so");
+        assert_eq!(job.settle(), Some(ScanReport::Unreachable), "the tapped walk's folder can't be reached: that is said");
     }
 
     #[test]
@@ -1097,7 +1175,7 @@ mod tests {
         // The tap was this walk's: it is gone.
         assert!(job.begin_scan("/m", true));
         job.walk_failed();
-        assert!(!job.progress.tapped);
+        assert!(!job.run.tapped);
         // A tapped walk that worked, then an untapped one that can't start, then one that works.
         walked(&mut job, &[2], true);
         job.next_read();
@@ -1111,18 +1189,24 @@ mod tests {
     #[test]
     fn a_walk_whose_folder_cant_be_read_back_reports_no_success() {
         let mut job = LocalFolderJob::default();
-        assert!(job.begin_scan("/m", true));
+        walked(&mut job, &[1], false);
+        job.next_read();
+        job.length_done(1, Read::Failed);
+        job.settle();
+        assert!(job.begin_scan("/m", false));
+        assert!(!job.begin_scan("/m", true), "tapped meanwhile");
         assert!(!job.scan_done(Ok(Some(vec![unread(1, 1)])), None), "the chosen folder couldn't be read");
         assert_eq!(job.settle(), None, "no Folder refreshed");
-        assert!(!job.retry);
+        walked(&mut job, &[1], false);
+        assert!(job.next_read().is_none(), "the tap is gone: the failed file isn't tried again");
     }
 
     #[test]
     fn a_finished_read_is_stored_by_the_rule() {
         let db = Database::open_in_memory().unwrap();
         let unread = db.apply_local_scan("/m", &FolderScan::Found(vec![
-            ScannedFile { rel_path: "a.ogg".into(), size: 1, mtime: 1 },
-            ScannedFile { rel_path: "b.ogg".into(), size: 1, mtime: 1 },
+            ScannedFile { rel_path: "a.ogg".into(), size: 1, mtime: 1, doc_id: None },
+            ScannedFile { rel_path: "b.ogg".into(), size: 1, mtime: 1, doc_id: None },
         ])).unwrap().unwrap();
         let (a, b) = (unread[0].id, unread[1].id);
         let mut job = LocalFolderJob::default();
@@ -1138,6 +1222,173 @@ mod tests {
         assert!(!job.busy());
         job.finish_read(&db, 999, None).unwrap();
         assert_eq!(job.settle(), None, "nothing failed that counts");
+    }
+
+    fn found(names: &[&str]) -> FolderScan {
+        FolderScan::Found(
+            names.iter().map(|n| ScannedFile { rel_path: (*n).into(), size: 1, mtime: 1, doc_id: None }).collect(),
+        )
+    }
+
+    #[test]
+    fn the_end_of_a_walk_is_one_call() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_local_folder("/m").unwrap();
+        let mut job = LocalFolderJob::default();
+        assert!(job.begin_scan("/m", false));
+        assert!(!job.walk_finished(&db, &found(&["a.ogg"])).unwrap());
+        assert_eq!(job.walking(), None, "the walk ended");
+        assert_eq!(job.next_read().map(|u| u.rel_path), Some("a.ogg".to_string()), "its unread file is queued");
+        // Another folder is chosen while the old one is walked.
+        assert!(job.begin_scan("/m", false));
+        db.set_local_folder("/n").unwrap();
+        job.folder_chosen();
+        assert!(job.walk_finished(&db, &found(&["b.ogg"])).unwrap(), "walk the new folder next");
+        let old: Vec<String> = crate::db::list_local_files_from_db(&db, "/m").unwrap().into_iter().map(|f| f.rel_path).collect();
+        assert_eq!(old, vec!["a.ogg".to_string(), "b.ogg".to_string()], "stored under the folder it walked");
+        assert!(job.next_read().is_none(), "no length of the old folder");
+    }
+
+    #[test]
+    fn a_scan_save_that_fails_keeps_the_tap_for_the_next_walk() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_local_folder("/m").unwrap();
+        let mut job = LocalFolderJob::default();
+        walked(&mut job, &[1], false);
+        job.next_read();
+        job.length_done(1, Read::Failed);
+        job.settle();
+        assert!(job.begin_scan("/m", false));
+        assert!(!job.begin_scan("/m", true), "tapped meanwhile");
+        crate::db::test_helpers::fail_local_files(&db, "INSERT");
+        assert!(job.walk_finished(&db, &found(&["a.ogg"])).is_err(), "Save failed");
+        assert_eq!(job.walking(), None, "the walk ended all the same");
+        assert!(!job.busy());
+        assert_eq!(job.settle(), None, "no Folder refreshed after Save failed");
+        assert!(job.begin_scan("/m", false), "no walk at once: the app starts the next one");
+        job.scan_done(Ok(Some(vec![unread(1, 1)])), Some("/m"));
+        assert_eq!(job.next_read().map(|u| u.id), Some(1), "it carries the tap: the failed file is tried again");
+    }
+
+    #[test]
+    fn a_new_document_id_is_the_same_version() {
+        let at = |id, doc: &str| crate::db::Unread { doc_id: Some(doc.into()), ..unread(id, 1) };
+        let mut job = LocalFolderJob::default();
+        assert!(job.begin_scan("/m", false));
+        job.scan_done(Ok(Some(vec![at(1, "a")])), Some("/m"));
+        job.next_read();
+        assert!(job.begin_scan("/m", false));
+        job.scan_done(Ok(Some(vec![at(1, "b")])), Some("/m"));
+        assert!(job.next_read().is_none(), "the read running still counts: not read twice");
+        job.length_done(1, Read::Failed);
+        assert_eq!(job.settle(), Some(ScanReport::Unreadable(1)));
+        assert!(job.begin_scan("/m", false));
+        job.scan_done(Ok(Some(vec![at(1, "c")])), Some("/m"));
+        assert!(job.next_read().is_none(), "a failed file isn't retried by an untapped walk");
+    }
+
+    #[test]
+    fn a_scan_save_that_fails_says_so_when_the_folder_cant_be_read() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_local_folder("/m").unwrap();
+        let mut job = LocalFolderJob::default();
+        assert!(job.begin_scan("/m", true));
+        crate::db::test_helpers::fail_local_files(&db, "INSERT");
+        crate::db::test_helpers::sql(&db, "DROP TABLE sync_state;");
+        assert!(job.walk_finished(&db, &found(&["a.ogg"])).is_err(), "Save failed, not silence");
+        assert_eq!(job.walking(), None);
+        // Saved, but the chosen folder can't be read back: said too.
+        let db = Database::open_in_memory().unwrap();
+        db.set_local_folder("/m").unwrap();
+        assert!(job.begin_scan("/m", true));
+        crate::db::test_helpers::sql(&db, "DROP TABLE sync_state;");
+        assert!(job.walk_finished(&db, &found(&["a.ogg"])).is_err(), "a failed read is said");
+        assert_eq!(job.walking(), None);
+        assert_eq!(job.settle(), None, "and no success");
+    }
+
+    #[test]
+    fn a_refresh_the_app_was_closed_in_goes_on_at_the_next_start() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(!walk_at_start(&db), "no folder chosen");
+        db.set_local_folder("/m").unwrap();
+        assert!(walk_at_start(&db), "chosen, closed before its walk ended");
+        let mut job = LocalFolderJob::default();
+        assert!(job.start_walk(&db, "/m", false).unwrap());
+        job.walk_finished(&db, &found(&["a.ogg", "b.ogg"])).unwrap();
+        let a = job.next_read().unwrap();
+        job.finish_read(&db, a.id, Some(60)).unwrap();
+        assert!(walk_at_start(&db), "closed while lengths were read");
+        let b = job.next_read().unwrap();
+        job.finish_read(&db, b.id, None).unwrap();
+        assert!(!walk_at_start(&db), "the refresh ended: a broken file waits for a tapped one");
+        assert!(job.start_walk(&db, "/m", true).unwrap());
+        assert!(walk_at_start(&db), "closed during a later walk");
+        job.walk_finished(&db, &FolderScan::Unreachable).unwrap();
+        assert!(walk_at_start(&db), "the folder couldn't be reached: the next start tries again");
+        // A tapped walk that can't start, or can't be saved, while the
+        // last lengths are still read.
+        for walk_ends in ["can't start", "can't be saved"] {
+            let db = Database::open_in_memory().unwrap();
+            db.set_local_folder("/m").unwrap();
+            let mut job = LocalFolderJob::default();
+            assert!(job.start_walk(&db, "/m", false).unwrap());
+            job.walk_finished(&db, &found(&["x.ogg"])).unwrap();
+            let reads = job.take_all();
+            assert!(job.start_walk(&db, "/m", true).unwrap());
+            if walk_ends == "can't start" {
+                job.walk_failed();
+            } else {
+                crate::db::test_helpers::fail_local_files(&db, "INSERT");
+                assert!(job.walk_finished(&db, &found(&["x.ogg", "new.ogg"])).is_err());
+            }
+            for u in reads {
+                job.finish_read(&db, u.id, Some(60)).unwrap();
+            }
+            assert!(walk_at_start(&db), "the walk {walk_ends}: the next start walks");
+        }
+        // The last length couldn't be saved.
+        let mut job = LocalFolderJob::default();
+        let one = |rel: &str| FolderScan::Found(vec![ScannedFile { rel_path: rel.into(), size: 1, mtime: 1, doc_id: None }]);
+        assert!(job.start_walk(&db, "/m", false).unwrap());
+        job.walk_finished(&db, &one("d.ogg")).unwrap();
+        let d = job.next_read().unwrap();
+        crate::db::test_helpers::fail_local_files(&db, "UPDATE OF duration_secs");
+        assert!(job.finish_read(&db, d.id, Some(60)).is_err(), "Save failed");
+        assert!(walk_at_start(&db), "its file has no length: the next start walks");
+        crate::db::test_helpers::sql(&db, "DROP TRIGGER full;");
+        // A read dropped during the walk that asks for its file again.
+        let mut job = LocalFolderJob::default();
+        assert!(job.start_walk(&db, "/m", false).unwrap());
+        job.walk_finished(&db, &one("e.ogg")).unwrap();
+        let e = job.next_read().unwrap();
+        assert!(job.start_walk(&db, "/m", true).unwrap());
+        job.length_done(e.id, Read::Dropped);
+        job.walk_finished(&db, &one("e.ogg")).unwrap();
+        for u in job.take_all() {
+            job.finish_read(&db, u.id, Some(60)).unwrap();
+        }
+        assert!(!walk_at_start(&db), "the walk read it again: the refresh ended");
+        db.set_local_folder("/empty").unwrap();
+        assert!(job.start_walk(&db, "/empty", false).unwrap());
+        job.walk_finished(&db, &found(&[])).unwrap();
+        assert!(!walk_at_start(&db), "an empty folder is walked once, not at every start");
+        crate::db::test_helpers::sql(&db, "DROP TABLE sync_state;");
+        assert!(walk_at_start(&db), "can't tell: walk");
+    }
+
+    #[test]
+    fn a_folder_scanned_by_the_last_release_is_walked_once() {
+        let db = crate::db::test_helpers::release_v26_11_0_database();
+        assert!(walk_at_start(&db), "the last release left no mark: walk once, for ids and lengths");
+        let mut job = LocalFolderJob::default();
+        assert!(job.start_walk(&db, "/m", false).unwrap());
+        let at = |rel: &str| ScannedFile { rel_path: rel.into(), size: 1, mtime: 1, doc_id: Some(format!("doc:{rel}")) };
+        job.walk_finished(&db, &FolderScan::Found(vec![at("b.ogg"), at("Sub/c.ogg")])).unwrap();
+        for u in job.take_all() {
+            job.finish_read(&db, u.id, Some(60)).unwrap();
+        }
+        assert!(!walk_at_start(&db), "once");
     }
 
     #[test]
@@ -1179,7 +1430,7 @@ mod tests {
         db.set_local_folder("/m").unwrap();
         let scan = |names: &[&str]| {
             FolderScan::Found(
-                names.iter().map(|n| ScannedFile { rel_path: (*n).into(), size: 1, mtime: 1 }).collect(),
+                names.iter().map(|n| ScannedFile { rel_path: (*n).into(), size: 1, mtime: 1, doc_id: None }).collect(),
             )
         };
         db.apply_local_scan("/m", &scan(&["Sleep/Body scan.ogg", "Walking.ogg", "x.ogg"])).unwrap();
@@ -1237,7 +1488,7 @@ mod tests {
             db.insert_guided_file_with_uuid(&uuid, name, &format!("guided/{uuid}.ogg"), 60, true).unwrap();
         }
         db.set_local_folder("/m").unwrap();
-        let files = locals.iter().map(|n| ScannedFile { rel_path: format!("{n}.ogg"), size: 1, mtime: 1 }).collect();
+        let files = locals.iter().map(|n| ScannedFile { rel_path: format!("{n}.ogg"), size: 1, mtime: 1, doc_id: None }).collect();
         db.apply_local_scan("/m", &FolderScan::Found(files)).unwrap();
         for file in crate::db::list_local_files_from_db(db, "/m").unwrap() {
             db.set_local_file_starred(file.id, true).unwrap();

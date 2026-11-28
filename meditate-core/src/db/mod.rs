@@ -73,7 +73,7 @@ pub use guided_files::{
 pub use interval_bells::{IntervalBell, IntervalBellKind};
 pub use local_guided_files::{
     find_local_file_from_db, list_local_files_from_db, list_starred_local_files_from_db,
-    local_folder_from_db, walk_folder, FolderScan, LocalGuidedFile,
+    local_folder_from_db, local_refresh_open_from_db, walk_folder, FolderScan, LocalGuidedFile,
     ScannedFile, Unread,
 };
 // Domain enums whose persisted-string mapping lives with the type
@@ -414,10 +414,14 @@ impl Database {
         key: &str,
         default: &str,
     ) -> Result<String> {
+        Ok(self.read_kv_opt(table, key)?.unwrap_or_else(|| default.to_string()))
+    }
+
+    /// `read_kv`, with None for a key never set.
+    pub(super) fn read_kv_opt(&self, table: &'static str, key: &str) -> Result<Option<String>> {
         use rusqlite::OptionalExtension;
         let sql = format!("SELECT value FROM {table} WHERE key = ?1");
-        let value = self.conn.query_row(&sql, rusqlite::params![key], |row| row.get(0)).optional()?;
-        Ok(value.unwrap_or_else(|| default.to_string()))
+        Ok(self.conn.query_row(&sql, rusqlite::params![key], |row| row.get(0)).optional()?)
     }
 
     /// UPSERT a `(key, value)` row. The settings table caller wraps

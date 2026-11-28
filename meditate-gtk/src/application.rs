@@ -122,6 +122,8 @@ mod imp {
             // First activation after startup: pull whatever a peer
             // device authored while we were closed.
             app.trigger_sync();
+            // A refresh that didn't end before the app closed is walked again.
+            crate::local_folder::at_start(&app);
 
             // If startup's finalize_session_in_progress rescued a
             // crash-leftover session, surface the Undo toast now that

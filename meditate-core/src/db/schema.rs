@@ -43,6 +43,10 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     // order-key scheme (`order_key.rs`). Local only; NULL: after every
     // keyed row, by name.
     ("local_guided_files", "star_key", "TEXT"),
+    // Where the phone opens a local file (an Android document id), from
+    // the last walk. Local only; NULL on Linux and on rows the last
+    // release scanned, until the next walk.
+    ("local_guided_files", "doc_id", "TEXT"),
     // A peer's name the older release received is still in its event;
     // the start-up rebuild of what an older build applied restores it.
     ("sessions", "guided_file_name", "TEXT"),

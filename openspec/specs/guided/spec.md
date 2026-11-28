@@ -132,21 +132,21 @@ Choosing another folder or wiping local data SHALL keep the stars and plays of l
 - **TEST** `meditate-core/src/db/local_guided_files.rs::a_database_from_the_last_release_gains_the_local_folder_table`
 
 ### Requirement: The local folder refresh shows that it runs and when it is done
-The Local Folder refresh button SHALL spin while the folder or new file lengths are being read. At the end of a scan whose reads failed for some files, it SHALL say how many couldn't be read, and after a tapped refresh that read them all, that the folder was refreshed.
+The Local Folder refresh button SHALL spin while the folder or new file lengths are being read. At the end of a scan whose reads failed for some files, it SHALL say how many couldn't be read, after a tapped refresh that read them all, that the folder was refreshed, and after a tapped refresh that couldn't reach the folder, that it is not reachable.
 
 #### Scenario: A tapped refresh says so once when it ends
 - **WHEN** the user taps refresh and the folder and all new lengths have been read
-- **THEN** one "Folder refreshed" message shows; none while it runs and none for a refresh the page started itself
+- **THEN** one "Folder refreshed" message shows; none while it runs and none for a walk the app started itself
 - **TEST** `meditate-core/src/local_folder.rs::a_tapped_refresh_reports_once_when_done`
 
 #### Scenario: A scan with files that can't be read
-- **WHEN** a scan, tapped or started by the page, ends and two of its files couldn't be read
+- **WHEN** a scan, tapped or started by the app, ends and two of its files couldn't be read
 - **THEN** one "2 files couldn't be read" message shows, and no "Folder refreshed"
 - **TEST** `meditate-core/src/local_folder.rs::a_scan_with_unreadable_files_counts_them`
 
 #### Scenario: A tapped refresh of an unreachable folder shows no success
 - **WHEN** the user taps refresh and the folder can't be read
-- **THEN** the "can't be reached" banner shows and no "Folder refreshed" message
+- **THEN** the "can't be reached" banner shows, a "Folder not reachable" message says so wherever the user is, and no "Folder refreshed" message
 - **TEST** `meditate-core/src/local_folder.rs::an_unreachable_folder_reports_no_refresh`
 
 #### Scenario: A tapped refresh whose result could not be saved shows no success
@@ -589,8 +589,8 @@ Both apps SHALL walk the folder, read each unread length once per scan, and hand
 - **TEST** `meditate-core/src/local_folder.rs::a_walk_that_cant_start_reports_nothing_later`
 
 #### Scenario: A file that couldn't be read is tried again only on request
-- **WHEN** a file's read failed, and the page is opened again later, then the user taps refresh
-- **THEN** opening the page doesn't read it again, and the tapped refresh does
+- **WHEN** a file's read failed, and a walk the user didn't tap runs later, then the user taps refresh
+- **THEN** the untapped walk doesn't read it again, and the tapped refresh does
 - **TEST** `meditate-core/src/local_folder.rs::a_failed_file_is_read_again_only_on_a_tapped_refresh`
 
 ### Requirement: A length is stored only for the file it was read from
@@ -664,3 +664,39 @@ On the phone, Start of a guided file SHALL open the file without blocking the ap
 - **WHEN** a Local Folder on Nextcloud or Drive holds a file not yet on the phone and the user taps Start
 - **THEN** the app doesn't freeze, and the session starts once the file has arrived
 - **MANUAL** on the phone with a cloud document provider; the emulator has none signed in
+
+### Requirement: A local file gone since the scan says so when it should play
+When a Local Folder file can't be found where the last scan saw it at the start of a session, the app SHALL say the file was not found in the local folder and SHALL offer a Refresh button that refreshes the folder; it SHALL NOT look for the file anywhere else.
+
+#### Scenario: The phone starts a file deleted since the scan
+- **WHEN** a Local Folder file is deleted outside the app after the scan and its session is started on the phone
+- **THEN** no session starts, and the snackbar says the file was not found in the local folder, not that playback failed
+- **TEST** `meditate-android/src/app.rs::a_file_gone_at_the_start_says_it_is_missing`
+
+#### Scenario: Linux starts a file deleted since the scan
+- **WHEN** the same happens on Linux
+- **THEN** no session starts, and the toast says the file was not found in the local folder instead of "Couldn't start playback"
+- **TEST** `meditate-gtk/src/guided.rs::a_local_file_gone_since_the_scan_is_missing`
+
+#### Scenario: Refresh on the message refreshes the folder
+- **WHEN** the user taps Refresh on that message
+- **THEN** the folder is walked as by the Local Folder page's refresh button: the gone file leaves the lists, and the end says how it went, "Folder not reachable" too
+- **MANUAL** delete a scanned file, start it, tap Refresh, in both apps (a snackbar and a toast button; simulated on the emulator and in Xephyr)
+
+### Requirement: The local folder is walked only on request
+The app SHALL walk the chosen local folder only when a folder is chosen and when the user taps Refresh (on the Local Folder page or on a missing file's message), and quietly at start when a refresh of it didn't end or an older version scanned it last.
+
+#### Scenario: Entering Guided or opening the page walks nothing
+- **WHEN** the user switches to the Guided mode or opens the Local Folder page, and a file was added to the folder outside the app since the last walk
+- **THEN** no walk runs, the button doesn't spin, and the new file shows only after Refresh
+- **MANUAL** both apps (simulated in Xephyr and on the emulator): add a file outside, switch modes and open the page, see nothing new, tap Refresh, see it
+
+#### Scenario: The first start after the update fills in what the phone opens files by
+- **WHEN** either app starts on a database whose chosen folder the last release scanned
+- **THEN** the folder is walked once without a "Folder refreshed" message, and a start of one of its files, the remembered one too, plays it
+- **TEST** `meditate-core/src/local_folder.rs::a_folder_scanned_by_the_last_release_is_walked_once`
+
+#### Scenario: A refresh the app was closed in goes on at the next start
+- **WHEN** the app is closed during a refresh (its walk or its length reads), or the refresh couldn't reach the folder, and the app is started again
+- **THEN** the folder is walked once more without a "Folder refreshed" message, the files appear, and only files that can't be read are reported; after a refresh that ended, nothing is walked at start, so a file that couldn't be read waits for a tapped refresh
+- **TEST** `meditate-core/src/local_folder.rs::a_refresh_the_app_was_closed_in_goes_on_at_the_next_start`

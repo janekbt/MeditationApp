@@ -49,6 +49,12 @@ pub fn source_path(pick: &GuidedPick) -> PathBuf {
     pick.local.as_ref().map_or_else(|| PathBuf::from(&pick.path), |local| Path::new(&local.root).join(&pick.path))
 }
 
+/// A Local Folder pick whose file isn't where the last scan saw it.
+/// Nothing else is looked for: Refresh brings the lists in line.
+pub fn local_file_gone(pick: &GuidedPick) -> bool {
+    pick.local.is_some() && !source_path(pick).exists()
+}
+
 // ── 1. Open File picker ──────────────────────────────────────────────
 
 /// An Open File pick as it goes: shown at once, then with its length,
@@ -1060,6 +1066,32 @@ fn duration_by_parsing(abs: &Path) -> Option<gstreamer::ClockTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_file_gone_since_the_scan_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.ogg"), b"x").unwrap();
+        let root = dir.path().to_str().unwrap().to_string();
+        let local = |rel: &str| GuidedPick {
+            name: rel.into(),
+            path: rel.into(),
+            duration_secs: 60,
+            uuid: None,
+            local: Some(meditate_core::guided::LocalRef { id: 1, folder: String::new(), root: root.clone() }),
+        };
+        assert!(!local_file_gone(&local("a.ogg")));
+        std::fs::remove_file(dir.path().join("a.ogg")).unwrap();
+        assert!(local_file_gone(&local("a.ogg")), "deleted since the scan");
+        let open_file = GuidedPick::from_open_file("b".into(), "/nowhere/b.ogg".into(), 60);
+        assert!(!local_file_gone(&open_file), "only Local Folder files");
+        // Start checks it before the player, and stops with the message.
+        let imp = include_str!("timer/imp.rs");
+        let gone = imp.find("crate::guided::local_file_gone(&pick)").expect("Start checks the file");
+        let play = imp.find("crate::guided::GuidedPlayback::start(").expect("the player");
+        assert!(gone < play, "before \"Couldn't start playback\" can come");
+        let check = &imp[gone..play];
+        assert!(check.contains("show_file_missing(&app)") && check.contains("return;"));
+    }
 
     #[test]
     fn probe_duration_secs_returns_close_to_known_bell_length() {

@@ -1213,9 +1213,6 @@ impl TimerView {
         if mode == TimerMode::Guided {
             self.rebuild_starred_guided_list();
             self.refresh_guided_selected_row();
-            if let Some(app) = self.get_app() {
-                crate::local_folder::scan(&app, false);
-            }
         } else {
             self.rebuild_starred_presets_list();
         }
@@ -1456,6 +1453,12 @@ impl TimerView {
             return;
         };
         if let Some(pick) = pick {
+            if crate::guided::local_file_gone(&pick) {
+                if let Some(app) = self.get_app() {
+                    crate::local_folder::show_file_missing(&app);
+                }
+                return;
+            }
             // Audio first: a failure here (corrupt file, missing
             // codec) bails the whole start path so the user sees
             // a toast and the session never enters Running. The

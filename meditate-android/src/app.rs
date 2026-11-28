@@ -689,8 +689,8 @@ pub fn parse_csv_pick(raw: &str) -> Option<Result<(String, String), String>> {
 }
 
 /// The Local Folder walk as `MeditateLocalFolder.scan` drops it: "ok"
-/// then one `rel_path\tsize\tmtime` line per file, or "err" when the
-/// folder can't be read.
+/// then one `rel_path\tsize\tmtime\tdoc_id` line per file, or "err"
+/// when the folder can't be read.
 pub fn parse_local_scan(raw: &str) -> meditate_core::db::FolderScan {
     use meditate_core::db::{FolderScan, ScannedFile};
     let mut lines = raw.lines();
@@ -704,10 +704,21 @@ pub fn parse_local_scan(raw: &str) -> meditate_core::db::FolderScan {
                 let rel_path = parts.next()?.to_string();
                 let size = parts.next()?.trim().parse().ok()?;
                 let mtime = parts.next()?.trim().parse().ok()?;
-                Some(ScannedFile { rel_path, size, mtime })
+                let doc_id = parts.next().filter(|d| !d.is_empty())?.to_string();
+                Some(ScannedFile { rel_path, size, mtime, doc_id: Some(doc_id) })
             })
             .collect(),
     )
+}
+
+/// Why a guided track didn't open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenFailure {
+    Failed,
+    /// It didn't open within the wait.
+    Slow,
+    /// A Local Folder file isn't where the last walk found it.
+    Missing,
 }
 
 /// One signal from the Kotlin side, taken from the in-memory queue
@@ -716,8 +727,7 @@ pub fn parse_local_scan(raw: &str) -> meditate_core::db::FolderScan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Opened(u64),
-    /// `slow`: it didn't open within the wait.
-    OpenFailed(u64, bool),
+    OpenFailed(u64, OpenFailure),
     Ended(u64),
     Failed(u64),
     FocusLoss(u64),
@@ -736,8 +746,13 @@ pub fn parse_events(raw: &str) -> Vec<Event> {
             Some(match kind {
                 "opened" => Event::Opened(num()?),
                 "open_failed" => {
-                    let (n, slow) = data.split_once('\t')?;
-                    Event::OpenFailed(n.parse().ok()?, slow == "1")
+                    let (n, why) = data.split_once('\t')?;
+                    let why = match why.trim() {
+                        "1" => OpenFailure::Slow,
+                        "2" => OpenFailure::Missing,
+                        _ => OpenFailure::Failed,
+                    };
+                    Event::OpenFailed(n.parse().ok()?, why)
                 }
                 "ended" => Event::Ended(num()?),
                 "failed" => Event::Failed(num()?),
@@ -765,9 +780,8 @@ pub fn parse_events(raw: &str) -> Vec<Event> {
 pub enum PlayerAction {
     /// The track plays: the waiting session starts now.
     StartSession,
-    /// It didn't open: say so (`slow`: it took too long), and a
-    /// preview's row shows Play again.
-    OpenFailed { slow: bool, session: bool },
+    /// It didn't open: say why, and a preview's row shows Play again.
+    OpenFailed { why: OpenFailure, session: bool },
     /// The track ended: a session enters Overtime, a preview's row
     /// shows Play.
     Ended { session: bool },
@@ -827,8 +841,8 @@ impl GuidedPlayer {
             (Event::Opened(m), Opening { session }) if current(m) => {
                 (Playing { session }, if session { PlayerAction::StartSession } else { PlayerAction::Ignore })
             }
-            (Event::OpenFailed(m, slow), Opening { session }) if current(m) => {
-                (Idle, PlayerAction::OpenFailed { slow: *slow, session })
+            (Event::OpenFailed(m, why), Opening { session }) if current(m) => {
+                (Idle, PlayerAction::OpenFailed { why: *why, session })
             }
             (Event::Ended(m), Playing { session }) if current(m) => (Idle, PlayerAction::Ended { session }),
             (Event::Failed(m), Playing { session }) if current(m) => (Idle, PlayerAction::Failed { session }),
@@ -1245,7 +1259,7 @@ mod guided_event_tests {
                 Event::Length(7, None),
                 Event::Length(8, Some(95)),
                 Event::Opened(4),
-                Event::OpenFailed(5, true),
+                Event::OpenFailed(5, OpenFailure::Slow),
                 Event::Failed(6),
             ],
             "in order, an unknown kind skipped"
@@ -1308,11 +1322,27 @@ mod guided_event_tests {
     fn a_track_that_cant_open_starts_no_session() {
         let mut player = GuidedPlayer::default();
         let track = player.open(true, "/p");
-        assert_eq!(player.on_event(&Event::OpenFailed(track, true)), PlayerAction::OpenFailed { slow: true, session: true });
+        assert_eq!(
+            player.on_event(&Event::OpenFailed(track, OpenFailure::Slow)),
+            PlayerAction::OpenFailed { why: OpenFailure::Slow, session: true }
+        );
         assert!(player.opening_session().is_none());
         assert_eq!(player.on_event(&Event::Opened(track)), PlayerAction::Ignore, "a late open after the timeout");
         let preview = player.open(false, "/p");
-        assert_eq!(player.on_event(&Event::OpenFailed(preview, false)), PlayerAction::OpenFailed { slow: false, session: false });
+        assert_eq!(
+            player.on_event(&Event::OpenFailed(preview, OpenFailure::Failed)),
+            PlayerAction::OpenFailed { why: OpenFailure::Failed, session: false }
+        );
+    }
+
+    #[test]
+    fn a_file_gone_at_the_start_says_it_is_missing() {
+        let mut player = GuidedPlayer::default();
+        let track = player.open(true, "doc");
+        let events = parse_events(&format!("open_failed\t{track}\t2"));
+        assert_eq!(events, vec![Event::OpenFailed(track, OpenFailure::Missing)]);
+        assert_eq!(player.on_event(&events[0]), PlayerAction::OpenFailed { why: OpenFailure::Missing, session: true });
+        assert!(player.opening_session().is_none(), "no session starts");
     }
 
     #[test]
@@ -1357,17 +1387,20 @@ mod local_folder_tests {
 
     #[test]
     fn a_scan_drop_becomes_the_folder_files() {
-        let scan = parse_local_scan("ok\nSleep/Body scan.ogg\t1200\t1700000000\nb.mp3\t5\t7\nbroken line\n");
-        assert_eq!(
-            scan,
-            FolderScan::Found(vec![
-                ScannedFile { rel_path: "Sleep/Body scan.ogg".into(), size: 1200, mtime: 1_700_000_000 },
-                ScannedFile { rel_path: "b.mp3".into(), size: 5, mtime: 7 },
-            ])
-        );
+        let scan = parse_local_scan("ok\nSleep/Body scan.ogg\t1200\t1700000000\td1\nb.mp3\t5\t7\td2\nbroken line\n");
+        let at = |rel: &str, size, mtime, doc: &str| ScannedFile { rel_path: rel.into(), size, mtime, doc_id: Some(doc.into()) };
+        assert_eq!(scan, FolderScan::Found(vec![at("Sleep/Body scan.ogg", 1200, 1_700_000_000, "d1"), at("b.mp3", 5, 7, "d2")]));
         assert_eq!(parse_local_scan("ok\n"), FolderScan::Found(vec![]));
         assert_eq!(parse_local_scan("err"), FolderScan::Unreachable);
         assert_eq!(parse_local_scan(""), FolderScan::Unreachable);
+    }
+
+    #[test]
+    fn the_walk_event_carries_each_files_document_id() {
+        let scan = parse_local_scan("ok\na.ogg\t1\t2\tprimary:Music/a.ogg\nno id.ogg\t1\t2\n");
+        let FolderScan::Found(files) = scan else { panic!("found") };
+        assert_eq!(files.len(), 1, "a line without its id is not a file of this walk");
+        assert_eq!(files[0].doc_id.as_deref(), Some("primary:Music/a.ogg"));
     }
 
     #[test]
@@ -2960,20 +2993,26 @@ mod tests {
 
         let guided = std::fs::read_to_string(root.join("src/guided.rs")).unwrap();
         assert!(guided.contains("\"(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Z\""), "JNI reads the result");
-        assert!(guided.contains("pub fn play(app: &AndroidApp, path: &str, tree: Option<&str>, session: bool) -> bool"));
+        assert!(guided.contains("pub fn play(app: &AndroidApp, path: &str, local: Option<(&str, &str)>, session: bool) -> bool"));
 
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
         let tap = &code[code.find("ui.on_action_tap(move || {").unwrap()..];
         let tap = &tap[..tap.find("\n        });").unwrap()];
-        let play = tap.find("guided::play(app, &pick.path, tree, true)").expect("Start opens the track");
+        let play = tap.find("guided::play(app, &pick.path, local, true)").expect("Start opens the track");
         let gate = &tap[play..];
         let gate = &gate[..gate.find("begin_session(").unwrap()];
         assert!(gate.contains("show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);"), "a failure says so");
+        let opens = &tap[..play];
+        assert!(opens.contains("find_local_file_from_db(&db, l.id)"), "the document comes from the last walk, not the pick");
+        let lookup = &opens[opens.find("find_local_file_from_db(&db, l.id)").unwrap()..];
+        assert!(lookup.contains("invoke_playback_failed()") && !lookup.contains("local_save(") && !lookup.contains("write_failed"),
+            "a failed read says playback failed, not Save failed");
+        assert!(code.contains("OpenFailure::Missing => show_file_missing(&ui),"), "a missing file says so, with Refresh");
         assert!(gate.matches("return;").count() >= 2, "and nothing starts, nor before the track plays");
         assert!(tap.find("stop_all_previews(&ui);") < Some(play), "a preview shares the player: stopped before the track starts");
         assert_eq!(code.matches("s.start_session(").count(), 1, "one way into a session");
-        assert_eq!(code.matches("guided::play(app, &pick.path, tree, true)").count(), 1, "no second start after the session began");
+        assert_eq!(code.matches("guided::play(app, &pick.path, local, true)").count(), 1, "no second start after the session began");
 
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         assert!(slint.contains("public pure function playback-failed() -> string { return @tr(\"Couldn't start playback\"); }"));

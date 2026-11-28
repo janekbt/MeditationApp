@@ -202,13 +202,17 @@ thread_local! {
     static PLAYER: std::cell::RefCell<crate::app::GuidedPlayer> = std::cell::RefCell::default();
 }
 
-/// Open `path` (a Local Folder file: `path` under `tree`) and play it
-/// once it is ready; a session's track (`session`) or a preview.
-/// Supersedes any prior playback. False when it couldn't start (the
-/// audio refused, a JNI failure); otherwise `on_event` says how it went.
-pub fn play(app: &AndroidApp, path: &str, tree: Option<&str>, session: bool) -> bool {
+/// Open `path` and play it once it is ready; a session's track
+/// (`session`) or a preview. A Local Folder file opens by `local`: its
+/// folder and the document the last walk found it as. Supersedes any
+/// prior playback. False when it couldn't start (the audio refused, a
+/// JNI failure); otherwise `on_event` says how it went.
+pub fn play(app: &AndroidApp, path: &str, local: Option<(&str, &str)>, session: bool) -> bool {
     let n = PLAYER.with_borrow_mut(|p| p.open(session, path));
-    let started = invoke_play(app, path, tree, n);
+    let started = match local {
+        Some((tree, doc)) => invoke_play(app, doc, Some(tree), n),
+        None => invoke_play(app, path, None, n),
+    };
     if !matches!(started, Ok(true)) {
         meditate_core::log("guided", &format!("play FAILED: {path} {started:?}"));
         PLAYER.with_borrow_mut(crate::app::GuidedPlayer::stop);
@@ -412,7 +416,7 @@ pub fn start_local_scan(app: &AndroidApp, tree: &str) -> bool {
     started.is_ok()
 }
 
-/// Read the lengths of `files` (id, path under `tree`) on a worker
+/// Read the lengths of `files` (id, document under `tree`) on a worker
 /// thread; each result comes as a `Length` event. `false` when the
 /// worker never started.
 pub fn read_local_lengths(app: &AndroidApp, tree: &str, files: &[(i64, String)]) -> bool {
@@ -422,17 +426,17 @@ pub fn read_local_lengths(app: &AndroidApp, tree: &str, files: &[(i64, String)])
         let jids = env.new_long_array(len)?;
         let ids: Vec<i64> = files.iter().map(|(id, _)| *id).collect();
         env.set_long_array_region(&jids, 0, &ids)?;
-        let jrels = env.new_object_array(len, "java/lang/String", JObject::null())?;
-        for (i, (_, rel)) in files.iter().enumerate() {
-            let jrel = env.new_string(rel)?;
-            env.set_object_array_element(&jrels, i32::try_from(i).unwrap_or(0), jrel)?;
+        let jdocs = env.new_object_array(len, "java/lang/String", JObject::null())?;
+        for (i, (_, doc)) in files.iter().enumerate() {
+            let jdoc = env.new_string(doc)?;
+            env.set_object_array_element(&jdocs, i32::try_from(i).unwrap_or(0), jdoc)?;
         }
         let class = crate::jni_call::load_class(env, activity, LOCAL_CLASS_DOTTED)?;
         env.call_static_method(
             class,
             "readLengths",
             "(Landroid/content/Context;Ljava/lang/String;[J[Ljava/lang/String;)V",
-            &[activity.into(), (&jtree).into(), (&jids).into(), (&jrels).into()],
+            &[activity.into(), (&jtree).into(), (&jids).into(), (&jdocs).into()],
         )?;
         Ok(())
     });

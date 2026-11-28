@@ -26,13 +26,20 @@ pub struct LocalGuidedFile {
     /// Its place in Starred Files (an order key); None until it is
     /// moved or starred anew.
     pub star_key: Option<String>,
+    /// Where the phone opens it (an Android document id), from the
+    /// last walk that found it; None on Linux, whose path is its place.
+    pub doc_id: Option<String>,
 }
 
 /// `sync_state` key: local-only, and kept by Wipe Local.
 const LOCAL_FOLDER_KEY: &str = "local_guided_folder";
+/// `sync_state` key: the folder whose refresh didn't end (set when a
+/// folder is chosen and before each walk, cleared when the refresh
+/// really ended); the next start walks it once. Empty when none.
+const LOCAL_REFRESH_KEY: &str = "local_guided_refresh_open";
 
 const COLUMNS: &str =
-    "id, root, rel_path, size, mtime, duration_secs, is_starred, play_count, missing, star_key";
+    "id, root, rel_path, size, mtime, duration_secs, is_starred, play_count, missing, star_key, doc_id";
 
 fn from_row(row: &rusqlite::Row) -> rusqlite::Result<LocalGuidedFile> {
     Ok(LocalGuidedFile {
@@ -46,6 +53,7 @@ fn from_row(row: &rusqlite::Row) -> rusqlite::Result<LocalGuidedFile> {
         play_count: row.get::<_, i64>(7)? as u32,
         missing: row.get::<_, i64>(8)? != 0,
         star_key: row.get(9)?,
+        doc_id: row.get(10)?,
     })
 }
 
@@ -56,6 +64,8 @@ pub struct ScannedFile {
     pub rel_path: String,
     pub size: u64,
     pub mtime: i64,
+    /// The phone's document id; None from a Linux walk.
+    pub doc_id: Option<String>,
 }
 
 /// A present file whose length is still to be read, with the size
@@ -67,6 +77,13 @@ pub struct Unread {
     pub rel_path: String,
     pub size: u64,
     pub mtime: i64,
+    pub doc_id: Option<String>,
+}
+
+impl From<LocalGuidedFile> for Unread {
+    fn from(f: LocalGuidedFile) -> Self {
+        Unread { id: f.id, root: f.root, rel_path: f.rel_path, size: f.size, mtime: f.mtime, doc_id: f.doc_id }
+    }
 }
 
 /// What a walk of the chosen folder gave.
@@ -110,7 +127,7 @@ pub fn walk_folder(root: &std::path::Path) -> std::io::Result<Vec<ScannedFile>> 
                     .ok()
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                     .map_or(0, |d| d.as_secs() as i64);
-                found.push(ScannedFile { rel_path, size: meta.len(), mtime });
+                found.push(ScannedFile { rel_path, size: meta.len(), mtime, doc_id: None });
             }
         }
     }
@@ -133,33 +150,24 @@ impl Database {
         let tx = self.tx()?;
         self.conn.execute("UPDATE local_guided_files SET missing = 1 WHERE root = ?1", [root])?;
         let mut upsert = self.conn.prepare_cached(
-            "INSERT INTO local_guided_files (root, rel_path, size, mtime) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO local_guided_files (root, rel_path, size, mtime, doc_id) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (root, rel_path) DO UPDATE SET
                  missing = 0,
+                 doc_id = excluded.doc_id,
                  duration_secs = CASE WHEN size = excluded.size AND mtime = excluded.mtime
                                       THEN duration_secs END,
                  size = excluded.size,
                  mtime = excluded.mtime",
         )?;
         for f in files.iter().filter(|f| is_guided_audio(&f.rel_path)) {
-            upsert.execute(rusqlite::params![root, f.rel_path, f.size as i64, f.mtime])?;
+            upsert.execute(rusqlite::params![root, f.rel_path, f.size as i64, f.mtime, f.doc_id])?;
         }
         drop(upsert);
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT id, rel_path, size, mtime FROM local_guided_files
-             WHERE root = ?1 AND missing = 0 AND duration_secs IS NULL ORDER BY rel_path",
-        )?;
-        let unread = stmt
-            .query_map([root], |r| {
-                Ok(Unread {
-                    id: r.get(0)?,
-                    root: root.to_string(),
-                    rel_path: r.get(1)?,
-                    size: r.get::<_, i64>(2)? as u64,
-                    mtime: r.get(3)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM local_guided_files
+             WHERE root = ?1 AND missing = 0 AND duration_secs IS NULL ORDER BY rel_path"
+        ))?;
+        let unread = stmt.query_map([root], from_row)?.map(|f| f.map(Unread::from)).collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
         tx.commit()?;
         Ok(Some(unread))
@@ -185,9 +193,19 @@ impl Database {
         Ok(())
     }
 
-    /// Remember the chosen folder on this device only.
+    /// Mark `root`'s refresh as unfinished, or none (`""`) as such.
+    pub fn set_local_refresh_open(&self, root: &str) -> Result<()> {
+        self.set_sync_state(LOCAL_REFRESH_KEY, root)
+    }
+
+    /// Remember the chosen folder on this device only. Its first
+    /// refresh is open until its walk ends.
     pub fn set_local_folder(&self, root: &str) -> Result<()> {
-        self.set_sync_state(LOCAL_FOLDER_KEY, root)
+        let tx = self.tx()?;
+        self.set_sync_state(LOCAL_FOLDER_KEY, root)?;
+        self.set_local_refresh_open(root)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// A newly starred file comes last in Starred Files; unstarring
@@ -211,6 +229,12 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// The folder whose refresh didn't end (empty: none); None when no
+/// version since the last release has written it.
+pub fn local_refresh_open_from_db(db: &Database) -> Result<Option<String>> {
+    db.read_kv_opt("sync_state", LOCAL_REFRESH_KEY)
 }
 
 /// The chosen folder, if any.
@@ -275,10 +299,42 @@ mod tests {
         assert_eq!(v, 1);
     }
 
+    #[test]
+    fn a_database_from_the_last_release_gains_the_document_id() {
+        // As v26.11.1 leaves it: the v26.11.0 table plus `star_key`.
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("fixtures/schema_v26_11_0.sql")).unwrap();
+        conn.execute_batch(
+            "PRAGMA user_version = 1;
+             INSERT INTO sync_state (key, value) VALUES ('cache_schema_version', '2');
+             ALTER TABLE local_guided_files ADD COLUMN star_key TEXT;
+             INSERT INTO local_guided_files (root, rel_path, size, mtime, duration_secs, is_starred, play_count, star_key)
+                 VALUES ('/m', 'b.ogg', 1, 1, 600, 1, 4, 'k');",
+        )
+        .unwrap();
+        let db = Database::init(conn).unwrap();
+        let files = list_local_files_from_db(&db, "/m").unwrap();
+        assert_eq!(files.len(), 1);
+        let f = &files[0];
+        assert_eq!((f.doc_id.as_deref(), f.duration_secs, f.play_count, f.is_starred), (None, Some(600), 4, true));
+        assert_eq!(f.star_key.as_deref(), Some("k"));
+    }
+
+    #[test]
+    fn a_scan_stores_each_files_document_id() {
+        let db = Database::open_in_memory().unwrap();
+        let at = |doc: &str| ScannedFile { doc_id: Some(doc.into()), ..scanned("a.ogg", 1, 1) };
+        let unread = db.apply_local_scan(ROOT, &found(&[at("doc:1")])).unwrap().unwrap();
+        assert_eq!(file(&db, "a.ogg").doc_id.as_deref(), Some("doc:1"));
+        assert_eq!(unread[0].doc_id.as_deref(), Some("doc:1"), "a length read opens it there");
+        db.apply_local_scan(ROOT, &found(&[at("doc:2")])).unwrap();
+        assert_eq!(file(&db, "a.ogg").doc_id.as_deref(), Some("doc:2"), "the last walk's id counts");
+    }
+
     const ROOT: &str = "/music";
 
     fn scanned(rel_path: &str, size: u64, mtime: i64) -> ScannedFile {
-        ScannedFile { rel_path: rel_path.into(), size, mtime }
+        ScannedFile { rel_path: rel_path.into(), size, mtime, doc_id: None }
     }
 
     fn found(files: &[ScannedFile]) -> FolderScan {

@@ -82,9 +82,14 @@ edit).
 One table is not a cache and writes no events: `local_guided_files`,
 the Guided Local Folder's files (length, star, play count, and
 `star_key`, a starred file's place in Starred Files from the same
-text order key as the synced `created_iso`, `db/order_key.rs`) on this
-device only, with the chosen folder in the local-only `sync_state`
-under `local_guided_folder`. Wipe Local keeps both, and no row is
+text order key as the synced `created_iso`, `db/order_key.rs`, and
+`doc_id`, the Android document a walk found it as, which a length read
+and a play open directly; NULL on Linux) on this device only, with the chosen folder in the local-only `sync_state`
+under `local_guided_folder` (and `local_guided_refresh_open`, the
+folder whose refresh didn't end: set when a folder is chosen and
+before each walk, cleared once a walk reached the folder and every
+length it read is stored; at start a set mark, or none at all from
+the last release, walks the folder once). Wipe Local keeps both, and no row is
 ever deleted, so a file that goes away for a while keeps its star
 and plays.
 

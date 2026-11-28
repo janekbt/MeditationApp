@@ -1332,6 +1332,10 @@ thread_local! {
     /// When the pages were last redrawn for lengths, and whether a
     /// redraw is due (at most one a second while lengths come in).
     static LOCAL_REDRAW: Cell<(Duration, bool)> = const { Cell::new((Duration::ZERO, false)) };
+    /// The start's look at what a refresh left is done.
+    static LOCAL_STARTED: Cell<bool> = const { Cell::new(false) };
+    /// A walk couldn't start: the next tick settles and says so.
+    static LOCAL_DIRTY: Cell<bool> = const { Cell::new(false) };
 }
 
 fn local_root() -> Option<String> {
@@ -1360,7 +1364,9 @@ fn local_save<T, E: std::fmt::Debug>(
         Err(e) => {
             meditate_core::log("guided.local", &format!("{what} FAILED: {e}"));
             LOCAL_JOB.with_borrow_mut(|j| j.write_failed());
-            show_notice(ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
+            // Once no other notice shows: a quiet walk's failure at start
+            // must not take a recovered session's Undo away.
+            show_notice_when_free(ui.as_weak(), ui.global::<Tr>().invoke_save_failed(), Duration::ZERO, |_| true);
             None
         }
     }
@@ -1381,13 +1387,16 @@ fn local_counts_text(ui: &MainWindow, folders: u32, files: u32) -> String {
 /// Walk the chosen folder (a walk running already walks the folder
 /// chosen by its end). `tapped`: the user asked, so the end says how
 /// it went and files that failed are tried again.
-fn local_scan(tapped: bool) {
+fn local_scan(ui: &MainWindow, tapped: bool) {
     let Some(root) = local_root() else { return };
     let Some(app) = android_app() else { return };
+    // The refresh is marked open first ("Save failed": nothing begins).
+    let began = local_save(ui, "start walk", |db| LOCAL_JOB.with_borrow_mut(|j| j.start_walk(db, &root, tapped)));
     // A walk that can't start shows as a folder that can't be read
     // (the page redraws after this).
-    if LOCAL_JOB.with_borrow_mut(|j| j.begin_scan(&root, tapped)) && !guided::start_local_scan(app, &root) {
+    if began == Some(true) && !guided::start_local_scan(app, &root) {
         LOCAL_JOB.with_borrow_mut(|j| j.walk_failed());
+        LOCAL_DIRTY.set(true);
     }
 }
 
@@ -1396,7 +1405,7 @@ fn local_scan(tapped: bool) {
 fn read_local_lengths(ui: &MainWindow) {
     let files = LOCAL_JOB.with_borrow_mut(|j| j.take_all());
     let Some(root) = files.first().map(|f| f.root.clone()) else { return };
-    let batch: Vec<_> = files.iter().map(|f| (f.id, f.rel_path.clone())).collect();
+    let batch: Vec<_> = files.iter().map(|f| (f.id, f.doc_id.clone().unwrap_or_default())).collect();
     if android_app().is_some_and(|app| guided::read_local_lengths(app, &root, &batch)) {
         return;
     }
@@ -1500,29 +1509,37 @@ fn refresh_local_page(ui: &MainWindow) {
 fn poll_local_folder(ui: &MainWindow, events: &[app::Event]) {
     use meditate_core::local_folder::{Read, ScanReport};
     let Some(app) = android_app() else { return };
-    let mut changed = false;
+    let mut changed = LOCAL_DIRTY.take();
     // A new folder or walk: its rows change, not only lengths.
     let mut rows = false;
+    // Once per start: a refresh that didn't end is walked again (core's rule).
+    if !LOCAL_STARTED.get() {
+        if let Some(walk) = lock_db().map(|db| meditate_core::local_folder::walk_at_start(&db)) {
+            LOCAL_STARTED.set(true);
+            if walk {
+                local_scan(ui, false);
+                rows = true;
+                changed = true;
+            }
+        }
+    }
     // Not saved ("Save failed"): the old folder stays as it was, as on Linux.
     let picked = guided::take_folder_pick(app);
     if picked.is_some_and(|tree| local_save(ui, "set folder", |db| db.set_local_folder(&tree)).is_some()) {
         LOCAL_DIR.with_borrow_mut(String::clear);
         LOCAL_JOB.with_borrow_mut(|j| j.folder_chosen());
-        local_scan(false);
+        local_scan(ui, false);
         changed = true;
         rows = true;
     }
     for event in events {
         match event {
             app::Event::Scan(raw) => {
-                // The walk belongs to the folder it started on, which may
-                // no longer be the chosen one.
-                let Some(walked) = LOCAL_JOB.with_borrow(|j| j.walking().map(str::to_string)) else { continue };
                 let scan = crate::app::parse_local_scan(raw);
-                // A failed write is not an unreachable folder: it says "Save failed".
-                let stored = local_save(ui, "apply scan", |db| db.apply_local_scan(&walked, &scan)).ok_or(());
-                if LOCAL_JOB.with_borrow_mut(|j| j.scan_done(stored, local_root().as_deref())) {
-                    local_scan(false);
+                // A failed save is not an unreachable folder: it says "Save failed".
+                let again = local_save(ui, "apply scan", |db| LOCAL_JOB.with_borrow_mut(|j| j.walk_finished(db, &scan)));
+                if again == Some(true) {
+                    local_scan(ui, false);
                 }
                 rows = true;
             }
@@ -1546,10 +1563,16 @@ fn poll_local_folder(ui: &MainWindow, events: &[app::Event]) {
         // A file queued again while its old version was read goes now.
         read_local_lengths(ui);
         let tr = ui.global::<Tr>();
-        match LOCAL_JOB.with_borrow_mut(|j| j.settle()) {
-            Some(ScanReport::Refreshed) => show_notice(ui, tr.invoke_folder_refreshed(), None, 4),
-            Some(ScanReport::Unreadable(n)) => show_notice(ui, tr.invoke_n_unreadable(n as i32), None, 4),
-            None => {}
+        let report = match LOCAL_JOB.with_borrow_mut(|j| j.settle()) {
+            Some(ScanReport::Refreshed) => Some(tr.invoke_folder_refreshed()),
+            Some(ScanReport::Unreadable(n)) => Some(tr.invoke_n_unreadable(n as i32)),
+            Some(ScanReport::Unreachable) => Some(tr.invoke_folder_not_reachable()),
+            None => None,
+        };
+        // Once no other notice shows: a scan's end (one at start, too)
+        // must not take a session's Undo away.
+        if let Some(text) = report {
+            show_notice_when_free(ui.as_weak(), text, Duration::ZERO, |_| true);
         }
     }
     // While lengths come in, the pages redraw at most once a second (as on Linux).
@@ -4079,8 +4102,22 @@ fn build_ui() -> MainWindow {
             // plays (the tick's `StartSession`). An unplayable file starts
             // no session, like GTK's audio-first start.
             if let Some(pick) = pick {
-                let tree = pick.local.as_ref().map(|l| l.root.as_str());
-                if !android_app().is_some_and(|app| guided::play(app, &pick.path, tree, true)) {
+                // The document the last walk found it as, read now: a walk
+                // since the pick may have changed it. None yet: Kotlin finds
+                // nothing and says it is missing. A failed read says so.
+                let local = match &pick.local {
+                    None => None,
+                    Some(l) => match lock_db().map(|db| meditate_core::db::find_local_file_from_db(&db, l.id)) {
+                        Some(Ok(row)) => Some((l.root.clone(), row.and_then(|f| f.doc_id).unwrap_or_default())),
+                        failed => {
+                            meditate_core::log("guided.local", &format!("find at start FAILED: {:?}", failed.map(|r| r.map(drop))));
+                            show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
+                            return;
+                        }
+                    },
+                };
+                let local = local.as_ref().map(|(root, doc)| (root.as_str(), doc.as_str()));
+                if !android_app().is_some_and(|app| guided::play(app, &pick.path, local, true)) {
                     show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
                     return;
                 }
@@ -4474,7 +4511,7 @@ fn build_ui() -> MainWindow {
                 // The guided track's events, for the playback they
                 // belong to (`app::GuidedPlayer`).
                 for event in &events {
-                    use app::PlayerAction;
+                    use app::{OpenFailure, PlayerAction};
                     let tr = ui.global::<Tr>();
                     match guided::on_event(event) {
                         PlayerAction::StartSession => {
@@ -4490,12 +4527,15 @@ fn build_ui() -> MainWindow {
                                 }
                             }
                         }
-                        PlayerAction::OpenFailed { slow, session } => {
+                        PlayerAction::OpenFailed { why, session } => {
                             if !session {
                                 ui.set_guided_manage_preview_uuid("".into());
                             }
-                            let text = if slow { tr.invoke_file_too_slow() } else { tr.invoke_playback_failed() };
-                            show_notice(&ui, text, None, 4);
+                            match why {
+                                OpenFailure::Missing => show_file_missing(&ui),
+                                OpenFailure::Slow => show_notice(&ui, tr.invoke_file_too_slow(), None, 4),
+                                OpenFailure::Failed => show_notice(&ui, tr.invoke_playback_failed(), None, 4),
+                            }
                         }
                         // A Manage Files preview that played to its end:
                         // its row shows Play again. A session's track: Overtime
@@ -4722,7 +4762,6 @@ fn build_ui() -> MainWindow {
                 // Guided starred-files list (GM-F3).
                 if new_mode == TimerMode::Guided {
                     refresh_guided_files(&ui);
-                    local_scan(false);
                 }
                 // End Bell is per-mode (2026-07-17) — reload its
                 // rows for the newly-shown mode.
@@ -5010,7 +5049,6 @@ fn build_ui() -> MainWindow {
         ui.on_local_folder_tap(move || {
             if let Some(ui) = weak.upgrade() {
                 LOCAL_DIR.with_borrow_mut(String::clear);
-                local_scan(false);
                 refresh_local_page(&ui);
                 ui.set_local_page(true);
             }
@@ -5038,8 +5076,8 @@ fn build_ui() -> MainWindow {
     {
         let weak = ui.as_weak();
         ui.on_local_refresh(move || {
-            local_scan(true);
             if let Some(ui) = weak.upgrade() {
+                local_scan(&ui, true);
                 refresh_local_page(&ui);
             }
         });
@@ -7356,6 +7394,15 @@ fn build_ui() -> MainWindow {
         let current_mode = current_mode.clone();
         let timer_session_secs = timer_session_secs.clone();
         let guided_sel = guided_sel.clone();
+        ui.on_snackbar_refresh_tap({
+            let weak = weak.clone();
+            move || {
+                let Some(ui) = weak.upgrade() else { return };
+                finish_notice(&ui);
+                // As the Local Folder page's refresh button.
+                ui.invoke_local_refresh();
+            }
+        });
         ui.on_snackbar_undo_tap(move || {
             let Some(ui) = weak.upgrade() else { return; };
             NOTICE_TIMER.with(slint::Timer::stop);
@@ -9054,6 +9101,7 @@ fn show_notice(
     }
     ui.set_snackbar_text(text);
     ui.set_snackbar_show_undo(show_undo);
+    ui.set_snackbar_show_refresh(false);
     ui.set_snackbar_visible(true);
     let weak = ui.as_weak();
     NOTICE_WINDOW.set(weak.clone());
@@ -9064,6 +9112,13 @@ fn show_notice(
             }
         })
     });
+}
+
+/// "File not found in the local folder" with Refresh, which walks
+/// the folder as the page's refresh button does.
+fn show_file_missing(ui: &MainWindow) {
+    show_notice(ui, ui.global::<Tr>().invoke_file_not_found(), None, 6);
+    ui.set_snackbar_show_refresh(true);
 }
 
 /// Show `text` once no other notice is on screen. A commit runs

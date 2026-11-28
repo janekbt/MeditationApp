@@ -41,6 +41,9 @@ fn notify() {
         Some(ScanReport::Refreshed) => {
             crate::db::show_in_view(gettext("Folder refreshed"));
         }
+        Some(ScanReport::Unreachable) => {
+            crate::db::show_in_view(gettext("Folder not reachable"));
+        }
         Some(ScanReport::Unreadable(n)) => {
             crate::db::show_in_view(
                 ngettext("{n} file couldn't be read", "{n} files couldn't be read", n).replace("{n}", &n.to_string()),
@@ -83,6 +86,23 @@ pub fn save<T, E>(app: &MeditateApplication, f: impl FnOnce(&meditate_core::Data
     done
 }
 
+/// Once when the app starts: a refresh that didn't end is walked
+/// again (core's rule).
+pub fn at_start(app: &MeditateApplication) {
+    if app.with_db(meditate_core::local_folder::walk_at_start) == Some(true) {
+        scan(app, false);
+    }
+}
+
+/// "File not found in the local folder" with Refresh, which walks the
+/// folder as the page's refresh button does.
+pub fn show_file_missing(app: &MeditateApplication) {
+    let toast = crate::db::button_toast(gettext("File not found in the local folder"), &gettext("Refresh"));
+    let app = app.clone();
+    toast.connect_button_clicked(move |_| scan(&app, true));
+    crate::db::post_in_view(Some("file-missing"), toast);
+}
+
 pub fn chosen_folder(app: &MeditateApplication) -> Option<String> {
     app.with_db(meditate_core::db::local_folder_from_db)
         .and_then(Result::ok)
@@ -100,25 +120,23 @@ fn files_of(app: &MeditateApplication, root: &str) -> Vec<LocalGuidedFile> {
 /// asked, so the end says how it went and failed files are tried again.
 pub fn scan(app: &MeditateApplication, tapped: bool) {
     let Some(root) = chosen_folder(app) else { return };
-    if !JOB.with(|j| j.borrow_mut().begin_scan(&root, tapped)) {
+    // The refresh is marked open first ("Save failed": nothing begins).
+    if save(app, |db| JOB.with(|j| j.borrow_mut().start_walk(db, &root, tapped))) != Some(true) {
         return;
     }
     notify();
     let app = app.clone();
     glib::MainContext::default().spawn_local(async move {
-        let walk_root = root.clone();
         let walked = gtk::gio::spawn_blocking(move || {
-            meditate_core::db::walk_folder(Path::new(&walk_root))
+            meditate_core::db::walk_folder(Path::new(&root))
         })
         .await;
         let walk = match walked {
             Ok(Ok(files)) => FolderScan::Found(files),
             _ => FolderScan::Unreachable,
         };
-        // A failed write is not an unreachable folder: it says "Save failed".
-        let stored = save(&app, |db| db.apply_local_scan(&root, &walk)).ok_or(());
-        let chosen = chosen_folder(&app);
-        if JOB.with(|j| j.borrow_mut().scan_done(stored, chosen.as_deref())) {
+        // A failed save is not an unreachable folder: it says "Save failed".
+        if save(&app, |db| JOB.with(|j| j.borrow_mut().walk_finished(db, &walk))) == Some(true) {
             // Another folder chosen during the walk, or a tap: walk again.
             scan(&app, false);
         }
@@ -265,7 +283,6 @@ pub fn push_page(
     on_pick: Rc<dyn Fn(GuidedPick)>,
 ) {
     nav_view.push(&build_page(nav_view, app, String::new(), on_pick));
-    scan(app, false);
 }
 
 fn build_page(

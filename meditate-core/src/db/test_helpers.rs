@@ -263,6 +263,12 @@ pub(crate) fn release_v26_11_0_database() -> super::Database {
     super::Database::init(conn).unwrap()
 }
 
+/// Make every `what` write to the Local Folder table fail as a full
+/// disk would (`what`: "INSERT", "UPDATE OF duration_secs").
+pub(crate) fn fail_local_files(db: &Database, what: &str) {
+    sql(db, &format!("CREATE TRIGGER full BEFORE {what} ON local_guided_files BEGIN SELECT RAISE(FAIL, 'disk full'); END;"));
+}
+
 /// Run raw SQL on `db`, e.g. a trigger that makes a write fail.
 pub(crate) fn sql(db: &Database, sql: &str) {
     db.conn.execute_batch(sql).unwrap();

@@ -50,8 +50,8 @@ object MeditateGuided {
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
-    // Open playback `n` of `path` (a Local Folder file: `path` under
-    // `tree`) and play it once prepared. False when Android refuses
+    // Open playback `n` of `path` (a Local Folder file: the document
+    // `path` under `tree`) and play it once prepared. False when Android refuses
     // the audio (a call, say); then nothing plays and no event comes.
     @JvmStatic
     fun startAudio(context: Context, path: String, tree: String?, n: Long): Boolean {
@@ -77,8 +77,7 @@ object MeditateGuided {
             try {
                 mp.setAudioAttributes(attrs)
                 if (tree != null) {
-                    val uri = MeditateLocalFolder.resolve(app, tree, path)
-                        ?: throw IllegalStateException("not in the folder")
+                    val uri = MeditateLocalFolder.document(app, tree, path) ?: throw MissingFile()
                     mp.setDataSource(app, uri)
                 } else {
                     mp.setDataSource(path)
@@ -118,11 +117,15 @@ object MeditateGuided {
                 }
                 // Stopped or timed out meanwhile: already told. Once
                 // "opened" went out, the start's failure is the track's.
-                if (counts) MeditateEvents.post(if (opened) "failed" else "open_failed", if (opened) "$n" else "$n\t0")
+                // open_failed: 0 failed, 1 too slow, 2 not where the walk found it.
+                val why = if (e is MissingFile) 2 else 0
+                if (counts) MeditateEvents.post(if (opened) "failed" else "open_failed", if (opened) "$n" else "$n\t$why")
             }
         }.start()
         return true
     }
+
+    private class MissingFile : Exception("not where the walk found it")
 
     // Playback `n` ended or broke: release only its own player.
     private fun finished(context: Context, mp: MediaPlayer, n: Long, kind: String) {

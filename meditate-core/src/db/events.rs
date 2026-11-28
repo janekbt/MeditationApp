@@ -1356,7 +1356,7 @@ mod tests {
         db.set_local_folder("/music").unwrap();
         db.apply_local_scan(
             "/music",
-            &FolderScan::Found(vec![ScannedFile { rel_path: "a.ogg".into(), size: 1, mtime: 1 }]),
+            &FolderScan::Found(vec![ScannedFile { rel_path: "a.ogg".into(), size: 1, mtime: 1, doc_id: None }]),
         )
         .unwrap();
         let id = crate::db::list_local_files_from_db(&db, "/music").unwrap()[0].id;
