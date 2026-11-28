@@ -23,7 +23,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
 | [ ] | W. Sync that stops on one bad item | #164, #165, #172, #173, #188, #192, #263-#268 | one bad file or event blocks sync |
 | [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
-| [ ] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
+| [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [ ] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
 | [ ] | KK. Android screen recreate and widget (manifest: ask first) | #406, #424, #435, #445, #449, #450 | rotation, recreate and widget taps |
 | [ ] | T. Text that doesn't fit | #159, #434, #452, #462, #463, #436 | information the user can't see |
@@ -44,7 +44,6 @@ Answer these once; each batch waits only for its own.
 - #436 (T): should pt-PT get the pt_BR translation, and zh-Hant/zh-TW the zh_CN one, or stay English?
 - #473 (GG): fix the 12-hour AM/PM at Meditate's call site now, or wait for the Slint AM/PM fix upstream (parked)?
 - #490 (P11): a failed seed at startup: open anyway and tell the user, or refuse the database as Linux does?
-- #493 (II): normalise imported bells to -16 LUFS on both apps (a new GStreamer module and Android code), or leave them as they are, as today on both?
 - #164 (W): should a newer peer's unknown value keep blocking the pull on purpose, or be skipped and kept for a later build?
 - #445 (KK): fix the rotation during a file pick in the manifest (protected) or in Kotlin only?
 - REFACTORING #197: plain show/hide without the slide? #171: `synchronous=FULL` around Save and Edit?
@@ -342,53 +341,6 @@ Mostly core, host-testable.
 - Where: `settings_keys.rs:287`: rounds to whole ms, then half up to 10 ms.
 - Scenario: a typed 0.1049 s becomes 105 ms, then 110 ms; rounding once gives 100 ms. Do with the lead-in bullet of #303.
 
-## II. Linux audio and guided playback
-
-GStreamer work on the main thread, previews and errors that are lost.
-
-### #367 Picking a sound file freezes the window until GStreamer has probed it
-- Fix together with #383 (the guided file probe).
-- Where: `sounds.rs:420` runs `probe_duration_secs` (a playbin preroll, up to 5 s, longer without a duration header) on the main thread; the transcode right after is already off-thread and reports `NoAudioTrack` itself. If `metadata` fails (412), the size counts as 0 and the 10 MB cap is skipped.
-- Fix: probe off-thread or leave the check to the transcode; treat a failed `metadata` as an error.
-
-### #383 Opening a guided file freezes the window while GStreamer probes it
-- Where: `guided.rs:147` runs `probe_duration_secs` on the main thread: up to 5 s preroll, then `duration_by_parsing` up to 30 s for a file without a duration header. `local_folder.rs:163` already does it in `spawn_blocking`.
-- Scenario: a long MP3 without a Xing header on the Librem 5: the window hangs for seconds, GNOME may offer to force-quit.
-- Fix: `spawn_blocking`, as local_folder does. Same as #367 for bell sounds: fix both together.
-
-### #384 A slow probe rejects a good file as "no audio track", and a failed probe leaks the pipeline
-- Where: `guided.rs:1450-1480`: `pipeline.state(5 s)` returns `Ok(Async)` on timeout, so the code reads `n-audio` (still 0) and returns `NoAudioTrack`; the `?` on that state change returns before `set_state(Null)`, leaving the playbin Paused.
-- Scenario: a file on a sleeping SD card or a network share takes more than 5 s to preroll: "This file has no audio track". On error, decoder threads and the open file stay until the element is finalized, with a GStreamer warning.
-- Fix: treat `Async` as a timeout error with its own text; set the pipeline to Null on every exit (a guard).
-
-### #385 Guided audio that fails mid-session plays nothing and says nothing
-- Android side: #447.
-- Where: the `GuidedPlayback` bus watch only logs `MessageView::Error` (`guided.rs:1355-1375`).
-- Scenario: a codec missing in the Flatpak, or the output device disappears: the timer runs a silent guided session; the user learns nothing.
-- Fix: a toast (and stop or pause the session, the user's call).
-
-### #386 A vibration preview keeps playing after leaving the chooser or the editor
-- Where: `vibrations.rs:65-69` relies on dropping the chooser to cancel the preview, but the Rebuilder cycle (#368) never drops it; neither `vibrations.rs` nor `vibration_editor.rs:531` stops the preview on hide, as `guided.rs:639` and `sounds.rs:113` do.
-- Scenario: preview a 10 s pattern, tap Back (or Save in the editor): the phone keeps vibrating on the next screen.
-- Fix: stop the preview in `connect_hidden` on both pages; #368 then frees the slot.
-
-### #364 Closing Preferences doesn't stop the Bluetooth test sound
-- Where: the closed handler calls `sound::stop_current()` (`preferences.rs:527`), but the Test plays through `play_bell_preview` (`PREVIEW_MEDIA`, 159).
-- Scenario: Length 5 s, press Play, close Preferences: the noise and the woodblock play on. Fix: `stop_preview()`.
-
-### #388 The "Couldn't play bell sound" notice can be used up unseen
-- Where: `sound.rs:260-268` sets the once-per-run latch before `surface_audio_error_toast` (270-290), which returns silently without an active MeditateWindow.
-- Scenario: the first bell fails while another app has focus: no toast, latch set; every later bell failure that run only reaches the log.
-- Fix: set the latch only when the toast was shown. Since P3 step 1 the latch is once per session or preview (Start and each preview re-arm it), and the toast goes through `show_in_view`, which still skips without a main window.
-
-### #389 With the Bluetooth lead-in on, every bell queries the sound devices on the main thread
-- Where: `sound.rs:395-399` calls `default_output_is_bluetooth` (487-527) for each bell: starts and stops the pulse device provider, or falls back to a full `DeviceMonitor`, which the code itself says can take 2 s for a sleeping card; the first use of a length also writes the noise WAV on the main thread (415-420).
-- Scenario (plausible, not measured): in the Flatpak without the pulse provider, each interval bell rings late and the timer display stutters.
-- Fix: cache the answer and update it from device-changed messages, or query off the main thread before the bell.
-
-### #493 Imported bells are not loudness-normalised
-- Neither app normalises an imported bell: Linux's `audioloudnorm` branch never ran (the element is missing from the GNOME 51 runtime, checked 2026-11-28) and went in library-files; Android's `transcodeToOpusOgg` never did. The bundled bells are at -16 LUFS, so a loud import can stand out. Normalising would need a GStreamer module in the Flatpak manifest and the same on Android.
-
 ## JJ. Guided files and Local Folder
 
 Mostly Android; REFACTORING #481 (the Local Folder job in core) and #439 are the general fixes.
@@ -399,7 +351,7 @@ Mostly Android; REFACTORING #481 (the Local Folder job in core) and #439 are the
 ### #447 A guided track that fails mid-session jumps to Overtime, and a late end can hit the next track
 - Where: the completion and error listeners (`MeditateGuided.kt:64-73`) both write EOS, then release whatever `player` holds now, not the one that finished.
 - Scenario: (a) a stream error (SD card pulled, cloud stream dropped) rings the end bell as if the track ended, the error only in logcat; (b) a track ends just as a new one starts: the old listener releases the new player and its late EOS forces the new session into Overtime.
-- Fix: release only `mp`; report an error as an error (#385 is the GTK side).
+- Fix: release only `mp`; report an error as an error (the GTK side pauses the session and says "Guided audio stopped playing", guided-choice 2026-11-28).
 
 ### #413 A leftover end-of-track or focus-loss file can act on a new session
 - General fix: #439.

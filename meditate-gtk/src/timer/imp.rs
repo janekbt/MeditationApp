@@ -271,18 +271,10 @@ pub struct TimerView {
     /// the file dialog, cleared when they tap Import File (which
     /// promotes it into the library) or pick a starred row from the
     /// list. Drives the hero countdown's target during a guided run.
-    guided_pick: RefCell<Option<crate::guided::GuidedFilePick>>,
+    guided: RefCell<meditate_core::guided::GuidedChoice>,
     /// The last mode and file were read back: only from then on may a
     /// shown selection or mode overwrite them.
     choice_restored: Cell<bool>,
-    /// UUID of the currently-selected library row, when the user has
-    /// tapped a row in the starred list. `None` for transient picks
-    /// AND for the empty state. The session-save path reads this so
-    /// per-file stats can resolve later.
-    guided_selected_uuid: RefCell<Option<String>>,
-    /// The selected library file a delete cleared, so its Undo can
-    /// select it again.
-    guided_cleared_uuid: RefCell<Option<String>>,
     /// Starred guided-file rows currently attached to the home-list
     /// group. Same shape as `starred_preset_rows` so the rebuild path
     /// can drain and re-add cleanly without leaking rows.
@@ -565,14 +557,28 @@ impl TimerView {
             #[weak(rename_to = this)] obj,
             move |_| {
                 let this_for_pick = this.clone();
-                crate::guided::pick_file_for_open(this.upcast_ref(), move |pick| {
+                crate::guided::pick_file_for_open(this.upcast_ref(), move |picked| {
+                    use crate::guided::OpenFile;
                     let imp = this_for_pick.imp();
-                    *imp.guided_pick.borrow_mut() = Some(pick);
-                    // Transient pick — clear any prior starred-row uuid
-                    // so the session-save path logs guided_file_uuid=None.
-                    *imp.guided_selected_uuid.borrow_mut() = None;
+                    // Core drops a late result and gives back the choice a failed one replaced.
+                    let mut choice = imp.guided.borrow_mut();
+                    let changed = match picked {
+                        OpenFile::Reading(pick) => {
+                            choice.open_file(pick);
+                            true
+                        }
+                        OpenFile::Read(pick) => choice.open_file_read(&pick.path, pick.duration_secs),
+                        OpenFile::Failed(pick) => choice.open_file_read(&pick.path, None),
+                    };
+                    drop(choice);
+                    if !changed {
+                        return;
+                    }
                     imp.refresh_guided_selected_row();
-                    imp.refresh_hero_for_idle();
+                    // A read can end seconds later, in a session: its time stays.
+                    if imp.ui_state() == UiState::Idle {
+                        imp.refresh_hero_for_idle();
+                    }
                 });
             },
         ));
@@ -587,7 +593,7 @@ impl TimerView {
             move |_| {
                 let imp = this.imp();
                 let Some(app) = imp.get_app() else { return; };
-                let Some(pick) = imp.guided_pick.borrow().clone() else { return; };
+                let Some(pick) = imp.guided.borrow().pick().cloned() else { return; };
                 let this_for_done = this.clone();
                 crate::guided::import_picked_file(
                     this.upcast_ref(),
@@ -599,17 +605,7 @@ impl TimerView {
                         // (now with a uuid attached), so the user can
                         // hit Start without re-tapping anything.
                         let imp = this_for_done.imp();
-                        *imp.guided_selected_uuid.borrow_mut() = Some(row.uuid.0.clone());
-                        *imp.guided_pick.borrow_mut() = Some(crate::guided::GuidedFilePick {
-                            display_name: row.name.clone(),
-                            source_path: meditate_core::audio_files::guided_file_path(
-                                &crate::sync_runner::local_guided_dir(),
-                                row.uuid.as_str(),
-                            ),
-                            duration_secs: row.duration_secs,
-                            local_file_id: None,
-                            folder: None,
-                        });
+                        imp.guided.borrow_mut().select(Some(library_pick(&row)));
                         imp.rebuild_starred_guided_list();
                         imp.refresh_guided_selected_row();
                         imp.refresh_hero_for_idle();
@@ -1339,11 +1335,7 @@ impl TimerView {
         // zero. When stopwatch is off the mode-specific target shows
         // (Timer's countdown, Box Breath's session duration, Guided's
         // picked file length).
-        let guided_duration_secs = self
-            .guided_pick
-            .borrow()
-            .as_ref()
-            .map_or(0, |p| p.duration_secs);
+        let guided_duration_secs = self.guided.borrow().pick().and_then(|p| p.duration_secs).unwrap_or(0);
         let label = meditate_core::format::idle_hero_label_from_modes(
             self.current_mode().into(),
             meditate_core::bells::DisplayMode::from_stopwatch_flag(
@@ -1430,6 +1422,12 @@ impl TimerView {
 
 impl TimerView {
     fn on_start(&self) {
+        // Space, a media key or the widget skip the greyed Start: a
+        // length still being read starts nothing, before anything else goes.
+        if self.guided_reading(self.current_mode()) {
+            crate::db::show_in_view(gettext("Reading length"));
+            return;
+        }
         let mode = self.current_mode();
         // A Volume-row preview doesn't ring into the session, and a
         // level still settling is what the session's bells read.
@@ -1445,12 +1443,13 @@ impl TimerView {
         // (preparation, bells, cues), and `CoreSession::start` opens in
         // Prep when `prep_secs` is set.
         let stopwatch_on = self.stopwatch_toggle_on.get();
-        let pick = if mode == TimerMode::Guided { self.guided_pick.borrow().clone() } else { None };
+        let pick = if mode == TimerMode::Guided { self.guided.borrow().pick().cloned() } else { None };
         let target_secs = match mode {
             TimerMode::Timer => self.countdown_target_secs.get(),
             TimerMode::Breathing => self.breathing_session_secs.get(),
+            // Start waits while the length is read, so `None` never starts.
             TimerMode::Guided => match &pick {
-                Some(pick) => pick.duration_secs,
+                Some(pick) => pick.duration_secs.unwrap_or(0),
                 None => return,
             },
         };
@@ -1465,8 +1464,9 @@ impl TimerView {
             // track's end slides into Overtime in case the file ends
             // slightly before the probed duration.
             let obj_for_eos = self.obj().clone();
+            let obj_for_error = self.obj().clone();
             match crate::guided::GuidedPlayback::start(
-                &pick.source_path,
+                &crate::guided::source_path(&pick),
                 move |/* on_eos */| {
                     // Nothing once the tick already reached the end.
                     // The track drops itself here, from its own
@@ -1477,6 +1477,14 @@ impl TimerView {
                         .map(|s| s.enter_overtime(now))
                         .unwrap_or_default();
                     imp.react(&effects);
+                },
+                move || {
+                    // A track that fails mid-session pauses it and says
+                    // so; it goes, so Resume runs on without sound.
+                    let imp = obj_for_error.imp();
+                    *imp.guided_playback.borrow_mut() = None;
+                    imp.on_pause();
+                    crate::db::show_in_view(gettext("Guided audio stopped playing"));
                 },
             ) {
                 Ok(playback) => {
@@ -1490,6 +1498,7 @@ impl TimerView {
         }
 
         let Some(app) = self.get_app() else { return; };
+        crate::sound::refresh_bluetooth(&app);
         let core_settings = app
             .with_db(|db| CoreSessionSettings::from_db(db, shape.clone()))
             .unwrap_or(CoreSessionSettings { shape, ..Default::default() });
@@ -1765,7 +1774,7 @@ impl TimerView {
         // Guided sessions log the file's uuid (when the user played a
         // starred library row) so per-file stats can resolve later.
         // Transient Open-File picks log None.
-        let guided_file_uuid = session_mode.guided_file(self.guided_selected_uuid.borrow().clone());
+        let guided_file_uuid = session_mode.guided_file(self.guided_uuid());
 
         let data = SessionData {
             start_time,
@@ -1778,7 +1787,7 @@ impl TimerView {
         };
         // A file from the Local Folder: the save counts its play.
         let local_file_id = if mode == TimerMode::Guided {
-            self.guided_pick.borrow().as_ref().and_then(|p| p.local_file_id)
+            self.guided.borrow().pick().and_then(|p| p.local_id)
         } else {
             None
         };
@@ -1946,7 +1955,12 @@ impl TimerView {
     ///
     /// The played file's title for the Log: the current pick's name.
     fn guided_file_name(&self, guided: bool) -> Option<String> {
-        guided.then(|| self.guided_pick.borrow().as_ref().map(|p| p.display_name.clone())).flatten()
+        guided.then(|| self.guided.borrow().pick().map(|p| p.name.clone())).flatten()
+    }
+
+    /// The chosen library file, which a saved session records.
+    fn guided_uuid(&self) -> Option<String> {
+        self.guided.borrow().pick().and_then(|p| p.uuid.clone())
     }
 
     fn write_in_progress_snapshot(&self, accumulated_secs: u32) {
@@ -1959,7 +1973,7 @@ impl TimerView {
         }
         let mode: meditate_core::SessionMode = self.current_mode().into();
         let label_id = self.setup_selected_label_id();
-        let guided_file_uuid = mode.guided_file(self.guided_selected_uuid.borrow().clone()).map(meditate_core::db::GuidedFileUuid::new);
+        let guided_file_uuid = mode.guided_file(self.guided_uuid()).map(meditate_core::db::GuidedFileUuid::new);
         let snapshot = meditate_core::db::SessionInProgress {
             start_iso: meditate_core::time::unix_to_local_iso(unix_start),
             accumulated_secs,
@@ -2417,7 +2431,7 @@ impl TimerView {
     /// `guided_files_group`. Mirrors `rebuild_starred_presets_list`
     /// shape — drain the tracking vec, query the DB for starred rows,
     /// rebuild fresh. Tap on a row populates the Selected slot AND
-    /// stashes the uuid in `guided_selected_uuid` so the session-save
+    /// makes it the choice (with its uuid) so the session-save
     /// path can record per-file attribution.
     pub fn rebuild_starred_guided_list(&self) {
         let focused = focused_row_name(self.starred_guided_rows.borrow().iter());
@@ -2469,13 +2483,9 @@ impl TimerView {
         for (index, entry) in starred.into_iter().enumerate() {
             let drag_key = entry.id().key();
             let (row, key) = match entry {
-                meditate_core::local_folder::StarredGuided::Library(f) => {
-                    let key = f.uuid.0.clone();
-                    (self.starred_library_row(f), Some(key))
-                }
+                meditate_core::local_folder::StarredGuided::Library(f) => (self.starred_library_row(f), Some(drag_key.clone())),
                 meditate_core::local_folder::StarredGuided::Local { file, found } => {
-                    let key = found.then(|| format!("local:{}", file.id));
-                    (self.starred_local_row(file, found), key)
+                    (self.starred_local_row(file, found), found.then(|| drag_key.clone()))
                 }
             };
             if let Some(key) = key {
@@ -2498,10 +2508,7 @@ impl TimerView {
     /// Mark the selected file's starred row as the preset rows mark
     /// theirs: the check, the accent title and the selected state.
     fn mark_selected_starred_row(&self) {
-        let key = self.guided_selected_uuid.borrow().clone().or_else(|| {
-            let local = self.guided_pick.borrow().as_ref().and_then(|p| p.local_file_id);
-            local.map(|id| format!("local:{id}"))
-        });
+        let key = self.guided.borrow().pick().and_then(meditate_core::guided::GuidedPick::key).map(|k| k.key());
         for (k, row, check) in self.starred_guided_checks.borrow().iter() {
             let on = key.as_deref() == Some(k.as_str());
             check.set_visible(on);
@@ -2527,14 +2534,10 @@ impl TimerView {
         star.add_css_class("preset-star-on");
         row.add_prefix(&star);
 
-        let uuid = f.uuid.0.clone();
         let obj = self.obj().clone();
         row.connect_activated(move |_| {
             let imp = obj.imp();
-            // Promote this starred row into the Selected slot and
-            // record its uuid for the session-save path.
-            *imp.guided_selected_uuid.borrow_mut() = Some(uuid.clone());
-            *imp.guided_pick.borrow_mut() = Some(library_pick(&f));
+            imp.guided.borrow_mut().select(Some(library_pick(&f)));
             imp.refresh_guided_selected_row();
             imp.refresh_hero_for_idle();
         });
@@ -2565,7 +2568,10 @@ impl TimerView {
             row.add_prefix(&star);
             let obj = self.obj().clone();
             row.connect_activated(move |_| {
-                obj.imp().select_local_pick(crate::local_folder::pick_for(&app, &file));
+                match crate::local_folder::pick_for(&app, &file) {
+                    Some(pick) => obj.imp().select_local_pick(pick),
+                    None => crate::db::show_toast(&obj, gettext("File not found in the local folder")),
+                }
             });
             return row;
         }
@@ -2592,19 +2598,19 @@ impl TimerView {
     }
 
     /// Update the Selected row's title/subtitle from the current
-    /// `guided_pick` slot — empty state if nothing's picked, file
+    /// Guided choice: empty state if nothing's picked, file
     /// name + duration otherwise. Also updates the Open File button
     /// label to "Open New File" when a pick is already populated, so
     /// the user understands tapping it replaces the selection.
     pub fn refresh_guided_selected_row(&self) {
-        let has_pick = self.guided_pick.borrow().is_some();
-        match self.guided_pick.borrow().as_ref() {
+        let pick = self.guided.borrow().pick().cloned();
+        let has_pick = pick.is_some();
+        match pick.as_ref() {
             Some(pick) => {
-                self.guided_selected_row.set_title(&glib::markup_escape_text(&pick.display_name));
-                let length = if pick.reading_length() {
-                    gettext("Reading length")
-                } else {
-                    crate::guided::format_duration_brief(pick.duration_secs)
+                self.guided_selected_row.set_title(&glib::markup_escape_text(&pick.name));
+                let length = match pick.duration_secs {
+                    None => gettext("Reading length"),
+                    Some(secs) => crate::guided::format_duration_brief(secs),
                 };
                 let subtitle = match pick.folder.as_deref() {
                     None => length,
@@ -2629,23 +2635,16 @@ impl TimerView {
         } else {
             gettext("Open File")
         });
-        // Import button is greyed when there's no transient pick OR
-        // when the current pick is already a starred library row
-        // (selected_uuid Some → already imported).
-        // Local Folder files are played in place, not imported.
-        let local = self.guided_pick.borrow().as_ref().is_some_and(|p| p.local_file_id.is_some());
-        let has_transient = has_pick && self.guided_selected_uuid.borrow().is_none();
-        self.import_file_btn.set_sensitive(has_transient && !local);
+        // Import takes an Open File pick with its length read: a library
+        // file is imported already, a Local Folder file plays in place.
+        let open_file = pick.as_ref().is_some_and(|p| p.key().is_none() && !p.reading_length());
+        self.import_file_btn.set_sensitive(open_file);
         self.refresh_start_sensitive(self.current_mode());
         self.mark_selected_starred_row();
         // The device remembers what is shown, for the next start; an
         // Open File pick (no uuid, no local row) forgets.
         if let Some(app) = self.get_app().filter(|_| self.choice_restored.get()) {
-            use meditate_core::local_folder::StarredGuidedId;
-            let chosen = self.guided_selected_uuid.borrow().clone().map(StarredGuidedId::Library).or_else(|| {
-                self.guided_pick.borrow().as_ref().and_then(|p| p.local_file_id).map(StarredGuidedId::Local)
-            });
-            if let Some(res) = app.with_db(|db| meditate_core::guided::remember_guided(db, chosen.as_ref())) {
+            if let Some(res) = app.with_db(|db| self.guided.borrow().remember(db)) {
                 crate::db::write_ok(&*self.obj(), "guided.remember", Some(res), crate::db::Failed::Save);
             }
         }
@@ -2655,31 +2654,15 @@ impl TimerView {
     /// Once, before the window shows and before the recovery toast
     /// (a mode switch dismisses toasts).
     pub fn restore_last_choice(&self) {
-        use meditate_core::local_folder::StarredGuidedId;
         let Some(app) = self.get_app() else { return };
         self.choice_restored.set(true);
-        let Some((mode, file)) = app.with_db(|db| {
-            (
-                meditate_core::settings_keys::last_mode_from_db(db),
-                meditate_core::guided::remembered_guided_from_db(db),
-            )
+        let dir = crate::sync_runner::local_guided_dir();
+        let Some(mode) = app.with_db(|db| {
+            self.guided.borrow_mut().restore(db, &dir);
+            meditate_core::settings_keys::last_mode_from_db(db)
         }) else {
             return;
         };
-        match file {
-            Some(StarredGuidedId::Library(uuid)) => {
-                if let Some(Ok(Some(f))) = app.with_db(|db| meditate_core::db::find_guided_file_by_uuid_from_db(db, &uuid)) {
-                    *self.guided_pick.borrow_mut() = Some(library_pick(&f));
-                    *self.guided_selected_uuid.borrow_mut() = Some(uuid);
-                }
-            }
-            Some(StarredGuidedId::Local(id)) => {
-                if let Some(Ok(Some(file))) = app.with_db(|db| meditate_core::db::find_local_file_from_db(db, id)) {
-                    self.select_local_pick(crate::local_folder::pick_for(&app, &file));
-                }
-            }
-            None => {}
-        }
         let name = MODE_NAMES.iter().find(|(_, m)| meditate_core::SessionMode::from(*m) == mode).map_or("timer", |(n, _)| *n);
         self.mode_toggle_group.set_active_name(Some(name));
         self.refresh_guided_selected_row();
@@ -2688,9 +2671,12 @@ impl TimerView {
 
     /// Start waits while a Local Folder file's length is being read.
     fn refresh_start_sensitive(&self, mode: TimerMode) {
-        let reading = mode == TimerMode::Guided
-            && self.guided_pick.borrow().as_ref().is_some_and(|p| p.reading_length());
-        self.start_btn.set_sensitive(!reading);
+        self.start_btn.set_sensitive(!self.guided_reading(mode));
+    }
+
+    /// Guided, and the file's length is still being read: Start waits.
+    fn guided_reading(&self, mode: TimerMode) -> bool {
+        mode == TimerMode::Guided && self.guided.borrow().pick().is_some_and(meditate_core::guided::GuidedPick::reading_length)
     }
 
     /// The selected library file was renamed or deleted (Manage Files,
@@ -2702,35 +2688,17 @@ impl TimerView {
             return;
         }
         let Some(app) = self.get_app() else { return };
-        let find = |uuid: &str| app.with_db(|db| meditate_core::db::find_guided_file_by_uuid_from_db(db, uuid)).and_then(Result::ok);
-        let selected = self.guided_selected_uuid.borrow().clone();
-        let cleared = self.guided_cleared_uuid.borrow().clone();
-        let other_pick = selected.is_none() && self.guided_pick.borrow().is_some();
-        use meditate_core::guided::Follow;
-        match meditate_core::guided::follow_selection(selected.as_deref(), other_pick, cleared.as_deref(), |uuid| {
-            find(uuid).map(|f| f.is_some())
-        }) {
-            Follow::Keep => return,
-            Follow::Refresh | Follow::Reselect(_) => {
-                let Some(uuid) = selected.or(cleared) else { return };
-                let Some(Some(f)) = find(&uuid) else { return };
-                *self.guided_pick.borrow_mut() = Some(library_pick(&f));
-                *self.guided_selected_uuid.borrow_mut() = Some(uuid);
-                *self.guided_cleared_uuid.borrow_mut() = None;
-            }
-            Follow::Clear => {
-                *self.guided_pick.borrow_mut() = None;
-                *self.guided_cleared_uuid.borrow_mut() = self.guided_selected_uuid.borrow_mut().take();
-            }
+        let dir = crate::sync_runner::local_guided_dir();
+        if app.with_db(|db| self.guided.borrow_mut().follow(db, &dir)) != Some(true) {
+            return;
         }
         self.refresh_guided_selected_row();
         self.refresh_hero_for_idle();
     }
 
     /// Make a Local Folder file the current file.
-    pub fn select_local_pick(&self, pick: crate::guided::GuidedFilePick) {
-        *self.guided_selected_uuid.borrow_mut() = None;
-        *self.guided_pick.borrow_mut() = Some(pick);
+    pub fn select_local_pick(&self, pick: crate::guided::GuidedPick) {
+        self.guided.borrow_mut().select(Some(pick));
         self.refresh_guided_selected_row();
         self.refresh_hero_for_idle();
     }
@@ -2740,16 +2708,11 @@ impl TimerView {
         if self.current_mode() == TimerMode::Guided {
             self.rebuild_starred_guided_list();
         }
-        let waiting = self
-            .guided_pick
-            .borrow()
-            .as_ref()
-            .filter(|p| p.reading_length())
-            .and_then(|p| p.local_file_id);
+        let waiting = self.guided.borrow().waiting_for_length();
         let Some(id) = waiting else { return };
         let Some(app) = self.get_app() else { return };
         if crate::local_folder::length_failed(id) {
-            *self.guided_pick.borrow_mut() = None;
+            self.guided.borrow_mut().length_read(id, None);
             self.refresh_guided_selected_row();
             self.refresh_hero_for_idle();
             crate::db::show_in_view(gettext("Couldn't read audio file"));
@@ -2761,9 +2724,7 @@ impl TimerView {
             .flatten()
             .and_then(|f| f.duration_secs);
         if let Some(secs) = secs {
-            if let Some(pick) = self.guided_pick.borrow_mut().as_mut() {
-                pick.duration_secs = secs;
-            }
+            self.guided.borrow_mut().length_read(id, Some(secs));
             self.refresh_guided_selected_row();
             self.refresh_hero_for_idle();
         }
@@ -3211,17 +3172,8 @@ fn setup_slot_bell(app: &crate::application::MeditateApplication, slot: BellSlot
 }
 
 /// A library file as the current pick, played from this device's copy.
-fn library_pick(f: &crate::db::GuidedFile) -> crate::guided::GuidedFilePick {
-    crate::guided::GuidedFilePick {
-        display_name: f.name.clone(),
-        source_path: meditate_core::audio_files::guided_file_path(
-            &crate::sync_runner::local_guided_dir(),
-            f.uuid.as_str(),
-        ),
-        duration_secs: f.duration_secs,
-        local_file_id: None,
-        folder: None,
-    }
+fn library_pick(f: &crate::db::GuidedFile) -> crate::guided::GuidedPick {
+    crate::guided::GuidedPick::from_library(f, &crate::sync_runner::local_guided_dir())
 }
 
 /// "+ MM:SS and Save" running-page button label. `{time}` is the
@@ -3880,18 +3832,22 @@ mod tests {
         assert!(streak.contains("follow_selected_guided_file()"), "after a sync pull");
         let follow = body(&code, "fn follow_selected_guided_file(&self)");
         let guard = follow.find("UiState::Idle").expect("only on Setup");
-        assert!(guard < follow.find("guided_pick").unwrap());
-        assert!(follow.contains("meditate_core::guided::follow_selection("), "the rule lives in core");
+        assert!(guard < follow.find("self.guided").unwrap());
+        assert!(follow.contains(".follow(db, &dir)"), "the rule lives in core");
         assert!(follow.contains("refresh_guided_selected_row()") && follow.contains("refresh_hero_for_idle()"));
     }
 
     #[test]
-    fn undo_of_a_deleted_guided_file_reselects_it() {
-        // Undo brings the file back; Setup selects it again when
-        // nothing else was picked meanwhile.
+    fn a_failed_guided_track_pauses_and_says_so() {
         let code = production();
-        let follow = body(&code, "fn follow_selected_guided_file(&self)");
-        assert!(follow.contains("guided_cleared_uuid"), "a cleared selection is remembered");
-        assert!(follow.contains("library_pick("), "and restored as a library pick");
+        let start = body(&code, "fn on_start(&self)");
+        let on_error = &start[start.find("move || {\n                    // A track that fails mid-session").expect("the error callback")..];
+        let on_error = &on_error[..on_error.find("\n                },").unwrap()];
+        let dropped = on_error.find("*imp.guided_playback.borrow_mut() = None;").expect("the broken player goes");
+        assert!(dropped < on_error.find("imp.on_pause();").expect("the session pauses"), "so Resume can't restart it");
+        assert!(on_error.contains("show_in_view(gettext(\"Guided audio stopped playing\"))"));
+        // A start that skips the greyed button while the length is read.
+        let guard = start.find("if self.guided_reading(self.current_mode()) {").expect("waits for the length");
+        assert!(guard < start.find("window.dismiss_toasts();").unwrap() && guard < start.find("GuidedPlayback::start(").unwrap(), "before the toasts go");
     }
 }

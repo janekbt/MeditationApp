@@ -22,6 +22,8 @@ pub fn show_preferences(app: &MeditateApplication) {
 /// field focused (the headerbar sync status).
 pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncField>) {
     let app = app.clone();
+    // The Bluetooth Test should hear the current output.
+    crate::sound::refresh_bluetooth(&app);
 
     let dialog = adw::PreferencesDialog::builder()
         .title(gettext("Preferences"))
@@ -522,7 +524,8 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
     dialog.connect_closed(clone!(
         #[weak] app,
         move |_| {
-            crate::sound::stop_current();
+            // The Bluetooth Test plays as a preview.
+            crate::sound::stop_preview();
             if let Some(win) = app.main_window() {
                 // Any pref can touch Setup; a shown Stats re-reads only if
                 // the goal row marked it.
@@ -782,6 +785,17 @@ fn write_import(app: &MeditateApplication, dialog: &adw::PreferencesDialog, pars
 mod tests {
     fn source() -> String {
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preferences.rs")).unwrap()
+    }
+
+    /// The Test plays as a preview: closing Preferences stops that
+    /// slot, not the end bell's.
+    #[test]
+    fn closing_preferences_stops_the_test_sound() {
+        let src = source();
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        let closed = &code[code.find("dialog.connect_closed(").unwrap()..];
+        let closed = &closed[..closed.find("));").unwrap()];
+        assert!(closed.contains("crate::sound::stop_preview();"));
     }
 
     /// A Bluetooth group right after Statistics: the explanation as its

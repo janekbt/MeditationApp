@@ -45,6 +45,8 @@ pub enum AudioFileError {
     TooLargeToSync,
     /// The user cancelled the import; the caller shows nothing.
     Cancelled,
+    /// The file took too long to open (a sleeping card, a slow share).
+    TooSlow,
     /// Anything else; the message is for Diagnostics, not the user.
     Other(String),
 }

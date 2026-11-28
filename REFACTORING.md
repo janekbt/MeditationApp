@@ -41,7 +41,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P4. Names and dialogs | done: one-name-dialog (#358, #374, #415, #486), one-dialog-frame (#465) | DD, FF |
 | [x] | P5. Session engine | done: one-session-end (#270, #271, #273, #275, #313, the end half of #430), one-android-session (#429, #394, #395, #272, the rest of #430), bells-that-ring (#269, and OPEN-ISSUES #279, #280, #293), ring-steps (#274, measured on the Librem 5 first, and #289's `rings_before` half) | HH |
 | [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
-| [ ] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); open: #480, #371, #481, #439, #372's guided delete | JJ, II |
+| [ ] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); guided-choice (#480, #372's guided delete, #531, batch II); open: #371, #481, #439 | JJ |
 | [ ] | P8. Sync core | #252, #253, #254, #255, #256, #257, #258, #259, #260, #261, #403 | W, Q |
 | [ ] | P9. Stats and Log | #294, #295, #296, #297, #329, #330, #332, #334, #335, #398, #456, #457, #220, #236, #496 | T; bug #308 (the Stats page) |
 | [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
@@ -61,6 +61,10 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - library-files (2026-11-28): Linux, Bluetooth headphones, lead-in on (Preferences): import a guided file in Manage Files, press its Play: the start is heard in full after the short noise. Preview a bell in a bell chooser first, then the guided file: the bell's row shows Play again.
 - library-files (2026-11-28): Linux, bell chooser: preview a sound, rename another one: the playing row shows Stop; delete the playing sound: it goes quiet.
 - library-files (2026-11-28): phone: import a WAV as a bell sound, preview it; after a sync it plays on the laptop too.
+- guided-choice (2026-11-28): Librem 5: Open File a long MP3 without a length header: the window stays responsive while "Reading length" shows, then the length appears.
+- guided-choice (2026-11-28): Linux, a guided session over USB or Bluetooth headphones, unplug or switch them off: the audio moves to the speakers, or the session pauses with "Guided audio stopped playing"; Resume goes on without sound.
+- guided-choice (2026-11-28): Linux, lead-in on, a session with interval bells: connect Bluetooth headphones during it: from the second bell after the switch on, each bell has its lead-in.
+- guided-choice (2026-11-28): Librem 5: preview a 10 s pattern in the pattern chooser and tap Back, and in the pattern editor tap Cancel: the vibration stops at once.
 
 ## Findings
 
@@ -485,7 +489,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 #### #368 One Rebuilder that frees itself
 - Where: `if let Some(rb) = rebuilder.borrow().as_ref() { rb(); }` about 38 times in 7 files; the `Rebuilder` alias (`main.rs:44`) documents the self-capture as the pattern, and every chooser holds a strong `Rc` to itself (`vibrations.rs:81-97`, `labels.rs:76-87`, `guided.rs:614-630`), with about ten `*_for_rb` clones each. `local_folder.rs:365-380` already uses `Rc::downgrade`.
 - Also: the guided rebuilder calls `on_changed` itself (`guided.rs:629`) and every caller calls it again (674, 720, 829, 1022, 1051, 1123, 1179), so the Setup view's starred list rebuilds twice per action; after creating a label the chooser is popped and then rebuilt (`labels.rs:131-137`).
-- Fix: a `Rebuilder` newtype holding a weak self-reference with `rebuild()`; drop the second `on_changed` and the rebuild after `pop()`. This is the general form of the Rebuilder part of #352: do it once here. Related: #352, #386.
+- Fix: a `Rebuilder` newtype holding a weak self-reference with `rebuild()`; drop the second `on_changed` and the rebuild after `pop()`. This is the general form of the Rebuilder part of #352: do it once here. Related: #352.
 
 #### #369 Vibration editor rules and the throwaway pattern row (both apps)
 - Related: #420 (Android's editor).
@@ -497,10 +501,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Related: #439, #443 (Android's lengths buffer).
 - Where: every scan step and every length read calls `notify()` (`local_folder.rs:103, 115, 140, 171, 287`), and every live page's listener runs a full `fill_page`: four DB reads (folder, `files_of`, list view, sort) and every row rebuilt, so reading N lengths costs N full rebuilds of N rows. The focus and scroll repair (453-461, 493-509, `named` 612-618) exists to undo that rebuild. The queue dedup is `q.iter().any` per file (128-133). The toggle and sort handlers carry a weak self-rebuild (365-381) where `notify()` re-fills every page anyway.
 - Fix: rebuild on scan, sort and view toggle only; update a length on its row (`file-{id}`) in place, or coalesce into one idle; a `HashSet` for the queue; toggle and sort call `notify()`. Then the refocus code goes. For slice 18: the job state (scanning, queue, failed, unreachable, the "folder changed during the walk" rule) is kept again in android `ui.rs:1270-1290`; only `RefreshProgress` is in core. Related: #391.
-
-#### #372 Guided delete with Undo in core
-- Left from the guided half of #372 after library-files (2026-11-28), which did the paths, the one transcode, the error text and `Cancelled`: "delete the row, remove the file when the Undo offer ends, put it back on Undo" is written in both apps (GTK `guided.rs` delete and `offer_guided_undo`; Android `ui.rs` guided delete and `commit_undo`), with different failure messages (GTK names a name clash, Android says "Save failed").
-- Fix: a core delete that returns the file to drop when Undo expires, and one restore. Related: #513.
 
 #### #376 keychain.rs
 - `store`, `read` and `delete` repeat "open the chosen backend, mark it, on `WeakKey` log and retry on the file backend" (105-156): one `async fn with_backend(may_fall_back, op)`, and a `BackendChoice` enum for the three `u8` constants; the store-only fallback rule is then a signature instead of a source-grep test (413-425).
@@ -542,7 +542,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 #### #396 The tick loop
 - Related: #439 (the general form: an in-memory event queue, files only where they must survive).
 - Where: about ten drop files are polled every 200 ms in every state, idle and in the background too (`drop_file::take` builds the path and fails an `open` each): widget launch, guided pick, sound pick, folder pick, local scan, lengths, export result, CSV pick, end of track, focus loss, session tap. The import result is already polled only while an import runs (4939).
-- The import-finalize branch sits 8+ levels deep in the tick closure (4939-5043), reads the kind twice, and builds a `GuidedSel` that copies `guided_file_by_uuid` (1721-1737).
+- The import-finalize branch sits 8+ levels deep in the tick closure (4939-5043) and reads the kind twice.
 - `send_media_buttons` (320-337) rebuilds the whole notification payload (palette, guided name under a lock, header, a `Tr` call per button) five times a second and clones it to compare, for text that changes once a minute.
 - Fix: poll each drop file only while its action is pending (a flag set by the picker, export, scan; end of track and focus loss only while guided audio plays; the widget launch on Resume); extract `poll_import_result`; compare without the clone and build the payload only when the minute, buttons or pause state changed. Related: #409.
 
@@ -573,7 +573,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Fix: a page enum or back stack, as `Modal` already is.
 
 #### #405 Smaller ones
-- Related: #482 (the preset subtitle as typed parts), #480 (the `local:` key).
+- Related: #482 (the preset subtitle as typed parts); the `local:` key is core `GuidedPick::key` since guided-choice (2026-11-28).
 - Related: #58 (the dead `let _` lines, listed earlier), #85 (`validate_label_name`, `bell_name_taken`).
 - Dead: `let _ = current_mode.get();` (5241), `let _ = weak.clone();` (5421, 5460, 5518, 5595, 5624, and past 5627), with `weak` captured only for it (5410, 5511).
 - Misplaced docs: `try_widget_deep_link`'s on `close_modal` (885-905), "Snapshot of an in-flight session" alone (582-586), `present_guided_import_dialog`'s on `insert_bell_sound_import` (1613-1617), `delete_label_impact_text`'s on `check_label_conflicts` (3301-3306). Stale: "is_syncing is hard-false" (1929-1938), "i18n isn't wired" (2008-2013), "persistence lands when settings wiring arrives" (4296-4298), "Timer keeps its value in-memory only" (4305-4307), "Guided still gated .. phase 5" (4459-4461), the i18n comment above the clock code (4234-4240).
@@ -773,13 +773,10 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high, asked for places where the apps decide the same thing differently); every item re-checked against the code. `gtk` is `meditate-gtk/src/`, `android` is `meditate-android/src/`. Only items earlier slices didn't have, or a deeper form of one. Ordered by gain.
 
-#### #480 One Guided selection in core
-- Where: the pick type is kept twice with the same fields and the same `reading_length()` (`local_id.is_some() && duration_secs == 0`, which holds Start): gtk `guided.rs:65-90` `GuidedFilePick`, android `ui.rs:4166-4191` `GuidedSel`. Applying `follow_selection` (gtk `timer/imp.rs:3747-3777`, android `ui.rs:1749-1773`, both with one `Follow::Refresh | Follow::Reselect(_)` arm, so the payload is never read), the remember key (gtk 3690-3696, android 4199-4206), the restore (gtk 3704-3733; android 4325-4328 and 9936-9947, which turns the id into a key and parses it back) and the Local Folder pick (gtk `local_folder.rs:182-195`, android `ui.rs:1400-1432`) are each written twice. GTK builds `local:{id}` by hand too (`timer/imp.rs:3522`, where the loop already holds `entry.id().key()` at 3515, and 3548). The "found" rule is in core twice and android once (`ui.rs:1405`); GTK's restore doesn't check it.
-- Fix: core `GuidedPick` (`from_library`, `from_local` holding the found rule, `reading_length`, `key`) and `GuidedChoice` (`follow`, `select` which remembers, `restore`); merge `Refresh` and `Reselect`. Each app keeps only its rows. Related: #405, #312.
-
 #### #481 The Local Folder job in core
 - Where: the job state (scanning, queue, reading, failed, unreachable), "another folder was chosen during the walk, scan again" and the unread filter `!f.missing && f.duration_secs.is_none()` are in gtk `local_folder.rs:14-34, 98-180` and android `ui.rs:1272-1296, 1354-1366, 1515-1608`; both re-read the whole table right after `apply_local_scan`, which had every row in its transaction. They already differ: after a failed write GTK reads the lengths anyway (`unwrap_or(true)`, 117), Android doesn't (1546). The "a failed write says Save failed" helper is written twice (gtk 73-82, android 1310-1328).
 - The row texts are copied: length (gtk 198-203, android 1334-1339), counts (212-221, 1341-1349), plays (205-210, 1480-1483), the file subtitle (286-295, 1474-1488), the starred local row (gtk `timer/imp.rs:3596-3603`, android `ui.rs:1214-1223`); the sort order `[Name, Length, MostPlayed, LeastPlayed]` three times (gtk 549, android 1470 and the index match 5699-5704).
+- A length read that times out says "Couldn't read audio file" on Linux, not the "This file took too long to open" Open File gives since guided-choice (2026-11-28): `read_lengths` keeps only failed ids. The job in core should keep the error kind. On the phone a widget or media start of a Local Folder file whose length is still read says "Playback failed" (and its notice ends an open Undo); it should wait as Start does.
 - Fix: `apply_local_scan` returns what still needs a length; a core `LocalFolderJob` next to `RefreshProgress`; typed row parts and `ListSort::ORDER`. Each app keeps the walk and the probe. Related: #371, #439, #443, #303, #431.
 
 #### #482 Composed texts as typed parts
@@ -861,6 +858,9 @@ Related: #298 (one atomic-write helper keeps the mode) and #307.
 
 Only together with other work in the same area; none has a bug behind it.
 
+- **#532, one waiting state for an unread length** (2026-11-28, /simplify of change guided-choice): core `GuidedChoice` keeps an Open File pick being read in `reading` (`open_file`, `open_file_read`, matched by path) and a Local Folder pick being read as the choice itself (`length_read`, `waiting_for_length`, matched by row id); a failed read gives the choice back in one case and clears it in the other. Every unread pick through `reading`, with one result step, would leave `select` only picks with a length, so `GuidedPick::duration_secs` could be a plain `u32` and the six `unwrap_or(0)` sites at Start and Import (both apps) go, with a core `ready()` both use. `GuidedPick`'s `local_id`, `folder` and `root` are set together and `folder` is `folder_label(path)`: one `local: Option<..>` field. Do with #481 (the Local Folder job in core), whose length reads it would carry, and `read_lengths` would then reuse `guided::probe_off_thread`.
+- **#533, the Bluetooth answer from device-change messages** (2026-11-28, /simplify of change guided-choice): `sound.rs` keeps the last "is the output Bluetooth" answer and refreshes it at app start, Preferences, a session start and after each bell; a running `DeviceMonitor` with its device-changed messages would keep it current and drop the refresh calls and the one-stale-bell trade-off. Changes Janek's #389 decision (2026-11-28): ask first.
+
 - **#494, one index for the winner of a target** (2026-11-10, /simplify of change writes-keep-peer-edits): `winning_mutate` (`db/events.rs`) and the Box Breath recompute sort every event of a target to pick one, with only `events_target_idx ON events(target_id)` (`db/schema.rs`); every local write now runs it. An additive `CREATE INDEX IF NOT EXISTS events(target_id, lamport_ts, device_id)` makes it one index seek, for replay and the start-up rebuild too. No migration.
 - **#495, one row type per synced table** (2026-11-10, /simplify of change one-path-per-table): each table still hand-writes its keyed lookup, its edit function (load, edit, compare, name check, write; vibration patterns return `bool`, bell sounds and Box Breath have no closure form) and passes its table name as a string to `insert_new_in` / `delete_synced_row`. A small `SyncedRow` trait (`TABLE`, `COLUMNS`, `from_row`, `write_in`, an equality hook for patterns and preset configs, an optional name check) with one generic `find`, `edit_row_in` and delete would make a new column one edit. K3 (change writes-all-or-nothing) added the nesting `Database::tx()` and folded the `_in` twins, so a generic `edit_row` now needs no transaction parameter.
 - **#496, `query_rows` for the stats readers** (2026-11-10, /simplify of change one-path-per-table): `db/sessions.rs` median, daily totals, hour buckets, active months and days, distinct days, and `guided_file_names_from_db` still hand-write prepare, query_map, collect; `Database::query_rows` (any `FromIterator`) makes each about three lines shorter. Do with P9 (Stats and Log).
@@ -885,7 +885,6 @@ Only together with other work in the same area; none has a bug behind it.
 - **#528, Android: one "target's cue" for the choosers** (2026-11-27, /simplify of change one-chooser-category): `refill_bell_chooser`, `open_pattern_chooser` and `chooser_bell_volume` (`ui.rs`) each match `ChooserTarget` into "the Setup slot's stored cue" (`setup_slot_bell(slot).cue`) or "the editor's staged `ie_*` property". One `chooser_cue(ui, target)` returning sound, pattern and volume folds the three matches, so a new editor field or slot read changes one place. Related: #527 (the pattern chooser's target and refill, the natural moment for it).
 - **R12, one blob routine for sounds and guided files** (the runner half moved to core in batch F): about -90 in the orchestrator; the remote paths must stay byte-identical.
 
-- **#531, the pattern editor's Preview through the one preview button** (2026-11-28, /simplify of change library-files): `vibration_editor.rs` hand-writes the Play/Stop icon, tooltip and timed revert that `preview_button.rs` holds for the three lists; `add_preview_button` takes an `adw::ActionRow`, the editor has a lone button. A button-only variant (`preview_button_for(button, ..)`, the row version calling it) would leave one copy of "Stop preview" and the revert.
 
 ## Considered and rejected
 

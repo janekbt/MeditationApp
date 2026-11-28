@@ -136,6 +136,17 @@ mod gtk_test {
     type Job = Box<dyn FnOnce() + Send>;
     type Done = mpsc::Sender<std::thread::Result<()>>;
 
+    /// Run the main loop until `done` holds, for at most 10 s.
+    pub fn pump_until(done: impl Fn() -> bool) {
+        let ctx = gtk::glib::MainContext::default();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !done() && std::time::Instant::now() < until {
+            if !ctx.iteration(false) {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+
     /// Run `body` on the one GTK thread (libadwaita initialised) and
     /// pass on its panic.
     pub fn run(body: impl FnOnce() + Send + 'static) {

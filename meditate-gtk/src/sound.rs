@@ -80,17 +80,6 @@ pub fn set_preview_volume(volume: BellVolume) {
     });
 }
 
-/// Stop whatever is currently playing in CURRENT_MEDIA (no-op if
-/// nothing is). Kept for the existing preferences-page interactions
-/// that haven't migrated to PREVIEW_MEDIA yet.
-pub fn stop_current() {
-    CURRENT_MEDIA.with(|cell| {
-        if let Some(m) = cell.replace(None) {
-            m.set_playing(false);
-        }
-    });
-}
-
 /// Stop every session-related sound — the end-sound slot
 /// (CURRENT_MEDIA), the starting-bell slot (STARTING_MEDIA), the
 /// interval-bell vec (INTERVAL_MEDIA), and the chooser preview
@@ -98,7 +87,11 @@ pub fn stop_current() {
 /// a bell still playing through doesn't outlast the user's choice
 /// to leave.
 pub fn stop_all() {
-    stop_current();
+    CURRENT_MEDIA.with(|cell| {
+        if let Some(m) = cell.replace(None) {
+            m.set_playing(false);
+        }
+    });
     STARTING_MEDIA.with(|cell| {
         if let Some(m) = cell.replace(None) {
             m.set_playing(false);
@@ -157,6 +150,7 @@ pub fn audio_error_text(e: &meditate_core::sound::AudioFileError) -> String {
         AudioFileError::NoAudioTrack => gettext("This file has no audio track"),
         AudioFileError::TooLargeToSync => crate::guided::too_large_to_sync(),
         AudioFileError::Cancelled => gettext("Import failed"),
+        AudioFileError::TooSlow => gettext("This file took too long to open"),
         AudioFileError::Other(e) => {
             meditate_core::log("audio.import", e);
             gettext("Import failed")
@@ -234,18 +228,17 @@ fn wire_audio_error_handler(media: &gtk::MediaFile, sound_name: &str) {
             "sound.playback",
             &format!("error for '{sound_name}': {err}"),
         );
-        AUDIO_ERROR_TOASTED.with(|c| {
-            if c.get() {
-                return;
-            }
-            c.set(true);
-            surface_audio_error_toast();
-        });
+        tell_bell_failed();
     });
 }
 
-fn surface_audio_error_toast() {
-    crate::db::show_in_view(gettext("Couldn't play bell sound"));
+/// "Couldn't play bell sound", once per session or preview; used up
+/// only once it was posted.
+fn tell_bell_failed() {
+    if AUDIO_ERROR_TOASTED.get() {
+        return;
+    }
+    AUDIO_ERROR_TOASTED.set(crate::db::show_in_view(gettext("Couldn't play bell sound")));
 }
 
 /// A new session may tell of a failing bell again.
@@ -332,7 +325,7 @@ fn start(media: &gtk::MediaFile) -> Duration {
 fn lead_in(media: &gtk::MediaFile) -> Option<Duration> {
     let app = MeditateApplication::get()?;
     let ms = app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).flatten()?;
-    if !default_output_is_bluetooth() {
+    if !bluetooth_answer(default_output_is_bluetooth) {
         return None;
     }
     let now = glib::monotonic_time();
@@ -419,8 +412,49 @@ fn held(media: &gtk::MediaFile) -> bool {
         || INTERVAL_MEDIA.with(|cell| cell.borrow().contains(media))
 }
 
+thread_local! {
+    /// The last answer to "is the output Bluetooth", and whether a
+    /// fresh one is being asked for.
+    static BLUETOOTH: Cell<Option<bool>> = const { Cell::new(None) };
+    static ASKING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the output is Bluetooth: the last answer, with a fresh one
+/// asked for off the main thread (the device query can take seconds).
+/// Only with no answer yet is it asked on the spot.
+fn bluetooth_answer(ask: fn() -> bool) -> bool {
+    if let Some(known) = BLUETOOTH.get() {
+        refresh_bluetooth_with(ask);
+        return known;
+    }
+    let now = ask();
+    BLUETOOTH.set(Some(now));
+    now
+}
+
+/// The app starts, Preferences open or a session starts: with the
+/// lead-in on, ask again whether the output is Bluetooth, off the
+/// main thread.
+pub fn refresh_bluetooth(app: &MeditateApplication) {
+    if app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).flatten().is_some() {
+        refresh_bluetooth_with(default_output_is_bluetooth);
+    }
+}
+
+fn refresh_bluetooth_with(ask: fn() -> bool) {
+    if ASKING.replace(true) {
+        return;
+    }
+    glib::MainContext::default().spawn_local(async move {
+        if let Ok(now) = gtk::gio::spawn_blocking(ask).await {
+            BLUETOOTH.set(Some(now));
+        }
+        ASKING.set(false);
+    });
+}
+
 /// Whether the default sound output is Bluetooth, asked from GStreamer
-/// each time so a changed output counts at once.
+/// (a worker thread's job: it can take seconds).
 fn default_output_is_bluetooth() -> bool {
     use gstreamer::prelude::{DeviceExt, DeviceProviderExt, DeviceProviderExtManual};
     if let Err(e) = gstreamer::init() {
@@ -480,6 +514,42 @@ fn monitor_devices() -> Option<gstreamer::glib::List<gstreamer::Device>> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    fn ask_says_no() -> bool {
+        ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        false
+    }
+
+    #[test]
+    fn a_bell_uses_the_last_bluetooth_answer() {
+        use std::sync::atomic::Ordering::SeqCst;
+        crate::gtk_test::run(|| {
+            BLUETOOTH.set(None);
+            ASKED.store(0, SeqCst);
+            assert!(!bluetooth_answer(ask_says_no), "none yet: asked on the spot");
+            assert_eq!(ASKED.load(SeqCst), 1);
+            // A known answer: used at once, a fresh one asked off the main thread.
+            BLUETOOTH.set(Some(true));
+            assert!(bluetooth_answer(ask_says_no));
+            crate::gtk_test::pump_until(|| BLUETOOTH.get() == Some(false));
+            assert_eq!(BLUETOOTH.get(), Some(false), "the next bell gets the fresh answer");
+            assert_eq!(ASKED.load(SeqCst), 2);
+            crate::gtk_test::pump_until(|| !ASKING.get());
+            BLUETOOTH.set(None);
+        });
+    }
+
+    #[test]
+    fn the_bell_error_notice_counts_only_when_posted() {
+        crate::gtk_test::run(|| {
+            rearm_audio_error_toast();
+            // No main window (as in the tests): nothing posted, nothing used up.
+            tell_bell_failed();
+            assert!(!AUDIO_ERROR_TOASTED.get());
+        });
+    }
     use std::path::Path;
     use crate::source_test::{fn_body, source};
 
@@ -509,7 +579,7 @@ mod tests {
         assert!(start.find("media.set_playing(false);").unwrap() < start.find("lead_in(media)").unwrap());
         let lead = fn_body(&src, "lead_in");
         assert!(lead.contains("let ms = app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).flatten()?;"));
-        assert!(lead.contains("if !default_output_is_bluetooth() {"));
+        assert!(lead.contains("if !bluetooth_answer(default_output_is_bluetooth) {"));
         // Only the current length's file stays in the cache.
         assert!(lead.contains("forget_other_lead_ins(&path);"));
         assert!(lead.contains("lead.waiting.push(media.clone());"), "a running lead-in is joined");

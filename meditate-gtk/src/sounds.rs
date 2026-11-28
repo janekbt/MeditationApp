@@ -327,19 +327,10 @@ fn present_file_picker(
             let Ok(file) = result else { return; };
             let Some(path) = file.path() else { return; };
 
-            // Size cap.
-            let size = std::fs::metadata(&path).map_or(0, |m| m.len());
-            if !meditate_core::sound::is_within_size_limit(size) {
-                crate::db::show_toast(&anchor, gettext("File is larger than 10 MB"));
-                return;
-            }
-            // Refuse a file without an audio stream (e.g. a video-only
-            // mp4) before the name dialog. Any other probe failure is
-            // left for the import itself to report, as before.
-            if crate::guided::probe_duration_secs(&path)
-                == Err(AudioFileError::NoAudioTrack)
-            {
-                crate::db::show_toast(&anchor, gettext("This file has no audio track"));
+            // A file without audio is refused by the conversion itself,
+            // after the name: no probe holds the window here.
+            if let Some(refusal) = size_refusal(&path) {
+                crate::db::show_toast(&anchor, refusal);
                 return;
             }
 
@@ -352,6 +343,16 @@ fn present_file_picker(
             );
         },
     );
+}
+
+/// Why a sound file can't be imported, by its size: too large, or a
+/// size that can't be read.
+fn size_refusal(path: &std::path::Path) -> Option<String> {
+    match std::fs::metadata(path) {
+        Err(e) => Some(crate::sound::audio_error_text(&AudioFileError::Other(format!("size of {}: {e}", path.display())))),
+        Ok(m) if !meditate_core::sound::is_within_size_limit(m.len()) => Some(gettext("File is larger than 10 MB")),
+        Ok(_) => None,
+    }
 }
 
 /// File-dialog filter for every importable audio format. Suffix
@@ -788,6 +789,16 @@ mod tests {
         // delete keeps knowing what plays.
         assert!(!fn_body(&src, "rebuild_chooser_rows").contains("Preview::default()"));
         assert_eq!(fn_body(&src, "push_sounds_chooser").matches("Preview::default()").count(), 1);
+    }
+
+    #[test]
+    fn a_sound_file_whose_size_cant_be_read_is_refused() {
+        crate::gtk_test::run(|| {
+            let gone = std::path::Path::new("/nonexistent/chime.wav");
+            assert_eq!(size_refusal(gone).as_deref(), Some("Import failed"), "not counted as 0 bytes");
+            let small = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio_only.m4a");
+            assert_eq!(size_refusal(&small), None);
+        });
     }
 
     // mp4 import (issue #2): the transcode without a cancel, as bells

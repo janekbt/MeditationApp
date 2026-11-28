@@ -158,7 +158,7 @@ impl MeditateWindow {
     pub fn push_local_folder_page(
         &self,
         app: &crate::application::MeditateApplication,
-        on_pick: std::rc::Rc<dyn Fn(crate::guided::GuidedFilePick)>,
+        on_pick: std::rc::Rc<dyn Fn(crate::guided::GuidedPick)>,
     ) {
         use glib::subclass::prelude::ObjectSubclassIsExt;
         clear_focus_before_push(self);

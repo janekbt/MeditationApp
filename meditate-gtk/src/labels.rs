@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn undo_puts_a_deleted_item_back_in_its_place() {
         assert!(read("src/presets.rs").contains("db.restore_preset(&preset_undo)"));
-        assert!(read("src/guided.rs").contains("db.restore_guided_file(&"));
+        assert!(read("src/guided.rs").contains("meditate_core::guided::undo_delete(db, &file)"));
         assert!(read("src/vibrations.rs").contains("db.restore_vibration_pattern(&snapshot)"));
     }
 }

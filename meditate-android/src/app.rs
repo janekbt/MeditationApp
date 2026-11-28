@@ -2106,7 +2106,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(lib.contains("db.restore_preset(&p)"));
-        assert!(lib.contains("db.restore_guided_file(&f)"));
+        assert!(lib.contains("meditate_core::guided::undo_delete(&db, &f)"));
         assert!(lib.contains("db.restore_vibration_pattern(&p)"));
     }
 
@@ -2724,7 +2724,7 @@ mod tests {
         assert_eq!(code.matches("guided::play(app, &source)").count(), 1, "no second start after the session began");
         // A Guided file whose length is 0 can't make a shape: Start says so.
         let tap = &code[code.find("ui.on_action_tap(move || {").unwrap()..];
-        assert!(tap.contains("Some(g) => g.duration_secs,"), "the length of the file that plays");
+        assert!(tap.contains("Some(g) => g.duration_secs.unwrap_or(0),"), "the length of the file that plays");
         assert!(tap.find("stop_all_previews(&ui);") < tap.find("guided::play(app, &source)"), "a preview shares the player: stopped before the track starts");
         let no_shape = &tap[tap.find("SessionShape::new(").unwrap()..];
         let no_shape = &no_shape[no_shape.find(") else {").unwrap()..no_shape.find("};").unwrap()];
@@ -3670,7 +3670,7 @@ mod tests {
         // Any notice replacing it commits it (Notice::show), and a
         // committed guided delete removes its file.
         let at = lib.find("fn commit_undo(").unwrap();
-        assert!(lib[at..at + 600].contains("app::PendingUndo::GuidedDelete(file) => {\n            let _ = std::fs::remove_file(local_guided_path(file.uuid.as_str()));"));
+        assert!(lib[at..at + 600].contains("app::PendingUndo::GuidedDelete(file) => meditate_core::guided::drop_deleted(&file),"));
     }
 
     #[test]
@@ -4779,7 +4779,7 @@ mod tests {
         let send = &ui[ui.find("fn send_media_buttons(").unwrap()..];
         let send = &send[..send.find("\n}\n").unwrap()];
         assert!(send.contains("media_title(state.started().and_then(|s| s.guided_name.as_deref()))"), "title from the session's name");
-        assert!(ui.contains("let pick = meditate_core::SessionMode::from(mode).guided_file(sel.as_ref());") && ui.contains("guided_name: pick.map(|g| g.name.clone()),"), "a Timer after a Guided session has no name");
+        assert!(ui.contains("let pick = meditate_core::SessionMode::from(mode).guided_file(sel.pick());") && ui.contains("guided_name: pick.map(|g| g.name.clone()),"), "a Timer after a Guided session has no name");
     }
 
     #[test]
@@ -5691,7 +5691,7 @@ mod tests {
         let at = code.find("fn follow_guided_sel(").expect("one rule for rename and delete");
         let follow = &code[at..at + code[at..].find("\n}\n").unwrap()];
         assert!(follow.contains("show_guided_sel(ui"));
-        assert!(follow.contains("meditate_core::guided::follow_selection("), "the rule lives in core");
+        assert!(follow.contains(".follow(&db, &dir)"), "the rule lives in core");
         // Manage Files' own rename and delete use the same rule.
         assert!(handler(&code, "guided_manage_delete_tap").contains("follow_guided_sel(&ui, &guided_sel)"));
         assert!(handler(&code, "name_dialog_confirm").contains("follow_guided_sel(&ui, &guided_sel)"));
@@ -5700,9 +5700,6 @@ mod tests {
     #[test]
     fn undo_of_a_deleted_guided_file_reselects_it() {
         let code = ui_code();
-        let at = code.find("fn follow_guided_sel(").unwrap();
-        let follow = &code[at..at + code[at..].find("\n}\n").unwrap()];
-        assert!(follow.contains("GUIDED_CLEARED"), "a cleared selection is remembered");
         let undo = handler(&code, "snackbar_undo_tap");
         let branch = &undo[undo.find("U::GuidedDelete(").unwrap()..];
         assert!(branch[..branch[1..].find("U::").unwrap()].contains("follow_guided_sel(&ui, &guided_sel)"));

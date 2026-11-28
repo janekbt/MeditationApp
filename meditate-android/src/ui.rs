@@ -9,6 +9,7 @@ use app::{import_dest, signal_mode_from_chip_index, signal_mode_to_chip_index, A
 use meditate_core::bell_volume::BellSlot;
 use meditate_core::bells::SlotEdit;
 use meditate_core::preview::{PreviewAction, PreviewToggle};
+use meditate_core::guided::{GuidedChoice, GuidedPick};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -1031,7 +1032,7 @@ fn start_guided_from_widget(ui: &MainWindow, id: &meditate_core::local_folder::S
 /// snackbar text to raise is returned.
 fn try_guided_pick(
     ui: &MainWindow,
-    guided_sel: &std::rc::Rc<std::cell::RefCell<Option<GuidedSel>>>,
+    guided_sel: &std::rc::Rc<std::cell::RefCell<GuidedChoice>>,
     create_import: &std::rc::Rc<std::cell::Cell<bool>>,
     guided_import_src: &std::rc::Rc<
         std::cell::RefCell<Option<(String, u32)>>,
@@ -1052,18 +1053,10 @@ fn try_guided_pick(
         "guided",
         &format!("pick: {name} ({dur}s)"),
     );
-    *guided_sel.borrow_mut() = Some(GuidedSel {
-        name: name.clone(),
-        path: path.clone(),
-        duration_secs: dur,
-        uuid: None, // transient Open-File pick
-        local_id: None,
-        folder: None,
-        local_root: None,
-    });
+    guided_sel.borrow_mut().select(Some(GuidedPick::from_open_file(name.clone(), path.clone(), Some(dur))));
     // Feed the idle hero + countdown target (next refresh tick
     // picks it up via configured_duration).
-    show_guided_sel(ui, guided_sel.borrow().as_ref());
+    show_guided_sel(ui, &guided_sel.borrow());
     // Create-from-Manage: route straight into the import dialog
     // (GTK's create row calls import_picked_file directly).
     if create_import.replace(false) {
@@ -1090,7 +1083,7 @@ fn audio_file_error_text(
             ui.global::<Tr>().invoke_no_audio_track()
         }
         meditate_core::sound::AudioFileError::TooLargeToSync => ui.global::<Tr>().invoke_too_large_to_sync(),
-        meditate_core::sound::AudioFileError::Cancelled | meditate_core::sound::AudioFileError::Other(_) => {
+        meditate_core::sound::AudioFileError::Cancelled | meditate_core::sound::AudioFileError::TooSlow | meditate_core::sound::AudioFileError::Other(_) => {
             ui.global::<Tr>().invoke_import_failed()
         }
     }
@@ -1214,7 +1207,7 @@ fn finish_import(
     ui: &MainWindow,
     kind: ImportKind,
     (uuid, name, dest, secs): (&str, &str, &str, u32),
-    guided_sel: &RefCell<Option<GuidedSel>>,
+    guided_sel: &RefCell<GuidedChoice>,
 ) -> Option<Result<(), meditate_core::db::DbError>> {
     let result = lock_db().map(|db| {
         if kind == ImportKind::Bell {
@@ -1230,19 +1223,15 @@ fn finish_import(
             refill_bell_chooser(ui);
             refresh_bell_rows(ui);
         } else {
-            *guided_sel.borrow_mut() = Some(GuidedSel {
-                name: name.trim().to_string(),
-                path: dest.to_string(),
-                duration_secs: secs,
+            // From what was just stored: no second database read to fail.
+            guided_sel.borrow_mut().select(Some(GuidedPick {
                 uuid: Some(uuid.to_string()),
-                local_id: None,
-                folder: None,
-                local_root: None,
-            });
+                ..GuidedPick::from_open_file(name.trim().to_string(), dest.to_string(), Some(secs))
+            }));
             // Auto-starred: in both lists now (Manage Files may be
             // open through its Create row).
             guided_files_changed(ui);
-            show_guided_sel(ui, guided_sel.borrow().as_ref());
+            show_guided_sel(ui, &guided_sel.borrow());
         }
     }
     result
@@ -1464,16 +1453,15 @@ fn read_local_lengths(ui: &MainWindow, root: &str, files: Vec<(i64, String)>) ->
 /// Make Local Folder file `id` the current Guided file. A missing
 /// one says so and selects nothing; a length not read yet is read
 /// first, and Start waits for it.
-fn select_local_file(ui: &MainWindow, guided_sel: &Slot<GuidedSel>, id: i64) {
+fn select_local_file(ui: &MainWindow, guided_sel: &RefCell<GuidedChoice>, id: i64) {
     let Some(file) = local_save(ui, "find", |db| meditate_core::db::find_local_file_from_db(db, id)).flatten()
     else {
         return;
     };
-    let found = !file.missing && local_root().as_deref() == Some(file.root.as_str());
-    if !found {
+    let Some(pick) = GuidedPick::from_local(&file, local_root().as_deref()) else {
         show_notice(ui, ui.global::<Tr>().invoke_file_not_found(), None, 4);
         return;
-    }
+    };
     if file.duration_secs.is_none() {
         LOCAL_FOLDER.with(|l| {
             let mut l = l.borrow_mut();
@@ -1485,17 +1473,8 @@ fn select_local_file(ui: &MainWindow, guided_sel: &Slot<GuidedSel>, id: i64) {
             return;
         }
     }
-    let sel = GuidedSel {
-        name: meditate_core::local_folder::file_name(&file.rel_path).to_string(),
-        path: file.rel_path.clone(),
-        duration_secs: file.duration_secs.unwrap_or(0),
-        uuid: None,
-        local_id: Some(id),
-        folder: Some(meditate_core::local_folder::folder_label(&file.rel_path)),
-        local_root: Some(file.root.clone()),
-    };
-    show_guided_sel(ui, Some(&sel));
-    *guided_sel.borrow_mut() = Some(sel);
+    guided_sel.borrow_mut().select(Some(pick));
+    show_guided_sel(ui, &guided_sel.borrow());
 }
 
 /// Redraw the Local Folder page for its open level.
@@ -1579,7 +1558,7 @@ fn refresh_local_page(ui: &MainWindow) {
 /// Each tick: adopt a chosen folder, a finished walk and read
 /// lengths. A pick waiting for its length gets it, or is dropped
 /// with a message when the file can't be read.
-fn poll_local_folder(ui: &MainWindow, guided_sel: &Slot<GuidedSel>) {
+fn poll_local_folder(ui: &MainWindow, guided_sel: &RefCell<GuidedChoice>) {
     let Some(app) = android_app() else { return };
     let mut changed = false;
     if let Some(tree) = guided::take_folder_pick(app) {
@@ -1635,21 +1614,12 @@ fn poll_local_folder(ui: &MainWindow, guided_sel: &Slot<GuidedSel>) {
                 }
             }
         });
-        let waiting = guided_sel.borrow().as_ref().filter(|s| s.reading_length()).and_then(|s| s.local_id);
-        if let Some(id) = waiting {
-            match lengths.iter().rev().find(|(other, _)| *other == id) {
-                Some((_, Some(secs))) => {
-                    if let Some(sel) = guided_sel.borrow_mut().as_mut() {
-                        sel.duration_secs = *secs;
-                    }
-                    show_guided_sel(ui, guided_sel.borrow().as_ref());
-                }
-                Some((_, None)) => {
-                    *guided_sel.borrow_mut() = None;
-                    show_guided_sel(ui, None);
-                    show_notice(ui, ui.global::<Tr>().invoke_couldnt_read_audio(), None, 4);
-                }
-                None => {}
+        let waiting = guided_sel.borrow().waiting_for_length();
+        if let Some((id, secs)) = waiting.and_then(|id| lengths.iter().rev().find(|(other, _)| *other == id)) {
+            guided_sel.borrow_mut().length_read(*id, *secs);
+            show_guided_sel(ui, &guided_sel.borrow());
+            if secs.is_none() {
+                show_notice(ui, ui.global::<Tr>().invoke_couldnt_read_audio(), None, 4);
             }
         }
         changed = true;
@@ -1710,60 +1680,25 @@ fn present_guided_import_dialog(
     open_name_dialog(ui, NameTarget::Import(kind), &default_name, subtitle);
 }
 
-/// Resolve a starred-list tap to a `GuidedSel` (carries the uuid
+/// Resolve a starred-list tap to a `GuidedPick` (carries the uuid
 /// for save attribution, unlike a transient Open-File pick).
 /// `None` if the row vanished (raced a Manage-Files delete) —
 /// the caller bails like GTK's row-activated handler.
-fn guided_file_by_uuid(uuid: &str) -> Option<GuidedSel> {
+fn guided_file_by_uuid(uuid: &str) -> Option<GuidedPick> {
     let db = lock_db()?;
-    let row = meditate_core::db::find_guided_file_by_uuid_from_db(
-        &db, uuid,
-    )
-    .ok()
-    .flatten()?;
-    Some(GuidedSel {
-        name: row.name,
-        path: local_guided_path(row.uuid.as_str()),
-        duration_secs: row.duration_secs,
-        uuid: Some(row.uuid.0),
-        local_id: None,
-        folder: None,
-        local_root: None,
-    })
-}
-
-thread_local! {
-    /// The selected library file a delete cleared, so its Undo can
-    /// select it again.
-    static GUIDED_CLEARED: RefCell<Option<String>> = const { RefCell::new(None) };
+    let row = meditate_core::db::find_guided_file_by_uuid_from_db(&db, uuid).ok().flatten()?;
+    Some(GuidedPick::from_library(&row, &local_guided_dir()?))
 }
 
 /// The selected library file was renamed or deleted (Manage Files, or
 /// a sync): show its new name, or clear it. Undo of that delete
 /// selects it again. The caller keeps this off a running session and
 /// the Done page, whose Save reads the selection.
-fn follow_guided_sel(ui: &MainWindow, guided_sel: &RefCell<Option<GuidedSel>>) {
-    use meditate_core::guided::Follow;
-    let selected = guided_sel.borrow().as_ref().and_then(|s| s.uuid.clone());
-    let other_pick = selected.is_none() && guided_sel.borrow().is_some();
-    let cleared = GUIDED_CLEARED.with_borrow(Clone::clone);
-    let exists = |uuid: &str| {
-        lock_db().and_then(|db| meditate_core::db::find_guided_file_by_uuid_from_db(&db, uuid).ok()).map(|f| f.is_some())
-    };
-    match meditate_core::guided::follow_selection(selected.as_deref(), other_pick, cleared.as_deref(), exists) {
-        Follow::Keep => return,
-        Follow::Refresh | Follow::Reselect(_) => {
-            let Some(uuid) = selected.or(cleared) else { return };
-            let Some(sel) = guided_file_by_uuid(&uuid) else { return };
-            *guided_sel.borrow_mut() = Some(sel);
-            GUIDED_CLEARED.set(None);
-        }
-        Follow::Clear => {
-            *guided_sel.borrow_mut() = None;
-            GUIDED_CLEARED.set(selected);
-        }
+fn follow_guided_sel(ui: &MainWindow, guided_sel: &RefCell<GuidedChoice>) {
+    let Some(dir) = local_guided_dir() else { return };
+    if lock_db().map(|db| guided_sel.borrow_mut().follow(&db, &dir)) == Some(true) {
+        show_guided_sel(ui, &guided_sel.borrow());
     }
-    show_guided_sel(ui, guided_sel.borrow().as_ref());
 }
 
 /// Resolve a preset by uuid to the core row (carries the
@@ -3539,14 +3474,11 @@ fn meditate_dir() -> Option<std::path::PathBuf> {
     crate::drop_file::meditate_dir(android_app()?)
 }
 
-/// A guided file's audio on this device, by uuid — never the row's
-/// stored `file_path`, which is the importing device's.
-fn local_guided_path(uuid: &str) -> String {
-    meditate_dir()
-        .map(|d| meditate_core::audio_files::guided_file_path(&d.join("guided"), uuid))
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default()
+/// This device's guided-file folder; `None` without the app's folder.
+fn local_guided_dir() -> Option<std::path::PathBuf> {
+    meditate_dir().map(|d| d.join("guided"))
 }
+
 
 /// Resolve a vibration-pattern uuid to its display name ("Missing"
 /// when the row is gone). Pattern sibling of `bell_sound_name`.
@@ -3910,65 +3842,33 @@ fn bell_names_changed(ui: &MainWindow) {
     ui.set_ie_pattern_name(pattern_name(ui, ui.get_ie_pattern_uuid().as_str()).into());
 }
 
-/// A transient Guided-mode pick (Phase 6.5 MVP): the file the
-/// SAF picker copied into app storage + its display name and
-/// probed length. Not a DB row — transient picks log
-/// `guided_file_uuid = None`, exactly like GTK's `GuidedFilePick`.
-struct GuidedSel {
-    name: String,
-    path: String,
-    duration_secs: u32,
-    /// `Some` when the selection is a library row (a starred-list
-    /// tap or a fresh import) → recorded as the session's
-    /// `guided_file_uuid` for per-file attribution. `None` for a
-    /// transient Open-File pick. Mirrors GTK's
-    /// `guided_selected_uuid`.
-    uuid: Option<String>,
-    /// A Local Folder file: its row (whose play the save counts);
-    /// `path` then is its path under the folder, and
-    /// `duration_secs` 0 means the length is still being read.
-    local_id: Option<i64>,
-    /// The Local Folder file's folder, for the current-file line.
-    folder: Option<String>,
-    /// The chosen folder the Local Folder file belongs to, so a later
-    /// folder change can't make Start play another folder's file.
-    local_root: Option<String>,
-}
-
-impl GuidedSel {
-    fn reading_length(&self) -> bool {
-        self.local_id.is_some() && self.duration_secs == 0
-    }
-}
-
 /// Show the current Guided file (or none) on the Setup row: name,
 /// length for the hero, the Local Folder line, and the Start gate.
 /// Mirrors GTK's `refresh_guided_selected_row`.
-fn show_guided_sel(ui: &MainWindow, sel: Option<&GuidedSel>) {
+fn show_guided_sel(ui: &MainWindow, choice: &GuidedChoice) {
+    let sel = choice.pick();
     ui.set_guided_name(sel.map(|s| s.name.clone()).unwrap_or_default().into());
     // Same keys as the Starred Files rows; a transient Open File pick has none.
-    let key = sel.and_then(|s| s.uuid.clone().or_else(|| s.local_id.map(|id| meditate_core::local_folder::StarredGuidedId::Local(id).key())));
+    let key = sel.and_then(GuidedPick::key).map(|k| k.key());
     // The device remembers what is shown, for the next start; a pick
     // with no key forgets. With no database there is nothing to
     // remember into.
-    let chosen = key.as_deref().map(meditate_core::local_folder::StarredGuidedId::from_key);
-    if let Some(res) = lock_db().map(|db| meditate_core::guided::remember_guided(&db, chosen.as_ref())) {
+    if let Some(res) = lock_db().map(|db| choice.remember(&db)) {
         write_ok(ui, "guided.remember", Some(res));
     }
-    ui.set_guided_selected_key(key.unwrap_or_default().into());
-    ui.set_guided_duration_secs(sel.map_or(0, |s| s.duration_secs as i32));
+    ui.set_guided_selected_key(key.clone().unwrap_or_default().into());
+    ui.set_guided_duration_secs(sel.and_then(|s| s.duration_secs).map_or(0, |secs| secs as i32));
     // Import is off for library files and for Local Folder files,
     // which are played in place.
-    ui.set_guided_pick_in_library(sel.is_some_and(|s| s.uuid.is_some() || s.local_id.is_some()));
-    ui.set_guided_reading(sel.is_some_and(GuidedSel::reading_length));
+    ui.set_guided_pick_in_library(key.is_some());
+    ui.set_guided_reading(sel.is_some_and(GuidedPick::reading_length));
     let subtitle = sel
         .filter(|s| s.local_id.is_some())
         .map(|s| {
             let tr = ui.global::<Tr>();
-            let length = if s.reading_length() {
-                tr.invoke_reading_length().to_string()
-            } else {
-                meditate_core::format::format_duration_brief(s.duration_secs)
+            let length = match s.duration_secs {
+                None => tr.invoke_reading_length().to_string(),
+                Some(secs) => meditate_core::format::format_duration_brief(secs),
             };
             match s.folder.as_deref() {
                 None | Some("") => format!("{} · {length}", tr.invoke_local_folder()),
@@ -4084,17 +3984,15 @@ fn build_ui() -> MainWindow {
     // file path + display name + probed duration; the SAF picker
     // (GM-2) fills it, on_action_tap reads the duration into
     // SessionShape::Guided. Declared here (before the mode /
-    // action handlers that capture it). Mirrors GTK's transient
-    // `GuidedFilePick`.
-    let guided_sel: Rc<RefCell<Option<GuidedSel>>> =
-        Rc::new(RefCell::new(None));
+    // action handlers that capture it). Core's `GuidedChoice`, as on GTK.
+    let guided_sel: Rc<RefCell<GuidedChoice>> = Rc::default();
     // What this device had open last (#22), read before anything shows
     // a selection and so rewrites the memory.
     let remembered = lock_db().map(|db| {
-        (
-            meditate_core::settings_keys::last_mode_from_db(&db),
-            meditate_core::guided::remembered_guided_from_db(&db),
-        )
+        if let Some(dir) = local_guided_dir() {
+            guided_sel.borrow_mut().restore(&db, &dir);
+        }
+        meditate_core::settings_keys::last_mode_from_db(&db)
     });
 
     // GM-F2 import flow state. Mirrors GTK: the Import File
@@ -4105,7 +4003,7 @@ fn build_ui() -> MainWindow {
     // `import_finalize` holds (uuid, name, dest, secs) between the
     // confirm (which kicks off the Kotlin worker) and the
     // worker's result drop-file landing. Mirrors GTK's
-    // `GuidedFilePick` + `do_import_io` hand-off.
+    // `import_picked_file` + `do_import_io` hand-off.
     let guided_import_src: Rc<RefCell<Option<(String, u32)>>> =
         Rc::new(RefCell::new(None));
     let guided_import_finalize: Slot<GuidedImportFinalize> =
@@ -4182,10 +4080,10 @@ fn build_ui() -> MainWindow {
             let mode = current_mode.get();
             // The guided file goes with a Guided session only.
             let sel = guided_sel.borrow();
-            let pick = meditate_core::SessionMode::from(mode).guided_file(sel.as_ref());
-            // Guided: the length of the file that plays.
+            let pick = meditate_core::SessionMode::from(mode).guided_file(sel.pick());
+            // Guided: the length of the file that plays (Start waits while it is read).
             let secs = match pick {
-                Some(g) => g.duration_secs,
+                Some(g) => g.duration_secs.unwrap_or(0),
                 None => u32::try_from(configured_duration(&ui).as_secs()).unwrap_or(u32::MAX),
             };
             let pattern = shown_breath_pattern(&ui);
@@ -4212,12 +4110,9 @@ fn build_ui() -> MainWindow {
                 let started = android_app().is_some_and(|app| {
                     pick.is_some_and(|sel| {
                         // A Local Folder file plays from its content address.
-                        let source = match sel.local_id {
+                        let source = match sel.root.as_deref() {
                             None => Some(sel.path.clone()),
-                            Some(_) => sel
-                                .local_root
-                                .as_deref()
-                                .and_then(|root| guided::local_document_address(app, root, &sel.path)),
+                            Some(root) => guided::local_document_address(app, root, &sel.path),
                         };
                         source.is_some_and(|source| guided::play(app, &source))
                     })
@@ -4816,7 +4711,7 @@ fn build_ui() -> MainWindow {
                 }
                 // Reflect the current Guided pick (if any) into
                 // the Setup row + Start gate.
-                show_guided_sel(&ui, guided_sel.borrow().as_ref());
+                show_guided_sel(&ui, &guided_sel.borrow());
                 load_setup_for_mode(&ui, core_mode, &timer_session_secs);
                 // Starred presets are per-mode (P-2).
                 refresh_preset_list(&ui, core_mode);
@@ -4862,16 +4757,11 @@ fn build_ui() -> MainWindow {
         let guided_import_src = guided_import_src.clone();
         ui.on_guided_import_tap(move || {
             if let Some(ui) = weak.upgrade() {
+                // Import waits for the length, so 0 never imports.
                 let Some((path, name, secs)) = guided_sel
                     .borrow()
-                    .as_ref()
-                    .map(|s| {
-                        (
-                            s.path.clone(),
-                            s.name.clone(),
-                            s.duration_secs,
-                        )
-                    })
+                    .pick()
+                    .map(|s| (s.path.clone(), s.name.clone(), s.duration_secs.unwrap_or(0)))
                 else {
                     return; // no pick → button shouldn't be live
                 };
@@ -4911,11 +4801,11 @@ fn build_ui() -> MainWindow {
                     "guided",
                     &format!(
                         "select starred: {} ({}s)",
-                        sel.name, sel.duration_secs,
+                        sel.name, sel.duration_secs.unwrap_or(0),
                     ),
                 );
-                show_guided_sel(&ui, Some(&sel));
-                *guided_sel.borrow_mut() = Some(sel);
+                guided_sel.borrow_mut().select(Some(sel));
+                show_guided_sel(&ui, &guided_sel.borrow());
             }
         });
     }
@@ -5299,14 +5189,6 @@ fn build_ui() -> MainWindow {
         let guided_sel = guided_sel.clone();
         ui.on_guided_manage_delete_tap(move |uuid| {
             if let Some(ui) = weak.upgrade() {
-                // Capture the full row so Undo can resurrect it
-                // identically (GTK's insert_guided_file_with_uuid).
-                // Already gone (deleted on another device): nothing to do.
-                let Some(row) = lock_db().and_then(|db| {
-                    meditate_core::db::find_guided_file_by_uuid_from_db(&db, &uuid).ok().flatten()
-                }) else {
-                    return;
-                };
                 // A preview of this file stops with it, as a deleted
                 // bell sound's does.
                 if ui.get_guided_manage_preview_uuid() == uuid {
@@ -5315,10 +5197,17 @@ fn build_ui() -> MainWindow {
                     }
                     ui.set_guided_manage_preview_uuid("".into());
                 }
-                let deleted = lock_db().map(|db| db.delete_guided_file(&uuid));
-                if !delete_ok(&ui, "guided.delete", deleted) {
-                    return;
-                }
+                // The audio stays for the Undo offer (core). A row already
+                // gone (deleted on another device) offers nothing.
+                let deleted = local_guided_dir().and_then(|dir| lock_db().map(|db| meditate_core::guided::delete_for_undo(&db, &uuid, &dir)));
+                let file = match deleted {
+                    Some(Ok(Some(file))) => file,
+                    Some(Ok(None)) => return,
+                    failed => {
+                        delete_ok(&ui, "guided.delete", failed);
+                        return;
+                    }
+                };
                 // The deleted file was the selection: clear it, so a
                 // stale pick can't be started.
                 follow_guided_sel(&ui, &guided_sel);
@@ -5326,11 +5215,8 @@ fn build_ui() -> MainWindow {
 
                 show_notice(
                     &ui,
-                    ui.global::<Tr>().invoke_deleted(row.name.clone().into()),
-                    Some(app::PendingUndo::GuidedDelete(meditate_core::db::GuidedFile {
-                        file_path: local_guided_path(row.uuid.as_str()),
-                        ..row.clone()
-                    })),
+                    ui.global::<Tr>().invoke_deleted(file.name.clone().into()),
+                    Some(app::PendingUndo::GuidedDelete(file)),
                     5,
                 );
             }
@@ -5351,16 +5237,7 @@ fn build_ui() -> MainWindow {
                     ui.set_guided_manage_preview_uuid("".into());
                     return;
                 }
-                let path = {
-                    let Some(db) = lock_db() else { return; };
-                    meditate_core::db::find_guided_file_by_uuid_from_db(
-                        &db, &uuid,
-                    )
-                    .ok()
-                    .flatten()
-                    .map(|f| local_guided_path(f.uuid.as_str()))
-                };
-                let Some(path) = path else {
+                let Some(path) = guided_file_by_uuid(&uuid).map(|p| p.path) else {
                     // Row raced a delete — drop it.
                     refresh_guided_manage(&ui);
                     return;
@@ -7528,16 +7405,15 @@ fn build_ui() -> MainWindow {
                     presets_changed(&ui, core_mode);
                 }
                 // The file was kept for Undo, so the row comes back whole.
-                U::GuidedDelete(f) => match lock_db().map(|db| db.restore_guided_file(&f)) {
+                U::GuidedDelete(f) => match lock_db().map(|db| meditate_core::guided::undo_delete(&db, &f)) {
                     Some(Ok(_)) => {
                         guided_files_changed(&ui);
                         follow_guided_sel(&ui, &guided_sel);
                     }
                     // Another file took the name meanwhile: Undo can't
-                    // work, so the delete stands (and its audio goes).
+                    // work, so the delete stands (core dropped its audio).
                     Some(Err(meditate_core::db::DbError::DuplicateGuidedFile(_))) => {
                         show_notice(&ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
-                        commit_undo(&ui, app::PendingUndo::GuidedDelete(f));
                     }
                     // A sync holding the database: offer the same Undo
                     // again; the audio stays until that offer ends.
@@ -8830,15 +8706,15 @@ fn build_ui() -> MainWindow {
         });
     }
 
-    // Open the mode and the Guided file this device had last, through
-    // the same mode switch and Starred Files tap the user would make.
+    // Open the mode and the Guided file this device had last (core
+    // restored the file above), through the same mode switch the user would make.
     // Before the recovery snackbar: a mode switch closes an open notice.
-    if let Some((mode, file)) = remembered {
-        if let Some(id) = file {
+    if let Some(mode) = remembered {
+        // The restored file shows through Guided's mode change.
+        if guided_sel.borrow().pick().is_some() {
             let idx = TimerMode::Guided.to_chip_index();
             ui.set_setup_mode(idx);
             ui.invoke_mode_changed(idx);
-            ui.invoke_guided_file_tap(id.key().into());
         }
         let idx = TimerMode::from(mode).to_chip_index();
         if ui.get_setup_mode() != idx {
@@ -9075,9 +8951,7 @@ fn commit_undo(ui: &MainWindow, undo: app::PendingUndo) {
             &LOG_PENDING_DELETES.with(Rc::clone),
         ),
         // The file was kept for Undo; GTK removes it when its toast goes.
-        app::PendingUndo::GuidedDelete(file) => {
-            let _ = std::fs::remove_file(local_guided_path(file.uuid.as_str()));
-        }
+        app::PendingUndo::GuidedDelete(file) => meditate_core::guided::drop_deleted(&file),
         _ => {}
     }
 }

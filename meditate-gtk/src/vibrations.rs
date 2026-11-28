@@ -62,11 +62,13 @@ pub fn push_vibrations_chooser(
     // Shared preview slot: each Play button replaces this, disarming
     // the previous handle so feedbackd's per-app supersede swaps the
     // pattern in-flight without the cancel-races-the-pattern bug.
-    // Dropping the chooser drops the slot, which fires the empty-array
-    // cancel for any in-flight preview.
+    // Clearing the slot fires the empty-array cancel.
     let play_slot: Rc<RefCell<Option<crate::vibration::PatternPlayback>>> =
         Rc::new(RefCell::new(None));
     let preview = Preview::default();
+    // Back, a pick or the editor pushed over it: the pattern stops.
+    let slot_for_hide = play_slot.clone();
+    crate::preview_button::stop_when_hidden(&page, &preview, move || *slot_for_hide.borrow_mut() = None);
 
     let group_for_rb = group.clone();
     let rows_for_rb = rows.clone();

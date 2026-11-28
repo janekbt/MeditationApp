@@ -65,9 +65,10 @@ pub fn show_toast(anchor: &impl gtk::glib::object::IsA<gtk::Widget>, text: impl 
 
 /// A message with no page of its own (a bell error, a background save
 /// or scan): on the page in view.
-pub fn show_in_view(text: impl Into<gtk::glib::GString>) {
+/// False when there is no main window to show it on.
+pub fn show_in_view(text: impl Into<gtk::glib::GString>) -> bool {
     let text = text.into();
-    post_in_view(Some(&format!("plain:{text}")), plain_toast(text));
+    post_in_view(Some(&format!("plain:{text}")), plain_toast(text))
 }
 
 /// A toast whose title wraps: a plain title is one line,
@@ -127,7 +128,9 @@ pub fn post_toast(anchor: &impl gtk::glib::object::IsA<gtk::Widget>, slot: Optio
     });
     match own {
         Some(overlay) => show_on(&overlay, slot, toast),
-        None => post_in_view(slot, toast),
+        None => {
+            post_in_view(slot, toast);
+        }
     }
 }
 
@@ -143,12 +146,13 @@ fn in_stack(anchor: &gtk::Widget) -> bool {
 }
 
 /// `post_toast` for a toast with no page of its own.
-pub fn post_in_view(slot: Option<&str>, toast: adw::Toast) {
-    let Some(window) = crate::application::MeditateApplication::get().and_then(|app| app.main_window()) else { return };
+pub fn post_in_view(slot: Option<&str>, toast: adw::Toast) -> bool {
+    let Some(window) = crate::application::MeditateApplication::get().and_then(|app| app.main_window()) else { return false };
     let slot = slot.map(str::to_owned);
     // Picked once the running handler is done: Start pushes the running
     // page only after its own messages.
     gtk::glib::idle_add_local_once(move || show_on(&window.overlay_in_view(), slot.as_deref(), toast));
+    true
 }
 
 /// The first toast overlay inside `w`; of a navigation view, only in
@@ -485,7 +489,7 @@ mod tests {
         let sources = production_sources();
         let db = file(&sources, "db/mod.rs");
         let post = &db[db.find("pub fn post_toast(").unwrap()..];
-        assert!(post.contains("None => post_in_view(slot, toast)"), "no page of its own");
+        assert!(post.contains("None => {\n            post_in_view(slot, toast);"), "no page of its own");
         assert!(db.contains("idle_add_local_once(move || show_on(&window.overlay_in_view()"), "picked after the handler");
         assert!(db.contains("format!(\"{:p}/{slot}\", overlay.as_ptr())"), "slots per overlay");
         let first = &db[db.find("fn first_overlay(").unwrap()..];

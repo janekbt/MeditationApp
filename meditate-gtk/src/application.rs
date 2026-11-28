@@ -91,6 +91,7 @@ mod imp {
         fn activate(&self) {
             self.parent_activate();
             let app = self.obj();
+            crate::sound::refresh_bluetooth(&app);
 
             // If the DB couldn't be opened in startup, show a recovery
             // window instead of the main UI. Without this the user

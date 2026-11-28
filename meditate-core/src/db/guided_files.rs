@@ -271,6 +271,20 @@ mod tests {
     use crate::db::{test_helpers::*, Event};
     use crate::test_macros::assert_matches;
 
+    /// A restore that fails for another reason than a name clash (a
+    /// sync holding the database) keeps the audio for the repeated offer.
+    #[test]
+    fn an_undo_that_fails_otherwise_keeps_the_audio() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        std::fs::write(crate::audio_files::guided_file_path(tmp.path(), "gf-1"), b"ogg").unwrap();
+        db.insert_guided_file_with_uuid("gf-1", "Metta", "x", 60, true).unwrap();
+        let file = crate::guided::delete_for_undo(&db, "gf-1", tmp.path()).unwrap().unwrap();
+        db.conn.execute_batch("CREATE TEMP TRIGGER busy BEFORE INSERT ON guided_files BEGIN SELECT RAISE(ABORT, 'busy'); END;").unwrap();
+        assert!(crate::guided::undo_delete(&db, &file).is_err());
+        assert!(std::path::Path::new(&file.file_path).exists(), "kept for the next offer");
+    }
+
     #[test]
     fn a_peers_damaged_file_length_is_clamped() {
         let db = Database::open_in_memory().unwrap();

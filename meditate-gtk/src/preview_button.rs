@@ -1,6 +1,7 @@
 //! The Play/Stop button on each row of the sound, guided-file and
-//! pattern lists. One preview per list: core's `PreviewToggle` decides
-//! start, stop and supersede; this holds the button showing Stop.
+//! pattern lists, and of the pattern editor. One preview per list:
+//! core's `PreviewToggle` decides start, stop and supersede; this holds
+//! the button showing Stop.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -36,6 +37,16 @@ impl PreviewState {
         }
     }
 
+    /// Forget the playing preview, if any, and turn its button back;
+    /// true when the caller must stop it.
+    pub fn stop(&mut self) -> bool {
+        let stopped = self.toggle.stop() == PreviewAction::StopOnly;
+        if stopped {
+            self.revert();
+        }
+        stopped
+    }
+
     /// Forget the preview of `id` if it is the one playing (a deleted
     /// item's) and turn its button back; true when the caller must stop it.
     pub fn stop_if(&mut self, id: &str) -> bool {
@@ -57,8 +68,18 @@ fn show_stop(btn: &gtk::Button) {
     btn.set_tooltip_text(Some(&gettext("Stop preview")));
 }
 
-/// Add the row's Play/Stop button: a tap on a playing row calls `stop`,
-/// any other tap stops the list's preview and calls `play`.
+/// Stop `preview` when `page` is hidden (Back, Save, a pick, a page
+/// pushed over it): `stop` ends the sound or pattern.
+pub fn stop_when_hidden(page: &adw::NavigationPage, preview: &Preview, stop: impl Fn() + 'static) {
+    let preview = preview.clone();
+    page.connect_hidden(move |_| {
+        if preview.borrow_mut().stop() {
+            stop();
+        }
+    });
+}
+
+/// Add the row's Play/Stop button (`preview_button_for`).
 pub fn add_preview_button(
     row: &adw::ActionRow,
     id: &str,
@@ -68,14 +89,28 @@ pub fn add_preview_button(
     play: impl Fn() -> RevertWhen + 'static,
 ) -> gtk::Button {
     let button = gtk::Button::builder()
-        .icon_name("media-playback-start-symbolic")
-        .tooltip_text(&tooltip)
         .css_classes(["flat", "circular"])
         .valign(gtk::Align::Center)
         .build();
+    preview_button_for(&button, id, tooltip, preview, stop, play);
+    row.add_suffix(&button);
+    button
+}
+
+/// Make `button` the Play/Stop button of `id`: a tap on the playing
+/// one calls `stop`, any other tap stops the list's preview and calls `play`.
+pub fn preview_button_for(
+    button: &gtk::Button,
+    id: &str,
+    tooltip: String,
+    preview: &Preview,
+    stop: impl Fn() + 'static,
+    play: impl Fn() -> RevertWhen + 'static,
+) {
+    show_play(button, &tooltip);
     // A list rebuilt while this row's preview plays: the new button shows Stop.
     if preview.borrow().toggle.active_id() == Some(id) {
-        show_stop(&button);
+        show_stop(button);
         preview.borrow_mut().active = Some((button.clone(), tooltip.clone()));
     }
     let id = id.to_owned();
@@ -113,8 +148,6 @@ pub fn add_preview_button(
             }
         }
     });
-    row.add_suffix(&button);
-    button
 }
 
 #[cfg(test)]
@@ -144,5 +177,35 @@ mod tests {
             assert_eq!(rebuilt.icon_name().as_deref(), Some("media-playback-start-symbolic"));
             assert_eq!(rebuilt.tooltip_text().as_deref(), Some("Preview"));
         });
+    }
+
+    /// Back, Save or a pick hides the page: its preview stops and its
+    /// button shows Play; a page hidden with nothing playing stops nothing.
+    #[test]
+    fn leaving_a_page_stops_its_preview() {
+        crate::gtk_test::run(|| {
+            let page = adw::NavigationPage::new(&gtk::Box::new(gtk::Orientation::Vertical, 0), "Patterns");
+            let preview = Preview::default();
+            let stops = Rc::new(Cell::new(0));
+            let counted = stops.clone();
+            stop_when_hidden(&page, &preview, move || counted.set(counted.get() + 1));
+            let button = gtk::Button::new();
+            preview_button_for(&button, "a", "Preview".into(), &preview, || {}, || RevertWhen::After(Duration::from_secs(60)));
+            button.emit_clicked();
+            page.emit_by_name::<()>("hidden", &[]);
+            assert_eq!(stops.get(), 1);
+            assert_eq!(button.icon_name().as_deref(), Some("media-playback-start-symbolic"));
+            page.emit_by_name::<()>("hidden", &[]);
+            assert_eq!(stops.get(), 1, "nothing played");
+        });
+    }
+
+    /// The pattern chooser and the editor both stop on leaving
+    /// (vibration can't run on the host).
+    #[test]
+    fn both_pattern_pages_stop_their_preview_when_left() {
+        use crate::source_test::{fn_body, source};
+        assert!(fn_body(&source("src/vibrations.rs"), "push_vibrations_chooser").contains("stop_when_hidden(&page, &preview,"));
+        assert!(fn_body(&source("src/vibration_editor.rs"), "push_pattern_editor").contains("stop_when_hidden(&page, &preview,"));
     }
 }

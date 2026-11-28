@@ -3,7 +3,7 @@
 //! Owns the three flows the Setup view's Guided mode needs:
 //!
 //! 1. **Open File** — `pick_file_for_open()` shows a `gtk::FileDialog`
-//!    and returns a transient `GuidedFilePick` (path + duration +
+//!    and returns a transient `GuidedPick` (path + duration +
 //!    display name). The Setup view's Selected row reflects this until
 //!    the user starts the session, picks a starred file from the list,
 //!    or imports it via Import File.
@@ -41,48 +41,31 @@ use crate::name_dialog::{name_dialog, taken_in, NameRow};
 use crate::preview_button::{add_preview_button, Preview, RevertWhen};
 use meditate_core::sound::AudioFileError;
 
-/// Transient selection from "Open File". Lives in the Setup view's
-/// state until the session starts, the user picks something else, or
-/// the user imports it via Import File. Not persisted across app
-/// restarts (per the design-decision-table at phase plan time).
-#[derive(Debug, Clone)]
-pub struct GuidedFilePick {
-    /// Suggested display name — derived from the file basename
-    /// (without extension). The user can edit it in the import-name
-    /// dialog before saving to the library.
-    pub display_name: String,
-    /// Absolute path to the picked file. Used to drive playback for
-    /// the transient case AND as the source for the transcode worker
-    /// when the user taps Import File.
-    pub source_path: PathBuf,
-    /// Duration in whole seconds, probed via gstreamer playbin.
-    /// Drives the hero countdown the moment the row populates.
-    /// 0 for a local-folder file whose length is still being read.
-    pub duration_secs: u32,
-    /// Set for a file from the Local Folder: its row, whose play a
-    /// saved session counts.
-    pub local_file_id: Option<i64>,
-    /// The Local Folder file's folder, shown on the current file.
-    pub folder: Option<String>,
-}
+pub use meditate_core::guided::GuidedPick;
 
-impl GuidedFilePick {
-    /// A Local Folder file whose length is not known yet: Start waits.
-    pub fn reading_length(&self) -> bool {
-        self.local_file_id.is_some() && self.duration_secs == 0
-    }
+/// The file to play: a Local Folder file under its folder, any other
+/// pick at its path.
+pub fn source_path(pick: &GuidedPick) -> PathBuf {
+    pick.root.as_deref().map_or_else(|| PathBuf::from(&pick.path), |root| Path::new(root).join(&pick.path))
 }
 
 // ── 1. Open File picker ──────────────────────────────────────────────
 
-/// Show a `gtk::FileDialog` with audio-file filters, probe the
-/// duration of the chosen file, and hand the resulting transient pick
-/// to `on_picked`. Errors (user cancelled, probe failed, file moved
-/// between pick and probe) surface as a toast on the anchor's page and skip the
-/// callback — the Setup view's Selected row simply stays where it was.
+/// An Open File pick as it goes: shown at once, then with its length,
+/// or refused (its error already toasted).
+pub enum OpenFile {
+    Reading(GuidedPick),
+    Read(GuidedPick),
+    Failed(GuidedPick),
+}
+
+/// Show a `gtk::FileDialog` for an audio file and hand the pick to
+/// `on_picked`: at once while its length is read off the main thread,
+/// then read, or refused with a toast on the anchor's page. A cancelled
+/// dialog hands nothing.
 pub fn pick_file_for_open(
     anchor: &gtk::Widget,
-    on_picked: impl Fn(GuidedFilePick) + 'static,
+    on_picked: impl Fn(OpenFile) + 'static,
 ) {
     let parent_window = anchor.root().and_downcast::<gtk::Window>();
     let dialog = gtk::FileDialog::builder()
@@ -119,18 +102,25 @@ pub fn pick_file_for_open(
             return;
         };
         let display_name = meditate_core::sound::display_name_from_path(&path);
-        match probe_duration_secs(&path) {
-            Ok(duration_secs) => {
-                on_picked(GuidedFilePick {
-                    display_name,
-                    source_path: path,
-                    duration_secs,
-                    local_file_id: None,
-                    folder: None,
-                });
+        let pick = GuidedPick::from_open_file(display_name, path.to_string_lossy().into_owned(), None);
+        on_picked(OpenFile::Reading(pick.clone()));
+        let (on_picked, anchor) = (on_picked.clone(), anchor_for_toast.clone());
+        probe_off_thread(path, move |probed| match probed {
+            Ok(secs) => on_picked(OpenFile::Read(GuidedPick { duration_secs: Some(secs), ..pick })),
+            Err(e) => {
+                crate::db::show_toast(&anchor, crate::sound::audio_error_text(&e));
+                on_picked(OpenFile::Failed(pick));
             }
-            Err(e) => crate::db::show_toast(&anchor_for_toast, crate::sound::audio_error_text(&e)),
-        }
+        });
+    });
+}
+
+/// Read `path`'s length on a worker thread (a slow file can take
+/// seconds) and hand it to `done` on the main loop.
+fn probe_off_thread(path: PathBuf, done: impl FnOnce(Result<u32, AudioFileError>) + 'static) {
+    glib::MainContext::default().spawn_local(async move {
+        let probed = gtk::gio::spawn_blocking(move || probe_duration_secs(&path)).await;
+        done(probed.unwrap_or_else(|_| Err(AudioFileError::Other("probe worker died".into()))));
     });
 }
 
@@ -146,7 +136,7 @@ pub fn pick_file_for_open(
 pub fn import_picked_file(
     anchor: &gtk::Widget,
     app: &MeditateApplication,
-    pick: GuidedFilePick,
+    pick: GuidedPick,
     on_done: impl Fn(GuidedFile) + 'static,
 ) {
     let import_btn = gtk::Button::builder()
@@ -157,7 +147,7 @@ pub fn import_picked_file(
     // The shared name row: its hint says why Import is off.
     let btn_for_row = import_btn.downgrade();
     let row = NameRow::new(
-        &pick.display_name,
+        &pick.name,
         taken_in(app, |db, name| meditate_core::db::is_guided_file_name_taken_from_db(db, name, "")),
         move |savable| {
             if let Some(btn) = btn_for_row.upgrade() {
@@ -178,7 +168,7 @@ pub fn import_picked_file(
         .heading(gettext("Import Guided File"))
         .body(gettext("Importing: {name}").replace(
             "{name}",
-            &format!("{} ({})", pick.display_name, format_duration_brief(pick.duration_secs)),
+            &format!("{} ({})", pick.name, format_duration_brief(pick.duration_secs.unwrap_or(0))),
         ))
         .extra_child(&extra_box)
         .close_response("cancel")
@@ -213,7 +203,8 @@ pub fn import_picked_file(
         let import_btn = import_btn.clone();
         let converted = converted.clone();
         let on_done = Rc::new(on_done);
-        let secs = pick.duration_secs;
+        // Import File waits for the length.
+        let secs = pick.duration_secs.unwrap_or(0);
         Rc::new(move |uuid: String, path: PathBuf| {
             let stored = app.with_db(|db| db.import_guided_file(&uuid, &row.name(), &path.to_string_lossy(), secs));
             match stored {
@@ -260,7 +251,7 @@ pub fn import_picked_file(
         let cancel_flag = cancel_flag_for_click.clone();
         let store = store.clone();
         glib::MainContext::default().spawn_local(async move {
-            let source = pick.source_path.clone();
+            let source = source_path(&pick);
             let cancel_for_worker = cancel_flag.clone();
             let import_result = gtk::gio::spawn_blocking(move || {
                 do_import_io(&source, &crate::sync_runner::local_guided_dir(), &cancel_for_worker)
@@ -502,7 +493,26 @@ fn build_create_row(
         let app_for_pick = app_for_create.clone();
         let rebuilder_for_pick = rebuilder_for_create.clone();
         let on_changed_for_pick = on_changed_for_create.clone();
-        pick_file_for_open(&anchor.clone(), move |pick| {
+        let nav_view = nav_view_for_create.clone();
+        let reading = Rc::new(std::cell::Cell::new(false));
+        pick_file_for_open(&anchor.clone(), move |picked| {
+            let pick = match picked {
+                OpenFile::Reading(_) => {
+                    // Only a slow file: say why the dialog takes a moment.
+                    reading.set(true);
+                    let (reading, nav_view) = (reading.clone(), nav_view.clone());
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+                        if reading.get() {
+                            crate::db::show_toast(&nav_view, gettext("Reading length"));
+                        }
+                    });
+                    return;
+                }
+                OpenFile::Read(pick) => pick,
+                OpenFile::Failed(_) => return reading.set(false),
+            };
+            // The user picked it: the dialog comes even if they left the page meanwhile.
+            reading.set(false);
             let app = app_for_pick.clone();
             let rebuilder = rebuilder_for_pick.clone();
             let on_changed = on_changed_for_pick.clone();
@@ -734,26 +744,17 @@ fn present_delete_dialog(
         if id != "delete" {
             return;
         }
-        // Capture the full row state BEFORE the DB delete so the Undo
-        // path can re-insert it. Bail out if the row's already gone
-        // (sync race between two devices, say).
-        let Some(file) = app
-            .with_db(|db| meditate_core::db::find_guided_file_by_uuid_from_db(db, &uuid))
-            .and_then(std::result::Result::ok)
-            .flatten()
-        else {
-            return;
+        // The audio stays for the Undo offer (core). A row already gone
+        // (deleted on another device) offers nothing.
+        let dir = crate::sync_runner::local_guided_dir();
+        let file = match app.with_db(|db| meditate_core::guided::delete_for_undo(db, &uuid, &dir)) {
+            Some(Ok(Some(file))) => file,
+            Some(Ok(None)) => return,
+            failed => {
+                write_ok(&toast_overlay_for_response, "guided.delete", failed, Failed::Delete);
+                return;
+            }
         };
-
-        let deleted = app.with_db(|db| db.delete_guided_file(&uuid));
-        if !write_ok(&toast_overlay_for_response, "guided.delete", deleted, Failed::Delete) {
-            return;
-        }
-        // The on-disk file is NOT removed here — that's deferred to
-        // the toast's natural dismissal so Undo can restore the row
-        // without needing to re-transcode. If the toast times out
-        // or gets dismissed by a subsequent action, the on-dismiss
-        // handler below cleans up.
         if let Some(rb) = rebuilder.borrow().as_ref() {
             rb();
         }
@@ -774,12 +775,10 @@ fn present_delete_dialog(
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
-/// Offer Undo of a guided file's delete. Undo re-inserts the row with
-/// its uuid (a fresh insert event, later than the delete, so peers
-/// bring it back too). A restore that fails (a sync holding the
-/// database) is offered again; the audio, kept for Undo, goes only
-/// when an offer ends untaken. The local copy, not the row's stored
-/// path (another device's after a sync).
+/// Offer Undo of a guided file's delete (core's `undo_delete`). A
+/// restore that fails (a sync holding the database) is offered again;
+/// a name taken meanwhile ends it, and core drops the kept audio, as
+/// it does when an offer ends untaken.
 fn offer_guided_undo(
     overlay: &adw::ToastOverlay,
     title: &str,
@@ -788,45 +787,26 @@ fn offer_guided_undo(
     rebuilder: crate::Rebuilder,
     on_changed: Rc<dyn Fn()>,
 ) {
-    let path = meditate_core::audio_files::guided_file_path(
-        &crate::sync_runner::local_guided_dir(),
-        file.uuid.as_str(),
-    );
-    let path_for_dismiss = path.clone();
+    let ended = file.clone();
     let (overlay_again, app) = (overlay.clone(), app.clone());
     let toast = crate::db::undo_toast(
         title,
-        move || {
-            let restored = app.with_db(|db| {
-                db.restore_guided_file(&GuidedFile {
-                    file_path: path.to_string_lossy().into_owned(),
-                    ..file.clone()
-                })
-            });
-            match restored {
-                Some(Ok(_)) => {
-                    if let Some(rb) = rebuilder.borrow().as_ref() {
-                        rb();
-                    }
-                    on_changed();
+        move || match app.with_db(|db| meditate_core::guided::undo_delete(db, &file)) {
+            Some(Ok(())) => {
+                if let Some(rb) = rebuilder.borrow().as_ref() {
+                    rb();
                 }
-                // Another file took the name meanwhile: Undo can't work,
-                // so say why and let the delete stand.
-                Some(Err(meditate_core::db::DbError::DuplicateGuidedFile(name))) => {
-                    let clash = Some(Err::<(), _>(meditate_core::db::DbError::DuplicateGuidedFile(name)));
-                    write_ok(&overlay_again, "guided.restore", clash, Failed::Save);
-                    let _ = std::fs::remove_file(&path);
-                }
-                Some(Err(_)) | None => {
-                    meditate_core::log("guided.restore", &format!("failed: {restored:?}"));
-                    let title = gettext("Save failed");
-                    offer_guided_undo(&overlay_again, &title, &app, file.clone(), rebuilder.clone(), on_changed.clone());
-                }
+                on_changed();
+            }
+            Some(Err(clash @ meditate_core::db::DbError::DuplicateGuidedFile(_))) => {
+                write_ok(&overlay_again, "guided.restore", Some(Err::<(), _>(clash)), Failed::Save);
+            }
+            failed => {
+                meditate_core::log("guided.restore", &format!("failed: {failed:?}"));
+                offer_guided_undo(&overlay_again, &gettext("Save failed"), &app, file.clone(), rebuilder.clone(), on_changed.clone());
             }
         },
-        move || {
-            let _ = std::fs::remove_file(&path_for_dismiss);
-        },
+        move || meditate_core::guided::drop_deleted(&ended),
     );
     crate::db::post_toast(overlay, Some("guided"), toast);
 }
@@ -860,6 +840,7 @@ impl GuidedPlayback {
     pub fn start(
         path: &Path,
         on_eos: impl Fn() + 'static,
+        on_error: impl Fn() + 'static,
     ) -> Result<Self, String> {
         use gst::prelude::*;
         use gstreamer as gst;
@@ -897,6 +878,7 @@ impl GuidedPlayback {
             .bus()
             .ok_or_else(|| "pipeline missing bus".to_string())?;
         let on_eos = Rc::new(on_eos);
+        let on_error = Rc::new(on_error);
         let watch = bus
             .add_watch_local(move |_, msg| {
                 use gst::MessageView;
@@ -911,6 +893,7 @@ impl GuidedPlayback {
                                 err.debug().unwrap_or_default(),
                             ),
                         );
+                        on_error();
                     }
                     _ => {}
                 }
@@ -971,8 +954,20 @@ impl Drop for GuidedPlayback {
 /// runtime metadata package. Using only the core `gstreamer` crate
 /// avoids the extra dev-package dependency.
 pub fn probe_duration_secs(path: &Path) -> Result<u32, AudioFileError> {
+    probe_within(path, gstreamer::ClockTime::from_seconds(5))
+}
+
+fn probe_within(path: &Path, timeout: gstreamer::ClockTime) -> Result<u32, AudioFileError> {
     use gst::prelude::*;
     use gstreamer as gst;
+
+    /// Shuts the pipeline on every way out, so no decoder stays Paused.
+    struct Shut(gst::Element);
+    impl Drop for Shut {
+        fn drop(&mut self) {
+            let _ = self.0.set_state(gst::State::Null);
+        }
+    }
 
     let other = AudioFileError::Other;
     gst::init().map_err(|e| other(format!("gst init failed: {e}")))?;
@@ -996,32 +991,30 @@ pub fn probe_duration_secs(path: &Path) -> Result<u32, AudioFileError> {
         .map_err(|e| other(format!("create video fakesink: {e}")))?;
     pipeline.set_property("audio-sink", &audio_sink);
     pipeline.set_property("video-sink", &video_sink);
+    let shut = Shut(pipeline.clone());
 
     pipeline
         .set_state(gst::State::Paused)
         .map_err(|e| other(format!("set state Paused: {e}")))?;
 
-    let timeout = gst::ClockTime::from_seconds(5);
     let (state_change, _, _) = pipeline.state(timeout);
+    // Still opening when the wait ran out: not "no audio track".
+    if state_change == Ok(gst::StateChangeSuccess::Async) {
+        return Err(AudioFileError::TooSlow);
+    }
     state_change.map_err(|e| other(format!("waiting for Paused: {e}")))?;
 
     if let Some(bus) = pipeline.bus() {
         while let Some(msg) = bus.pop_filtered(&[gst::MessageType::Error]) {
-            use gst::MessageView::Error;
-            if let Error(err) = msg.view() {
-                let _ = pipeline.set_state(gst::State::Null);
-                return Err(other(format!(
-                    "{} ({})",
-                    err.error(),
-                    err.debug().unwrap_or_default()
-                )));
+            if let gst::MessageView::Error(err) = msg.view() {
+                return Err(other(format!("{} ({})", err.error(), err.debug().unwrap_or_default())));
             }
         }
     }
 
     let n_audio = pipeline.property::<i32>("n-audio");
     let duration: Option<gst::ClockTime> = pipeline.query_duration();
-    let _ = pipeline.set_state(gst::State::Null);
+    drop(shut);
     if n_audio == 0 {
         return Err(AudioFileError::NoAudioTrack);
     }
@@ -1087,6 +1080,38 @@ mod tests {
     // Fixtures: 1 s mono AAC, the audio-only ones in .m4a and .mp4
     // containers, an mp4 with an H.264 video track next to the audio,
     // and a video-only mp4 (no audio stream at all).
+
+    #[test]
+    fn a_guided_playback_error_reaches_the_session() {
+        crate::gtk_test::run(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let broken = dir.path().join("broken.ogg");
+            std::fs::write(&broken, vec![0x5a; 4096]).unwrap();
+            let errors = Rc::new(std::cell::Cell::new(0));
+            let seen = errors.clone();
+            let playback = GuidedPlayback::start(&broken, || {}, move || seen.set(seen.get() + 1));
+            crate::gtk_test::pump_until(|| errors.get() > 0);
+            assert_eq!(errors.get(), 1, "the error reaches the caller: {:?}", playback.err());
+        });
+    }
+
+    #[test]
+    fn the_open_file_probe_runs_off_the_main_thread() {
+        crate::gtk_test::run(|| {
+            let got = Rc::new(RefCell::new(None));
+            let sink = got.clone();
+            probe_off_thread(fixture("audio_only.m4a"), move |r| *sink.borrow_mut() = Some(r));
+            assert_eq!(*got.borrow(), None, "the call doesn't wait for the probe");
+            crate::gtk_test::pump_until(|| got.borrow().is_some());
+            assert_eq!(*got.borrow(), Some(Ok(1)), "the length reaches the main loop");
+        });
+    }
+
+    #[test]
+    fn a_probe_that_times_out_says_so() {
+        // No wait at all: the file is still opening.
+        assert_eq!(probe_within(&fixture("audio_only.m4a"), gstreamer::ClockTime::ZERO), Err(AudioFileError::TooSlow));
+    }
 
     fn fixture(name: &str) -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1206,23 +1231,16 @@ mod tests {
         let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
         let at = code.find("fn present_delete_dialog(").unwrap();
         let body = &code[at..at + code[at..].find("\n}\n").unwrap()];
-        let gate = body.find("if !write_ok(").expect("the delete result decides");
-        assert!(body[gate..].starts_with("if !write_ok(&") && body[gate..].contains("Failed::Delete"));
-        // The Undo offer is what removes the audio when it ends.
-        let offer = body.find("offer_guided_undo(").expect("Undo is offered");
-        assert!(gate < offer, "no Undo and no file removal before the delete landed");
+        // Core keeps the audio for Undo; a failed delete offers none.
+        let delete = body.find("meditate_core::guided::delete_for_undo(").expect("the delete through core");
+        let failed = body[delete..].find("failed => {").expect("a failed delete") + delete;
+        assert!(body[failed..].starts_with("failed => {\n                write_ok(") && body[failed..failed + 200].contains("return;"));
         assert!(!body.contains("std::fs::remove_file("));
-        // An Undo whose restore fails is offered again, with the audio
-        // kept until that offer ends.
+        // Undo through core; a restore that fails otherwise is offered again.
         let at = code.find("fn offer_guided_undo(").expect("one place offers the Undo");
         let offer = &code[at..at + code[at..].find("\n}\n").unwrap()];
-        let failed = offer.find("Some(Err(_)) | None =>").expect("a failed restore");
-        assert!(offer[failed..].contains("offer_guided_undo("), "offered again");
-        let arm = &offer[failed..failed + offer[failed..].find("offer_guided_undo(").unwrap()];
-        assert!(!arm.contains("remove_file("), "the audio stays");
-        assert!(arm.contains("gettext(\"Save failed\")"), "the offer says why");
-        // A name clash never clears up: say so, offer nothing.
-        let clash = offer.find("Some(Err(meditate_core::db::DbError::DuplicateGuidedFile(").expect("a clash arm");
-        assert!(clash < failed && offer[clash..failed].contains("write_ok("));
+        assert!(offer.contains("meditate_core::guided::undo_delete(db, &file)") && offer.contains("meditate_core::guided::drop_deleted(&ended)"));
+        let again = offer.find("failed => {").expect("a failed restore");
+        assert!(offer[again..].contains("offer_guided_undo(") && offer[again..].contains("gettext(\"Save failed\")"));
     }
 }

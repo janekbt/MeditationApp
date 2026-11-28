@@ -13,7 +13,7 @@ use meditate_core::db::{FolderScan, LocalGuidedFile};
 use meditate_core::local_folder::{self as lf, FolderRow, ListSort};
 
 use crate::application::MeditateApplication;
-use crate::guided::GuidedFilePick;
+use crate::guided::GuidedPick;
 use crate::i18n::{gettext, ngettext};
 
 thread_local! {
@@ -169,21 +169,15 @@ fn read_lengths(app: &MeditateApplication) {
     });
 }
 
-/// The pick for a local file; a length not read yet is 0 and is read
-/// next.
-pub fn pick_for(app: &MeditateApplication, file: &LocalGuidedFile) -> GuidedFilePick {
-    let path = Path::new(&file.root).join(&file.rel_path);
-    if file.duration_secs.is_none() {
+/// The pick for a local file of the chosen folder (core's rule); a
+/// length not read yet is read next.
+pub fn pick_for(app: &MeditateApplication, file: &LocalGuidedFile) -> Option<GuidedPick> {
+    let pick = GuidedPick::from_local(file, chosen_folder(app).as_deref())?;
+    if pick.reading_length() {
         FAILED.with(|f| f.borrow_mut().remove(&file.id));
-        read_first(app, file.id, path.clone());
+        read_first(app, file.id, crate::guided::source_path(&pick));
     }
-    GuidedFilePick {
-        display_name: lf::file_name(&file.rel_path).to_string(),
-        source_path: path,
-        duration_secs: file.duration_secs.unwrap_or(0),
-        local_file_id: Some(file.id),
-        folder: Some(lf::folder_label(&file.rel_path)),
-    }
+    Some(pick)
 }
 
 /// Length and plays, as a file row shows them.
@@ -272,7 +266,7 @@ fn file_row(
     file: &LocalGuidedFile,
     with_folder: bool,
     app: &MeditateApplication,
-    on_pick: &Rc<dyn Fn(GuidedFilePick)>,
+    on_pick: &Rc<dyn Fn(GuidedPick)>,
     nav_view: &adw::NavigationView,
 ) -> adw::ActionRow {
     let mut parts = Vec::new();
@@ -291,7 +285,12 @@ fn file_row(
     row.add_suffix(&star_button(file, app));
     let (file, app, on_pick, nav_view) = (file.clone(), app.clone(), on_pick.clone(), nav_view.clone());
     row.connect_activated(move |_| {
-        on_pick(pick_for(&app, &file));
+        // Gone or of another folder since the page was built.
+        let Some(pick) = pick_for(&app, &file) else {
+            crate::db::show_toast(&nav_view, gettext("File not found in the local folder"));
+            return;
+        };
+        on_pick(pick);
         nav_view.pop_to_tag("main");
     });
     row
@@ -302,7 +301,7 @@ fn file_row(
 pub fn push_page(
     nav_view: &adw::NavigationView,
     app: &MeditateApplication,
-    on_pick: Rc<dyn Fn(GuidedFilePick)>,
+    on_pick: Rc<dyn Fn(GuidedPick)>,
 ) {
     nav_view.push(&build_page(nav_view, app, String::new(), on_pick));
     scan(app);
@@ -312,7 +311,7 @@ fn build_page(
     nav_view: &adw::NavigationView,
     app: &MeditateApplication,
     dir: String,
-    on_pick: Rc<dyn Fn(GuidedFilePick)>,
+    on_pick: Rc<dyn Fn(GuidedPick)>,
 ) -> adw::NavigationPage {
     let top = dir.is_empty();
     let header = adw::HeaderBar::new();
@@ -441,7 +440,7 @@ fn fill_page(
     app: &MeditateApplication,
     nav_view: &adw::NavigationView,
     dir: &str,
-    on_pick: &Rc<dyn Fn(GuidedFilePick)>,
+    on_pick: &Rc<dyn Fn(GuidedPick)>,
     rebuild: impl Fn() + Clone + 'static,
 ) {
     let Page { toolbar, banner, scroller, clamp } = page;

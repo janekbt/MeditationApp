@@ -256,8 +256,6 @@ pub fn push_pattern_editor(
     header_row.append(&header_title);
 
     let preview_btn = gtk::Button::builder()
-        .icon_name("media-playback-start-symbolic")
-        .tooltip_text(gettext("Preview"))
         .css_classes(["circular"])
         .valign(gtk::Align::Center)
         .build();
@@ -552,65 +550,30 @@ pub fn push_pattern_editor(
     // new pattern's call_future and silently kill it.
     let preview_slot: Rc<RefCell<Option<crate::vibration::PatternPlayback>>> =
         Rc::new(RefCell::new(None));
-    // Toggle state: Play ↔ Stop. The generation counter invalidates
-    // pending auto-revert timeouts whenever the user re-taps (so a
-    // stop, start, stop sequence doesn't get its second-stop undone
-    // by the first-start's leftover timeout).
-    // Toggle / supersede / auto-revert state lives in core. The
-    // single-slot id used to address this editor's playback is the
-    // file-scope `EDITOR_SLOT` constant.
-    let preview_toggle: Rc<RefCell<meditate_core::preview::PreviewToggle>> =
-        Rc::new(RefCell::new(meditate_core::preview::PreviewToggle::new()));
+    // Play/Stop, its revert after the pattern's length, and the stop
+    // when the page goes (Cancel, Save, Back), as in the lists.
+    let preview = crate::preview_button::Preview::default();
+    let slot_for_stop = preview_slot.clone();
+    let stop = move || *slot_for_stop.borrow_mut() = None;
+    crate::preview_button::stop_when_hidden(&page, &preview, stop.clone());
     let editor_for_preview = editor.clone();
     let app_for_preview = app.clone();
-    let btn_for_preview = preview_btn.clone();
-    preview_btn.connect_clicked(move |_| {
-        use meditate_core::preview::PreviewAction;
-        let action = preview_toggle.borrow_mut().request(EDITOR_SLOT);
-        match action {
-            PreviewAction::StopOnly => {
-                // Stop. Drop the slot to fire the empty-array cancel.
-                *preview_slot.borrow_mut() = None;
-                btn_for_preview.set_icon_name("media-playback-start-symbolic");
-                btn_for_preview.set_tooltip_text(Some(&gettext("Preview")));
-            }
-            PreviewAction::StopAndStart { generation, .. } => {
-                let intensities = editor_for_preview.intensities.borrow().clone();
-                let duration_ms = (editor_for_preview.duration_s.get() * 1000.0) as u32;
-                let chart_kind = editor_for_preview.chart_kind.get();
-                let pattern = crate::db::VibrationPattern {
-                    id: 0,
-                    uuid: meditate_core::db::VibrationPatternUuid::new(""),
-                    name: String::new(),
-                    duration_ms,
-                    intensities,
-                    chart_kind,
-                    is_bundled: false,
-                    created_iso: String::new(),
-                    updated_iso: String::new(),
-                };
-                let new_handle = crate::vibration::PatternPlayback::play(&app_for_preview, &pattern);
-                crate::vibration::replace_playback(&mut preview_slot.borrow_mut(), Some(new_handle));
-                btn_for_preview.set_icon_name("media-playback-stop-symbolic");
-                btn_for_preview.set_tooltip_text(Some(&gettext("Stop preview")));
-
-                // Auto-revert when the pattern finishes naturally.
-                // Core's `timer_should_revert` no-ops if the user
-                // already tapped Stop or restarted before this fires.
-                let preview_toggle_for_t = preview_toggle.clone();
-                let btn_for_t = btn_for_preview.clone();
-                glib::timeout_add_local_once(
-                    std::time::Duration::from_millis(u64::from(duration_ms)),
-                    move || {
-                        if preview_toggle_for_t.borrow_mut().timer_should_revert(generation) {
-                            btn_for_t.set_icon_name("media-playback-start-symbolic");
-                            btn_for_t.set_tooltip_text(Some(&gettext("Preview")));
-                        }
-                    },
-                );
-            }
-            PreviewAction::NoOp => {}
-        }
+    crate::preview_button::preview_button_for(&preview_btn, EDITOR_SLOT, gettext("Preview"), &preview, stop, move || {
+        let duration_ms = (editor_for_preview.duration_s.get() * 1000.0) as u32;
+        let pattern = crate::db::VibrationPattern {
+            id: 0,
+            uuid: meditate_core::db::VibrationPatternUuid::new(""),
+            name: String::new(),
+            duration_ms,
+            intensities: editor_for_preview.intensities.borrow().clone(),
+            chart_kind: editor_for_preview.chart_kind.get(),
+            is_bundled: false,
+            created_iso: String::new(),
+            updated_iso: String::new(),
+        };
+        let handle = crate::vibration::PatternPlayback::play(&app_for_preview, &pattern);
+        crate::vibration::replace_playback(&mut preview_slot.borrow_mut(), Some(handle));
+        crate::preview_button::RevertWhen::After(std::time::Duration::from_millis(u64::from(duration_ms)))
     });
 
     nav_view.push(&page);
