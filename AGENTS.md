@@ -148,7 +148,7 @@ change (`/spec` step 5).
 | Release steps | `RELEASE.md` |
 | A feature users see | `README.md` features list |
 | A bug fixed or found | `OPEN-ISSUES.md` |
-| A refactor done or found | `REFACTORING.md` |
+| A refactor done | `REFACTORING.md` (nothing new is added to it: `/spec` step 4) |
 
 Also: `CONTRIBUTING.md` (for people), `meditate-core/README.md` (the
 core crate). Finished plans and reports are not kept as files; git

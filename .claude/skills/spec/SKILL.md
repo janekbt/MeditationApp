@@ -193,11 +193,16 @@ Fixes to wording, comments or docs need no second look.
 Then, when the last reviewer of the code is done, run `/simplify`
 (Skill tool, `simplify`) on the change. Every change runs it, a small
 one too, and it runs again after a later fix review (step 6). Apply
-its fixes the same way as review findings, note skipped ones in
-`tasks.md`, and run the whole suite again afterwards. A refactor it
-suggests that you skip as too big for this change goes into
-REFACTORING.md under "Deferred refactors": what, where, and the gain
-it named, with the date and the change it came from.
+its fixes the same way as review findings and run the whole suite
+again afterwards. Every suggestion it makes is done in this change,
+also one that changes behaviour, as long as the user's experience
+stays as good or gets better (name the change at the hand-over); one
+that would make it worse is a short question to the human first.
+Only a rare one that is plainly wrong is skipped, with its reason in
+`tasks.md`. No new refactor item goes onto REFACTORING.md, so the
+list only shrinks. Only a real bug outside the change goes onto
+OPEN-ISSUES.md. A change leaves the code no longer than it has
+to be: compare the non-test lines with the base before step 6.
 
 ### 5. Specs, docs and the list
 
@@ -272,7 +277,7 @@ the simulated tests and the maintainer's go on the commit message.
 | "They tested (or said ship), so now the optimised build." | Every build is the debug build. Only the maintainer asking for an optimised build builds one. |
 | "Our reviewer covers it, /code-review can be skipped." | Both run, every review round, fix reviews too. |
 | "The review was clean, /simplify can be skipped." | It runs after every last review. Unskippable. |
-| "That refactor is out of scope, so it's gone." | Out of scope goes into "Deferred refactors", not nowhere. |
+| "That refactor is too big for now, I'll put it on the list." | Do it now, a behaviour change too unless it makes the UX worse (then ask). Only a plainly wrong one is skipped; the list only shrinks. |
 | "The reviewer found nothing, so it's right." | The review is one check of several; step 6 still applies. |
 | "They said go earlier." | Approval covers what you showed. New scope needs a new go. |
 | "An `#[allow(...)]` silences it." | Fix the cause. |
