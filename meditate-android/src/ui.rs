@@ -1005,8 +1005,8 @@ fn show_setup_for_launch(ui: &MainWindow, mode: TimerMode) {
 }
 
 /// A widget tap on a starred file: Guided opens with the file chosen
-/// through the Starred Files tap, and starts once its length is known.
-/// A file that is gone says so and starts nothing.
+/// through the Starred Files tap, and starts it. A file that is gone,
+/// or being read again, says so and starts nothing.
 fn start_guided_from_widget(ui: &MainWindow, id: &meditate_core::local_folder::StarredGuidedId) {
     show_setup_for_launch(ui, TimerMode::Guided);
     if let meditate_core::local_folder::StarredGuidedId::Library(uuid) = id {
@@ -1053,7 +1053,7 @@ fn try_guided_pick(
         "guided",
         &format!("pick: {name} ({dur}s)"),
     );
-    guided_sel.borrow_mut().select(Some(GuidedPick::from_open_file(name.clone(), path.clone(), Some(dur))));
+    guided_sel.borrow_mut().select(Some(GuidedPick::from_open_file(name.clone(), path.clone(), dur)));
     // Feed the idle hero + countdown target (next refresh tick
     // picks it up via configured_duration).
     show_guided_sel(ui, &guided_sel.borrow());
@@ -1226,7 +1226,7 @@ fn finish_import(
             // From what was just stored: no second database read to fail.
             guided_sel.borrow_mut().select(Some(GuidedPick {
                 uuid: Some(uuid.to_string()),
-                ..GuidedPick::from_open_file(name.trim().to_string(), dest.to_string(), Some(secs))
+                ..GuidedPick::from_open_file(name.trim().to_string(), dest.to_string(), secs)
             }));
             // Auto-starred: in both lists now (Manage Files may be
             // open through its Create row).
@@ -1262,7 +1262,8 @@ fn starred_file_items(ui: &MainWindow) -> Vec<GuidedFileItem> {
             StarredGuided::Library(f) => guided_file_item(f),
             StarredGuided::Local { file, found } => {
                 let detail = if found {
-                    local_length_text(ui, file.duration_secs)
+                    // Found means its length is read.
+                    meditate_core::format::format_duration_brief(file.duration_secs.unwrap_or_default())
                 } else {
                     tr.invoke_not_found().to_string()
                 };
@@ -1319,36 +1320,18 @@ fn guided_files_changed(ui: &MainWindow) {
 }
 
 // ── Guided Local Folder (GitHub #4) ────────────────────────────────
-// Core decides the rows (meditate_core::local_folder); Kotlin walks
-// the folder and reads lengths (MeditateLocalFolder) and hands the
-// results back through drop files polled in `poll_local_folder`.
-// Mirrors GTK's src/local_folder.rs.
-
-#[derive(Default)]
-struct LocalFolderState {
-    /// The open folder level, "" for the chosen folder itself.
-    dir: String,
-    unreachable: bool,
-    /// The folder being walked, while a walk runs.
-    scanning: Option<String>,
-    /// Files whose length is being read.
-    reading: std::collections::HashSet<i64>,
-    /// Files whose length could not be read in this run.
-    failed: std::collections::HashSet<i64>,
-    /// What the refresh button shows, and whether a tap waits for its
-    /// snackbar.
-    progress: meditate_core::local_folder::RefreshProgress,
-}
-
-impl LocalFolderState {
-    fn busy(&self) -> bool {
-        self.scanning.is_some() || !self.reading.is_empty()
-    }
-}
+// Core decides the rows and runs the refresh
+// (meditate_core::local_folder); Kotlin walks the folder and reads
+// lengths (MeditateLocalFolder) and hands the results back as events,
+// taken in `poll_local_folder`. Mirrors GTK's src/local_folder.rs.
 
 thread_local! {
-    static LOCAL_FOLDER: std::cell::RefCell<LocalFolderState> =
-        std::cell::RefCell::new(LocalFolderState::default());
+    /// The open folder level, "" for the chosen folder itself.
+    static LOCAL_DIR: RefCell<String> = const { RefCell::new(String::new()) };
+    static LOCAL_JOB: RefCell<meditate_core::local_folder::LocalFolderJob> = RefCell::default();
+    /// When the pages were last redrawn for lengths, and whether a
+    /// redraw is due (at most one a second while lengths come in).
+    static LOCAL_REDRAW: Cell<(Duration, bool)> = const { Cell::new((Duration::ZERO, false)) };
 }
 
 fn local_root() -> Option<String> {
@@ -1376,7 +1359,7 @@ fn local_save<T, E: std::fmt::Debug>(
         Ok(v) => Some(v),
         Err(e) => {
             meditate_core::log("guided.local", &format!("{what} FAILED: {e}"));
-            LOCAL_FOLDER.with(|l| l.borrow_mut().progress.write_failed());
+            LOCAL_JOB.with_borrow_mut(|j| j.write_failed());
             show_notice(ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
             None
         }
@@ -1387,72 +1370,47 @@ fn set_local_starred(ui: &MainWindow, id: i64, starred: bool) {
     local_save(ui, "star", |db| db.set_local_file_starred(id, starred));
 }
 
-fn local_length_text(ui: &MainWindow, secs: Option<u32>) -> String {
-    match secs {
-        Some(secs) => meditate_core::format::format_duration_brief(secs),
-        None => ui.global::<Tr>().invoke_length_not_read().to_string(),
-    }
-}
-
 fn local_counts_text(ui: &MainWindow, folders: u32, files: u32) -> String {
     let tr = ui.global::<Tr>();
-    let folders_text = tr.invoke_n_folders(folders as i32).to_string();
-    let files_text = tr.invoke_n_files(files as i32).to_string();
-    match (folders, files) {
-        (0, _) => files_text,
-        (_, 0) => folders_text,
-        _ => format!("{folders_text}, {files_text}"),
-    }
+    let (folders, files) = meditate_core::local_folder::counts(folders, files);
+    let folders = folders.map(|n| tr.invoke_n_folders(n as i32).to_string());
+    let files = files.map(|n| tr.invoke_n_files(n as i32).to_string());
+    folders.into_iter().chain(files).collect::<Vec<_>>().join(", ")
 }
 
-/// Walk the chosen folder (no-op while a walk runs; the finished
-/// walk starts the next one if the folder changed meanwhile).
-fn local_scan() {
+/// Walk the chosen folder (a walk running already walks the folder
+/// chosen by its end). `tapped`: the user asked, so the end says how
+/// it went and files that failed are tried again.
+fn local_scan(tapped: bool) {
     let Some(root) = local_root() else { return };
     let Some(app) = android_app() else { return };
-    let busy = LOCAL_FOLDER.with(|l| {
-        let mut l = l.borrow_mut();
-        l.scanning.is_some() || {
-            l.scanning = Some(root.clone());
-            false
-        }
-    });
-    if !busy && !guided::start_local_scan(app, &root) {
-        LOCAL_FOLDER.with(|l| l.borrow_mut().scanning = None);
+    // A walk that can't start shows as a folder that can't be read
+    // (the page redraws after this).
+    if LOCAL_JOB.with_borrow_mut(|j| j.begin_scan(&root, tapped)) && !guided::start_local_scan(app, &root) {
+        LOCAL_JOB.with_borrow_mut(|j| j.walk_failed());
     }
 }
 
-/// Ask Kotlin to read these files' lengths (skipping ones already
-/// being read). False when the reading couldn't start; the user was
-/// told.
-fn read_local_lengths(ui: &MainWindow, root: &str, files: Vec<(i64, String)>) -> bool {
-    let files: Vec<_> = LOCAL_FOLDER.with(|l| {
-        let mut l = l.borrow_mut();
-        for (id, _) in &files {
-            l.progress.queued(*id);
-        }
-        files.into_iter().filter(|(id, _)| l.reading.insert(*id)).collect()
-    });
-    let started = files.is_empty() || android_app().is_some_and(|app| guided::read_local_lengths(app, root, &files));
-    if !started {
-        // Never started: let a later scan or pick ask again.
-        LOCAL_FOLDER.with(|l| {
-            let mut l = l.borrow_mut();
-            for (id, _) in &files {
-                l.reading.remove(id);
-                l.progress.finished(*id);
-            }
-            l.progress.write_failed();
-        });
-        show_notice(ui, ui.global::<Tr>().invoke_couldnt_read_audio(), None, 4);
-        return false;
+/// Hand every waiting length to Kotlin. When the reading can't
+/// start, the user is told and a later scan asks again.
+fn read_local_lengths(ui: &MainWindow) {
+    let files = LOCAL_JOB.with_borrow_mut(|j| j.take_all());
+    let Some(root) = files.first().map(|f| f.root.clone()) else { return };
+    let batch: Vec<_> = files.iter().map(|f| (f.id, f.rel_path.clone())).collect();
+    if android_app().is_some_and(|app| guided::read_local_lengths(app, &root, &batch)) {
+        return;
     }
-    true
+    LOCAL_JOB.with_borrow_mut(|j| {
+        for f in &files {
+            j.length_done(f.id, meditate_core::local_folder::Read::Dropped);
+        }
+        j.write_failed();
+    });
+    show_notice(ui, ui.global::<Tr>().invoke_couldnt_read_audio(), None, 4);
 }
 
-/// Make Local Folder file `id` the current Guided file. A missing
-/// one says so and selects nothing; a length not read yet is read
-/// first, and Start waits for it.
+/// Make Local Folder file `id` the current Guided file. One not found
+/// (gone, another folder, no length) says so and selects nothing.
 fn select_local_file(ui: &MainWindow, guided_sel: &RefCell<GuidedChoice>, id: i64) {
     let Some(file) = local_save(ui, "find", |db| meditate_core::db::find_local_file_from_db(db, id)).flatten()
     else {
@@ -1462,17 +1420,6 @@ fn select_local_file(ui: &MainWindow, guided_sel: &RefCell<GuidedChoice>, id: i6
         show_notice(ui, ui.global::<Tr>().invoke_file_not_found(), None, 4);
         return;
     };
-    if file.duration_secs.is_none() {
-        LOCAL_FOLDER.with(|l| {
-            let mut l = l.borrow_mut();
-            l.failed.remove(&id);
-            l.reading.remove(&id);
-        });
-        // Not selected when its length can't be read, as when the read fails later.
-        if !read_local_lengths(ui, &file.root, vec![(id, file.rel_path.clone())]) {
-            return;
-        }
-    }
     guided_sel.borrow_mut().select(Some(pick));
     show_guided_sel(ui, &guided_sel.borrow());
 }
@@ -1485,10 +1432,8 @@ fn refresh_local_page(ui: &MainWindow) {
         return;
     };
     let tr = ui.global::<Tr>();
-    let (dir, unreachable, busy, percent) = LOCAL_FOLDER.with(|l| {
-        let l = l.borrow();
-        (l.dir.clone(), l.unreachable, l.busy(), l.progress.percent())
-    });
+    let dir = LOCAL_DIR.with_borrow(Clone::clone);
+    let (unreachable, busy, percent) = LOCAL_JOB.with_borrow(|j| (j.unreachable(), j.busy(), j.percent()));
     let files = local_files(&root);
     ui.set_local_has_folder(true);
     ui.set_local_unreachable(unreachable);
@@ -1505,28 +1450,23 @@ fn refresh_local_page(ui: &MainWindow) {
     let count = tr.invoke_n_files(lf::folder_line(&files) as i32);
     ui.set_local_folder_line(format!("{folder_name} · {count}").into());
     ui.set_local_busy(busy);
-    let percent = percent.filter(|_| busy).map(|n| tr.invoke_percent(n as i32));
-    ui.set_local_percent(percent.unwrap_or_default());
+    ui.set_local_percent(percent.map(|n| tr.invoke_percent(n as i32)).unwrap_or_default());
 
     let (list_on, sort) = match lock_db() {
         Some(db) => (lf::list_view_on_from_db(&db), lf::list_sort_from_db(&db)),
         None => (false, ListSort::Name),
     };
     ui.set_local_view(i32::from(list_on));
-    let sorts = [ListSort::Name, ListSort::Length, ListSort::MostPlayed, ListSort::LeastPlayed];
-    ui.set_local_sort(sorts.iter().position(|s| *s == sort).unwrap_or(0) as i32);
+    ui.set_local_sort(ListSort::ORDER.iter().position(|s| *s == sort).unwrap_or(0) as i32);
 
     let file_row = |f: &meditate_core::db::LocalGuidedFile, with_folder: bool| {
-        let mut parts = Vec::new();
-        let folder = lf::folder_label(&f.rel_path);
-        if with_folder && !folder.is_empty() {
-            parts.push(folder);
-        }
-        parts.push(local_length_text(ui, f.duration_secs));
-        parts.push(match f.play_count {
+        let lf::FileParts { folder, secs, plays } = lf::file_parts(f, with_folder);
+        let plays = match plays {
             0 => tr.invoke_never_played().to_string(),
             n => tr.invoke_played_n(n as i32).to_string(),
-        });
+        };
+        let parts: Vec<String> =
+            folder.into_iter().chain([meditate_core::format::format_duration_brief(secs), plays]).collect();
         LocalRow {
             is_folder: false,
             key: f.id.to_string().into(),
@@ -1556,88 +1496,72 @@ fn refresh_local_page(ui: &MainWindow) {
 }
 
 /// Each tick: adopt a chosen folder, a finished walk and read
-/// lengths. A pick waiting for its length gets it, or is dropped
-/// with a message when the file can't be read.
-fn poll_local_folder(ui: &MainWindow, guided_sel: &RefCell<GuidedChoice>) {
+/// lengths, then say how a finished scan went.
+fn poll_local_folder(ui: &MainWindow, events: &[app::Event]) {
+    use meditate_core::local_folder::{Read, ScanReport};
     let Some(app) = android_app() else { return };
     let mut changed = false;
-    if let Some(tree) = guided::take_folder_pick(app) {
-        local_save(ui, "set folder", |db| db.set_local_folder(&tree));
-        LOCAL_FOLDER.with(|l| {
-            let mut l = l.borrow_mut();
-            l.dir.clear();
-            l.unreachable = false;
-        });
-        local_scan();
+    // A new folder or walk: its rows change, not only lengths.
+    let mut rows = false;
+    // Not saved ("Save failed"): the old folder stays as it was, as on Linux.
+    let picked = guided::take_folder_pick(app);
+    if picked.is_some_and(|tree| local_save(ui, "set folder", |db| db.set_local_folder(&tree)).is_some()) {
+        LOCAL_DIR.with_borrow_mut(String::clear);
+        LOCAL_JOB.with_borrow_mut(|j| j.folder_chosen());
+        local_scan(false);
         changed = true;
+        rows = true;
     }
-    if let Some(scan) = guided::take_local_scan(app) {
-        // The walk belongs to the folder it started on, which may no
-        // longer be the chosen one.
-        let walked = LOCAL_FOLDER.with(|l| l.borrow().scanning.clone());
-        // A failed write is not an unreachable folder: it says "Save failed".
-        // Still scanning while it saves, so a failure counts for this refresh.
-        let reachable = walked
-            .as_deref()
-            .map(|root| local_save(ui, "apply scan", |db| db.apply_local_scan(root, &scan)).unwrap_or(true));
-        LOCAL_FOLDER.with(|l| l.borrow_mut().scanning = None);
-        let current = local_root();
-        if walked.is_some() && walked == current {
-            LOCAL_FOLDER.with(|l| l.borrow_mut().unreachable = reachable == Some(false));
-        } else {
-            local_scan();
-        }
-        if let Some(root) = walked.filter(|_| reachable == Some(true)) {
-            let unread = local_files(&root)
-                .into_iter()
-                .filter(|f| !f.missing && f.duration_secs.is_none())
-                .map(|f| (f.id, f.rel_path))
-                .collect();
-            read_local_lengths(ui, &root, unread);
-        }
-        changed = true;
-    }
-    if let Some(lengths) = guided::take_local_lengths(app) {
-        local_save(ui, "lengths", |db| {
-            lengths.iter().try_for_each(|(id, secs)| match secs {
-                Some(secs) => db.set_local_file_duration(*id, *secs),
-                None => Ok(()),
-            })
-        });
-        LOCAL_FOLDER.with(|l| {
-            let mut l = l.borrow_mut();
-            for (id, secs) in &lengths {
-                l.reading.remove(id);
-                l.progress.finished(*id);
-                if secs.is_none() {
-                    l.failed.insert(*id);
+    for event in events {
+        match event {
+            app::Event::Scan(raw) => {
+                // The walk belongs to the folder it started on, which may
+                // no longer be the chosen one.
+                let Some(walked) = LOCAL_JOB.with_borrow(|j| j.walking().map(str::to_string)) else { continue };
+                let scan = crate::app::parse_local_scan(raw);
+                // A failed write is not an unreachable folder: it says "Save failed".
+                let stored = local_save(ui, "apply scan", |db| db.apply_local_scan(&walked, &scan)).ok_or(());
+                if LOCAL_JOB.with_borrow_mut(|j| j.scan_done(stored, local_root().as_deref())) {
+                    local_scan(false);
+                }
+                rows = true;
+            }
+            app::Event::Length(id, secs) => {
+                // Core stores it by its rule; a failed save of one that counts says so.
+                if local_save(ui, "length", |db| LOCAL_JOB.with_borrow_mut(|j| j.finish_read(db, *id, *secs))).is_none() {
+                    LOCAL_JOB.with_borrow_mut(|j| j.length_done(*id, Read::Dropped));
                 }
             }
-        });
-        let waiting = guided_sel.borrow().waiting_for_length();
-        if let Some((id, secs)) = waiting.and_then(|id| lengths.iter().rev().find(|(other, _)| *other == id)) {
-            guided_sel.borrow_mut().length_read(*id, *secs);
-            show_guided_sel(ui, &guided_sel.borrow());
-            if secs.is_none() {
-                show_notice(ui, ui.global::<Tr>().invoke_couldnt_read_audio(), None, 4);
-            }
+            _ => continue,
         }
         changed = true;
     }
-    if changed {
-        let refreshed = LOCAL_FOLDER.with(|l| {
-            let mut l = l.borrow_mut();
-            let (busy, unreachable) = (l.busy(), l.unreachable);
-            l.progress.settle(busy, unreachable)
-        });
-        if refreshed {
-            show_notice(ui, ui.global::<Tr>().invoke_folder_refreshed(), None, 4);
-        }
-        if ui.get_local_page() {
-            refresh_local_page(ui);
-        }
-        refresh_guided_files(ui);
+    let now = meditate_core::time::boot_time_now();
+    let (last, due) = LOCAL_REDRAW.get();
+    let second_gone = now >= last + Duration::from_secs(1);
+    if !(changed || due && second_gone) {
+        return;
     }
+    if changed {
+        // A file queued again while its old version was read goes now.
+        read_local_lengths(ui);
+        let tr = ui.global::<Tr>();
+        match LOCAL_JOB.with_borrow_mut(|j| j.settle()) {
+            Some(ScanReport::Refreshed) => show_notice(ui, tr.invoke_folder_refreshed(), None, 4),
+            Some(ScanReport::Unreadable(n)) => show_notice(ui, tr.invoke_n_unreadable(n as i32), None, 4),
+            None => {}
+        }
+    }
+    // While lengths come in, the pages redraw at most once a second (as on Linux).
+    if changed && !rows && !second_gone && LOCAL_JOB.with_borrow(|j| j.busy()) {
+        LOCAL_REDRAW.set((last, true));
+        return;
+    }
+    LOCAL_REDRAW.set((now, false));
+    if ui.get_local_page() {
+        refresh_local_page(ui);
+    }
+    refresh_guided_files(ui);
 }
 
 /// A single-value slot shared between UI callbacks.
@@ -3026,6 +2950,54 @@ thread_local! {
     static AUTO_FINISHED: Cell<bool> = const { Cell::new(false) };
 }
 
+/// What Start would start in `mode`: the session's shape and, in
+/// Guided, the file. None when nothing can start (a 0 s Timer, no
+/// Guided file).
+fn session_shape(
+    ui: &MainWindow,
+    mode: TimerMode,
+    guided: &GuidedChoice,
+) -> Option<(meditate_core::session::SessionShape, Option<GuidedPick>)> {
+    // The guided file goes with a Guided session only.
+    let pick = meditate_core::SessionMode::from(mode).guided_file(guided.pick()).cloned();
+    if mode == TimerMode::Guided && pick.is_none() {
+        return None;
+    }
+    let secs = match &pick {
+        Some(g) => g.duration_secs,
+        None => u32::try_from(configured_duration(ui).as_secs()).unwrap_or(u32::MAX),
+    };
+    let shape = meditate_core::session::SessionShape::new(mode.into(), ui.get_stopwatch_on(), secs, shown_breath_pattern(ui))?;
+    Some((shape, pick))
+}
+
+/// Start the session, with the settings as they are now (a Guided
+/// one once its track plays).
+fn begin_session(
+    ui: &MainWindow,
+    state: &Rc<RefCell<AppState>>,
+    shape: meditate_core::session::SessionShape,
+    pick: Option<&GuidedPick>,
+    now: Duration,
+) {
+    // An Undo would change the running session's settings:
+    // every snackbar goes, a pending one is committed.
+    finish_notice(ui);
+    // The real settings from the DB, so core has the bell
+    // config, like GTK's `on_start`.
+    let settings = match lock_db() {
+        Some(db) => meditate_core::session::SessionSettings::from_db(&db, shape),
+        None => meditate_core::session::SessionSettings { shape, ..Default::default() },
+    };
+    let started = app::Started {
+        unix_start: meditate_core::time::unix_now(),
+        guided_file: pick.and_then(|g| g.uuid.clone()).map(meditate_core::db::GuidedFileUuid::new),
+        guided_name: pick.map(|g| g.name.clone()),
+        local_file: pick.and_then(|g| g.local.as_ref()).map(|l| l.id),
+    };
+    apply(ui, state, |s| s.start_session(settings, started, now));
+}
+
 /// Run a session transition and carry out what follows from it: the
 /// effects and the notice; across a start, the first snapshot and the
 /// heartbeat; across an end, the held snapshot and Auto-Finish's save;
@@ -3842,6 +3814,16 @@ fn bell_names_changed(ui: &MainWindow) {
     ui.set_ie_pattern_name(pattern_name(ui, ui.get_ie_pattern_uuid().as_str()).into());
 }
 
+/// A waiting Start is off: the mode or the file changed, or the app
+/// left the screen. No session, no message.
+fn cancel_opening() {
+    if guided::opening_session().is_some() {
+        if let Some(app) = android_app() {
+            guided::stop(app);
+        }
+    }
+}
+
 /// Show the current Guided file (or none) on the Setup row: name,
 /// length for the hero, the Local Folder line, and the Start gate.
 /// Mirrors GTK's `refresh_guided_selected_row`.
@@ -3857,22 +3839,22 @@ fn show_guided_sel(ui: &MainWindow, choice: &GuidedChoice) {
         write_ok(ui, "guided.remember", Some(res));
     }
     ui.set_guided_selected_key(key.clone().unwrap_or_default().into());
-    ui.set_guided_duration_secs(sel.and_then(|s| s.duration_secs).map_or(0, |secs| secs as i32));
+    ui.set_guided_duration_secs(sel.map_or(0, |s| s.duration_secs as i32));
     // Import is off for library files and for Local Folder files,
     // which are played in place.
     ui.set_guided_pick_in_library(key.is_some());
-    ui.set_guided_reading(sel.is_some_and(GuidedPick::reading_length));
+    // Another file chosen while Start opens one: that open is off.
+    if guided::opening_session().is_some_and(|path| Some(path.as_str()) != sel.map(|s| s.path.as_str())) {
+        cancel_opening();
+    }
     let subtitle = sel
-        .filter(|s| s.local_id.is_some())
-        .map(|s| {
+        .and_then(|s| Some((s, s.local.as_ref()?)))
+        .map(|(s, local)| {
             let tr = ui.global::<Tr>();
-            let length = match s.duration_secs {
-                None => tr.invoke_reading_length().to_string(),
-                Some(secs) => meditate_core::format::format_duration_brief(secs),
-            };
-            match s.folder.as_deref() {
-                None | Some("") => format!("{} · {length}", tr.invoke_local_folder()),
-                Some(folder) => format!("{} · {folder} · {length}", tr.invoke_local_folder()),
+            let length = meditate_core::format::format_duration_brief(s.duration_secs);
+            match local.folder.as_str() {
+                "" => format!("{} · {length}", tr.invoke_local_folder()),
+                folder => format!("{} · {folder} · {length}", tr.invoke_local_folder()),
             }
         })
         .unwrap_or_default();
@@ -4077,24 +4059,14 @@ fn build_ui() -> MainWindow {
                 apply(&ui, &state, |s| s.pause_or_resume(now));
                 return;
             }
+            // Space, a media key or the widget skip the greyed Start: a
+            // track still opening starts nothing again.
+            if guided::opening_session().is_some() {
+                return;
+            }
             let mode = current_mode.get();
-            // The guided file goes with a Guided session only.
-            let sel = guided_sel.borrow();
-            let pick = meditate_core::SessionMode::from(mode).guided_file(sel.pick());
-            // Guided: the length of the file that plays (Start waits while it is read).
-            let secs = match pick {
-                Some(g) => g.duration_secs.unwrap_or(0),
-                None => u32::try_from(configured_duration(&ui).as_secs()).unwrap_or(u32::MAX),
-            };
-            let pattern = shown_breath_pattern(&ui);
-            // Start is disabled for a 0 s Timer or Box Breath.
-            let Some(shape) = meditate_core::session::SessionShape::new(
-                mode.into(),
-                ui.get_stopwatch_on(),
-                secs,
-                pattern,
-            ) else {
-                // Only a Guided file whose length couldn't be read gets here.
+            let Some((shape, pick)) = session_shape(&ui, mode, &guided_sel.borrow()) else {
+                // Only a Guided file of 0 s gets here (Start is off otherwise).
                 if mode == TimerMode::Guided {
                     show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
                 }
@@ -4103,42 +4075,19 @@ fn build_ui() -> MainWindow {
             // No preview plays into the session (a Manage Files preview
             // shares the guided player, so before the track starts).
             stop_all_previews(&ui);
-            // Guided: start the track first. An unplayable file starts no
-            // session, like GTK's audio-first start and its "Couldn't
-            // start playback" toast.
-            if mode == TimerMode::Guided {
-                let started = android_app().is_some_and(|app| {
-                    pick.is_some_and(|sel| {
-                        // A Local Folder file plays from its content address.
-                        let source = match sel.root.as_deref() {
-                            None => Some(sel.path.clone()),
-                            Some(root) => guided::local_document_address(app, root, &sel.path),
-                        };
-                        source.is_some_and(|source| guided::play(app, &source))
-                    })
-                });
-                if !started {
+            // Guided: open the track first; the session starts once it
+            // plays (the tick's `StartSession`). An unplayable file starts
+            // no session, like GTK's audio-first start.
+            if let Some(pick) = pick {
+                let tree = pick.local.as_ref().map(|l| l.root.as_str());
+                if !android_app().is_some_and(|app| guided::play(app, &pick.path, tree, true)) {
                     show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
                     return;
                 }
+                ui.set_guided_opening(true);
+                return;
             }
-            // An Undo would change the running session's settings:
-            // every snackbar goes, a pending one is committed.
-            finish_notice(&ui);
-            // The real settings from the DB, so core has the bell
-            // config, like GTK's `on_start`.
-            let settings = match lock_db() {
-                Some(db) => meditate_core::session::SessionSettings::from_db(&db, shape),
-                None => meditate_core::session::SessionSettings { shape, ..Default::default() },
-            };
-            let started = app::Started {
-                unix_start: meditate_core::time::unix_now(),
-                guided_file: pick.and_then(|g| g.uuid.clone()).map(meditate_core::db::GuidedFileUuid::new),
-                guided_name: pick.map(|g| g.name.clone()),
-                local_file: pick.and_then(|g| g.local_id),
-            };
-            drop(sel);
-            apply(&ui, &state, |s| s.start_session(settings, started, now));
+            begin_session(&ui, &state, shape, None, now);
         });
     }
 
@@ -4232,6 +4181,8 @@ fn build_ui() -> MainWindow {
                 if try_widget_deep_link(&ui, &timer_session_secs, &state) {
                     return;
                 }
+                // Every Kotlin signal since the last tick (MeditateEvents).
+                let events = android_app().map(guided::take_events).unwrap_or_default();
                 // Guided SAF-pick result (GM-2): the picker
                 // Activity dropped a file → adopt it as the
                 // current selection. Single-consumption file, so
@@ -4244,7 +4195,7 @@ fn build_ui() -> MainWindow {
                 );
                 // Local Folder: a chosen folder, a finished walk,
                 // lengths read.
-                poll_local_folder(&ui, &guided_sel);
+                poll_local_folder(&ui, &events);
                 // Bell-sound pick (BI): a target="bell" pick
                 // routes straight into the shared import dialog.
                 if let Some(app) = android_app() {
@@ -4444,8 +4395,12 @@ fn build_ui() -> MainWindow {
                     pending_finalize
                 {
                     if let Some(app) = android_app() {
-                        let result =
-                            guided::take_import_result(app, &uuid);
+                        let result = events.iter().find_map(|event| match event {
+                            app::Event::ImportResult(run, raw) if *run == uuid => {
+                                Some(meditate_core::sound::parse_import_result(raw))
+                            }
+                            _ => None,
+                        });
                         if result.is_none() {
                             // Still transcoding — feed the
                             // Converting… button's fill.
@@ -4492,45 +4447,18 @@ fn build_ui() -> MainWindow {
                         }
                     }
                 }
-                // Guided audio reached its natural end (GM-3):
-                // force Overtime now → end bell fires exactly at
-                // the track end, robust to a probe-vs-real
-                // length mismatch. `enter_overtime` is a no-op
-                // if the tick already crossed the probed length.
                 if let Some(app) = android_app() {
-                    if guided::take_eos(app) {
-                        // A Manage-Files preview that played to its
-                        // natural end shares the MeditateGuided
-                        // slot + the same eos drop-file. Revert the
-                        // row's Stop→Play icon; enter_overtime does
-                        // nothing then (no live session).
-                        if !ui
-                            .get_guided_manage_preview_uuid()
-                            .is_empty()
-                        {
-                            ui.set_guided_manage_preview_uuid(
-                                "".into(),
-                            );
-                        }
-                        apply(&ui, &state, |s| s.enter_overtime(now_since_epoch()));
-                    }
-                    // Guided track lost audio focus (incoming call
-                    // / another media app): route through the same
-                    // pause transition as the Pause button so the
-                    // timer and the track pause together. Running-
-                    // only — a loss while already Paused must not
-                    // toggle back to Running. No auto-resume on
-                    // regain; the user resumes deliberately.
-                    if guided::take_focus_loss(app)
-                        && state.borrow().is_running()
-                    {
-                        apply(&ui, &state, |s| s.pause_or_resume(now_since_epoch()));
-                    }
                     // A button in the media control, or the headphones'
-                    // play/pause, goes through the running page's own buttons.
-                    let tap = state.borrow().is_active().then(|| service::take_tap(app)).flatten();
-                    let tap = tap.and_then(|code| app::session_tap(&state.borrow(), ui.get_note_text().is_empty(), now_since_epoch(), code));
-                    if let Some((code, pulse)) = tap {
+                    // play/pause, goes through the running page's own buttons;
+                    // before a session starts this tick, so an old one's tap
+                    // never reaches it.
+                    let taps = events.iter().filter_map(|e| match e {
+                        app::Event::SessionTap(code) => Some(*code),
+                        _ => None,
+                    });
+                    for code in taps.filter(|_| state.borrow().is_active()) {
+                        let tap = app::session_tap(&state.borrow(), ui.get_note_text().is_empty(), now_since_epoch(), code);
+                        let Some((code, pulse)) = tap else { continue };
                         ui.invoke_release_note();
                         if code == app::MEDIA_DISCARD {
                             ui.invoke_discard_tap();
@@ -4542,6 +4470,79 @@ fn build_ui() -> MainWindow {
                             haptics::vibrate_waveform(app, &[(1.0, 60)]);
                         }
                     }
+                }
+                // The guided track's events, for the playback they
+                // belong to (`app::GuidedPlayer`).
+                for event in &events {
+                    use app::PlayerAction;
+                    let tr = ui.global::<Tr>();
+                    match guided::on_event(event) {
+                        PlayerAction::StartSession => {
+                            let shape = session_shape(&ui, current_mode.get(), &guided_sel.borrow());
+                            match shape {
+                                Some((shape, pick)) => begin_session(&ui, &state, shape, pick.as_ref(), now_since_epoch()),
+                                // The setup changed without cancelling: play nothing.
+                                None => {
+                                    if let Some(app) = android_app() {
+                                        guided::stop(app);
+                                    }
+                                    show_notice(&ui, tr.invoke_playback_failed(), None, 4);
+                                }
+                            }
+                        }
+                        PlayerAction::OpenFailed { slow, session } => {
+                            if !session {
+                                ui.set_guided_manage_preview_uuid("".into());
+                            }
+                            let text = if slow { tr.invoke_file_too_slow() } else { tr.invoke_playback_failed() };
+                            show_notice(&ui, text, None, 4);
+                        }
+                        // A Manage Files preview that played to its end:
+                        // its row shows Play again. A session's track: Overtime
+                        // now, so the end bell rings at the track's end, robust
+                        // to a probe-vs-real length mismatch.
+                        PlayerAction::Ended { session: false } => ui.set_guided_manage_preview_uuid("".into()),
+                        PlayerAction::Ended { session: true } => {
+                            apply(&ui, &state, |s| s.enter_overtime(now_since_epoch()));
+                        }
+                        PlayerAction::Failed { session: false } => {
+                            ui.set_guided_manage_preview_uuid("".into());
+                            show_notice(&ui, tr.invoke_playback_failed(), None, 4);
+                        }
+                        // As on Linux: the broken player is gone, the session
+                        // pauses and says so, and Resume runs on without sound.
+                        PlayerAction::Failed { session: true } => {
+                            if state.borrow().is_running() {
+                                apply(&ui, &state, |s| s.pause_or_resume(now_since_epoch()));
+                            }
+                            show_notice(&ui, tr.invoke_guided_stopped(), None, 4);
+                        }
+                        // A call or another media app took the audio: the
+                        // timer and the track pause together, Running only.
+                        // No auto-resume; the user resumes deliberately.
+                        PlayerAction::FocusLoss => {
+                            if state.borrow().is_running() {
+                                apply(&ui, &state, |s| s.pause_or_resume(now_since_epoch()));
+                            }
+                        }
+                        // A call or another app took the audio: an opening track
+                        // doesn't start (Start says so, as when Android refuses
+                        // the audio at the tap), a preview stops.
+                        PlayerAction::Cancel { session } => {
+                            if let Some(app) = android_app() {
+                                guided::stop(app);
+                            }
+                            if session {
+                                show_notice(&ui, tr.invoke_playback_failed(), None, 4);
+                            } else {
+                                ui.set_guided_manage_preview_uuid("".into());
+                            }
+                        }
+                        PlayerAction::Ignore => {}
+                    }
+                }
+                ui.set_guided_opening(guided::opening_session().is_some());
+                if let Some(app) = android_app() {
                     send_media_buttons(app, &ui, &state.borrow());
                 }
             }
@@ -4698,6 +4699,9 @@ fn build_ui() -> MainWindow {
         let guided_sel = guided_sel.clone();
         ui.on_mode_changed(move |idx| {
             let new_mode = TimerMode::from_chip_index(idx);
+            if new_mode != current_mode.get() {
+                cancel_opening();
+            }
             current_mode.set(new_mode);
             if let Some(ui) = weak.upgrade() {
                 let core_mode: meditate_core::SessionMode = new_mode.into();
@@ -4718,7 +4722,7 @@ fn build_ui() -> MainWindow {
                 // Guided starred-files list (GM-F3).
                 if new_mode == TimerMode::Guided {
                     refresh_guided_files(&ui);
-                    local_scan();
+                    local_scan(false);
                 }
                 // End Bell is per-mode (2026-07-17) — reload its
                 // rows for the newly-shown mode.
@@ -4761,7 +4765,7 @@ fn build_ui() -> MainWindow {
                 let Some((path, name, secs)) = guided_sel
                     .borrow()
                     .pick()
-                    .map(|s| (s.path.clone(), s.name.clone(), s.duration_secs.unwrap_or(0)))
+                    .map(|s| (s.path.clone(), s.name.clone(), s.duration_secs))
                 else {
                     return; // no pick → button shouldn't be live
                 };
@@ -4801,7 +4805,7 @@ fn build_ui() -> MainWindow {
                     "guided",
                     &format!(
                         "select starred: {} ({}s)",
-                        sel.name, sel.duration_secs.unwrap_or(0),
+                        sel.name, sel.duration_secs,
                     ),
                 );
                 guided_sel.borrow_mut().select(Some(sel));
@@ -4940,8 +4944,8 @@ fn build_ui() -> MainWindow {
                         return;
                     }
                     // Kick off the Kotlin transcode worker; the result
-                    // lands via the tick-loop poll (guided_import_finalize
-                    // + guided::take_import_result). Mirrors GTK's import
+                    // comes as an `ImportResult` event the tick matches with
+                    // guided_import_finalize. Mirrors GTK's import
                     // button spawning `do_import_io`.
                     let Some((src, secs)) = guided_import_src.borrow_mut().take() else { return; };
                     let Some(app) = android_app() else { return; };
@@ -4986,7 +4990,6 @@ fn build_ui() -> MainWindow {
                 // waiting; a result it wrote just before is dropped.
                 if let Some((_, uuid, ..)) = guided_import_finalize.borrow_mut().take() {
                     guided::request_import_cancel(app, &uuid);
-                    let _ = guided::take_import_result(app, &uuid);
                 }
             }
             if let Some((_, dest, _)) = guided_import_converted.borrow_mut().take() {
@@ -5006,10 +5009,10 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_local_folder_tap(move || {
             if let Some(ui) = weak.upgrade() {
-                LOCAL_FOLDER.with(|l| l.borrow_mut().dir.clear());
+                LOCAL_DIR.with_borrow_mut(String::clear);
+                local_scan(false);
                 refresh_local_page(&ui);
                 ui.set_local_page(true);
-                local_scan();
             }
         });
     }
@@ -5017,12 +5020,11 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_local_back(move || {
             if let Some(ui) = weak.upgrade() {
-                let up = LOCAL_FOLDER.with(|l| {
-                    let mut l = l.borrow_mut();
-                    if l.dir.is_empty() {
+                let up = LOCAL_DIR.with_borrow_mut(|dir| {
+                    if dir.is_empty() {
                         return false;
                     }
-                    l.dir = l.dir.rsplit_once('/').map(|(parent, _)| parent.to_string()).unwrap_or_default();
+                    *dir = dir.rsplit_once('/').map(|(parent, _)| parent.to_string()).unwrap_or_default();
                     true
                 });
                 if up {
@@ -5036,14 +5038,7 @@ fn build_ui() -> MainWindow {
     {
         let weak = ui.as_weak();
         ui.on_local_refresh(move || {
-            local_scan();
-            // Only a refresh that runs gets its snackbar.
-            LOCAL_FOLDER.with(|l| {
-                let mut l = l.borrow_mut();
-                if l.busy() {
-                    l.progress.tap();
-                }
-            });
+            local_scan(true);
             if let Some(ui) = weak.upgrade() {
                 refresh_local_page(&ui);
             }
@@ -5071,12 +5066,7 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_local_sort_changed(move |idx| {
             use meditate_core::local_folder::ListSort;
-            let sort = match idx {
-                1 => ListSort::Length,
-                2 => ListSort::MostPlayed,
-                3 => ListSort::LeastPlayed,
-                _ => ListSort::Name,
-            };
+            let sort = ListSort::ORDER.get(idx as usize).copied().unwrap_or(ListSort::Name);
             if let Some(ui) = weak.upgrade() {
                 local_save(&ui, "sort", |db| meditate_core::local_folder::set_list_sort(db, sort));
                 refresh_local_page(&ui);
@@ -5089,7 +5079,7 @@ fn build_ui() -> MainWindow {
         ui.on_local_row_tap(move |is_folder, key| {
             let Some(ui) = weak.upgrade() else { return };
             if is_folder {
-                LOCAL_FOLDER.with(|l| l.borrow_mut().dir = key.to_string());
+                LOCAL_DIR.set(key.to_string());
                 refresh_local_page(&ui);
                 return;
             }
@@ -5242,7 +5232,8 @@ fn build_ui() -> MainWindow {
                     refresh_guided_manage(&ui);
                     return;
                 };
-                if !guided::play(app, &path) {
+                // A file that then fails to open says so from the tick.
+                if !guided::play(app, &path, None, false) {
                     // The failed start already silenced the playing row.
                     ui.set_guided_manage_preview_uuid("".into());
                     show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
@@ -8812,6 +8803,8 @@ fn android_main(android_app: slint::android::AndroidApp) {
             }
             PollEvent::Main(MainEvent::Pause) => {
                 APP_IN_FOREGROUND.store(false, std::sync::atomic::Ordering::Relaxed);
+                // A session can't start its service from the background.
+                cancel_opening();
                 // Android may kill the app in the background: a pending
                 // Undo is final now, or a delete would never happen.
                 if let Some(ui) = NOTICE_WINDOW.with_borrow(slint::Weak::upgrade) {

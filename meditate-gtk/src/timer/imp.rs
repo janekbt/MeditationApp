@@ -563,12 +563,12 @@ impl TimerView {
                     // Core drops a late result and gives back the choice a failed one replaced.
                     let mut choice = imp.guided.borrow_mut();
                     let changed = match picked {
-                        OpenFile::Reading(pick) => {
-                            choice.open_file(pick);
+                        OpenFile::Reading { name, path } => {
+                            choice.open_file(name, path);
                             true
                         }
-                        OpenFile::Read(pick) => choice.open_file_read(&pick.path, pick.duration_secs),
-                        OpenFile::Failed(pick) => choice.open_file_read(&pick.path, None),
+                        OpenFile::Read(pick) => choice.open_file_read(&pick.path, Some(pick.duration_secs)),
+                        OpenFile::Failed { path } => choice.open_file_read(&path, None),
                     };
                     drop(choice);
                     if !changed {
@@ -653,8 +653,7 @@ impl TimerView {
                 }));
             },
         ));
-        // A scan or a length read: refresh Starred Files, and finish a
-        // pick that was waiting for its length.
+        // A scan or a length read: refresh Starred Files.
         let weak = obj.downgrade();
         crate::local_folder::on_change(move || {
             let Some(this) = weak.upgrade() else { return false };
@@ -1215,7 +1214,7 @@ impl TimerView {
             self.rebuild_starred_guided_list();
             self.refresh_guided_selected_row();
             if let Some(app) = self.get_app() {
-                crate::local_folder::scan(&app);
+                crate::local_folder::scan(&app, false);
             }
         } else {
             self.rebuild_starred_presets_list();
@@ -1335,7 +1334,7 @@ impl TimerView {
         // zero. When stopwatch is off the mode-specific target shows
         // (Timer's countdown, Box Breath's session duration, Guided's
         // picked file length).
-        let guided_duration_secs = self.guided.borrow().pick().and_then(|p| p.duration_secs).unwrap_or(0);
+        let guided_duration_secs = self.guided.borrow().pick().map_or(0, |p| p.duration_secs);
         let label = meditate_core::format::idle_hero_label_from_modes(
             self.current_mode().into(),
             meditate_core::bells::DisplayMode::from_stopwatch_flag(
@@ -1447,9 +1446,8 @@ impl TimerView {
         let target_secs = match mode {
             TimerMode::Timer => self.countdown_target_secs.get(),
             TimerMode::Breathing => self.breathing_session_secs.get(),
-            // Start waits while the length is read, so `None` never starts.
             TimerMode::Guided => match &pick {
-                Some(pick) => pick.duration_secs.unwrap_or(0),
+                Some(pick) => pick.duration_secs,
                 None => return,
             },
         };
@@ -1787,7 +1785,7 @@ impl TimerView {
         };
         // A file from the Local Folder: the save counts its play.
         let local_file_id = if mode == TimerMode::Guided {
-            self.guided.borrow().pick().and_then(|p| p.local_id)
+            self.guided.borrow().pick().and_then(|p| p.local.as_ref()).map(|l| l.id)
         } else {
             None
         };
@@ -2552,7 +2550,8 @@ impl TimerView {
         found: bool,
     ) -> adw::ActionRow {
         let detail = if found {
-            crate::local_folder::length_text(file.duration_secs)
+            // Found means its length is read.
+            crate::guided::format_duration_brief(file.duration_secs.unwrap_or_default())
         } else {
             gettext("not found")
         };
@@ -2603,20 +2602,27 @@ impl TimerView {
     /// label to "Open New File" when a pick is already populated, so
     /// the user understands tapping it replaces the selection.
     pub fn refresh_guided_selected_row(&self) {
-        let pick = self.guided.borrow().pick().cloned();
-        let has_pick = pick.is_some();
-        match pick.as_ref() {
-            Some(pick) => {
-                self.guided_selected_row.set_title(&glib::markup_escape_text(&pick.name));
-                let length = match pick.duration_secs {
-                    None => gettext("Reading length"),
-                    Some(secs) => crate::guided::format_duration_brief(secs),
-                };
-                let subtitle = match pick.folder.as_deref() {
+        let (pick, reading) = {
+            let choice = self.guided.borrow();
+            (choice.pick().cloned(), choice.reading().map(|r| r.name.clone()))
+        };
+        let has_pick = pick.is_some() || reading.is_some();
+        let shown = match (&reading, &pick) {
+            (Some(name), _) => Some((name.as_str(), gettext("Reading length"))),
+            (None, Some(pick)) => {
+                let length = crate::guided::format_duration_brief(pick.duration_secs);
+                let subtitle = match pick.local.as_ref().map(|l| l.folder.as_str()) {
                     None => length,
                     Some("") => format!("{} · {length}", gettext("Local folder")),
                     Some(folder) => format!("{} · {folder} · {length}", gettext("Local folder")),
                 };
+                Some((pick.name.as_str(), subtitle))
+            }
+            (None, None) => None,
+        };
+        match shown {
+            Some((name, subtitle)) => {
+                self.guided_selected_row.set_title(&glib::markup_escape_text(name));
                 self.guided_selected_row.set_subtitle(&glib::markup_escape_text(&subtitle));
                 self.guided_selected_row.remove_css_class("dim-label");
             }
@@ -2637,7 +2643,7 @@ impl TimerView {
         });
         // Import takes an Open File pick with its length read: a library
         // file is imported already, a Local Folder file plays in place.
-        let open_file = pick.as_ref().is_some_and(|p| p.key().is_none() && !p.reading_length());
+        let open_file = pick.as_ref().is_some_and(|p| p.key().is_none());
         self.import_file_btn.set_sensitive(open_file);
         self.refresh_start_sensitive(self.current_mode());
         self.mark_selected_starred_row();
@@ -2669,14 +2675,14 @@ impl TimerView {
         self.refresh_hero_for_idle();
     }
 
-    /// Start waits while a Local Folder file's length is being read.
+    /// Start waits while an Open File pick's length is being read.
     fn refresh_start_sensitive(&self, mode: TimerMode) {
         self.start_btn.set_sensitive(!self.guided_reading(mode));
     }
 
     /// Guided, and the file's length is still being read: Start waits.
     fn guided_reading(&self, mode: TimerMode) -> bool {
-        mode == TimerMode::Guided && self.guided.borrow().pick().is_some_and(meditate_core::guided::GuidedPick::reading_length)
+        mode == TimerMode::Guided && self.guided.borrow().reading().is_some()
     }
 
     /// The selected library file was renamed or deleted (Manage Files,
@@ -2707,26 +2713,6 @@ impl TimerView {
     fn on_local_folder_change(&self) {
         if self.current_mode() == TimerMode::Guided {
             self.rebuild_starred_guided_list();
-        }
-        let waiting = self.guided.borrow().waiting_for_length();
-        let Some(id) = waiting else { return };
-        let Some(app) = self.get_app() else { return };
-        if crate::local_folder::length_failed(id) {
-            self.guided.borrow_mut().length_read(id, None);
-            self.refresh_guided_selected_row();
-            self.refresh_hero_for_idle();
-            crate::db::show_in_view(gettext("Couldn't read audio file"));
-            return;
-        }
-        let secs = app
-            .with_db(|db| meditate_core::db::find_local_file_from_db(db, id))
-            .and_then(Result::ok)
-            .flatten()
-            .and_then(|f| f.duration_secs);
-        if let Some(secs) = secs {
-            self.guided.borrow_mut().length_read(id, Some(secs));
-            self.refresh_guided_selected_row();
-            self.refresh_hero_for_idle();
         }
     }
 

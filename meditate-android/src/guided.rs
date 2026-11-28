@@ -23,25 +23,11 @@ const IMPORT_CLASS_DOTTED: &str =
     "io.github.janekbt.Meditate.MeditateGuidedImport";
 const LOCAL_CLASS_DOTTED: &str =
     "io.github.janekbt.Meditate.MeditateLocalFolder";
-/// Local Folder drop files (MeditateFilePickerActivity's "folder"
-/// route and MeditateLocalFolder): the chosen tree's address, the
-/// walk, and the lengths read so far.
+const EVENTS_CLASS_DOTTED: &str =
+    "io.github.janekbt.Meditate.MeditateEvents";
+/// The chosen tree's address, from MeditateFilePickerActivity's
+/// "folder" route.
 const LOCAL_PICK_FILENAME: &str = "local_folder_pick";
-const LOCAL_SCAN_FILENAME: &str = "local_folder_scan";
-const LOCAL_LENGTHS_FILENAME: &str = "local_folder_lengths";
-// The import files carry the import's uuid (`<name>.<uuid>`, the
-// dest's file stem), so a cancelled worker that is still copying can
-// never read the next import's cancel flag or write its result.
-/// Written by `MeditateGuidedImport` when the background transcode
-/// finishes: "ok" or "err:<message>". Single-consumption.
-const IMPORT_RESULT_FILENAME: &str = "guided_import_result";
-/// Rewritten by `MeditateGuidedImport` with the transcode percent
-/// (0–99). Polled every tick, not consumed; the worker removes it.
-const IMPORT_PROGRESS_FILENAME: &str = "guided_import_progress";
-/// Written by Rust when the user taps Cancel mid-transcode; the
-/// Kotlin worker polls it each loop and aborts (deleting the
-/// partial dest), mirroring GTK's `cancel: &AtomicBool`.
-const IMPORT_CANCEL_FILENAME: &str = "guided_import_cancel";
 /// Drop-file the picker Activity writes: absolute path / display
 /// name / duration in whole seconds / optional no-audio marker —
 /// parsed by `meditate_core::sound::parse_pick`.
@@ -55,11 +41,6 @@ const EXPORT_RESULT_FILENAME: &str = "export_result";
 /// Written by the CSV-import OPEN_DOCUMENT flow:
 /// "<path>\n<kind>" with kind = meditate | insight.
 const CSV_PICK_FILENAME: &str = "csv_pick";
-/// Touched by `MeditateGuided`'s onCompletion/onError — the
-/// audio reached its natural end; the tick loop forces the
-/// session into Overtime (robust to a probe-vs-real mismatch).
-const EOS_FILENAME: &str = "guided_eos";
-const FOCUS_LOSS_FILENAME: &str = "guided_focus_loss";
 
 /// Launch the system audio picker (fire-and-forget). The result
 /// arrives asynchronously via the drop-file; poll
@@ -216,25 +197,39 @@ fn invoke_open(
 
 // ── Guided audio playback (MeditateGuided) ──────────────────────────
 
-/// Start playing the selected file. Supersedes any prior guided
-/// playback. Returns whether the track started; the caller starts
-/// no session when it didn't (GTK: "Couldn't start playback").
-pub fn play(app: &AndroidApp, path: &str) -> bool {
-    match invoke_play(app, path) {
-        Ok(true) => true,
-        Ok(false) => {
-            meditate_core::log("guided", &format!("play FAILED: unplayable {path}"));
-            false
-        }
-        Err(e) => {
-            meditate_core::log("guided", &format!("play FAILED: {e:?}"));
-            false
-        }
+thread_local! {
+    /// The one guided player's current playback (`app::GuidedPlayer`).
+    static PLAYER: std::cell::RefCell<crate::app::GuidedPlayer> = std::cell::RefCell::default();
+}
+
+/// Open `path` (a Local Folder file: `path` under `tree`) and play it
+/// once it is ready; a session's track (`session`) or a preview.
+/// Supersedes any prior playback. False when it couldn't start (the
+/// audio refused, a JNI failure); otherwise `on_event` says how it went.
+pub fn play(app: &AndroidApp, path: &str, tree: Option<&str>, session: bool) -> bool {
+    let n = PLAYER.with_borrow_mut(|p| p.open(session, path));
+    let started = invoke_play(app, path, tree, n);
+    if !matches!(started, Ok(true)) {
+        meditate_core::log("guided", &format!("play FAILED: {path} {started:?}"));
+        PLAYER.with_borrow_mut(crate::app::GuidedPlayer::stop);
+        return false;
     }
+    true
+}
+
+/// The file a waiting session start opens.
+pub fn opening_session() -> Option<String> {
+    PLAYER.with_borrow(|p| p.opening_session().map(str::to_string))
+}
+
+/// What a player event means for the current playback.
+pub fn on_event(event: &crate::app::Event) -> crate::app::PlayerAction {
+    PLAYER.with_borrow_mut(|p| p.on_event(event))
 }
 
 /// Pause / resume / stop the guided track in step with the
-/// session's pause/resume/stop. `stop` releases the player.
+/// session's pause/resume/stop. `stop` releases the player, and
+/// nothing of the stopped playback counts any more.
 pub fn pause(app: &AndroidApp) {
     if let Err(e) = invoke_player_noarg(app, "pauseAudio") {
         meditate_core::log("guided", &format!("pauseAudio FAILED: {e:?}"));
@@ -246,33 +241,37 @@ pub fn resume(app: &AndroidApp) {
     }
 }
 pub fn stop(app: &AndroidApp) {
+    PLAYER.with_borrow_mut(crate::app::GuidedPlayer::stop);
     if let Err(e) = invoke_player_noarg(app, "stopAudio") {
         meditate_core::log("guided", &format!("stopAudio FAILED: {e:?}"));
     }
 }
 
-/// Take the natural-end flag the player wrote on
-/// onCompletion/onError. Single-consumption (drop-file removed),
-/// so the tick loop forces Overtime exactly once.
-/// Single-shot poll of the audio-focus-loss drop-file
-/// (`MeditateGuided.markFocusLoss` writes it when a call or
-/// another media app takes focus). The tick loop routes a `true`
-/// through the normal pause transition.
-pub fn take_focus_loss(app: &AndroidApp) -> bool {
-    crate::drop_file::take(app, FOCUS_LOSS_FILENAME).is_some()
-}
-
-pub fn take_eos(app: &AndroidApp) -> bool {
-    crate::drop_file::take(app, EOS_FILENAME).is_some()
+/// Every signal the Kotlin side posted since the last tick
+/// (MeditateEvents), oldest first.
+pub fn take_events(app: &AndroidApp) -> Vec<crate::app::Event> {
+    let taken = crate::jni_call::with_env(app, |env, activity| {
+        let class = crate::jni_call::load_class(env, activity, EVENTS_CLASS_DOTTED)?;
+        let text = env.call_static_method(class, "take", "()Ljava/lang/String;", &[])?.l()?;
+        let text: String = env.get_string(&jni::objects::JString::from(text))?.into();
+        Ok(text)
+    });
+    match taken {
+        Ok(text) => crate::app::parse_events(&text),
+        Err(e) => {
+            meditate_core::log("guided", &format!("take events FAILED: {e:?}"));
+            Vec::new()
+        }
+    }
 }
 
 // ── Guided import transcode (MeditateGuidedImport) ──────────────────
 
 /// Kick off the background transcode (or wav/ogg passthrough copy)
 /// of `src` → `dest` (`<data>/meditate/guided/<uuid>.ogg`). The
-/// result lands in the `guided_import_result.<uuid>` drop-file; poll
-/// `take_import_result`. `false` when the worker never started.
-/// Mirrors GTK's `spawn_blocking(do_import_io)`.
+/// result comes as an `ImportResult` event with dest's stem.
+/// `false` when the worker never started. Mirrors GTK's
+/// `spawn_blocking(do_import_io)`.
 pub fn start_import(
     app: &AndroidApp,
     src: &str,
@@ -288,33 +287,29 @@ pub fn start_import(
     }
 }
 
-/// Current transcode percent (0–99) of import `uuid`, or `None` if
-/// no progress file exists yet. Not consumed: the worker rewrites it
-/// in place and removes it when done.
+/// Current transcode percent (0–99) of import `uuid`, or `None`
+/// before the worker reports one.
 pub fn import_progress(app: &AndroidApp, uuid: &str) -> Option<u8> {
-    let path = crate::drop_file::meditate_dir(app)?.join(format!("{IMPORT_PROGRESS_FILENAME}.{uuid}"));
-    let raw = std::fs::read_to_string(&path).ok()?;
-    raw.trim().parse::<u8>().ok().map(|p| p.min(100))
+    let percent = crate::jni_call::with_env(app, |env, activity| {
+        let juuid = env.new_string(uuid)?;
+        let class = crate::jni_call::load_class(env, activity, EVENTS_CLASS_DOTTED)?;
+        env.call_static_method(class, "progress", "(Ljava/lang/String;)I", &[(&juuid).into()])?.i()
+    });
+    percent.ok().and_then(|p| u8::try_from(p).ok()).map(|p| p.min(100))
 }
 
-/// Signal the worker of import `uuid` to abort. The Kotlin loop
-/// polls this file every iteration and, on seeing it, deletes the
-/// partial dest and exits without writing "ok". Mirrors GTK's
-/// `cancel.store(true)`.
+/// Ask the worker of import `uuid` to abort; it deletes the partial
+/// dest and reports nothing. Mirrors GTK's `cancel.store(true)`.
 pub fn request_import_cancel(app: &AndroidApp, uuid: &str) {
-    if let Some(dir) = crate::drop_file::meditate_dir(app) {
-        let _ = std::fs::write(dir.join(format!("{IMPORT_CANCEL_FILENAME}.{uuid}")), b"1");
+    let cancelled = crate::jni_call::with_env(app, |env, activity| {
+        let juuid = env.new_string(uuid)?;
+        let class = crate::jni_call::load_class(env, activity, EVENTS_CLASS_DOTTED)?;
+        env.call_static_method(class, "cancel", "(Ljava/lang/String;)V", &[(&juuid).into()])?;
+        Ok(())
+    });
+    if let Err(e) = cancelled {
+        meditate_core::log("guided", &format!("import cancel FAILED: {e:?}"));
     }
-}
-
-/// Take the outcome of import `uuid` (single consumption). `None`
-/// while the worker is still running.
-pub fn take_import_result(
-    app: &AndroidApp,
-    uuid: &str,
-) -> Option<Result<(), meditate_core::sound::AudioFileError>> {
-    let raw = crate::drop_file::take(app, &format!("{IMPORT_RESULT_FILENAME}.{uuid}"))?;
-    Some(meditate_core::sound::parse_import_result(&raw))
 }
 
 fn invoke_import(
@@ -345,15 +340,21 @@ fn invoke_import(
 fn invoke_play(
     app: &AndroidApp,
     path: &str,
+    tree: Option<&str>,
+    n: u64,
 ) -> Result<bool, jni::errors::Error> {
     crate::jni_call::with_env(app, |env, activity| {
         let jpath = env.new_string(path)?;
+        let jtree = match tree {
+            Some(tree) => JObject::from(env.new_string(tree)?),
+            None => JObject::null(),
+        };
         let class = crate::jni_call::load_class(env, activity, PLAYER_CLASS_DOTTED)?;
         let started = env.call_static_method(
             class,
             "startAudio",
-            "(Landroid/content/Context;Ljava/lang/String;)Z",
-            &[activity.into(), (&jpath).into()],
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Z",
+            &[activity.into(), (&jpath).into(), (&jtree).into(), jni::objects::JValue::Long(n as i64)],
         )?;
         started.z()
     })
@@ -388,13 +389,11 @@ pub fn open_folder_picker(app: &AndroidApp) -> bool {
 }
 
 pub fn take_folder_pick(app: &AndroidApp) -> Option<String> {
-    let raw = crate::drop_file::take(app, LOCAL_PICK_FILENAME)?;
-    let tree = raw.trim();
-    (!tree.is_empty()).then(|| tree.to_string())
+    crate::drop_file::take_line(app, LOCAL_PICK_FILENAME)
 }
 
-/// Walk `tree` on a worker thread; the result arrives through
-/// `take_local_scan`. `false` when the walk never started.
+/// Walk `tree` on a worker thread; the result comes as a `Scan`
+/// event. `false` when the walk never started.
 pub fn start_local_scan(app: &AndroidApp, tree: &str) -> bool {
     let started = crate::jni_call::with_env(app, |env, activity| {
         let jtree = env.new_string(tree)?;
@@ -413,13 +412,9 @@ pub fn start_local_scan(app: &AndroidApp, tree: &str) -> bool {
     started.is_ok()
 }
 
-pub fn take_local_scan(app: &AndroidApp) -> Option<meditate_core::db::FolderScan> {
-    Some(crate::app::parse_local_scan(&crate::drop_file::take(app, LOCAL_SCAN_FILENAME)?))
-}
-
 /// Read the lengths of `files` (id, path under `tree`) on a worker
-/// thread; results arrive through `take_local_lengths`. `false` when
-/// the worker never started.
+/// thread; each result comes as a `Length` event. `false` when the
+/// worker never started.
 pub fn read_local_lengths(app: &AndroidApp, tree: &str, files: &[(i64, String)]) -> bool {
     let started = crate::jni_call::with_env(app, |env, activity| {
         let jtree = env.new_string(tree)?;
@@ -445,39 +440,4 @@ pub fn read_local_lengths(app: &AndroidApp, tree: &str, files: &[(i64, String)])
         meditate_core::log("guided", &format!("read_local_lengths FAILED: {e:?}"));
     }
     started.is_ok()
-}
-
-pub fn take_local_lengths(app: &AndroidApp) -> Option<Vec<(i64, Option<u32>)>> {
-    Some(crate::app::parse_local_lengths(&crate::drop_file::take(app, LOCAL_LENGTHS_FILENAME)?))
-}
-
-/// The content address of `rel` under `tree`, for `play`; `None`
-/// when the file is gone or the folder can't be read.
-pub fn local_document_address(app: &AndroidApp, tree: &str, rel: &str) -> Option<String> {
-    let found = crate::jni_call::with_env(app, |env, activity| {
-        let jtree = env.new_string(tree)?;
-        let jrel = env.new_string(rel)?;
-        let class = crate::jni_call::load_class(env, activity, LOCAL_CLASS_DOTTED)?;
-        let address = env
-            .call_static_method(
-                class,
-                "documentAddress",
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-                &[activity.into(), (&jtree).into(), (&jrel).into()],
-            )?
-            .l()?;
-        if address.is_null() {
-            return Ok(None);
-        }
-        let address = jni::objects::JString::from(address);
-        let address: String = env.get_string(&address)?.into();
-        Ok(Some(address))
-    });
-    match found {
-        Ok(address) => address,
-        Err(e) => {
-            meditate_core::log("guided", &format!("local_document_address FAILED: {e:?}"));
-            None
-        }
-    }
 }

@@ -46,7 +46,7 @@ pub use meditate_core::guided::GuidedPick;
 /// The file to play: a Local Folder file under its folder, any other
 /// pick at its path.
 pub fn source_path(pick: &GuidedPick) -> PathBuf {
-    pick.root.as_deref().map_or_else(|| PathBuf::from(&pick.path), |root| Path::new(root).join(&pick.path))
+    pick.local.as_ref().map_or_else(|| PathBuf::from(&pick.path), |local| Path::new(&local.root).join(&pick.path))
 }
 
 // ── 1. Open File picker ──────────────────────────────────────────────
@@ -54,9 +54,9 @@ pub fn source_path(pick: &GuidedPick) -> PathBuf {
 /// An Open File pick as it goes: shown at once, then with its length,
 /// or refused (its error already toasted).
 pub enum OpenFile {
-    Reading(GuidedPick),
+    Reading { name: String, path: String },
     Read(GuidedPick),
-    Failed(GuidedPick),
+    Failed { path: String },
 }
 
 /// Show a `gtk::FileDialog` for an audio file and hand the pick to
@@ -102,14 +102,14 @@ pub fn pick_file_for_open(
             return;
         };
         let display_name = meditate_core::sound::display_name_from_path(&path);
-        let pick = GuidedPick::from_open_file(display_name, path.to_string_lossy().into_owned(), None);
-        on_picked(OpenFile::Reading(pick.clone()));
+        let shown = path.to_string_lossy().into_owned();
+        on_picked(OpenFile::Reading { name: display_name.clone(), path: shown.clone() });
         let (on_picked, anchor) = (on_picked.clone(), anchor_for_toast.clone());
         probe_off_thread(path, move |probed| match probed {
-            Ok(secs) => on_picked(OpenFile::Read(GuidedPick { duration_secs: Some(secs), ..pick })),
+            Ok(secs) => on_picked(OpenFile::Read(GuidedPick::from_open_file(display_name, shown, secs))),
             Err(e) => {
                 crate::db::show_toast(&anchor, crate::sound::audio_error_text(&e));
-                on_picked(OpenFile::Failed(pick));
+                on_picked(OpenFile::Failed { path: shown });
             }
         });
     });
@@ -168,7 +168,7 @@ pub fn import_picked_file(
         .heading(gettext("Import Guided File"))
         .body(gettext("Importing: {name}").replace(
             "{name}",
-            &format!("{} ({})", pick.name, format_duration_brief(pick.duration_secs.unwrap_or(0))),
+            &format!("{} ({})", pick.name, format_duration_brief(pick.duration_secs)),
         ))
         .extra_child(&extra_box)
         .close_response("cancel")
@@ -203,8 +203,7 @@ pub fn import_picked_file(
         let import_btn = import_btn.clone();
         let converted = converted.clone();
         let on_done = Rc::new(on_done);
-        // Import File waits for the length.
-        let secs = pick.duration_secs.unwrap_or(0);
+        let secs = pick.duration_secs;
         Rc::new(move |uuid: String, path: PathBuf| {
             let stored = app.with_db(|db| db.import_guided_file(&uuid, &row.name(), &path.to_string_lossy(), secs));
             match stored {
@@ -497,7 +496,7 @@ fn build_create_row(
         let reading = Rc::new(std::cell::Cell::new(false));
         pick_file_for_open(&anchor.clone(), move |picked| {
             let pick = match picked {
-                OpenFile::Reading(_) => {
+                OpenFile::Reading { .. } => {
                     // Only a slow file: say why the dialog takes a moment.
                     reading.set(true);
                     let (reading, nav_view) = (reading.clone(), nav_view.clone());
@@ -509,7 +508,7 @@ fn build_create_row(
                     return;
                 }
                 OpenFile::Read(pick) => pick,
-                OpenFile::Failed(_) => return reading.set(false),
+                OpenFile::Failed { .. } => return reading.set(false),
             };
             // The user picked it: the dialog comes even if they left the page meanwhile.
             reading.set(false);

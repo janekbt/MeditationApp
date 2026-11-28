@@ -710,16 +710,137 @@ pub fn parse_local_scan(raw: &str) -> meditate_core::db::FolderScan {
     )
 }
 
-/// Length results as `MeditateLocalFolder.readLengths` drops them:
-/// `id\tsecs` per line, 0 for a file it couldn't read (`None`).
-pub fn parse_local_lengths(raw: &str) -> Vec<(i64, Option<u32>)> {
-    raw.lines()
-        .filter_map(|line| {
-            let (id, secs) = line.split_once('\t')?;
-            let secs: u32 = secs.trim().parse().ok()?;
-            Some((id.trim().parse().ok()?, (secs > 0).then_some(secs)))
+/// One signal from the Kotlin side, taken from the in-memory queue
+/// once per tick (`MeditateEvents.take`). A playback's events carry
+/// its number, so an older playback's are told apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Opened(u64),
+    /// `slow`: it didn't open within the wait.
+    OpenFailed(u64, bool),
+    Ended(u64),
+    Failed(u64),
+    FocusLoss(u64),
+    SessionTap(i32),
+    ImportResult(String, String),
+    Scan(String),
+    Length(i64, Option<u32>),
+}
+
+/// The queue's text: events split by U+001E, each `kind\tdata`.
+pub fn parse_events(raw: &str) -> Vec<Event> {
+    raw.split('\u{1e}')
+        .filter_map(|event| {
+            let (kind, data) = event.split_once('\t')?;
+            let num = || data.trim().parse().ok();
+            Some(match kind {
+                "opened" => Event::Opened(num()?),
+                "open_failed" => {
+                    let (n, slow) = data.split_once('\t')?;
+                    Event::OpenFailed(n.parse().ok()?, slow == "1")
+                }
+                "ended" => Event::Ended(num()?),
+                "failed" => Event::Failed(num()?),
+                "focus" => Event::FocusLoss(num()?),
+                "tap" => Event::SessionTap(data.trim().parse().ok()?),
+                "import" => {
+                    let (uuid, result) = data.split_once('\t')?;
+                    Event::ImportResult(uuid.into(), result.into())
+                }
+                "scan" => Event::Scan(data.into()),
+                "length" => {
+                    let (id, secs) = data.split_once('\t')?;
+                    // 0, negative or past u32: the read failed.
+                    let secs: i64 = secs.trim().parse().ok()?;
+                    Event::Length(id.trim().parse().ok()?, u32::try_from(secs).ok().filter(|s| *s > 0))
+                }
+                _ => return None,
+            })
         })
         .collect()
+}
+
+/// What the tick does with a guided playback's event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerAction {
+    /// The track plays: the waiting session starts now.
+    StartSession,
+    /// It didn't open: say so (`slow`: it took too long), and a
+    /// preview's row shows Play again.
+    OpenFailed { slow: bool, session: bool },
+    /// The track ended: a session enters Overtime, a preview's row
+    /// shows Play.
+    Ended { session: bool },
+    /// It broke while playing: a session pauses and says so.
+    Failed { session: bool },
+    /// Another app took the audio: a session pauses.
+    FocusLoss,
+    /// Another app took the audio while a session's track opened (the
+    /// open is off, and Start says it couldn't play), or while a
+    /// preview played or opened (it stops).
+    Cancel { session: bool },
+    Ignore,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum PlayerState {
+    #[default]
+    Idle,
+    Opening { session: bool },
+    Playing { session: bool },
+}
+
+/// The one guided player: the number of the current playback and
+/// whether it is still opening.
+#[derive(Debug, Default)]
+pub struct GuidedPlayer {
+    n: u64,
+    state: PlayerState,
+    /// The file the current playback plays.
+    path: String,
+}
+
+impl GuidedPlayer {
+    /// A new playback of `path` (a session's track or a preview); its number.
+    pub fn open(&mut self, session: bool, path: &str) -> u64 {
+        self.n += 1;
+        self.state = PlayerState::Opening { session };
+        self.path = path.to_string();
+        self.n
+    }
+
+    /// Stopped or cancelled: nothing of it counts any more.
+    pub fn stop(&mut self) {
+        self.state = PlayerState::Idle;
+    }
+
+    /// The file a waiting session start opens.
+    pub fn opening_session(&self) -> Option<&str> {
+        (self.state == PlayerState::Opening { session: true }).then_some(self.path.as_str())
+    }
+
+    pub fn on_event(&mut self, event: &Event) -> PlayerAction {
+        use PlayerState::{Idle, Opening, Playing};
+        let (n, state) = (self.n, self.state);
+        let current = |m: &u64| *m == n;
+        let (next, action) = match (event, state) {
+            (Event::Opened(m), Opening { session }) if current(m) => {
+                (Playing { session }, if session { PlayerAction::StartSession } else { PlayerAction::Ignore })
+            }
+            (Event::OpenFailed(m, slow), Opening { session }) if current(m) => {
+                (Idle, PlayerAction::OpenFailed { slow: *slow, session })
+            }
+            (Event::Ended(m), Playing { session }) if current(m) => (Idle, PlayerAction::Ended { session }),
+            (Event::Failed(m), Playing { session }) if current(m) => (Idle, PlayerAction::Failed { session }),
+            (Event::FocusLoss(m), Playing { session: true }) if current(m) => (state, PlayerAction::FocusLoss),
+            (Event::FocusLoss(m), Opening { session } | Playing { session: session @ false }) if current(m) => {
+                (Idle, PlayerAction::Cancel { session })
+            }
+            _ => (state, PlayerAction::Ignore),
+        };
+        self.state = next;
+        action
+    }
 }
 
 /// The chosen folder's name from its tree address: the last part of
@@ -1107,6 +1228,129 @@ mod log_feed_tests {
 }
 
 #[cfg(test)]
+mod guided_event_tests {
+    use super::*;
+
+    #[test]
+    fn the_event_queue_text_parses_each_kind() {
+        let raw = "ended\t3\u{1e}focus\t3\u{1e}tap\t2\u{1e}import\tu1\terr:no-audio-track\u{1e}scan\tok\na.ogg\t1\t2\n\u{1e}length\t7\t0\u{1e}length\t8\t95\u{1e}opened\t4\u{1e}open_failed\t5\t1\u{1e}failed\t6\u{1e}bogus\tx";
+        assert_eq!(
+            parse_events(raw),
+            vec![
+                Event::Ended(3),
+                Event::FocusLoss(3),
+                Event::SessionTap(2),
+                Event::ImportResult("u1".into(), "err:no-audio-track".into()),
+                Event::Scan("ok\na.ogg\t1\t2\n".into()),
+                Event::Length(7, None),
+                Event::Length(8, Some(95)),
+                Event::Opened(4),
+                Event::OpenFailed(5, true),
+                Event::Failed(6),
+            ],
+            "in order, an unknown kind skipped"
+        );
+        assert_eq!(parse_events(""), vec![]);
+    }
+
+    #[test]
+    fn an_end_from_an_older_playback_is_ignored() {
+        let mut player = GuidedPlayer::default();
+        let preview = player.open(false, "/p");
+        let track = player.open(true, "/p");
+        assert_eq!(player.on_event(&Event::Ended(preview)), PlayerAction::Ignore, "the preview's late end");
+        assert_eq!(player.on_event(&Event::Opened(track)), PlayerAction::StartSession);
+        assert_eq!(player.on_event(&Event::FocusLoss(preview)), PlayerAction::Ignore);
+        assert_eq!(player.on_event(&Event::Ended(track)), PlayerAction::Ended { session: true });
+        assert_eq!(player.on_event(&Event::Failed(track)), PlayerAction::Ignore, "an end and an error act once");
+    }
+
+    #[test]
+    fn a_track_error_pauses_the_session_and_says_so() {
+        let mut player = GuidedPlayer::default();
+        let track = player.open(true, "/p");
+        player.on_event(&Event::Opened(track));
+        assert_eq!(player.on_event(&Event::FocusLoss(track)), PlayerAction::FocusLoss);
+        assert_eq!(player.on_event(&Event::Failed(track)), PlayerAction::Failed { session: true }, "not an end");
+
+
+    }
+
+    #[test]
+    fn a_call_stops_a_preview() {
+        let mut player = GuidedPlayer::default();
+        let preview = player.open(false, "/p");
+        player.on_event(&Event::Opened(preview));
+        assert_eq!(player.on_event(&Event::FocusLoss(preview)), PlayerAction::Cancel { session: false });
+        assert_eq!(player.on_event(&Event::Ended(preview)), PlayerAction::Ignore, "stopped");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
+        let arm = &ui[ui.find("PlayerAction::Cancel { session } => {").unwrap()..];
+        let arm = &arm[..arm.find("PlayerAction::Ignore").unwrap()];
+        let preview = &arm[arm.find("} else {").expect("a branch for the preview")..];
+        assert!(preview.contains("ui.set_guided_manage_preview_uuid(\"\".into());"), "its row shows Play");
+    }
+
+    #[test]
+    fn a_session_starts_when_its_track_plays() {
+        let mut player = GuidedPlayer::default();
+        let track = player.open(true, "/p");
+        assert!(player.opening_session().is_some());
+        assert_eq!(player.on_event(&Event::Opened(track)), PlayerAction::StartSession);
+        assert!(player.opening_session().is_none());
+        assert_eq!(player.on_event(&Event::Opened(track)), PlayerAction::Ignore, "once");
+        let preview = player.open(false, "/p");
+        assert!(player.opening_session().is_none());
+        assert_eq!(player.on_event(&Event::Opened(preview)), PlayerAction::Ignore, "a preview starts no session");
+    }
+
+    #[test]
+    fn a_track_that_cant_open_starts_no_session() {
+        let mut player = GuidedPlayer::default();
+        let track = player.open(true, "/p");
+        assert_eq!(player.on_event(&Event::OpenFailed(track, true)), PlayerAction::OpenFailed { slow: true, session: true });
+        assert!(player.opening_session().is_none());
+        assert_eq!(player.on_event(&Event::Opened(track)), PlayerAction::Ignore, "a late open after the timeout");
+        let preview = player.open(false, "/p");
+        assert_eq!(player.on_event(&Event::OpenFailed(preview, false)), PlayerAction::OpenFailed { slow: false, session: false });
+    }
+
+    #[test]
+    fn changing_the_setup_while_opening_cancels_it() {
+        let mut player = GuidedPlayer::default();
+        let track = player.open(true, "/p");
+        player.stop();
+        assert!(player.opening_session().is_none());
+        assert_eq!(player.on_event(&Event::Opened(track)), PlayerAction::Ignore);
+        let track = player.open(true, "/p");
+        let preview = player.open(false, "/p");
+        assert!(player.opening_session().is_none(), "a preview takes the one player");
+        assert_eq!(player.on_event(&Event::Opened(track)), PlayerAction::Ignore);
+        assert_eq!(player.on_event(&Event::Opened(preview)), PlayerAction::Ignore);
+        assert_eq!(player.on_event(&Event::Ended(preview)), PlayerAction::Ended { session: false });
+        // A call while the track still opens: no session plays over it.
+        let track = player.open(true, "/p");
+        assert_eq!(player.on_event(&Event::FocusLoss(track)), PlayerAction::Cancel { session: true });
+        assert!(player.opening_session().is_none());
+        assert_eq!(player.on_event(&Event::Opened(track)), PlayerAction::Ignore);
+
+        // ui.rs is Android-only: the shell cancels on each setup change.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
+        let body = |sig: &str| {
+            let at = ui.find(sig).unwrap_or_else(|| panic!("{sig}"));
+            ui[at..at + 1200].to_string()
+        };
+        assert!(body("ui.on_mode_changed(move |idx| {").contains("cancel_opening();"), "a mode change");
+        let shown = body("fn show_guided_sel(");
+        assert!(shown.contains("guided::opening_session().is_some_and(|path| Some(path.as_str()) != sel.map(|s| s.path.as_str()))") && shown.contains("cancel_opening();"), "another file");
+        assert!(body("PollEvent::Main(MainEvent::Pause) => {").contains("cancel_opening();"), "the app leaving the screen");
+        let cancel = body("PlayerAction::Cancel { session } => {");
+        assert!(cancel.contains("guided::stop(app);") && cancel.contains("invoke_playback_failed()"), "a call: stopped, and Start says so");
+    }
+}
+
+#[cfg(test)]
 mod local_folder_tests {
     use super::*;
     use meditate_core::db::{FolderScan, ScannedFile};
@@ -1128,7 +1372,11 @@ mod local_folder_tests {
 
     #[test]
     fn a_lengths_drop_gives_each_files_length() {
-        assert_eq!(parse_local_lengths("3\t600\n4\t0\nx\n"), vec![(3, Some(600)), (4, None)]);
+        // A broken header's length still answers the read, as a failure.
+        assert_eq!(
+            parse_events("length\t5\t-9223372036854\u{1e}length\t6\t99999999999"),
+            vec![Event::Length(5, None), Event::Length(6, None)]
+        );
     }
 
     #[test]
@@ -1218,9 +1466,10 @@ mod tests {
         // starred preset) goes through the Start tap's start branch.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        let at = lib.find("ui.on_action_tap(move || {").unwrap();
+        let at = lib.find("fn begin_session(").unwrap();
         let start = &lib[at..at + lib[at..].find("s.start_session(").unwrap()];
-        assert!(start.contains("\n            finish_notice(&ui);\n"), "unconditionally");
+        assert!(start.contains("\n    finish_notice(ui);\n"), "unconditionally");
+        assert_eq!(lib.matches("begin_session(&ui, &state, shape,").count(), 2, "the Start tap and a track that plays");
         let at = lib.find("ui.on_mode_changed(move |idx| {").unwrap();
         let switch = &lib[at..at + lib[at..].find("\n        });").unwrap()];
         assert!(switch.contains("finish_notice(&ui);"));
@@ -2416,7 +2665,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui.rs");
         let lib = std::fs::read_to_string(path).unwrap();
         assert_eq!(lib.matches(".start_session(").count(), 1);
-        assert!(lib.contains("apply(&ui, &state, |s| s.start_session(settings, started, now));"), "through apply");
+        assert!(lib.contains("apply(ui, state, |s| s.start_session(settings, started, now));"), "through apply");
         let apply = &lib[lib.find("fn apply(").unwrap()..];
         let apply = &apply[..apply.find("\n}\n").unwrap()];
         assert!(apply.contains("let effects = f(&mut s);\n    dispatch_effects(&effects);"), "apply dispatches what the transition returns");
@@ -2704,31 +2953,27 @@ mod tests {
         let kotlin = std::fs::read_to_string(root.join("kotlin/MeditateGuided.kt")).unwrap();
         let start = kotlin.find("fun startAudio(").expect("startAudio");
         let start_fn = &kotlin[start..start + kotlin[start..].find("\n    }\n").unwrap()];
-        assert!(start_fn.starts_with("fun startAudio(context: Context, path: String): Boolean"),
-            "the player reports whether the track started");
+        assert!(start_fn.starts_with("fun startAudio(context: Context, path: String, tree: String?, n: Long): Boolean"),
+            "the player reports whether the open started");
         let catch = &start_fn[start_fn.find("catch (e: Exception)").expect("failure branch")..];
-        assert!(!catch.contains("markEos"), "a failed start must not pretend the track ended");
+        assert!(catch.contains("\"open_failed\"") && !catch.contains("\"ended\""), "a failed open must not pretend the track ended");
 
         let guided = std::fs::read_to_string(root.join("src/guided.rs")).unwrap();
-        assert!(guided.contains("\"(Landroid/content/Context;Ljava/lang/String;)Z\""), "JNI reads the result");
-        assert!(guided.contains("pub fn play(app: &AndroidApp, path: &str) -> bool"));
+        assert!(guided.contains("\"(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Z\""), "JNI reads the result");
+        assert!(guided.contains("pub fn play(app: &AndroidApp, path: &str, tree: Option<&str>, session: bool) -> bool"));
 
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
-        let first_play = code.find("guided::play(app, &source)").expect("session start plays the track");
-        let session_start = code.find("s.start_session(").expect("session start");
-        assert!(first_play < session_start, "the track starts before the session");
-        let gate = &code[first_play..session_start];
-        assert!(gate.contains("show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);"), "a failure says so");
-        assert!(gate.contains("return;"), "and nothing starts");
-        assert_eq!(code.matches("guided::play(app, &source)").count(), 1, "no second start after the session began");
-        // A Guided file whose length is 0 can't make a shape: Start says so.
         let tap = &code[code.find("ui.on_action_tap(move || {").unwrap()..];
-        assert!(tap.contains("Some(g) => g.duration_secs.unwrap_or(0),"), "the length of the file that plays");
-        assert!(tap.find("stop_all_previews(&ui);") < tap.find("guided::play(app, &source)"), "a preview shares the player: stopped before the track starts");
-        let no_shape = &tap[tap.find("SessionShape::new(").unwrap()..];
-        let no_shape = &no_shape[no_shape.find(") else {").unwrap()..no_shape.find("};").unwrap()];
-        assert!(no_shape.contains("if mode == TimerMode::Guided {") && no_shape.contains("invoke_playback_failed()"), "{no_shape}");
+        let tap = &tap[..tap.find("\n        });").unwrap()];
+        let play = tap.find("guided::play(app, &pick.path, tree, true)").expect("Start opens the track");
+        let gate = &tap[play..];
+        let gate = &gate[..gate.find("begin_session(").unwrap()];
+        assert!(gate.contains("show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);"), "a failure says so");
+        assert!(gate.matches("return;").count() >= 2, "and nothing starts, nor before the track plays");
+        assert!(tap.find("stop_all_previews(&ui);") < Some(play), "a preview shares the player: stopped before the track starts");
+        assert_eq!(code.matches("s.start_session(").count(), 1, "one way into a session");
+        assert_eq!(code.matches("guided::play(app, &pick.path, tree, true)").count(), 1, "no second start after the session began");
 
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         assert!(slint.contains("public pure function playback-failed() -> string { return @tr(\"Couldn't start playback\"); }"));
@@ -3384,13 +3629,15 @@ mod tests {
         let helper = read("MeditateDropFile.kt");
         assert!(helper.contains("tmp.renameTo(file)"));
         let picker = read("MeditateFilePickerActivity.kt");
-        assert_eq!(picker.matches("MeditateDropFile.write(").count(), 5, "pick, failed pick, export result, csv pick, local folder");
+        assert_eq!(picker.matches("MeditateDropFile.write(this, ").count(), 5, "pick, failed pick, export result, csv pick, local folder");
         assert!(!picker.contains(".writeText("));
-        assert!(read("MeditateWidgetLaunchReceiver.kt").contains("MeditateDropFile.write(File(dir, \"widget_launch\"), uuid)"));
-        assert!(read("MeditateGuidedImport.kt").contains("MeditateDropFile.write(File(dir, \"guided_import_result.$run\"), result)"));
-        let local = read("MeditateLocalFolder.kt");
-        assert_eq!(local.matches("MeditateDropFile.write(").count(), 2, "scan, lengths");
-        assert!(!local.contains(".writeText("));
+        assert!(read("MeditateWidgetLaunchReceiver.kt").contains("MeditateDropFile.write(context, \"widget_launch\", uuid)"));
+        // What means nothing after the process goes is no file at all.
+        for kotlin in ["MeditateGuidedImport.kt", "MeditateLocalFolder.kt", "MeditateGuided.kt", "MeditateSessionService.kt"] {
+            let src = read(kotlin);
+            assert!(!src.contains("MeditateDropFile") && !src.contains(".writeText("), "{kotlin} posts events");
+            assert!(src.contains("MeditateEvents."), "{kotlin}");
+        }
     }
 
     #[test]
@@ -3513,7 +3760,7 @@ mod tests {
         let resume = body("resumeAudio");
         let ask = resume.find("requestFocus(context)").expect("resume asks for focus");
         assert!(ask < resume.find("mp.start()").unwrap(), "before it plays");
-        assert!(resume.contains("markFocusLoss(context)"), "a denied resume pauses the session");
+        assert!(resume.contains("markFocusLoss()"), "a denied resume pauses the session");
         let focus = body("requestFocus");
         let duck = focus.find("AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->").expect("a beep ducks");
         assert!(focus[duck..].contains("setVolume("), "instead of pausing");
@@ -3530,7 +3777,7 @@ mod tests {
         assert!(lib.contains("fn guided_follows_pause(app: &slint::android::AndroidApp, state: &AppState)"));
         // Both go through apply's pause edge, which pauses the player.
         assert_eq!(lib.matches("guided_follows_pause(app, &").count(), 1);
-        let at = lib.find("if guided::take_focus_loss(app)").unwrap();
+        let at = lib.find("PlayerAction::FocusLoss => {").unwrap();
         let branch = &lib[at..at + 600];
         assert!(branch.contains("apply(&ui, &state, |s| s.pause_or_resume(now_since_epoch()));"), "focus loss takes the Pause button's path");
         let apply = &lib[lib.find("fn apply(").unwrap()..];
@@ -3846,7 +4093,7 @@ mod tests {
         assert!(!provider.contains("writeLaunchFile"));
         assert!(provider.contains("Intent(context, MeditateWidgetLaunchReceiver::class.java)"), "the tap goes to the new receiver");
         let receiver = std::fs::read_to_string(root.join("kotlin/MeditateWidgetLaunchReceiver.kt")).unwrap();
-        assert!(receiver.contains("MeditateDropFile.write(File(dir, \"widget_launch\"), uuid)"));
+        assert!(receiver.contains("MeditateDropFile.write(context, \"widget_launch\", uuid)"));
         assert!(receiver.contains("context.startActivity(launch)"));
     }
 
@@ -3882,7 +4129,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateGuided.kt")).unwrap();
         let body = kotlin_fn(&kt, "fun startAudio(");
-        let gate = body.find("if (!requestFocus(context))").expect("focus is checked");
+        let gate = body.find("if (!requestFocus(app))").expect("focus is checked");
         assert!(gate < body.find("MediaPlayer()").unwrap(), "before a player exists");
         let block = &body[gate..gate + body[gate..].find("\n            }").unwrap()];
         assert!(block.contains("return false"));
@@ -3895,7 +4142,7 @@ mod tests {
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateGuided.kt")).unwrap();
         assert!(kt.contains("AudioManager.ACTION_AUDIO_BECOMING_NOISY"));
         let start = kotlin_fn(&kt, "fun startAudio(");
-        assert!(start.contains("context.applicationContext.registerReceiver("));
+        assert!(start.contains("app.registerReceiver("));
         let release = kotlin_fn(&kt, "private fun releaseLocked(");
         assert!(release.contains("unregisterReceiver("));
         let at = kt.find("onReceive(").expect("noisy receiver");
@@ -3909,7 +4156,7 @@ mod tests {
         let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let at = ui.find("ui.on_guided_manage_preview_tap(").unwrap();
         let body = &ui[at..at + ui[at..].find("\n    }\n").unwrap()];
-        let fail = body.find("if !guided::play(app, &path) {").unwrap();
+        let fail = body.find("if !guided::play(app, &path, None, false) {").unwrap();
         let branch = &body[fail..fail + body[fail..].find("return;").unwrap()];
         assert!(branch.contains("invoke_playback_failed()"));
         // The failed start already silenced the row that was playing.
@@ -4779,7 +5026,7 @@ mod tests {
         let send = &ui[ui.find("fn send_media_buttons(").unwrap()..];
         let send = &send[..send.find("\n}\n").unwrap()];
         assert!(send.contains("media_title(state.started().and_then(|s| s.guided_name.as_deref()))"), "title from the session's name");
-        assert!(ui.contains("let pick = meditate_core::SessionMode::from(mode).guided_file(sel.pick());") && ui.contains("guided_name: pick.map(|g| g.name.clone()),"), "a Timer after a Guided session has no name");
+        assert!(ui.contains("let pick = meditate_core::SessionMode::from(mode).guided_file(guided.pick()).cloned();") && ui.contains("guided_name: pick.map(|g| g.name.clone()),"), "a Timer after a Guided session has no name");
     }
 
     #[test]
@@ -4828,19 +5075,17 @@ mod tests {
         assert_eq!(media_tap(&over, true, 9), None);
 
         // The tick hands the tap to the app's own buttons; a new session
-        // drops a tap left from the last one.
+        // never gets a tap left from the last one.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        let at = ui.find("service::take_tap(app)").expect("the tick takes taps");
-        assert!(ui[..at].ends_with("state.borrow().is_active().then(|| "), "only a live session takes taps");
+        let at = ui.find("app::Event::SessionTap(code) => Some(*code),").expect("the tick takes taps");
         let body = &ui[at..at + 1400];
+        assert!(body.contains("for code in taps.filter(|_| state.borrow().is_active())"), "only a live session takes taps");
         assert!(body.contains("app::session_tap("));
         assert!(body.contains("ui.invoke_release_note()"), "the note lets go, like the page's buttons");
         assert!(body.contains("ui.invoke_discard_tap()"));
         assert!(body.contains("ui.invoke_end_button_tap("));
-        let svc = std::fs::read_to_string(root.join("src/service.rs")).unwrap();
-        let start = &svc[svc.find("pub fn start(").unwrap()..];
-        assert!(start[..start.find("\n}").unwrap()].contains("take_tap(app)"), "a stale tap is dropped at the start");
+        assert!(at < ui.find("PlayerAction::StartSession =>").unwrap(), "taps go before a session starts this tick");
     }
 
     #[test]
@@ -4909,7 +5154,7 @@ mod tests {
         // path to the page's buttons; only an accepted one vibrates.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        let at = ui.find("service::take_tap(app)").expect("the tick takes taps");
+        let at = ui.find("app::Event::SessionTap(code) => Some(*code),").expect("the tick takes taps");
         let body = &ui[at..at + 1400];
         let gesture = body.find("app::session_tap(&state.borrow(), ui.get_note_text().is_empty(), now_since_epoch(), code)").expect("every tap goes through session_tap");
         let invoke = body.find("ui.invoke_end_button_tap(code)").unwrap();
@@ -6062,14 +6307,16 @@ mod jni_tests {
         ("audio", "AUDIO_CLASS_DOTTED", "previewPlaying", "()Z"),
         ("guided", "PICKER_CLASS_DOTTED", "openExport", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
         ("guided", "PICKER_CLASS_DOTTED", "openFor", "(Landroid/content/Context;Ljava/lang/String;[Ljava/lang/String;)V"),
-        ("guided", "PLAYER_CLASS_DOTTED", "startAudio", "(Landroid/content/Context;Ljava/lang/String;)Z"),
+        ("guided", "PLAYER_CLASS_DOTTED", "startAudio", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Z"),
+        ("guided", "EVENTS_CLASS_DOTTED", "take", "()Ljava/lang/String;"),
+        ("guided", "EVENTS_CLASS_DOTTED", "progress", "(Ljava/lang/String;)I"),
+        ("guided", "EVENTS_CLASS_DOTTED", "cancel", "(Ljava/lang/String;)V"),
         ("guided", "PLAYER_CLASS_DOTTED", "pauseAudio", "(Landroid/content/Context;)V"),
         ("guided", "PLAYER_CLASS_DOTTED", "resumeAudio", "(Landroid/content/Context;)V"),
         ("guided", "PLAYER_CLASS_DOTTED", "stopAudio", "(Landroid/content/Context;)V"),
         ("guided", "IMPORT_CLASS_DOTTED", "startImport", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)V"),
         ("guided", "LOCAL_CLASS_DOTTED", "scan", "(Landroid/content/Context;Ljava/lang/String;)V"),
         ("guided", "LOCAL_CLASS_DOTTED", "readLengths", "(Landroid/content/Context;Ljava/lang/String;[J[Ljava/lang/String;)V"),
-        ("guided", "LOCAL_CLASS_DOTTED", "documentAddress", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
         ("haptics", "HAPTICS_CLASS_DOTTED", "hasAmplitudeControl", "(Landroid/content/Context;)Z"),
         ("haptics", "HAPTICS_CLASS_DOTTED", "vibrateWaveform", "(Landroid/content/Context;[J[I)V"),
         ("haptics", "HAPTICS_CLASS_DOTTED", "cancel", "(Landroid/content/Context;)V"),

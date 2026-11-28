@@ -125,10 +125,7 @@ class MeditateFilePickerActivity : Activity() {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }.onFailure { Log.w(TAG, "persist folder access failed: $it") }
-            MeditateDropFile.write(
-                File(File(filesDir, "meditate"), "local_folder_pick"),
-                uri.toString(),
-            )
+            MeditateDropFile.write(this, "local_folder_pick", uri.toString())
             finish()
             return
         }
@@ -153,7 +150,7 @@ class MeditateFilePickerActivity : Activity() {
         val name = queryDisplayName(uri) ?: getString(R.string.audio_file_fallback)
         val subdir = if (target == "bell") "sounds" else "guided"
         val dropFile = if (target == "bell") "sound_pick" else "guided_pick"
-        val dir = File(File(filesDir, "meditate"), subdir)
+        val dir = MeditateDropFile.file(this, subdir)
         dir.mkdirs()
         val dest = File(dir, "transient" + extOf(name))
         try {
@@ -164,10 +161,7 @@ class MeditateFilePickerActivity : Activity() {
             // Offline cloud file, full storage: say so, like the CSV path.
             Log.w(TAG, "audio copy failed: $e")
             dest.delete()
-            MeditateDropFile.write(
-                File(File(filesDir, "meditate"), dropFile),
-                "err:" + (e.message ?: e.javaClass.simpleName),
-            )
+            MeditateDropFile.write(this, dropFile, "err:" + (e.message ?: e.javaClass.simpleName))
             return
         }
         val (durSecs, noAudio) = probe(dest)
@@ -175,10 +169,7 @@ class MeditateFilePickerActivity : Activity() {
         // the file and found no audio stream (parsed by
         // meditate_core::sound::parse_pick).
         val marker = if (noAudio) MeditateGuidedImport.NO_AUDIO_TRACK else ""
-        MeditateDropFile.write(
-            File(File(filesDir, "meditate"), dropFile),
-            "${dest.absolutePath}\n$name\n$durSecs\n$marker",
-        )
+        MeditateDropFile.write(this, dropFile, "${dest.absolutePath}\n$name\n$durSecs\n$marker")
     }
 
     // Export: copy the Rust-pre-written CSV (src_path extra) to
@@ -198,7 +189,7 @@ class MeditateFilePickerActivity : Activity() {
             Log.w(TAG, "export copy failed: $e")
             "err:" + (e.message ?: e.javaClass.simpleName)
         }
-        MeditateDropFile.write(File(File(filesDir, "meditate"), "export_result"), result)
+        MeditateDropFile.write(this, "export_result", result)
     }
 
     // Import: copy the chosen document into app storage and drop
@@ -206,9 +197,8 @@ class MeditateFilePickerActivity : Activity() {
     // "err:<msg>\n<kind>" when the copy failed, so the user hears
     // about it instead of nothing happening (app::parse_csv_pick).
     private fun copyInCsv(uri: Uri, kind: String) {
-        val dir = File(filesDir, "meditate")
-        dir.mkdirs()
-        val dest = File(dir, "import-transient.csv")
+        val dest = MeditateDropFile.file(this, "import-transient.csv")
+        dest.parentFile?.mkdirs()
         val first = try {
             contentResolver.openInputStream(uri)?.use { input ->
                 dest.outputStream().use { out -> input.copyTo(out) }
@@ -218,7 +208,7 @@ class MeditateFilePickerActivity : Activity() {
             Log.w(TAG, "import copy failed: $e")
             "err:" + (e.message ?: e.javaClass.simpleName)
         }
-        MeditateDropFile.write(File(dir, "csv_pick"), "$first\n$kind")
+        MeditateDropFile.write(this, "csv_pick", "$first\n$kind")
     }
 
     private fun queryDisplayName(uri: Uri): String? {

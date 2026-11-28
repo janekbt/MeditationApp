@@ -18,17 +18,17 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #497 | what the user typed or saved goes missing |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
-| [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #448 | the user thinks it worked |
+| [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #448, #534 | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #472, #473, #478, #479 | wrong times, lost words, popping bars |
 | [ ] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
 | [ ] | W. Sync that stops on one bad item | #164, #165, #172, #173, #188, #192, #263-#268 | one bad file or event blocks sync |
 | [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
-| [ ] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
+| [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
 | [ ] | KK. Android screen recreate and widget (manifest: ask first) | #406, #424, #435, #445, #449, #450 | rotation, recreate and widget taps |
 | [ ] | T. Text that doesn't fit | #159, #434, #452, #462, #463, #436 | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #517, #477, #511, #147 | controls some users can't reach |
-| [ ] | MM. Linux small ones | #348, #391, #492, #350, #393, #529, #530 | stale screens, leaks, warnings |
+| [ ] | MM. Linux small ones | #348, #492, #350, #393, #529, #530 | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
 | [ ] | X. Release pipeline (ask first) | #168, #169, #201, #209 | builds that aren't what F-Droid or users get |
 | [ ] | Y2. Slint text fields (upstream) | #196, #198, #210 | a long press that selects nothing, a key that does nothing |
@@ -207,6 +207,11 @@ With #299: the daily goal is never capped at 1440 on write or read (`goal.rs:38-
 
 The Android half of EE.
 
+### #534 An unreadable Local Folder subfolder hides its files without a word
+- Where: `MeditateLocalFolder.kt` `walk` skips a subfolder whose query throws (`runCatching { walk(...) }`); only the top folder failing counts as unreachable. `apply_local_scan` then marks that subtree's files missing. Found by `/code-review` in change local-folder-job (2026-11-28); there before it.
+- Scenario: an SD card subtree loses its access, or its provider errors. On the next scan its files leave both views, starred ones show "not found", and a tapped refresh still says "Folder refreshed".
+- Fix: count the skipped subfolders in the scan's text, keep their files as they were (not missing), and say at the end of the scan that some folders couldn't be read.
+
 - Seen in change one-name-dialog's review (2026-11-11), there before it: the name dialog's import arm (`name_dialog_confirm`, android `ui.rs`) returns silently when the picked source, the Android app handle or its data path is missing. Each needs a message, as the conversion failure has.
 
 ### #409 A widget tap that can't start says nothing
@@ -341,34 +346,6 @@ Mostly core, host-testable.
 - Where: `settings_keys.rs:287`: rounds to whole ms, then half up to 10 ms.
 - Scenario: a typed 0.1049 s becomes 105 ms, then 110 ms; rounding once gives 100 ms. Do with the lead-in bullet of #303.
 
-## JJ. Guided files and Local Folder
-
-Mostly Android; REFACTORING #481 (the Local Folder job in core) and #439 are the general fixes.
-
-### #446 Starting a Local Folder file can freeze the app on a cloud folder
-- `MeditateGuided.kt:56-73` resolves the address (one query per path segment) and runs `setDataSource(content://..)` and `prepare()` synchronously on the UI thread inside the lock. On a Nextcloud or Drive provider that downloads in `openFile`, Start blocks for the download; after 5 s Android offers to close the app. Fix: prepare asynchronously.
-
-### #447 A guided track that fails mid-session jumps to Overtime, and a late end can hit the next track
-- Where: the completion and error listeners (`MeditateGuided.kt:64-73`) both write EOS, then release whatever `player` holds now, not the one that finished.
-- Scenario: (a) a stream error (SD card pulled, cloud stream dropped) rings the end bell as if the track ended, the error only in logcat; (b) a track ends just as a new one starts: the old listener releases the new player and its late EOS forces the new session into Overtime.
-- Fix: release only `mp`; report an error as an error (the GTK side pauses the session and says "Guided audio stopped playing", guided-choice 2026-11-28).
-
-### #413 A leftover end-of-track or focus-loss file can act on a new session
-- General fix: #439.
-- Where: the drop files are not cleared when a session starts (5050, 5092); a Manage Files preview that played to its end leaves one.
-- Scenario (plausible, a window of one tick): the preview ends and the user starts a session within 200 ms: the next tick enters Overtime (end bell at once) or pauses the session.
-- Fix: clear both at Start, or tag them with the playback they belong to.
-
-### #443 Old Local Folder length results come back
-- Where: `MeditateLocalFolder.kt:22, 100-120`: the `lengths` buffer holds every result of the run and is rewritten whole after each file; Rust applies all of it again (`ui.rs` ~1554).
-- Scenario: file X fails to read (`X\t0`), the user taps X again and a new read starts, while a folder refresh rewrites the file with the old `X\t0`: the selection is refused as unreadable. After a folder switch, old lines can set lengths on reused row ids. A refresh of N files runs about N²/2 updates on the UI thread.
-- Fix: write only new lines and clear on take (#439).
-
-### #250 Plausible: a stale length kept for a replaced local file
-- `local_guided_files.rs:141` (`set_local_file_duration`) writes a length without checking the file is still the one it was read from; a rescan in between resets it to NULL and the late write stores the old length for good. Fix: `AND size = ?3 AND mtime = ?4`. Not reproduced.
-
-- Small (sweep, slice 7): folders whose names differ only in case swap places between starts (core `local_folder.rs:41-42`: collected from a `HashMap`, sorted by lowercase name with no tie-break; files have one).
-
 ## KK. Android screen recreate and widget
 
 What breaks when Android rebuilds the screen, and the home-screen widget. #445 needs a manifest change or a Kotlin fix (ask first for the manifest).
@@ -467,11 +444,6 @@ Z (#147, small touch targets) is part of this package.
 - Where: `window/imp.rs:496-501`: the tick callback continues for `Paused`, so the canvas and three labels are redrawn every frame though nothing moves; battery on the Librem 5. The bell ring already stops when nothing changes.
 - Fix: return `Break` while paused and restart on resume.
 
-### #391 Every Local Folder page ever opened stays alive and is rebuilt on every change
-- Where: the `choose` closure captures `page` strongly and is connected to the banner inside that page (`local_folder.rs:385-389`): a cycle, so the page is never destroyed, `alive` stays true, and its listener stays in `LISTENERS`.
-- Scenario: open Local Folder and a few subfolders, go back: each scan, length read and star tap rebuilds every one of those pages (four DB reads and all rows each, #371). Memory and CPU grow with each visit. Inferred from the code, not measured.
-- Fix: capture `page` weakly. Related: #352, #368.
-
 ### #492 Linux never withdraws "Meditation Complete"
 - It is sent with the id `timer-done` (`timer/imp.rs:2559`) and never withdrawn; Android clears it when the app comes back (`service::clear_complete`). After saving, the notification stays in GNOME's list (plausible: not checked on the desktop).
 
@@ -489,7 +461,7 @@ Z (#147, small touch targets) is part of this package.
 ### #393 `#[allow(dead_code)]` on `PKGDATADIR`
 - `config.rs:6`, against the no-suppression rule; the constant has no user. Delete it (#379). Same class as #350.
 
-- Plausible, to measure (sweep, slice 10): the reference cycles in REFACTORING #352 keep every visited bell, sound and preset page and every name dialog in memory (same class as #391).
+- Plausible, to measure (sweep, slice 10): the reference cycles in REFACTORING #352 keep every visited bell, sound and preset page and every name dialog in memory (same class as #391, fixed in local-folder-job).
 
 ## V. Randomised sync test
 

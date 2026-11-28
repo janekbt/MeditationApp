@@ -10,9 +10,8 @@
 //
 // Runs on a background Thread (a long guide is tens of MB and the
 // decode/encode loop is CPU-bound — never on the UI thread).
-// Result is handed back to Rust via the drop-file
-// `<filesDir>/meditate/guided_import_result.<uuid>` ("ok" | "err:<msg>"),
-// polled by src/guided.rs::take_import_result on the next tick.
+// The result goes to Rust as an "import" event (MeditateEvents):
+// "<uuid>\t" then "ok" or "err:<msg>", taken on the next tick.
 
 package io.github.janekbt.Meditate
 
@@ -37,7 +36,7 @@ object MeditateGuidedImport {
 
     // Wire code for "file has no audio track" — must equal
     // meditate_core::sound::NO_AUDIO_TRACK_CODE. Sent as
-    // `err:<code>` in guided_import_result and as the 4th line of
+    // `err:<code>` in the "import" event and as the 4th line of
     // the picker drop-files.
     const val NO_AUDIO_TRACK = "no-audio-track"
 
@@ -49,28 +48,17 @@ object MeditateGuidedImport {
         durationSecs: Long,
     ) {
         Thread {
-            val dir = File(context.filesDir, "meditate")
-            // Every file of this run carries its uuid (dest's stem), so
+            // Every signal of this run carries its uuid (dest's stem), so
             // a cancelled run still copying never sees the next run's
-            // cancel flag or hands it its result.
+            // cancel or hands it its result.
             val run = File(dest).nameWithoutExtension
-            val progressFile = File(dir, "guided_import_progress.$run")
-            // 0 % at the start; the Rust tick poll reads this and
-            // fills the Converting… button. Throttled to whole-
-            // percent changes so we're not hammering the FS.
-            var lastPct = -1
+            // The Rust tick reads it for the Converting... button's fill.
             val onProgress: (Int) -> Unit = { pct ->
-                val p = pct.coerceIn(0, 99) // 100 == result "ok"
-                if (p != lastPct) {
-                    lastPct = p
-                    runCatching { progressFile.writeText(p.toString()) }
-                }
+                MeditateEvents.setProgress(run, pct.coerceIn(0, 99)) // 100 == result "ok"
             }
-            runCatching { progressFile.writeText("0") }
-            // Cancel flag: Rust writes it on the Cancel tap; the
-            // transcode loop polls it and aborts.
-            val cancelFile = File(dir, "guided_import_cancel.$run")
-            val isCancelled: () -> Boolean = { cancelFile.exists() }
+            MeditateEvents.setProgress(run, 0)
+            // Rust cancels on the Cancel tap; the transcode loop polls it.
+            val isCancelled: () -> Boolean = { MeditateEvents.isCancelled(run) }
             val result = try {
                 doImport(
                     src, dest, durationSecs, onProgress, isCancelled,
@@ -86,15 +74,12 @@ object MeditateGuidedImport {
                 runCatching { File(dest).delete() }
                 "err:" + (e.message ?: e.javaClass.simpleName)
             }
-            // A cancelled run writes NO result: Rust already dropped
-            // its finalize slot, so nobody would ever read it.
+            // A cancelled run reports nothing: Rust already dropped its
+            // finalize slot, so nobody would read it.
             val cancelled = isCancelled()
-            runCatching { progressFile.delete() }
-            runCatching { cancelFile.delete() }
+            MeditateEvents.forget(run)
             if (!cancelled) {
-                runCatching {
-                    MeditateDropFile.write(File(dir, "guided_import_result.$run"), result)
-                }
+                MeditateEvents.post("import", run + "\t" + result.replace('\n', ' '))
             }
         }.start()
     }

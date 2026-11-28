@@ -245,13 +245,14 @@ export global Tr {
     public pure function local-file() -> string { return @tr("Local file"); }
     public pure function not-found() -> string { return @tr("not found"); }
     public pure function file-not-found() -> string { return @tr("File not found in the local folder"); }
-    public pure function reading-length() -> string { return @tr("Reading length"); }
-    public pure function length-not-read() -> string { return @tr("length not read yet"); }
     public pure function never-played() -> string { return @tr("never played"); }
     public pure function played-n(n: int) -> string { return @tr("played {n} time" | "played {n} times" % n); }
     public pure function n-folders(n: int) -> string { return @tr("{n} folder" | "{n} folders" % n); }
     public pure function n-files(n: int) -> string { return @tr("{n} file" | "{n} files" % n); }
     public pure function folder-refreshed() -> string { return @tr("Folder refreshed"); }
+    public pure function n-unreadable(n: int) -> string { return @tr("{n} file couldn't be read" | "{n} files couldn't be read" % n); }
+    public pure function file-too-slow() -> string { return @tr("This file took too long to open"); }
+    public pure function guided-stopped() -> string { return @tr("Guided audio stopped playing"); }
     public pure function percent(n: int) -> string { return @tr("{}%", n); }
     public pure function couldnt-read-audio() -> string { return @tr("Couldn't read audio file"); }
     public pure function folder-picker-failed() -> string { return @tr("Couldn't open the folder picker"); }
@@ -2413,6 +2414,7 @@ component StartBar inherits Rectangle {
     in property <string> time-text;
     in property <bool> time-enabled;
     in property <bool> start-enabled;
+    in property <string> start-text;
     in property <length> inset;
     callback time-tap();
     callback start();
@@ -2445,7 +2447,7 @@ component StartBar inherits Rectangle {
             alignment: center;
             horizontal-stretch: 1;
             FilledButton {
-                text: @tr("Start Session");
+                text: root.start-text;
                 height: 56px;
                 enabled: root.start-enabled;
                 clicked => { root.start(); }
@@ -2597,9 +2599,8 @@ export component MainWindow inherits Window {
     // Current file's second line for a Local Folder pick ("Local
     // folder · Sleep · 23:00"); empty shows the usual hint.
     in property <string> guided-subtitle: "";
-    // A Local Folder pick whose length is still being read: Start
-    // waits for it.
-    in property <bool> guided-reading: false;
+    // Start opened the guided file and waits for it to play.
+    in property <bool> guided-opening: false;
     callback guided-local-unstar(string);
     // Guided Local Folder page (GitHub #4).
     in property <bool> local-page: false;
@@ -3100,7 +3101,8 @@ export component MainWindow inherits Window {
     // Stopwatch Mode needs no duration; Guided needs its file read.
     property <bool> start-enabled: ((root.setup-mode == 0 || root.setup-mode == 2)
             && (root.stopwatch-on || root.setup-hours > 0 || root.setup-minutes > 0))
-        || (root.setup-mode == 1 && root.guided-name != "" && !root.guided-reading);
+        || (root.setup-mode == 1 && root.guided-name != "" && !root.guided-opening);
+    property <string> start-text: root.guided-opening ? @tr("Opening file") : @tr("Start Session");
     // The time opens the Duration dialog where the Duration row would.
     property <bool> time-tappable: root.setup-mode != 1 && !root.stopwatch-on;
     // B-5c-2: per-row delete + a "Create interval bell" entry
@@ -3820,7 +3822,7 @@ export component MainWindow inherits Window {
             // GTK's `on_start` which only validates
             // `countdown_target_secs` when `!stopwatch_toggle_on.get()`.
             FilledButton {
-                text: @tr("Start Session");
+                text: root.start-text;
                 height: 56px;
                 enabled: root.start-enabled;
                 clicked => { root.action-tap(); }
@@ -5637,6 +5639,7 @@ export component MainWindow inherits Window {
             time-text: root.remaining-text;
             time-enabled: root.time-tappable;
             start-enabled: root.start-enabled;
+            start-text: root.start-text;
             inset: root.bottom-bar-inset;
             time-tap => { root.duration-tap(); }
             start => { root.action-tap(); }
@@ -5864,6 +5867,7 @@ export component MainWindow inherits Window {
             time-text: root.remaining-text;
             time-enabled: root.time-tappable;
             start-enabled: root.start-enabled;
+            start-text: root.start-text;
             inset: root.bottom-bar-inset;
             time-tap => { root.duration-tap(); }
             start => { root.action-tap(); }
@@ -6040,6 +6044,7 @@ export component MainWindow inherits Window {
             time-text: root.remaining-text;
             time-enabled: root.time-tappable;
             start-enabled: root.start-enabled;
+            start-text: root.start-text;
             inset: root.bottom-bar-inset;
             time-tap => { root.duration-tap(); }
             start => { root.action-tap(); }

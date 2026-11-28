@@ -74,7 +74,7 @@ pub use interval_bells::{IntervalBell, IntervalBellKind};
 pub use local_guided_files::{
     find_local_file_from_db, list_local_files_from_db, list_starred_local_files_from_db,
     local_folder_from_db, walk_folder, FolderScan, LocalGuidedFile,
-    ScannedFile,
+    ScannedFile, Unread,
 };
 // Domain enums whose persisted-string mapping lives with the type
 // definition in the domain module. Re-exported here so the `db`

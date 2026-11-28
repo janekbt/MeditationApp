@@ -1,15 +1,26 @@
-// Drop files: how the Kotlin side hands a result (a picked file, an
-// import outcome, a widget tap) to the Rust tick loop, which polls
-// every 200 ms, reads the file and deletes it. Written to a sibling
+// Drop files: how another activity or receiver hands a result (a
+// picked file, an export or CSV result, a widget tap) to the Rust tick
+// loop, which polls every 200 ms, reads the file and deletes it; they
+// survive the process. Signals that don't go through MeditateEvents. Written to a sibling
 // temp file and renamed into place, so a tick can never read a file
 // that is created but not written yet (and lose the event).
 
 package io.github.janekbt.Meditate
 
+import android.content.Context
 import java.io.File
 
 object MeditateDropFile {
-    fun write(file: File, text: String) {
+    // `<filesDir>/meditate/<name>`, the folder drop_file.rs reads.
+    fun file(context: Context, name: String) = File(File(context.filesDir, "meditate"), name)
+
+    fun write(context: Context, name: String, text: String) {
+        val f = file(context, name)
+        f.parentFile?.mkdirs()
+        write(f, text)
+    }
+
+    private fun write(file: File, text: String) {
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(text)
         if (!tmp.renameTo(file)) {

@@ -1037,11 +1037,7 @@ msgstr "não encontrado"
 msgid "File not found in the local folder"
 msgstr "Arquivo não encontrado na pasta local"
 
-msgid "Reading length"
-msgstr "Lendo duração"
 
-msgid "length not read yet"
-msgstr "duração ainda não lida"
 
 msgid "never played"
 msgstr "nunca reproduzido"
@@ -1275,3 +1271,17 @@ msgstr "Não é possível ler os sons e os padrões"
 
 msgid "This preset can't be read"
 msgstr "Não é possível ler esta predefinição"
+
+msgid "Opening file"
+msgstr "Abrindo arquivo"
+
+msgid "Guided audio stopped playing"
+msgstr "O áudio guiado parou de tocar"
+
+msgid "This file took too long to open"
+msgstr "Este arquivo demorou demais para abrir"
+
+msgid "{n} file couldn't be read"
+msgid_plural "{n} files couldn't be read"
+msgstr[0] "Não foi possível ler {n} arquivo"
+msgstr[1] "Não foi possível ler {n} arquivos"

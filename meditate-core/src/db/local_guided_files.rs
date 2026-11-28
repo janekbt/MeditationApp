@@ -58,6 +58,17 @@ pub struct ScannedFile {
     pub mtime: i64,
 }
 
+/// A present file whose length is still to be read, with the size
+/// and date its read must still find for the length to be stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub id: i64,
+    pub root: String,
+    pub rel_path: String,
+    pub size: u64,
+    pub mtime: i64,
+}
+
 /// What a walk of the chosen folder gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderScan {
@@ -115,10 +126,10 @@ fn is_guided_audio(rel_path: &str) -> bool {
 
 impl Database {
     /// Bring the rows of `root` in line with a walk of it, in one
-    /// transaction. Returns false when the folder was unreachable,
-    /// in which case nothing changes.
-    pub fn apply_local_scan(&self, root: &str, scan: &FolderScan) -> Result<bool> {
-        let FolderScan::Found(files) = scan else { return Ok(false) };
+    /// transaction. Returns the present files still without a length,
+    /// or None when the folder was unreachable and nothing changed.
+    pub fn apply_local_scan(&self, root: &str, scan: &FolderScan) -> Result<Option<Vec<Unread>>> {
+        let FolderScan::Found(files) = scan else { return Ok(None) };
         let tx = self.tx()?;
         self.conn.execute("UPDATE local_guided_files SET missing = 1 WHERE root = ?1", [root])?;
         let mut upsert = self.conn.prepare_cached(
@@ -134,10 +145,38 @@ impl Database {
             upsert.execute(rusqlite::params![root, f.rel_path, f.size as i64, f.mtime])?;
         }
         drop(upsert);
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, rel_path, size, mtime FROM local_guided_files
+             WHERE root = ?1 AND missing = 0 AND duration_secs IS NULL ORDER BY rel_path",
+        )?;
+        let unread = stmt
+            .query_map([root], |r| {
+                Ok(Unread {
+                    id: r.get(0)?,
+                    root: root.to_string(),
+                    rel_path: r.get(1)?,
+                    size: r.get::<_, i64>(2)? as u64,
+                    mtime: r.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
         tx.commit()?;
-        Ok(true)
+        Ok(Some(unread))
     }
 
+    /// Store `file`'s length; false (nothing stored) when the file has
+    /// changed or gone since its read began.
+    pub fn set_local_file_length(&self, file: &Unread, secs: u32) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE local_guided_files SET duration_secs = ?2 WHERE id = ?1 AND size = ?3 AND mtime = ?4",
+            rusqlite::params![file.id, secs, file.size as i64, file.mtime],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Tests set a length without a read.
+    #[cfg(test)]
     pub fn set_local_file_duration(&self, id: i64, secs: u32) -> Result<()> {
         self.conn.execute(
             "UPDATE local_guided_files SET duration_secs = ?2 WHERE id = ?1",
@@ -263,7 +302,7 @@ mod tests {
         std::fs::write(dir.path().join("Sleep/Short/b.OGG"), b"xy").unwrap();
         let db = Database::open_in_memory().unwrap();
         let root = dir.path().to_str().unwrap();
-        assert!(db.apply_local_scan(root, &FolderScan::Found(walk_folder(dir.path()).unwrap())).unwrap());
+        assert!(db.apply_local_scan(root, &FolderScan::Found(walk_folder(dir.path()).unwrap())).unwrap().is_some());
         let paths: Vec<String> =
             list_local_files_from_db(&db, root).unwrap().into_iter().map(|f| f.rel_path).collect();
         assert_eq!(paths, vec!["Sleep/Short/b.OGG".to_string(), "a.mp3".to_string()]);
@@ -307,6 +346,22 @@ mod tests {
     #[test]
     fn a_walk_of_a_missing_folder_fails() {
         assert!(walk_folder(std::path::Path::new("/no/such/meditate/folder")).is_err());
+    }
+
+    #[test]
+    fn a_length_read_for_a_replaced_file_is_not_stored() {
+        let db = Database::open_in_memory().unwrap();
+        let first = db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100)])).unwrap().unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!((first[0].rel_path.as_str(), first[0].size, first[0].mtime), ("a.ogg", 10, 100));
+        // Replaced while its old version is read.
+        let again = db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 11, 100)])).unwrap().unwrap();
+        assert!(!db.set_local_file_length(&first[0], 600).unwrap());
+        assert_eq!(file(&db, "a.ogg").duration_secs, None);
+        assert!(db.set_local_file_length(&again[0], 650).unwrap());
+        assert_eq!(file(&db, "a.ogg").duration_secs, Some(650));
+        // Read now: nothing left to read.
+        assert_eq!(db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 11, 100)])).unwrap(), Some(vec![]));
     }
 
     #[test]
@@ -481,7 +536,7 @@ mod tests {
     fn a_failed_scan_changes_no_file() {
         let db = Database::open_in_memory().unwrap();
         db.apply_local_scan(ROOT, &found(&[scanned("a.ogg", 10, 100)])).unwrap();
-        assert!(!db.apply_local_scan(ROOT, &FolderScan::Unreachable).unwrap());
+        assert!(db.apply_local_scan(ROOT, &FolderScan::Unreachable).unwrap().is_none());
         let a = file(&db, "a.ogg");
         assert!(!a.missing);
     }

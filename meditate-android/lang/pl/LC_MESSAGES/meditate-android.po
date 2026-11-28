@@ -1060,11 +1060,7 @@ msgstr "nie znaleziono"
 msgid "File not found in the local folder"
 msgstr "Nie znaleziono pliku w folderze lokalnym"
 
-msgid "Reading length"
-msgstr "Odczytywanie długości"
 
-msgid "length not read yet"
-msgstr "długość jeszcze nieodczytana"
 
 msgid "never played"
 msgstr "nigdy nieodtworzone"
@@ -1309,3 +1305,18 @@ msgstr "Nie można odczytać dźwięków i wzorów"
 
 msgid "This preset can't be read"
 msgstr "Nie można odczytać tego szablonu"
+
+msgid "Opening file"
+msgstr "Otwieranie pliku"
+
+msgid "Guided audio stopped playing"
+msgstr "Nagranie prowadzonej medytacji przestało grać"
+
+msgid "This file took too long to open"
+msgstr "Otwieranie tego pliku trwało zbyt długo"
+
+msgid "{n} file couldn't be read"
+msgid_plural "{n} files couldn't be read"
+msgstr[0] "Nie udało się odczytać {n} pliku"
+msgstr[1] "Nie udało się odczytać {n} plików"
+msgstr[2] "Nie udało się odczytać {n} plików"

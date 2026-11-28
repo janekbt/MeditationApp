@@ -1037,11 +1037,7 @@ msgstr "niet gevonden"
 msgid "File not found in the local folder"
 msgstr "Bestand niet gevonden in de lokale map"
 
-msgid "Reading length"
-msgstr "Lengte wordt gelezen"
 
-msgid "length not read yet"
-msgstr "lengte nog niet gelezen"
 
 msgid "never played"
 msgstr "nooit afgespeeld"
@@ -1275,3 +1271,17 @@ msgstr "Geluiden en patronen zijn niet leesbaar"
 
 msgid "This preset can't be read"
 msgstr "Deze voorinstelling is niet leesbaar"
+
+msgid "Opening file"
+msgstr "Bestand openen"
+
+msgid "Guided audio stopped playing"
+msgstr "De begeleide audio speelt niet meer af"
+
+msgid "This file took too long to open"
+msgstr "Het openen van dit bestand duurde te lang"
+
+msgid "{n} file couldn't be read"
+msgid_plural "{n} files couldn't be read"
+msgstr[0] "{n} bestand kon niet worden gelezen"
+msgstr[1] "{n} bestanden konden niet worden gelezen"

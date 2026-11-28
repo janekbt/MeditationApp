@@ -45,7 +45,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.view.KeyEvent
-import java.io.File
 
 class MeditateSessionService : Service() {
     companion object {
@@ -366,7 +365,7 @@ class MeditateSessionService : Service() {
         }
     }
 
-    // Hands the tap to the Rust tick (service.rs take_tap), which
+    // Hands the tap to the Rust tick (an event), which
     // checks it against the buttons the session offers right now.
     private fun writeTap(code: Int) {
         runCatching {
@@ -375,9 +374,7 @@ class MeditateSessionService : Service() {
                 .apply { setReferenceCounted(false) }
                 .also { tapWakeLock = it }
             lock.acquire(TAP_WAKE_MS)
-            val f = File(File(filesDir, "meditate"), "session_tap")
-            f.parentFile?.mkdirs()
-            MeditateDropFile.write(f, code.toString())
+            MeditateEvents.post("tap", code.toString())
         }
     }
 

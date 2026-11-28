@@ -1,7 +1,9 @@
-//! Drop files: how the Kotlin side hands a result (a pick, an import
-//! outcome, a widget tap) to the tick loop. Kotlin writes them
-//! atomically (MeditateDropFile.kt); the Rust side reads and removes
-//! them here, once.
+//! Drop files: how another activity or receiver hands a result (a
+//! pick, an export or CSV result, a widget tap) to the tick loop; they
+//! survive the process. Kotlin writes them atomically
+//! (MeditateDropFile.kt); the Rust side reads and removes them here,
+//! once. Signals that mean nothing after the process are events
+//! (`guided::take_events`).
 
 #![cfg(target_os = "android")]
 
@@ -21,4 +23,9 @@ pub fn take(app: &AndroidApp, name: &str) -> Option<String> {
     let raw = std::fs::read_to_string(&path).ok()?;
     let _ = std::fs::remove_file(&path);
     Some(raw)
+}
+
+/// `take`, trimmed; `None` when it held nothing but blanks.
+pub fn take_line(app: &AndroidApp, name: &str) -> Option<String> {
+    Some(take(app, name)?.trim().to_string()).filter(|line| !line.is_empty())
 }

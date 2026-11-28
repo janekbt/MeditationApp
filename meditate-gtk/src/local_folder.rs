@@ -1,16 +1,16 @@
 //! Guided → Local Folder (GitHub #4): a folder the user manages
 //! outside the app, played in place. Core decides what the rows are
-//! (`meditate_core::local_folder`); this module walks the folder and
-//! reads lengths on worker threads, and draws the pages.
+//! and runs the refresh (`meditate_core::local_folder`); this module
+//! walks the folder and reads lengths on worker threads, and draws
+//! the pages.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use meditate_core::db::{FolderScan, LocalGuidedFile};
-use meditate_core::local_folder::{self as lf, FolderRow, ListSort};
+use meditate_core::local_folder::{self as lf, FolderRow, ListSort, LocalFolderJob, Read, ScanReport};
 
 use crate::application::MeditateApplication;
 use crate::guided::GuidedPick;
@@ -20,21 +20,15 @@ thread_local! {
     /// Called after every scan or length read; a listener returns
     /// false once its widget is gone and is then dropped.
     static LISTENERS: RefCell<Vec<Box<dyn Fn() -> bool>>> = RefCell::new(Vec::new());
-    /// The last scan could not open the folder.
-    static UNREACHABLE: Cell<bool> = const { Cell::new(false) };
-    static SCANNING: Cell<bool> = const { Cell::new(false) };
-    /// Files whose length is still to be read, front first.
-    static QUEUE: RefCell<VecDeque<(i64, PathBuf)>> = const { RefCell::new(VecDeque::new()) };
+    static JOB: RefCell<LocalFolderJob> = RefCell::new(LocalFolderJob::default());
+    /// The read loop runs.
     static READING: Cell<bool> = const { Cell::new(false) };
-    /// Files whose length could not be read in this run of the app.
-    static FAILED: RefCell<HashSet<i64>> = RefCell::new(HashSet::new());
-    /// What the refresh button shows, and whether a tap waits for its toast.
-    static PROGRESS: RefCell<lf::RefreshProgress> = RefCell::new(lf::RefreshProgress::default());
+    /// A rebuild after length reads is due.
+    static PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The folder is being walked or lengths are still being read.
 fn busy() -> bool {
-    SCANNING.with(Cell::get) || READING.with(Cell::get) || !QUEUE.with(|q| q.borrow().is_empty())
+    JOB.with(|j| j.borrow().busy())
 }
 
 /// Run `f` after every scan or length read while it returns true.
@@ -43,9 +37,16 @@ pub fn on_change(f: impl Fn() -> bool + 'static) {
 }
 
 fn notify() {
-    let refreshed = PROGRESS.with(|p| p.borrow_mut().settle(busy(), UNREACHABLE.with(Cell::get)));
-    if refreshed {
-        crate::db::show_in_view(gettext("Folder refreshed"));
+    match JOB.with(|j| j.borrow_mut().settle()) {
+        Some(ScanReport::Refreshed) => {
+            crate::db::show_in_view(gettext("Folder refreshed"));
+        }
+        Some(ScanReport::Unreadable(n)) => {
+            crate::db::show_in_view(
+                ngettext("{n} file couldn't be read", "{n} files couldn't be read", n).replace("{n}", &n.to_string()),
+            );
+        }
+        None => {}
     }
     let listeners = LISTENERS.with(|l| std::mem::take(&mut *l.borrow_mut()));
     let kept: Vec<_> = listeners.into_iter().filter(|f| f()).collect();
@@ -57,9 +58,18 @@ fn notify() {
     });
 }
 
-/// True when the length of `id` could not be read.
-pub fn length_failed(id: i64) -> bool {
-    FAILED.with(|f| f.borrow().contains(&id))
+/// After a length read: the pages are rebuilt at most once a second
+/// while lengths come in, and at once when the reading ended (`done`).
+fn lengths_changed(done: bool) {
+    if done {
+        return notify();
+    }
+    if !PENDING.with(|p| p.replace(true)) {
+        glib::timeout_add_local_once(std::time::Duration::from_secs(1), || {
+            PENDING.with(|p| p.set(false));
+            notify();
+        });
+    }
 }
 
 /// A Local Folder write. These write no event, so they start no sync;
@@ -67,7 +77,7 @@ pub fn length_failed(id: i64) -> bool {
 pub fn save<T, E>(app: &MeditateApplication, f: impl FnOnce(&meditate_core::Database) -> Result<T, E>) -> Option<T> {
     let done = app.with_db(f).and_then(Result::ok);
     if done.is_none() {
-        PROGRESS.with(|p| p.borrow_mut().write_failed());
+        JOB.with(|j| j.borrow_mut().write_failed());
         crate::db::show_in_view(gettext("Save failed"));
     }
     done
@@ -86,10 +96,11 @@ fn files_of(app: &MeditateApplication, root: &str) -> Vec<LocalGuidedFile> {
 }
 
 /// Walk the chosen folder on a worker thread, bring the table in
-/// line, then read the lengths still missing.
-pub fn scan(app: &MeditateApplication) {
+/// line, then read the lengths still missing. `tapped`: the user
+/// asked, so the end says how it went and failed files are tried again.
+pub fn scan(app: &MeditateApplication, tapped: bool) {
     let Some(root) = chosen_folder(app) else { return };
-    if SCANNING.with(|s| s.replace(true)) {
+    if !JOB.with(|j| j.borrow_mut().begin_scan(&root, tapped)) {
         return;
     }
     notify();
@@ -105,44 +116,15 @@ pub fn scan(app: &MeditateApplication) {
             _ => FolderScan::Unreachable,
         };
         // A failed write is not an unreachable folder: it says "Save failed".
-        let reachable = save(&app, |db| db.apply_local_scan(&root, &walk)).unwrap_or(true);
-        UNREACHABLE.with(|u| u.set(!reachable));
-        // Another folder chosen during the walk: walk that one too.
-        if chosen_folder(&app).as_deref() != Some(root.as_str()) {
-            SCANNING.with(|s| s.set(false));
-            scan(&app);
-            return;
+        let stored = save(&app, |db| db.apply_local_scan(&root, &walk)).ok_or(());
+        let chosen = chosen_folder(&app);
+        if JOB.with(|j| j.borrow_mut().scan_done(stored, chosen.as_deref())) {
+            // Another folder chosen during the walk, or a tap: walk again.
+            scan(&app, false);
         }
-        let unread: Vec<_> = files_of(&app, &root)
-            .into_iter()
-            .filter(|f| !f.missing && f.duration_secs.is_none())
-            .map(|f| (f.id, Path::new(&root).join(&f.rel_path)))
-            .collect();
-        QUEUE.with(|q| {
-            let mut q = q.borrow_mut();
-            for item in unread {
-                PROGRESS.with(|p| p.borrow_mut().queued(item.0));
-                if !q.iter().any(|(id, _)| *id == item.0) {
-                    q.push_back(item);
-                }
-            }
-        });
-        // Queued before the walk counts as done, so the button keeps going.
-        SCANNING.with(|s| s.set(false));
         notify();
         read_lengths(&app);
     });
-}
-
-/// Read `file`'s length before every other waiting file.
-pub fn read_first(app: &MeditateApplication, id: i64, path: PathBuf) {
-    QUEUE.with(|q| {
-        let mut q = q.borrow_mut();
-        q.retain(|(other, _)| *other != id);
-        q.push_front((id, path));
-    });
-    PROGRESS.with(|p| p.borrow_mut().queued(id));
-    read_lengths(app);
 }
 
 fn read_lengths(app: &MeditateApplication) {
@@ -151,41 +133,27 @@ fn read_lengths(app: &MeditateApplication) {
     }
     let app = app.clone();
     glib::MainContext::default().spawn_local(async move {
-        while let Some((id, path)) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
+        while let Some(file) = JOB.with(|j| j.borrow_mut().next_read()) {
+            let path = Path::new(&file.root).join(&file.rel_path);
             let probed = gtk::gio::spawn_blocking(move || crate::guided::probe_duration_secs(&path)).await;
-            match probed {
-                Ok(Ok(secs)) => {
-                    save(&app, |db| db.set_local_file_duration(id, secs));
-                }
-                _ => {
-                    FAILED.with(|f| f.borrow_mut().insert(id));
-                }
+            let secs = match probed {
+                Ok(Ok(secs)) => Some(secs),
+                _ => None,
+            };
+            // Core stores it by its rule; a failed save of one that counts says so.
+            if save(&app, |db| JOB.with(|j| j.borrow_mut().finish_read(db, file.id, secs))).is_none() {
+                JOB.with(|j| j.borrow_mut().length_done(file.id, Read::Dropped));
             }
-            PROGRESS.with(|p| p.borrow_mut().finished(id));
-            notify();
+            lengths_changed(false);
         }
         READING.with(|r| r.set(false));
-        notify();
+        lengths_changed(true);
     });
 }
 
-/// The pick for a local file of the chosen folder (core's rule); a
-/// length not read yet is read next.
+/// The pick for a local file of the chosen folder (core's rule).
 pub fn pick_for(app: &MeditateApplication, file: &LocalGuidedFile) -> Option<GuidedPick> {
-    let pick = GuidedPick::from_local(file, chosen_folder(app).as_deref())?;
-    if pick.reading_length() {
-        FAILED.with(|f| f.borrow_mut().remove(&file.id));
-        read_first(app, file.id, crate::guided::source_path(&pick));
-    }
-    Some(pick)
-}
-
-/// Length and plays, as a file row shows them.
-pub fn length_text(secs: Option<u32>) -> String {
-    match secs {
-        Some(secs) => meditate_core::format::format_duration_brief(secs),
-        None => gettext("length not read yet"),
-    }
+    GuidedPick::from_local(file, chosen_folder(app).as_deref())
 }
 
 fn plays_text(plays: u32) -> String {
@@ -196,13 +164,10 @@ fn plays_text(plays: u32) -> String {
 }
 
 fn counts_text(folders: u32, files: u32) -> String {
-    let folders_text = ngettext("1 folder", "{n} folders", folders).replace("{n}", &folders.to_string());
-    let files_text = ngettext("1 file", "{n} files", files).replace("{n}", &files.to_string());
-    match (folders, files) {
-        (0, _) => files_text,
-        (_, 0) => folders_text,
-        _ => format!("{folders_text}, {files_text}"),
-    }
+    let folders_text = |n: u32| ngettext("1 folder", "{n} folders", n).replace("{n}", &n.to_string());
+    let files_text = |n: u32| ngettext("1 file", "{n} files", n).replace("{n}", &n.to_string());
+    let (folders, files) = lf::counts(folders, files);
+    folders.map(folders_text).into_iter().chain(files.map(files_text)).collect::<Vec<_>>().join(", ")
 }
 
 /// Folder line: "~/Music/Meditations · 41 files".
@@ -223,7 +188,7 @@ fn refresh_face() -> (gtk::Box, Rc<dyn Fn()>) {
     face.append(&icon);
     let show: Rc<dyn Fn()> = Rc::new(move || {
         let running = busy();
-        let shown = PROGRESS.with(|p| p.borrow().percent()).filter(|_| running);
+        let shown = JOB.with(|j| j.borrow().percent());
         icon.set_visible(!running);
         spinner.set_visible(running);
         percent.set_visible(shown.is_some());
@@ -269,13 +234,9 @@ fn file_row(
     on_pick: &Rc<dyn Fn(GuidedPick)>,
     nav_view: &adw::NavigationView,
 ) -> adw::ActionRow {
-    let mut parts = Vec::new();
-    let folder = lf::folder_label(&file.rel_path);
-    if with_folder && !folder.is_empty() {
-        parts.push(folder);
-    }
-    parts.push(length_text(file.duration_secs));
-    parts.push(plays_text(file.play_count));
+    let lf::FileParts { folder, secs, plays } = lf::file_parts(file, with_folder);
+    let parts: Vec<String> =
+        folder.into_iter().chain([crate::guided::format_duration_brief(secs), plays_text(plays)]).collect();
     let row = adw::ActionRow::builder()
         .title(glib::markup_escape_text(lf::file_name(&file.rel_path)))
         .subtitle(glib::markup_escape_text(&parts.join(" · ")))
@@ -304,7 +265,7 @@ pub fn push_page(
     on_pick: Rc<dyn Fn(GuidedPick)>,
 ) {
     nav_view.push(&build_page(nav_view, app, String::new(), on_pick));
-    scan(app);
+    scan(app, false);
 }
 
 fn build_page(
@@ -356,55 +317,31 @@ fn build_page(
         move |_| alive.set(false)
     });
 
-    let rebuild: crate::Rebuilder = Rc::new(RefCell::new(None));
-    let rebuild_weak = Rc::downgrade(&rebuild);
-    *rebuild.borrow_mut() = Some(Box::new({
-        let (app, nav_view, on_pick) = (app.clone(), nav_view.clone(), on_pick.clone());
-        let dir = dir.clone();
-        move || {
-            let rebuild_again = rebuild_weak.clone();
-            let again = move || {
-                if let Some(r) = rebuild_again.upgrade() {
-                    if let Some(f) = r.borrow().as_ref() {
-                        f();
-                    }
-                }
-            };
-            fill_page(&parts, &app, &nav_view, &dir, &on_pick, again);
-        }
-    }));
-
-    let choose = {
-        let (app, page) = (app.clone(), page.clone());
-        move || choose_folder(&page, &app)
-    };
+    // Weak: the banner is inside the page.
     banner.connect_button_clicked({
-        let choose = choose.clone();
-        move |_| choose()
-    });
-    refresh.connect_clicked({
-        let app = app.clone();
+        let (app, page) = (app.clone(), page.downgrade());
         move |_| {
-            scan(&app);
-            // Only a refresh that runs gets its toast.
-            if busy() {
-                PROGRESS.with(|p| p.borrow_mut().tap());
+            if let Some(page) = page.upgrade() {
+                choose_folder(&page, &app);
             }
         }
     });
+    refresh.connect_clicked({
+        let app = app.clone();
+        move |_| scan(&app, true)
+    });
 
-    if let Some(f) = rebuild.borrow().as_ref() {
-        f();
-    }
-    let rebuild_for_listener = rebuild.clone();
+    let fill = {
+        let (app, nav_view) = (app.clone(), nav_view.clone());
+        move || fill_page(&parts, &app, &nav_view, &dir, &on_pick)
+    };
+    fill();
     on_change(move || {
         if !alive.get() {
             return false;
         }
         show_refresh();
-        if let Some(f) = rebuild_for_listener.borrow().as_ref() {
-            f();
-        }
+        fill();
         true
     });
     page
@@ -421,9 +358,9 @@ fn choose_folder(anchor: &impl IsA<gtk::Widget>, app: &MeditateApplication) {
         if save(&app, |db| db.set_local_folder(&root)).is_none() {
             return;
         }
-        UNREACHABLE.with(|u| u.set(false));
+        JOB.with(|j| j.borrow_mut().folder_chosen());
         notify();
-        scan(&app);
+        scan(&app, false);
     });
 }
 
@@ -441,7 +378,6 @@ fn fill_page(
     nav_view: &adw::NavigationView,
     dir: &str,
     on_pick: &Rc<dyn Fn(GuidedPick)>,
-    rebuild: impl Fn() + Clone + 'static,
 ) {
     let Page { toolbar, banner, scroller, clamp } = page;
     // #212: the rebuild drops the focused row or star, and the focus
@@ -474,7 +410,7 @@ fn fill_page(
         toolbar.set_content(Some(&status));
         return;
     };
-    banner.set_revealed(UNREACHABLE.with(Cell::get));
+    banner.set_revealed(JOB.with(|j| j.borrow().unreachable()));
     let files = files_of(app, &root);
     let prefs = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -529,30 +465,28 @@ fn fill_page(
         toggle_group.add(&toggle);
         prefs.append(&toggle_group);
         {
-            let (app, rebuild) = (app.clone(), rebuild.clone());
+            let app = app.clone();
             toggle.connect_active_name_notify(move |t| {
                 let on = t.active_name().as_deref() == Some("list");
                 save(&app, |db| lf::set_list_view_on(db, on));
-                // Rebuild after the toggle's own signal returns.
-                let rebuild = rebuild.clone();
-                glib::idle_add_local_once(rebuild);
+                // Every open page, after the toggle's own signal returns.
+                glib::idle_add_local_once(notify);
             });
         }
 
         if list_on {
-            let sorts = [ListSort::Name, ListSort::Length, ListSort::MostPlayed, ListSort::LeastPlayed];
+            let sorts = ListSort::ORDER;
             let labels = [gettext("Name"), gettext("Length"), gettext("Most played"), gettext("Least played")];
             let sort = app.with_db(lf::list_sort_from_db).unwrap_or(ListSort::Name);
             let model = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
             let sort_row = adw::ComboRow::builder().title(gettext("Sort by")).model(&model).build();
             sort_row.set_selected(sorts.iter().position(|s| *s == sort).unwrap_or(0) as u32);
             {
-                let (app, rebuild) = (app.clone(), rebuild.clone());
+                let app = app.clone();
                 sort_row.connect_selected_notify(move |row| {
                     let chosen = sorts[(row.selected() as usize).min(sorts.len() - 1)];
                     save(&app, |db| lf::set_list_sort(db, chosen));
-                    let rebuild = rebuild.clone();
-                    glib::idle_add_local_once(rebuild);
+                    glib::idle_add_local_once(notify);
                 });
             }
             let sort_group = adw::PreferencesGroup::new();
@@ -618,4 +552,47 @@ fn empty_row() -> adw::ActionRow {
         .build();
     row.add_css_class("dim-label");
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ten lengths in a row rebuild the open pages once, then once more
+    /// when the reading ends.
+    #[test]
+    fn many_lengths_rebuild_the_page_once_a_second() {
+        crate::gtk_test::run(|| {
+            let rebuilds = Rc::new(Cell::new(0));
+            let counted = rebuilds.clone();
+            let live = Rc::new(Cell::new(true));
+            let listening = live.clone();
+            on_change(move || {
+                counted.set(counted.get() + 1);
+                listening.get()
+            });
+            for _ in 0..10 {
+                lengths_changed(false);
+            }
+            assert_eq!(rebuilds.get(), 0, "coalesced");
+            crate::gtk_test::pump_until(|| rebuilds.get() == 1);
+            assert_eq!(rebuilds.get(), 1);
+            lengths_changed(true);
+            assert_eq!(rebuilds.get(), 2, "at once when the reading ends");
+            live.set(false);
+        });
+    }
+
+    #[test]
+    fn a_closed_local_folder_page_is_freed() {
+        crate::gtk_test::run(|| {
+            let app = MeditateApplication::new();
+            let nav_view = adw::NavigationView::new();
+            let page = build_page(&nav_view, &app, "Sleep".into(), Rc::new(|_| {}));
+            let weak = page.downgrade();
+            drop(page);
+            crate::gtk_test::pump_until(|| weak.upgrade().is_none());
+            assert!(weak.upgrade().is_none());
+        });
+    }
 }

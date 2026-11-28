@@ -9,7 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import java.io.File
 
 class MeditateWidgetLaunchReceiver : BroadcastReceiver() {
 
@@ -40,9 +39,7 @@ class MeditateWidgetLaunchReceiver : BroadcastReceiver() {
             // layout (`<filesDir>/meditate/`). The dir normally
             // already exists (the user had to open the app to
             // star a preset); mkdirs is defensive.
-            val dir = File(context.filesDir, "meditate")
-            dir.mkdirs()
-            MeditateDropFile.write(File(dir, "widget_launch"), uuid)
+            MeditateDropFile.write(context, "widget_launch", uuid)
         } catch (e: Exception) {
             Log.w(TAG, "writeLaunchFile failed: $e")
         }

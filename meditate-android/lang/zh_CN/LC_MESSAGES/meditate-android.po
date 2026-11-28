@@ -1014,11 +1014,7 @@ msgstr "找不到"
 msgid "File not found in the local folder"
 msgstr "在本地文件夹中找不到该文件"
 
-msgid "Reading length"
-msgstr "正在读取时长"
 
-msgid "length not read yet"
-msgstr "尚未读取时长"
 
 msgid "never played"
 msgstr "从未播放"
@@ -1241,3 +1237,16 @@ msgstr "无法读取声音和模式"
 
 msgid "This preset can't be read"
 msgstr "无法读取此预设"
+
+msgid "Opening file"
+msgstr "正在打开文件"
+
+msgid "Guided audio stopped playing"
+msgstr "引导音频已停止播放"
+
+msgid "This file took too long to open"
+msgstr "打开此文件用时过长"
+
+msgid "{n} file couldn't be read"
+msgid_plural "{n} files couldn't be read"
+msgstr[0] "{n} 个文件无法读取"

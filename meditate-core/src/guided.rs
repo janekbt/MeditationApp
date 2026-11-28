@@ -71,24 +71,36 @@ pub fn remembered_guided_from_db(db: &crate::db::Database) -> Option<crate::loca
 }
 
 /// The Guided file Setup shows: a library file, a Local Folder file or
-/// a one-off Open File pick.
+/// a one-off Open File pick, always with its length.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuidedPick {
     pub name: String,
     /// A library file: this device's copy. Open File: the picked file.
-    /// A Local Folder file: its path under `root`.
+    /// A Local Folder file: its path under `local.root`.
     pub path: String,
-    /// `None` while it is being read: Start and Import File wait.
-    pub duration_secs: Option<u32>,
+    pub duration_secs: u32,
     /// A library file's uuid, which a saved session records.
     pub uuid: Option<String>,
-    /// A Local Folder file's row, whose play a saved session counts.
-    pub local_id: Option<i64>,
-    /// A Local Folder file's folder, as the current file shows it.
-    pub folder: Option<String>,
-    /// The chosen folder a Local Folder file belongs to, so a later
-    /// folder change can't make Start play another folder's file.
-    pub root: Option<String>,
+    pub local: Option<LocalRef>,
+}
+
+/// A Local Folder pick's row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalRef {
+    /// The row, whose play a saved session counts.
+    pub id: i64,
+    /// Its folder, as the current file shows it.
+    pub folder: String,
+    /// The chosen folder it belongs to, so a later folder change can't
+    /// make Start play another folder's file.
+    pub root: String,
+}
+
+/// An Open File pick whose length is being read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    pub name: String,
+    pub path: String,
 }
 
 impl GuidedPick {
@@ -96,60 +108,58 @@ impl GuidedPick {
         Self {
             name: f.name.clone(),
             path: crate::audio_files::guided_file_path(guided_dir, f.uuid.as_str()).to_string_lossy().into_owned(),
-            duration_secs: Some(f.duration_secs),
+            duration_secs: f.duration_secs,
             uuid: Some(f.uuid.0.clone()),
-            local_id: None,
-            folder: None,
-            root: None,
+            local: None,
         }
     }
 
-    /// `None` for a file the last scan didn't find or of another
-    /// folder than `current_root`. A length not read yet is picked and waits.
+    /// `None` for a file the last scan didn't find, whose length isn't
+    /// read, or of another folder than `current_root`.
     pub fn from_local(f: &crate::db::LocalGuidedFile, current_root: Option<&str>) -> Option<Self> {
         use crate::local_folder::{file_name, folder_label};
-        (!f.missing && current_root == Some(f.root.as_str())).then(|| Self {
+        let secs = f.duration_secs.filter(|_| !f.missing && current_root == Some(f.root.as_str()))?;
+        Some(Self {
             name: file_name(&f.rel_path).to_string(),
             path: f.rel_path.clone(),
-            duration_secs: f.duration_secs,
+            duration_secs: secs,
             uuid: None,
-            local_id: Some(f.id),
-            folder: Some(folder_label(&f.rel_path)),
-            root: Some(f.root.clone()),
+            local: Some(LocalRef { id: f.id, folder: folder_label(&f.rel_path), root: f.root.clone() }),
         })
     }
 
-    pub fn from_open_file(name: String, path: String, duration_secs: Option<u32>) -> Self {
-        Self { name, path, duration_secs, uuid: None, local_id: None, folder: None, root: None }
-    }
-
-    /// Its length is still being read.
-    pub fn reading_length(&self) -> bool {
-        self.duration_secs.is_none()
+    pub fn from_open_file(name: String, path: String, duration_secs: u32) -> Self {
+        Self { name, path, duration_secs, uuid: None, local: None }
     }
 
     /// The Starred Files key; `None` for an Open File pick.
     pub fn key(&self) -> Option<crate::local_folder::StarredGuidedId> {
         use crate::local_folder::StarredGuidedId;
-        self.uuid.clone().map(StarredGuidedId::Library).or(self.local_id.map(StarredGuidedId::Local))
+        self.uuid.clone().map(StarredGuidedId::Library).or(self.local.as_ref().map(|l| StarredGuidedId::Local(l.id)))
     }
 }
 
-/// The Guided choice on Setup: the pick, and the library file a
-/// delete cleared so its Undo can select it again.
+/// The Guided choice on Setup: the pick, the library file a delete
+/// cleared so its Undo can select it again, and an Open File pick
+/// whose length is being read.
 #[derive(Debug, Default)]
 pub struct GuidedChoice {
     pick: Option<GuidedPick>,
     cleared: Option<String>,
-    /// An Open File pick shown while its length is read; the choice
-    /// under it stays as it was (followed, remembered) until it is read.
-    reading: Option<GuidedPick>,
+    /// Shown, and Start and Import wait, while its length is read; the
+    /// choice under it stays as it was (followed, remembered).
+    reading: Option<Reading>,
 }
 
 impl GuidedChoice {
-    /// The file Setup shows and Start plays.
+    /// The file Start plays; none while an Open File pick is read.
     pub fn pick(&self) -> Option<&GuidedPick> {
-        self.reading.as_ref().or(self.pick.as_ref())
+        self.pick.as_ref().filter(|_| self.reading.is_none())
+    }
+
+    /// The Open File pick being read, which Setup shows instead.
+    pub fn reading(&self) -> Option<&Reading> {
+        self.reading.as_ref()
     }
 
     /// Show `pick` (or nothing).
@@ -160,39 +170,21 @@ impl GuidedChoice {
         self.pick = pick;
     }
 
-    /// The Local Folder file the choice waits on for its length, also
-    /// under an Open File pick being read.
-    pub fn waiting_for_length(&self) -> Option<i64> {
-        self.pick.as_ref().filter(|p| p.reading_length()).and_then(|p| p.local_id)
-    }
-
-    /// The pick's length was read (`Some`), or couldn't be (`None`,
-    /// which clears it), if the pick waits for `local_id`.
-    pub fn length_read(&mut self, local_id: i64, secs: Option<u32>) {
-        let Some(pick) = self.pick.as_mut().filter(|p| p.reading_length() && p.local_id == Some(local_id)) else {
-            return;
-        };
-        match secs {
-            Some(secs) => pick.duration_secs = Some(secs),
-            None => self.pick = None,
-        }
-    }
-
     /// Show an Open File pick while its length is read; the choice
     /// under it shows again if it can't be.
-    pub fn open_file(&mut self, pick: GuidedPick) {
-        self.reading = Some(pick);
+    pub fn open_file(&mut self, name: String, path: String) {
+        self.reading = Some(Reading { name, path });
     }
 
     /// The length of Open File pick `path` was read (`Some`) or
     /// couldn't be. True when that pick was the one waiting.
     pub fn open_file_read(&mut self, path: &str, secs: Option<u32>) -> bool {
-        if !self.reading.as_ref().is_some_and(|p| p.path == path) {
+        if !self.reading.as_ref().is_some_and(|r| r.path == path) {
             return false;
         }
         let Some(read) = self.reading.take() else { return false };
         if let Some(secs) = secs {
-            self.select(Some(GuidedPick { duration_secs: Some(secs), ..read }));
+            self.select(Some(GuidedPick::from_open_file(read.name, read.path, secs)));
         }
         true
     }
@@ -391,26 +383,39 @@ mod tests {
     #[test]
     fn a_pick_waits_only_for_an_unread_length() {
         let db = Database::open_in_memory().unwrap();
-        let unread = GuidedPick::from_local(&local_row(&db, "a.ogg"), Some("/music")).unwrap();
-        assert!(unread.reading_length());
-        assert!(GuidedPick::from_open_file("Talk".into(), "/tmp/t.mp3".into(), None).reading_length());
-        assert!(!GuidedPick::from_open_file("Talk".into(), "/tmp/t.mp3".into(), Some(0)).reading_length(), "a file under a second is read");
+        let mut choice = GuidedChoice::default();
         db.insert_guided_file_with_uuid("gf-1", "Body Scan", "x", 1200, true).unwrap();
         let f = crate::db::find_guided_file_by_uuid_from_db(&db, "gf-1").unwrap().unwrap();
         let library = GuidedPick::from_library(&f, std::path::Path::new("/data/guided"));
-        assert!(!library.reading_length());
-        assert_eq!(library.path, "/data/guided/gf-1.ogg");
+        assert_eq!((library.path.as_str(), library.duration_secs), ("/data/guided/gf-1.ogg", 1200));
         assert_eq!(library.key(), Some(StarredGuidedId::Library("gf-1".into())));
-        assert_eq!(unread.key(), Some(StarredGuidedId::Local(unread.local_id.unwrap())));
-        assert_eq!(GuidedPick::from_open_file("Talk".into(), "/tmp/t.mp3".into(), Some(3)).key(), None);
+        choice.select(Some(library.clone()));
+        choice.open_file("Talk".into(), "/tmp/t.mp3".into());
+        assert_eq!(choice.reading().map(|r| r.name.as_str()), Some("Talk"), "shown while read");
+        assert_eq!(choice.pick(), None, "nothing to start meanwhile");
+        choice.remember(&db).unwrap();
+        assert_eq!(remembered_guided_from_db(&db), Some(StarredGuidedId::Library("gf-1".into())), "the choice under it stays");
+        assert!(!choice.open_file_read("/tmp/other.mp3", Some(5)), "another file's result");
+        assert!(choice.open_file_read("/tmp/t.mp3", Some(0)), "a file under a second is read");
+        assert_eq!(choice.reading(), None);
+        let talk = choice.pick().unwrap();
+        assert_eq!((talk.name.as_str(), talk.duration_secs, talk.key()), ("Talk", 0, None));
+        let ids = with_local(&db, &["a.ogg"]);
+        db.set_local_file_duration(ids[0], 60).unwrap();
+        let local = GuidedPick::from_local(&crate::db::find_local_file_from_db(&db, ids[0]).unwrap().unwrap(), Some("/music")).unwrap();
+        assert_eq!((local.duration_secs, local.key()), (60, Some(StarredGuidedId::Local(ids[0]))));
     }
 
     #[test]
     fn a_local_file_that_isnt_found_is_not_picked() {
         let db = Database::open_in_memory().unwrap();
-        let file = local_row(&db, "Morning/a.ogg");
-        let pick = GuidedPick::from_local(&file, Some("/music")).expect("an unread file of this folder");
-        assert_eq!((pick.name.as_str(), pick.path.as_str(), pick.root.as_deref(), pick.folder.as_deref()), ("a", "Morning/a.ogg", Some("/music"), Some("Morning")));
+        let unread = local_row(&db, "Morning/a.ogg");
+        assert_eq!(GuidedPick::from_local(&unread, Some("/music")), None, "no length yet");
+        let file = crate::db::LocalGuidedFile { duration_secs: Some(60), ..unread };
+        let pick = GuidedPick::from_local(&file, Some("/music")).expect("a read file of this folder");
+        assert_eq!(pick.name, "a");
+        assert_eq!(pick.path, "Morning/a.ogg");
+        assert_eq!(pick.local, Some(LocalRef { id: file.id, folder: "Morning".into(), root: "/music".into() }));
         assert_eq!(GuidedPick::from_local(&file, Some("/other")), None, "another folder");
         assert_eq!(GuidedPick::from_local(&file, None), None, "no folder");
         let missing = crate::db::LocalGuidedFile { missing: true, ..file };
@@ -439,22 +444,8 @@ mod tests {
         assert_eq!(choice.pick().and_then(|p| p.uuid.as_deref()), Some("gf-1"), "selected again");
         assert!(!choice.follow(&db, dir), "nothing more to do");
         // An Open File pick isn't touched by the library.
-        choice.select(Some(GuidedPick::from_open_file("Talk".into(), "/tmp/t.mp3".into(), Some(3))));
+        choice.select(Some(GuidedPick::from_open_file("Talk".into(), "/tmp/t.mp3".into(), 3)));
         assert!(!choice.follow(&db, dir));
-        // A Local Folder pick waits for its length, and a failed read clears it.
-        let local = GuidedPick::from_local(&local_row(&db, "a.ogg"), Some("/music")).unwrap();
-        let id = local.local_id.unwrap();
-        choice.select(Some(local.clone()));
-        choice.open_file(GuidedPick::from_open_file("Talk".into(), "/tmp/t.mp3".into(), None));
-        assert_eq!(choice.waiting_for_length(), Some(id), "also under an Open File read");
-        assert!(choice.open_file_read("/tmp/t.mp3", None));
-        choice.length_read(id + 1, Some(60));
-        assert_eq!(choice.pick().and_then(|p| p.duration_secs), None, "another file");
-        choice.length_read(id, Some(60));
-        assert_eq!(choice.pick().and_then(|p| p.duration_secs), Some(60));
-        choice.select(Some(local));
-        choice.length_read(id, None);
-        assert_eq!(choice.pick(), None);
     }
 
     fn guided_with_audio(db: &Database, dir: &std::path::Path, uuid: &str, name: &str) -> std::path::PathBuf {
@@ -506,17 +497,17 @@ mod tests {
         let mut choice = GuidedChoice::default();
         choice.select(Some(GuidedPick::from_library(&f, dir)));
         choice.remember(&db).unwrap();
-        choice.open_file(GuidedPick::from_open_file("Clip".into(), "/tmp/clip.mp4".into(), None));
-        assert_eq!(choice.pick().map(|p| p.name.as_str()), Some("Clip"), "shown while it is read");
+        choice.open_file("Clip".into(), "/tmp/clip.mp4".into());
+        assert_eq!(choice.reading().map(|r| r.name.as_str()), Some("Clip"), "shown while it is read");
         choice.remember(&db).unwrap();
         assert_eq!(remembered_guided_from_db(&db), Some(StarredGuidedId::Library("gf-1".into())), "not forgotten while it is read");
         assert!(!choice.open_file_read("/tmp/other.mp3", Some(60)), "a late result for another file");
         assert!(choice.open_file_read("/tmp/clip.mp4", None));
-        assert_eq!(choice.pick().map(|p| p.name.as_str()), Some("Body Scan"), "the choice before comes back");
+        assert_eq!((choice.reading(), choice.pick().map(|p| p.name.as_str())), (None, Some("Body Scan")), "the choice before comes back");
         // A file that can be read takes the place.
-        choice.open_file(GuidedPick::from_open_file("Talk".into(), "/tmp/talk.mp3".into(), None));
+        choice.open_file("Talk".into(), "/tmp/talk.mp3".into());
         assert!(choice.open_file_read("/tmp/talk.mp3", Some(90)));
-        assert_eq!(choice.pick().and_then(|p| p.duration_secs), Some(90));
+        assert_eq!(choice.pick().map(|p| p.duration_secs), Some(90));
         assert!(!choice.open_file_read("/tmp/talk.mp3", None), "already read");
     }
 
@@ -526,27 +517,27 @@ mod tests {
         let dir = std::path::Path::new("/data/guided");
         db.insert_guided_file_with_uuid("gf-1", "Body Scan", "x", 1200, true).unwrap();
         let f = crate::db::find_guided_file_by_uuid_from_db(&db, "gf-1").unwrap().unwrap();
-        let open = |path: &str| GuidedPick::from_open_file("Clip".into(), path.into(), None);
+        let open = |choice: &mut GuidedChoice, path: &str| choice.open_file("Clip".into(), path.into());
         let mut choice = GuidedChoice::default();
         choice.select(Some(GuidedPick::from_library(&f, dir)));
         // A second file opened while the first is read, and it fails: the choice before both.
-        choice.open_file(open("/tmp/a.mp3"));
-        choice.open_file(open("/tmp/b.mp3"));
+        open(&mut choice, "/tmp/a.mp3");
+        open(&mut choice, "/tmp/b.mp3");
         assert!(!choice.open_file_read("/tmp/a.mp3", Some(60)), "a replaced read");
         assert!(choice.open_file_read("/tmp/b.mp3", None));
         assert_eq!(choice.pick().and_then(|p| p.uuid.as_deref()), Some("gf-1"));
         // The choice under a read is deleted meanwhile: the failed read shows nothing, and Undo selects it again.
-        choice.open_file(open("/tmp/c.mp3"));
+        open(&mut choice, "/tmp/c.mp3");
         let file = delete_for_undo(&db, "gf-1", dir).unwrap().unwrap();
         assert!(choice.follow(&db, dir));
-        assert_eq!(choice.pick().map(|p| p.path.as_str()), Some("/tmp/c.mp3"), "the read still shows");
+        assert_eq!(choice.reading().map(|r| r.path.as_str()), Some("/tmp/c.mp3"), "the read still shows");
         assert!(choice.open_file_read("/tmp/c.mp3", None));
         assert_eq!(choice.pick(), None);
         undo_delete(&db, &file).unwrap();
         assert!(choice.follow(&db, dir));
         assert_eq!(choice.pick().and_then(|p| p.uuid.as_deref()), Some("gf-1"), "Undo selects it again");
         // A file chosen while one is read: the read's result no longer takes its place.
-        choice.open_file(open("/tmp/d.mp3"));
+        open(&mut choice, "/tmp/d.mp3");
         choice.select(None);
         assert_eq!(choice.pick(), None);
         assert!(!choice.open_file_read("/tmp/d.mp3", Some(60)));

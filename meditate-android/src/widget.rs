@@ -150,13 +150,7 @@ const LAUNCH_FILENAME: &str = "widget_launch";
 /// the common case is "no file": a failed open is one syscall.
 #[cfg(target_os = "android")]
 pub fn take_pending_launch(app: &AndroidApp) -> Option<String> {
-    let uuid = crate::drop_file::take(app, LAUNCH_FILENAME)?;
-    let trimmed = uuid.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
+    crate::drop_file::take_line(app, LAUNCH_FILENAME)
 }
 
 #[cfg(target_os = "android")]
