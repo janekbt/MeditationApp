@@ -213,10 +213,8 @@ impl HttpWebDav {
     fn with_read_timeout(base_url: &str, username: &str, password: &str, read: Duration) -> Self {
         // Pre-compute the Basic-auth header once. Credentials shouldn't
         // change for the lifetime of this client.
-        use std::io::Write;
-        let mut creds = Vec::new();
-        write!(&mut creds, "{username}:{password}").unwrap();
-        let encoded = base64_encode(&creds);
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
         let config = ureq::Agent::config_builder()
             .timeout_connect(Some(TIMEOUT_CONNECT))
             .timeout_per_read(Some(read))
@@ -417,16 +415,10 @@ fn parse_retry_after(v: Option<&str>) -> Option<u64> {
 /// space, `"<>`{}` and every non-ASCII byte ("Übungen"). `%`, `?` and
 /// `#` stay, so an address typed already encoded is not encoded twice.
 fn percent_encode_url(s: &str) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(s.len());
-    for &b in s.as_bytes() {
-        if b <= b' ' || b >= 0x7f || b"\"<>`{}".contains(&b) {
-            let _ = write!(out, "%{b:02X}");
-        } else {
-            out.push(b as char);
-        }
-    }
-    out
+    use percent_encoding::{utf8_percent_encode, CONTROLS};
+    const CANT_CARRY: &percent_encoding::AsciiSet =
+        &CONTROLS.add(b' ').add(b'"').add(b'<').add(b'>').add(b'`').add(b'{').add(b'}');
+    utf8_percent_encode(s, CANT_CARRY).to_string()
 }
 
 /// What of a server's error page may reach the diagnostics log.
@@ -478,16 +470,12 @@ fn parse_multistatus_filenames(body: &str, requested_path: &str)
         // `/remote.php/dav/files/janek/Meditate/events/foo.json`) —
         // we only care about the final path segment.
         // Also normalise away any trailing slash.
-        let trimmed = raw.trim_end_matches('/');
-        // Final path segment.
-        let last_slash = trimmed.rfind('/').map_or(0, |i| i + 1);
-        let raw_name = &trimmed[last_slash..];
-        let name = url_decode(raw_name);
+        let name = url_decode(last_segment(raw.trim_end_matches('/')));
 
         // Skip the self entry. Comparing on the trailing path segment:
         // for a request to "/Meditate/events/", the self href ends in
         // "events/" and the segment is "events"; we don't want it.
-        if name == self_segment(self_normalised) {
+        if name == last_segment(self_normalised) {
             continue;
         }
         // Defensive: skip empty (would be the case if href ended with
@@ -499,69 +487,16 @@ fn parse_multistatus_filenames(body: &str, requested_path: &str)
     Ok(names)
 }
 
-/// The trailing path segment of a normalised path — used to recognise
-/// the "self" entry of a PROPFIND response. For "Meditate/events"
-/// returns "events"; for "" returns "".
-fn self_segment(normalised: &str) -> String {
-    let last_slash = normalised.rfind('/').map_or(0, |i| i + 1);
-    normalised[last_slash..].to_string()
+/// The last segment of a path: "events" for "Meditate/events"; also
+/// how the "self" entry of a PROPFIND response is recognised.
+fn last_segment(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Decode a single URL-encoded path segment. Hand-rolled rather than
-/// pulling in `urlencoding` for one call site — handles the only
-/// escape forms WebDAV servers actually emit (percent-hex pairs).
+/// Decode one URL-encoded path segment; one that isn't UTF-8 once
+/// decoded stays as the server sent it.
 fn url_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                out.push((h << 4) | l);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-/// Minimal Base64 encoder for the Basic-auth header. Avoids pulling in
-/// the `base64` crate for a single use site (the `b64encode` ABI is
-/// stable since the 1990s — no point taking on a dep for it).
-fn base64_encode(input: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = chunk.get(1).copied().unwrap_or(0);
-        let b2 = chunk.get(2).copied().unwrap_or(0);
-        out.push(ALPHABET[(b0 >> 2) as usize] as char);
-        out.push(ALPHABET[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        if chunk.len() >= 2 {
-            out.push(ALPHABET[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() >= 3 {
-            out.push(ALPHABET[(b2 & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
+    percent_encoding::percent_decode_str(s).decode_utf8().map_or_else(|_| s.to_string(), String::from)
 }
 
 #[cfg(test)]

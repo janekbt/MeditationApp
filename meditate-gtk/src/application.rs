@@ -39,12 +39,9 @@ mod imp {
         pub db_path: Mutex<Option<PathBuf>>,
 
         /// At-most-one-sync coordination. `request()` returns the
-        /// action the trigger should take; `start_pass` /
-        /// `should_run_again_after_pass` drive the worker's drain
-        /// loop; `release` frees the in-flight slot on exit. The
-        /// AtomicBool choreography (and the ordering invariants that
-        /// keep a re-trigger from being lost across a pass boundary)
-        /// live in core.
+        /// action the trigger should take; `drain` runs the worker's
+        /// passes and frees the slot. The rules that keep a request
+        /// from being lost across a pass live in core.
         pub sync_coordinator: Arc<meditate_core::sync::coordinator::SyncCoordinator>,
 
         /// Set by `startup` if `db::open` failed. `activate`
@@ -795,21 +792,6 @@ mod tests {
         // marks Log and Stats, and re-marks the presets after Setup writes.
         for step in ["if !changed.any() {", "self.mark_stale(changed);", "timer_view.imp().queue_presets_rebuild()", "self.trigger_sync();"] {
             assert!(wrote.contains(step), "{step}");
-        }
-    }
-
-    /// The sync worker loop lives in core (`SyncCoordinator::drain`)
-    /// so GTK and Android run the same choreography.
-    #[test]
-    fn sync_worker_loop_comes_from_core() {
-        let src = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/application.rs"),
-        )
-        .unwrap();
-        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
-        assert!(code.contains("coord.drain("), "trigger_sync must use SyncCoordinator::drain");
-        for step in ["start_pass()", "should_run_again_after_pass()", ".release()"] {
-            assert!(!code.contains(step), "shell still runs the loop step {step} itself");
         }
     }
 

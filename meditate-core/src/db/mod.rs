@@ -34,7 +34,7 @@ use std::time::Duration;
 /// How long an app write waits for another connection's write lock.
 const APP_BUSY_TIMEOUT: Duration = Duration::from_secs(1);
 /// The sync worker runs off the UI thread and can afford to wait.
-pub const SYNC_BUSY_TIMEOUT: Duration = Duration::from_secs(8);
+const SYNC_BUSY_TIMEOUT: Duration = Duration::from_secs(8);
 
 mod bell_sounds;
 mod box_breath_phases;
@@ -249,7 +249,7 @@ impl Database {
     ///
     /// Like `open`, the caller still has to drive the seeds
     /// (`seed_all_non_audio`, `seed_bundled_bell_sounds`) —
-    /// `Database::open*` does the schema + integrity check only.
+    /// `Database::open*` does the schema only.
     ///
     /// # Example
     ///
@@ -274,9 +274,9 @@ impl Database {
     ///   A DB whose version exceeds this build is rejected with
     ///   `DbError::SchemaVersionTooNew` (downgrade guard).
     /// - WAL is on; `synchronous=NORMAL`; `foreign_keys=ON`;
-    ///   `busy_timeout=8s`.
-    /// - `PRAGMA quick_check` has run; corruption is logged via
-    ///   `diag::log` but does NOT block the open.
+    ///   `busy_timeout` 1 s (`open_for_sync`: 8 s).
+    /// - The integrity check is `check_integrity`, run once at app
+    ///   start (it reads every page).
     /// - Reads + writes are immediately safe.
     ///
     /// Seed data (default labels, presets, vibration patterns,
@@ -289,6 +289,16 @@ impl Database {
     /// `Connection`; callers needing cross-thread access wrap the
     /// value in `Arc<Mutex<_>>`.
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_waiting(path, APP_BUSY_TIMEOUT)
+    }
+
+    /// `open` for the sync worker: off the UI thread, its init waits
+    /// out an app write instead of failing after the app's 1 s (#100).
+    pub fn open_for_sync(path: &Path) -> Result<Self> {
+        Self::open_waiting(path, SYNC_BUSY_TIMEOUT)
+    }
+
+    fn open_waiting(path: &Path, busy_timeout: Duration) -> Result<Self> {
         // Touch the file with mode 0600 BEFORE letting SQLite open it,
         // so a fresh DB lands user-only-readable. `rusqlite::Connection::
         // open` creates the file under the default umask (typically
@@ -313,10 +323,10 @@ impl Database {
         // failing instantly with SQLITE_BUSY. The apps write on their
         // UI thread, so the wait is a freeze: 1s covers a normal sync
         // write (milliseconds) and caps the rare long one (a first
-        // full pull). The sync worker raises its own connection to
-        // SYNC_BUSY_TIMEOUT. Pinned rather than rusqlite's default so
+        // full pull). The sync worker opens with
+        // SYNC_BUSY_TIMEOUT (`open_for_sync`). Pinned rather than rusqlite's default so
         // a version bump can't silently change it.
-        conn.busy_timeout(APP_BUSY_TIMEOUT)?;
+        conn.busy_timeout(busy_timeout)?;
         // For on-disk databases, enable WAL with synchronous=NORMAL.
         // The default (rollback journal + synchronous=FULL) does a
         // full fsync on every commit — autocommit UPDATEs become
@@ -335,9 +345,20 @@ impl Database {
         Self::init(conn)
     }
 
+    /// Check the file for damage, once at app start: it reads every
+    /// page. The first problem goes to the log; the app opens anyway,
+    /// since refusing would lock the user out without a way back.
+    pub fn check_integrity(&self) {
+        match self.conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)) {
+            Ok(ok) if ok == "ok" => {}
+            Ok(problem) => crate::diag::log("db.integrity_check", &format!("failed: {problem}")),
+            Err(e) => crate::diag::log("db.integrity_check", &format!("couldn't run: {e}")),
+        }
+    }
+
     /// Change how long a write waits for another connection's lock.
-    /// The sync worker calls it with [`SYNC_BUSY_TIMEOUT`].
-    pub fn set_busy_timeout(&self, timeout: Duration) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn set_busy_timeout(&self, timeout: Duration) -> Result<()> {
         Ok(self.conn.busy_timeout(timeout)?)
     }
 
@@ -379,16 +400,6 @@ impl Database {
         // Stamp the current version. `execute_batch` is required because
         // PRAGMA values aren't bindable via params.
         conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
-        // One-shot integrity check. `quick_check` returns "ok" on a
-        // clean DB or one or more issue lines on corruption — we log
-        // the first non-ok line via diag and continue, since refusing
-        // to open would lock the user out without a recovery path.
-        let integrity: String = conn.query_row(
-            "PRAGMA quick_check", [], |row| row.get(0),
-        ).unwrap_or_else(|_| "ok".to_string());
-        if integrity != "ok" {
-            crate::diag::log("db.integrity_check", &format!("failed: {integrity}"));
-        }
         // Bump the prepared-statement cache so the `recompute_*`
         // family + hot stats queries all stay parsed. rusqlite
         // defaults to 16 — too small once you count the seven
@@ -1132,8 +1143,7 @@ mod tests {
             db.conn.query_row("PRAGMA busy_timeout", [], |row| row.get(0)).unwrap()
         };
         assert_eq!(timeout_ms(&db), 1000, "Database::open sets the app's 1s");
-        db.set_busy_timeout(SYNC_BUSY_TIMEOUT).unwrap();
-        assert_eq!(timeout_ms(&db), 8000, "the sync worker raises its own");
+        assert_eq!(timeout_ms(&Database::open_for_sync(&path).unwrap()), 8000, "the sync worker waits longer");
     }
 
     /// A write that reads first must wait for a sync write on another

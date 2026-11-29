@@ -130,6 +130,10 @@ pub struct SyncStats {
     pub files_pulled: usize,
 }
 
+/// The known batches of one sync's listing, by `(name, uuid)`; `None`
+/// while its events folder wasn't found.
+type Listed = Option<Vec<(String, String)>>;
+
 pub struct Sync<'a, W: WebDav> {
     db: &'a Database,
     webdav: &'a W,
@@ -151,6 +155,8 @@ pub struct Sync<'a, W: WebDav> {
     guided_dir: std::path::PathBuf,
     /// What the last pass brought, kept when it fails later.
     refresh: std::cell::Cell<crate::db::Refresh>,
+    /// This sync's audio files, built after the pull's replay.
+    audio: std::cell::RefCell<Option<Vec<AudioFile>>>,
 }
 
 impl<'a, W: WebDav> Sync<'a, W> {
@@ -168,7 +174,14 @@ impl<'a, W: WebDav> Sync<'a, W> {
             sounds_dir,
             guided_dir,
             refresh: std::cell::Cell::default(),
+            audio: std::cell::RefCell::default(),
         }
+    }
+
+    /// A new sync: forget what the last one read.
+    fn start_over(&self) {
+        self.refresh.set(crate::db::Refresh::NONE);
+        self.audio.take();
     }
 
     /// The screens the last `pull` (or `sync`) changed, also after it failed.
@@ -188,19 +201,6 @@ impl<'a, W: WebDav> Sync<'a, W> {
         format!("{}/compacted.json", self.base_path)
     }
 
-    /// Build the path for a bulk file. `min_lamport` is the smallest
-    /// lamport_ts among the events bundled inside; sorting filenames
-    /// alphabetically thus orders them roughly chronologically — useful
-    /// when a human browses the remote dir.
-    fn batch_path(&self, min_lamport: i64, batch_uuid: &str) -> String {
-        format!(
-            "{}/{:014}__{}.json",
-            self.events_dir(),
-            min_lamport,
-            batch_uuid,
-        )
-    }
-
     /// Pull peer event batches from the remote and apply them locally.
     ///
     /// **What it mutates.** Local `events` table (new rows for any
@@ -218,7 +218,7 @@ impl<'a, W: WebDav> Sync<'a, W> {
     ///   `Unauthorized`, `RateLimited`, ...). Recoverable: a later
     ///   pull retries. An audio download that fails without parking
     ///   its file is not an error here: it is in
-    ///   `PullStats::failed_download`, for `sync_with_progress`.
+    ///   `PullStats::failed_download`, for `sync`.
     /// - `SyncError::RemoteDataLost` — we've previously synced
     ///   (known_remote_files non-empty) but the current listing
     ///   contains zero of those batch_uuids, meaning the user / a
@@ -235,67 +235,73 @@ impl<'a, W: WebDav> Sync<'a, W> {
     /// `known_event_uuids` short-circuit each filename and each
     /// event_uuid.
     pub fn pull(&self) -> SyncResult<PullStats> {
-        self.refresh.set(crate::db::Refresh::NONE);
+        self.start_over();
+        self.pull_listing(&mut None)
+    }
+
+    /// `pull`, filling `listed` for the push and compaction of the same
+    /// sync: `None` while the events folder wasn't found, then the
+    /// batches known after this pull, by `(name, uuid)`.
+    fn pull_listing(&self, listed: &mut Listed) -> SyncResult<PullStats> {
         // Per the plan: pull is non-destructive — only adds events.
         // First sync against an empty remote dir is just an empty list.
         let events_dir = self.events_dir();
-        let listing: Vec<String> = match self.webdav.list_collection(&events_dir) {
-            Ok(names) => names,
+        let (listing, found_folder) = match self.webdav.list_collection(&events_dir) {
+            Ok(names) => (names, true),
             // Treat NotFound as an empty listing so the same code path
             // handles "first sync against an empty Nextcloud" and
             // "remote dir was deleted since last sync". The remote-
             // data-lost check below distinguishes the two via
             // known_remote_files: a non-empty known set is the
-            // signal that we've previously synced.
-            Err(WebDavError::NotFound) => Vec::new(),
+            // signal that we've previously synced. The push creates
+            // the folders (`listed` stays `None`).
+            Err(WebDavError::NotFound) => (Vec::new(), false),
             Err(e) => return Err(e.into()),
         };
+        // The folder is there: a push after a pull that fails below
+        // doesn't create it again.
+        if found_folder {
+            *listed = Some(Vec::new());
+        }
 
         let known_files = self.db.known_remote(Known::Files)?;
+        let batches: Vec<(&str, &str)> = listing.iter()
+            .filter_map(|n| Some((n.as_str(), parse_batch_uuid_from_filename(n)?)))
+            .collect();
 
         // Remote-data-lost fail-safe. Trigger when this device has
         // previously synced (known set non-empty) but the current
         // listing contains zero of those batch_uuids. Bail BEFORE any
         // local writes so the shell can surface a dialog without us
         // having modified state.
-        if !known_files.is_empty() {
-            let listing_uuids: std::collections::HashSet<String> = listing
-                .iter()
-                .filter_map(|n| parse_batch_uuid_from_filename(n))
-                .collect();
-            let any_match = known_files.iter()
-                .any(|uuid| listing_uuids.contains(uuid));
-            if !any_match {
-                // Every batch we know is gone. Two explanations:
-                // a peer compacted them into a consolidated file, or
-                // the remote really was wiped. The compaction
-                // manifest disambiguates — but only when the listing
-                // still holds at least one parseable batch. An empty
-                // listing means even the consolidated file is gone,
-                // and a surviving manifest must NOT paper over that.
-                let compacted = !listing_uuids.is_empty()
-                    && self.manifest_vouches_for_any(&known_files)?;
-                if !compacted {
-                    return Err(SyncError::RemoteDataLost);
-                }
-                crate::diag::log(
-                    "sync.pull",
-                    "known batches compacted away per manifest; \
-                     continuing",
-                );
+        if !known_files.is_empty() && !batches.iter().any(|(_, uuid)| known_files.contains(*uuid)) {
+            // Every batch we know is gone. Two explanations:
+            // a peer compacted them into a consolidated file, or
+            // the remote really was wiped. The compaction
+            // manifest disambiguates — but only when the listing
+            // still holds at least one parseable batch. An empty
+            // listing means even the consolidated file is gone,
+            // and a surviving manifest must NOT paper over that.
+            if batches.is_empty() || !self.manifest_vouches_for_any(&known_files)? {
+                return Err(SyncError::RemoteDataLost);
             }
+            crate::diag::log("sync.pull", "known batches compacted away per manifest; continuing");
         }
 
-        let known_events = self.db.known_event_uuids()?;
+        // Read only when a batch is new: most syncs bring none.
+        let mut known_events = None;
         let mut new_events: Vec<Event> = Vec::new();
-        let mut newly_ingested_files: Vec<String> = Vec::new();
-        for name in &listing {
-            // Unrecognised filename: skip so a stray file in the dir
-            // doesn't block sync; the diag line below names it.
-            let Some(batch_uuid) = parse_batch_uuid_from_filename(name) else { continue };
-            if known_files.contains(&batch_uuid) { continue; }
-            let path = format!("{events_dir}/{name}");
-            let body = match self.webdav.get(&path, MAX_EVENT_BUNDLE_BYTES) {
+        // Already here: on the server too, also an upload of this
+        // device whose local write failed (it must not go up again).
+        let mut on_server: Vec<String> = Vec::new();
+        let mut ingested: Vec<&str> = Vec::new();
+        let mut known_batches: Vec<(String, String)> = Vec::new();
+        for &(name, batch_uuid) in &batches {
+            if known_files.contains(batch_uuid) {
+                known_batches.push((name.to_string(), batch_uuid.to_string()));
+                continue;
+            }
+            let body = match self.webdav.get(&format!("{events_dir}/{name}"), MAX_EVENT_BUNDLE_BYTES) {
                 Ok(body) => body,
                 // A peer compacted it since the listing: its events are
                 // in the consolidated batch, which a later pull finds.
@@ -304,12 +310,19 @@ impl<'a, W: WebDav> Sync<'a, W> {
             };
             let events: Vec<Event> = serde_json::from_slice(&body)
                 .map_err(|e| SyncError::InvalidEvent(format!("{name}: {e}")))?;
+            let known_events = match &mut known_events {
+                Some(known) => known,
+                none => none.insert(self.db.known_event_uuids()?),
+            };
             for event in events {
-                if !known_events.contains(&event.event_uuid) {
+                if known_events.contains(&event.event_uuid) {
+                    on_server.push(event.event_uuid);
+                } else {
                     new_events.push(event);
                 }
             }
-            newly_ingested_files.push(batch_uuid);
+            ingested.push(batch_uuid);
+            known_batches.push((name.to_string(), batch_uuid.to_string()));
         }
         let skipped_unparseable = unreadable_names_to_report(&listing);
         if !skipped_unparseable.is_empty() {
@@ -323,16 +336,22 @@ impl<'a, W: WebDav> Sync<'a, W> {
             );
         }
 
+        // The batches count as known only with their events replayed:
+        // one write, so a failed replay leaves them to the next pull.
         let count = new_events.len();
-        if !new_events.is_empty() {
+        if !ingested.is_empty() {
+            let tx = self.db.tx()?;
             self.mark(self.db.replay_events(&new_events)?);
+            self.db.mark_events_on_server(&on_server)?;
+            for batch_uuid in &ingested {
+                self.db.record_known_remote(Known::Files, batch_uuid)?;
+            }
+            tx.commit()?;
+            // After the commit: a rolled-back delete must keep its file.
             self.remove_files_of_pulled_deletes(&new_events)?;
         }
-        // Record ingested batch_uuids only AFTER a successful replay,
-        // so a partial replay doesn't leave us thinking we're done with
-        // a file we didn't fully process.
-        for batch_uuid in newly_ingested_files {
-            self.db.record_known_remote(Known::Files, &batch_uuid)?;
+        if found_folder {
+            *listed = Some(known_batches);
         }
 
         // After event replay, fetch any custom audio binaries
@@ -348,15 +367,15 @@ impl<'a, W: WebDav> Sync<'a, W> {
     }
 
     /// Push the local pending event log to the remote as a single
-    /// bulk JSON file, then upload any custom bell-sound audio
-    /// referenced by those events.
+    /// bulk JSON file, then upload the custom audio files the server
+    /// doesn't have yet.
     ///
-    /// **What it mutates.** The remote: creates the events directory
-    /// if needed (idempotent: `ensure_dir`), PUTs one `<batch_uuid>.json` containing every
-    /// pending event, then PUTs each custom sound file. The local DB:
-    /// flips `events.synced` to 1 for every event in the batch via
-    /// `mark_events_synced` after the PUT returns successfully (NOT
-    /// before — a network failure leaves the events pending so the
+    /// **What it mutates.** The remote: creates the folders unless a
+    /// pull of this sync listed them, PUTs one `<batch_uuid>.json`
+    /// holding every pending event, then each audio file. The local DB:
+    /// flips `events.synced` to 1 for every event in the batch and
+    /// records the batch as known, in one write, after the PUT returned
+    /// (NOT before — a network failure leaves the events pending so the
     /// next push retries them).
     ///
     /// **Errors.**
@@ -366,84 +385,61 @@ impl<'a, W: WebDav> Sync<'a, W> {
     ///   isn't parked (`uploads`).
     ///
     /// **Idempotency.** Re-running `push` after the bulk PUT
-    /// succeeded but the local `mark_events_synced` write failed
-    /// would re-upload the same batch under a fresh `batch_uuid`
-    /// — wastes remote bytes but doesn't lose events; the peer's
-    /// `known_event_uuids` dedup catches it.
+    /// succeeded but the local write failed would re-upload the same
+    /// batch under a fresh `batch_uuid` — wastes remote bytes but
+    /// doesn't lose events; the peer's `known_event_uuids` dedup
+    /// catches it.
     pub fn push(&self) -> SyncResult<PushStats> {
-        // Default: no progress reporting. Most callers (tests, the
-        // happy path) don't need it. Long-running pushes (batch
-        // import) wire `push_with_progress` so the diagnostics log
-        // gets a completion event with timing.
-        self.push_with_progress(|_, _| {})
+        self.start_over();
+        self.push_after_pull(&mut None)
     }
 
-    /// Same as `push`, but invokes `progress(pushed, total)` after the
-    /// (single) bulk PUT completes. The bulk-file design means there's
-    /// just one progress notification per push, fired on success.
-    pub fn push_with_progress<F>(&self, mut progress: F) -> SyncResult<PushStats>
-    where F: FnMut(usize, usize),
-    {
-        // Always ensure the collection exists, even when there are
-        // zero pending events. Two reasons:
-        // - First-sync UX: after the user saves credentials and the
-        //   trigger fires, the Meditate folder appears on Nextcloud
-        //   even before any sessions have been authored. That's
-        //   meaningful confirmation that URL+credentials work.
-        // - Recovery: if a peer wiped the folder (or it never
-        //   existed), repopulation works on next sync without
-        //   requiring a fresh local mutation to wake the MKCOL path.
-        self.ensure_dir(&self.base_path)?;
-        self.ensure_dir(&self.events_dir())?;
+    /// `push` after `pull_listing` filled `listed`; adds its batch to it.
+    fn push_after_pull(&self, listed: &mut Listed) -> SyncResult<PushStats> {
+        // Also with nothing pending: the folder on the server confirms
+        // the account works, and a wiped folder is made again.
+        let listed = match listed {
+            Some(listed) => listed,
+            none => {
+                self.ensure_dir(&self.base_path)?;
+                self.ensure_dir(&self.events_dir())?;
+                none.insert(Vec::new())
+            }
+        };
 
         let pending = self.db.pending_events()?;
-        if pending.is_empty() {
-            // No events, but custom audio binaries may still need to
-            // ride up — try the file pushes and return zero events.
-            let files = self.push_files()?;
-            if files > 0 {
-                crate::diag::log("sync.push", &format!("ok events=0 files={files}"));
-            }
-            return Ok(PushStats::default());
+        let mut pushed = 0;
+        if !pending.is_empty() {
+            let (event_ids, events): (Vec<i64>, Vec<Event>) = pending.into_iter().unzip();
+            let batch = self.upload_batch(&events)?;
+            let tx = self.db.tx()?;
+            self.db.mark_events_synced(&event_ids)?;
+            self.db.record_known_remote(Known::Files, &batch.1)?;
+            tx.commit()?;
+            listed.push(batch);
+            pushed = events.len();
         }
 
-        // Bundle every pending event into a single Vec<Event>. Mint a
-        // fresh batch_uuid for the file's filename. The min lamport
-        // becomes the filename prefix so a directory listing browsed
-        // by hand sorts chronologically.
-        let event_ids: Vec<i64> = pending.iter().map(|(id, _)| *id).collect();
-        let events: Vec<Event> = pending.into_iter().map(|(_, e)| e).collect();
-        let min_lamport = events.iter().map(|e| e.lamport_ts).min().unwrap_or(0);
-        let batch_uuid = uuid::Uuid::new_v4().to_string();
-        let path = self.batch_path(min_lamport, &batch_uuid);
-        let body = serde_json::to_vec(&events)
-            .map_err(|e| SyncError::InvalidEvent(
-                format!("can't serialise batch with {} events: {e}", events.len())))?;
-
-        // Single atomic PUT covers the whole batch (uploads to .tmp,
-        // MOVEs to canonical name only after the body bytes land). A
-        // TCP RST mid-body therefore can't leave a half-written
-        // batch file that the next pull would treat as a complete-
-        // but-corrupt JSON.
-        put_atomic(self.webdav, &path, |tmp| self.webdav.put(tmp, &body))?;
-
-        // Atomically: mark every event in the batch synced, AND
-        // record the batch_uuid as known so a future pull doesn't
-        // re-GET our own upload. Done via batch + record helpers
-        // (each is its own transaction; under WAL+NORMAL these are
-        // cheap, and grouping them in one outer transaction would
-        // require new plumbing).
-        self.db.mark_events_synced(&event_ids)?;
-        self.db.record_known_remote(Known::Files, &batch_uuid)?;
-
-        let pushed = events.len();
-        progress(pushed, pushed);
-
-        // Custom audio binaries ride up alongside the events batch;
-        // each upload is recorded in its known_remote_* table at once.
+        // Each audio upload is recorded in its known_remote_* table at once.
         let files = self.push_files()?;
-        crate::diag::log("sync.push", &format!("ok events={pushed} files={files}"));
+        if pushed > 0 || files > 0 {
+            crate::diag::log("sync.push", &format!("ok events={pushed} files={files}"));
+        }
         Ok(PushStats { pushed })
+    }
+
+    /// Upload `events` as one new batch file, atomically (to `.tmp`,
+    /// then MOVE: a cut-off body never shows at the real name). Its
+    /// `(name, uuid)`; the name starts with the smallest lamport, so a
+    /// listing browsed by hand sorts roughly chronologically.
+    fn upload_batch(&self, events: &[Event]) -> SyncResult<(String, String)> {
+        let min_lamport = events.iter().map(|e| e.lamport_ts).min().unwrap_or(0);
+        let uuid = uuid::Uuid::new_v4().to_string();
+        let name = format!("{min_lamport:014}__{uuid}.json");
+        let body = serde_json::to_vec(events)
+            .map_err(|e| SyncError::InvalidEvent(format!("can't serialise a batch of {} events: {e}", events.len())))?;
+        put_atomic(self.webdav, &format!("{}/{name}", self.events_dir()), |tmp| self.webdav.put(tmp, &body))?;
+        Ok((name, uuid))
     }
 
     /// Pull-then-push, in that order. Per the plan: pull is non-
@@ -452,37 +448,30 @@ impl<'a, W: WebDav> Sync<'a, W> {
     /// mine" semantics: every device strictly converges over enough
     /// rounds, regardless of timing.
     pub fn sync(&self) -> SyncResult<SyncStats> {
-        self.sync_with_progress(|_, _| {})
-    }
-
-    /// Same as `sync`, but the push phase forwards completion progress
-    /// via the callback. Pull doesn't report — its time is dominated
-    /// by the single PROPFIND.
-    pub fn sync_with_progress<F>(&self, progress: F) -> SyncResult<SyncStats>
-    where F: FnMut(usize, usize),
-    {
-        let pull_stats = match self.pull() {
+        self.start_over();
+        let mut listed = None;
+        let pull_stats = match self.pull_listing(&mut listed) {
             Ok(stats) => stats,
             // A batch this build can't apply (a newer peer's value, a
             // local write error) must not keep our own sessions from
             // uploading. Events are append-only, so pushing is safe.
             // The pull's reason wins: it is the one to fix first.
             Err(e @ (SyncError::Db(_) | SyncError::InvalidEvent(_) | SyncError::LocalFile(_))) => {
-                if let Err(push) = self.push_with_progress(progress) {
+                if let Err(push) = self.push_after_pull(&mut listed) {
                     crate::diag::log("sync.push", &format!("failed after a failed pull: {push}"));
                 }
                 return Err(e);
             }
             Err(e) => return Err(e),
         };
-        let push = self.push_with_progress(progress);
+        let push = self.push_after_pull(&mut listed);
         // Housekeeping, never fatal: a failed compaction just leaves
         // extra batch files for the next sync to retry, while failing
         // the whole sync here would mislabel a successful pull+push
         // as broken in the UI. It runs after a failed audio upload
         // too (the events went up), not when the network is gone.
         if !matches!(push, Err(SyncError::WebDav(WebDavError::Network(_)))) {
-            if let Err(e) = self.maybe_compact_events() {
+            if let Err(e) = self.maybe_compact_events(listed.unwrap_or_default()) {
                 crate::diag::log("sync.compact", &format!("skipped: {e}"));
             }
         }
@@ -501,54 +490,26 @@ impl<'a, W: WebDav> Sync<'a, W> {
         })
     }
 
-    /// If the remote events dir has grown past `COMPACT_THRESHOLD`
-    /// batch files, replace them all with ONE consolidated batch
-    /// holding this device's full event log. Called after a
-    /// successful pull+push. Only batches this device pulled or pushed
-    /// are swallowed: a peer batch uploaded after our pull is not in
-    /// the local log, so it stays until a later round has pulled it.
-    /// Ordering is crash-safe: upload the consolidated batch,
+    /// If this sync's listing plus its upload pass `COMPACT_THRESHOLD`
+    /// batch files, replace them with ONE consolidated batch holding
+    /// this device's full event log. Only batches this device pulled
+    /// or pushed are swallowed: a peer batch uploaded after our pull is
+    /// not in the local log, so it stays until a later round has pulled
+    /// it. Ordering is crash-safe: upload the consolidated batch,
     /// merge the swallowed uuids into `<base>/compacted.json`, and
     /// only then delete the old batches (tolerating individual delete
     /// failures — leftovers dedupe by event_uuid on pull and get
     /// retried next round). Returns the number of batches deleted.
-    fn maybe_compact_events(&self) -> SyncResult<usize> {
-        let events_dir = self.events_dir();
-        let listing = match self.webdav.list_collection(&events_dir) {
-            Ok(names) => names,
-            Err(WebDavError::NotFound) => return Ok(0),
-            Err(e) => return Err(e.into()),
-        };
-        let known = self.db.known_remote(Known::Files)?;
-        let batches: Vec<(String, String)> = listing
-            .iter()
-            .filter_map(|n| {
-                parse_batch_uuid_from_filename(n).map(|u| (n.clone(), u))
-            })
-            .filter(|(_, u)| known.contains(u))
-            .collect();
+    fn maybe_compact_events(&self, batches: Vec<(String, String)>) -> SyncResult<usize> {
         if batches.len() <= COMPACT_THRESHOLD {
             return Ok(0);
         }
         // Read before uploading anything: a corrupt manifest aborts
         // the round, since overwriting it would forget earlier
         // compactions and give lagging peers a false "data lost".
-        let manifest_path = self.manifest_path();
-        let mut manifest = match self
-            .webdav
-            .get(&manifest_path, MAX_EVENT_BUNDLE_BYTES)
-        {
-            Ok(bytes) => serde_json::from_slice::<CompactionManifest>(
-                &bytes,
-            )
-            .map_err(|e| {
-                SyncError::InvalidEvent(format!(
-                    "corrupt compaction manifest: {e}"
-                ))
-            })?,
-            Err(WebDavError::NotFound) => CompactionManifest::default(),
-            Err(e) => return Err(e.into()),
-        };
+        let mut manifest = self.manifest()?.transpose()
+            .map_err(|e| SyncError::InvalidEvent(format!("corrupt compaction manifest: {e}")))?
+            .unwrap_or_default();
         // An earlier compaction's leftovers go first and don't count:
         // compacting over them again would upload the whole log on
         // every sync while the server refuses the deletes.
@@ -566,16 +527,7 @@ impl<'a, W: WebDav> Sync<'a, W> {
         if events.is_empty() {
             return Ok(deleted);
         }
-        let min_lamport =
-            events.iter().map(|e| e.lamport_ts).min().unwrap_or(0);
-        let batch_uuid = uuid::Uuid::new_v4().to_string();
-        let body = serde_json::to_vec(&events).map_err(|e| {
-            SyncError::InvalidEvent(format!(
-                "can't serialise consolidated batch with {} events: {e}",
-                events.len(),
-            ))
-        })?;
-        put_atomic(self.webdav, &self.batch_path(min_lamport, &batch_uuid), |tmp| self.webdav.put(tmp, &body))?;
+        let (_, batch_uuid) = self.upload_batch(&events)?;
         // Known immediately, so our own next pull neither re-GETs the
         // consolidated file nor trips the zero-match fail-safe.
         self.db.record_known_remote(Known::Files, &batch_uuid)?;
@@ -584,26 +536,15 @@ impl<'a, W: WebDav> Sync<'a, W> {
         // BEFORE any delete: a peer must never observe "batches gone,
         // manifest silent". Read-modify-write union keeps uuids from
         // earlier compactions (possibly by other devices) intact.
-        for (_, uuid) in &batches {
-            manifest.swallowed.insert(uuid.clone());
-        }
-        let manifest_body =
-            serde_json::to_vec(&manifest).map_err(|e| {
-                SyncError::InvalidEvent(format!(
-                    "can't serialise compaction manifest: {e}"
-                ))
-            })?;
-        put_atomic(self.webdav, &manifest_path, |tmp| self.webdav.put(tmp, &manifest_body))?;
+        manifest.swallowed.extend(batches.iter().map(|(_, uuid)| uuid.clone()));
+        let manifest_body = serde_json::to_vec(&manifest)
+            .map_err(|e| SyncError::InvalidEvent(format!("can't serialise compaction manifest: {e}")))?;
+        put_atomic(self.webdav, &self.manifest_path(), |tmp| self.webdav.put(tmp, &manifest_body))?;
 
         let merged = self.delete_batches(&batches).0;
         crate::diag::log(
             "sync.compact",
-            &format!(
-                "ok merged {} batches into 1 file ({} events), \
-                 {merged} deleted",
-                batches.len(),
-                events.len(),
-            ),
+            &format!("ok merged {} batches into 1 file ({} events), {merged} deleted", batches.len(), events.len()),
         );
         Ok(deleted + merged)
     }
@@ -629,25 +570,23 @@ impl<'a, W: WebDav> Sync<'a, W> {
         (deleted, false)
     }
 
+    /// The compaction manifest as parsed, `None` when there is none.
+    /// Each caller decides what a corrupt one means.
+    fn manifest(&self) -> SyncResult<Option<Result<CompactionManifest, serde_json::Error>>> {
+        match self.webdav.get(&self.manifest_path(), MAX_EVENT_BUNDLE_BYTES) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes))),
+            Err(WebDavError::NotFound) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Does the remote compaction manifest claim at least one of the
     /// batch_uuids this device knows? A missing or corrupt manifest
     /// answers `false`, so the caller falls back to `RemoteDataLost`.
     /// Any other read error is a plain sync error: a network blip must
     /// not raise the dialog whose Wipe Local deletes local data.
-    fn manifest_vouches_for_any(
-        &self,
-        known_files: &std::collections::HashSet<String>,
-    ) -> SyncResult<bool> {
-        let bytes = match self
-            .webdav
-            .get(&self.manifest_path(), MAX_EVENT_BUNDLE_BYTES)
-        {
-            Ok(b) => b,
-            Err(WebDavError::NotFound) => return Ok(false),
-            Err(e) => return Err(e.into()),
-        };
-        Ok(serde_json::from_slice::<CompactionManifest>(&bytes)
-            .is_ok_and(|m| m.swallowed.iter().any(|u| known_files.contains(u))))
+    fn manifest_vouches_for_any(&self, known_files: &std::collections::HashSet<String>) -> SyncResult<bool> {
+        Ok(self.manifest()?.and_then(Result::ok).is_some_and(|m| m.swallowed.iter().any(|u| known_files.contains(u))))
     }
 
     /// Create a folder unless it exists.
@@ -658,10 +597,20 @@ impl<'a, W: WebDav> Sync<'a, W> {
         }
     }
 
+    /// This sync's audio files, read once: a file imported meanwhile
+    /// goes up in the sync its own write starts.
+    fn audio_files(&self, sync_no: i64) -> SyncResult<std::cell::Ref<'_, [AudioFile]>> {
+        if self.audio.borrow().is_none() {
+            let files = self.read_audio_files(sync_no)?;
+            self.audio.replace(Some(files));
+        }
+        Ok(std::cell::Ref::map(self.audio.borrow(), |files| files.as_deref().unwrap_or_default()))
+    }
+
     /// Every custom audio file of a row here: bundled sounds live in
     /// each device's binary, guided files are all custom. A row whose
     /// id can't be a file name has none and is listed as unreadable.
-    fn audio_files(&self, sync_no: i64) -> SyncResult<Vec<AudioFile>> {
+    fn read_audio_files(&self, sync_no: i64) -> SyncResult<Vec<AudioFile>> {
         let sounds = self.db.list_bell_sounds()?.into_iter().filter(|b| !b.is_bundled).map(|b| {
             let (uuid, ext) = (b.uuid.as_str(), b.extension());
             AudioFile {
@@ -701,15 +650,18 @@ impl<'a, W: WebDav> Sync<'a, W> {
     /// audio too, once the row is really gone (a newer insert can win).
     /// Only pulled events: a local guided delete keeps its file for Undo.
     fn remove_files_of_pulled_deletes(&self, events: &[Event]) -> SyncResult<()> {
+        let sounds: std::collections::HashSet<String> = if events.iter().any(|e| e.kind == "bell_sound_delete") {
+            self.db.list_bell_sounds()?.into_iter().map(|b| b.uuid.as_str().to_string()).collect()
+        } else {
+            Default::default()
+        };
         for e in events {
             // The replay skipped these; a `../` target must not become a path.
             if !crate::db::target_id_is_well_formed_for(&e.kind, &e.target_id) {
                 continue;
             }
             match e.kind.as_str() {
-                "bell_sound_delete"
-                    if !self.db.list_bell_sounds()?.iter().any(|b| b.uuid.as_str() == e.target_id) =>
-                {
+                "bell_sound_delete" if !sounds.contains(&e.target_id) => {
                     crate::audio_files::remove_sound_files(&self.sounds_dir, &e.target_id);
                 }
                 "guided_file_delete"
@@ -731,7 +683,7 @@ impl<'a, W: WebDav> Sync<'a, W> {
     fn pull_files(&self) -> SyncResult<(usize, Option<WebDavError>)> {
         let sync_no = uploads::current_sync(self.db)?;
         let (mut pulled, mut failed) = (0, None);
-        for file in self.audio_files(sync_no)? {
+        for file in self.audio_files(sync_no)?.iter() {
             // Already here: not marked known, only a confirmed PUT says
             // the server has it (else push would skip its own upload).
             if file.local.exists() {
@@ -747,7 +699,7 @@ impl<'a, W: WebDav> Sync<'a, W> {
                     if let Some(dir) = file.local.parent() {
                         std::fs::create_dir_all(dir).map_err(|e| SyncError::LocalFile(format!("can't create {dir:?}: {e}")))?;
                     }
-                    self.fetch(&file)
+                    self.fetch(file)
                 }
             };
             // Counting again in the same sync changes nothing (`uploads::fail`).
@@ -940,11 +892,9 @@ fn unreadable_names_to_report(listing: &[String]) -> Vec<&str> {
 /// for files that don't match the expected
 /// `<min_lamport:014>__<batch_uuid>.json` shape — strays / future
 /// formats / `snapshot.json` / etc are skipped on pull.
-fn parse_batch_uuid_from_filename(name: &str) -> Option<String> {
-    let stem = name.strip_suffix(".json")?;
-    let parts: Vec<&str> = stem.split("__").collect();
-    if parts.len() != 2 { return None; }
-    Some(parts[1].to_string())
+fn parse_batch_uuid_from_filename(name: &str) -> Option<&str> {
+    let (_, uuid) = name.strip_suffix(".json")?.split_once("__")?;
+    (!uuid.contains("__")).then_some(uuid)
 }
 
 #[cfg(test)]
@@ -992,7 +942,7 @@ mod tests {
         // <14-digit lamport>__<batch_uuid>.json.
         let name = "00000000000005__abcdef-1234.json";
         assert_eq!(parse_batch_uuid_from_filename(name),
-            Some("abcdef-1234".to_string()));
+            Some("abcdef-1234"));
     }
 
     #[test]
@@ -1017,7 +967,7 @@ mod tests {
             11111111-1111-4111-8111-111111111111.json";
         assert_eq!(
             parse_batch_uuid_from_filename(name),
-            Some("11111111-1111-4111-8111-111111111111".to_string()),
+            Some("11111111-1111-4111-8111-111111111111"),
         );
     }
 
@@ -1030,7 +980,7 @@ mod tests {
         // events collection so the Meditate folder visibly appears on
         // the user's Nextcloud.
         let (db, fs) = setup();
-        let sync = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new());
+        let sync = no_dirs(&db, &fs);
         let stats = sync.push().unwrap();
         assert_eq!(stats.pushed, 0,
             "no pending events → zero files uploaded");
@@ -1049,7 +999,7 @@ mod tests {
         // dedup tracker as garbage.
         let (db, fs) = setup();
         insert_session(&db, "x", 100);
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db, &fs).push().unwrap();
         let paths = fs.paths();
         assert!(
             paths.iter().all(|p| !p.ends_with(".tmp")),
@@ -1068,7 +1018,7 @@ mod tests {
         for i in 0..3 {
             insert_session(&db, &format!("s-{i}"), 100 + i as u32);
         }
-        let stats = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        let stats = no_dirs(&db, &fs).push().unwrap();
         assert_eq!(stats.pushed, 3);
         let listing = fs.list_collection("/Meditate/events/").unwrap();
         assert_eq!(listing.len(), 1,
@@ -1088,7 +1038,7 @@ mod tests {
         let pending = db.pending_events().unwrap();
         let min_lamport = pending.iter().map(|(_, e)| e.lamport_ts).min().unwrap();
 
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db, &fs).push().unwrap();
         let listing = fs.list_collection("/Meditate/events/").unwrap();
         assert_eq!(listing.len(), 1);
         let name = &listing[0];
@@ -1108,11 +1058,11 @@ mod tests {
         // second push must do zero remote writes.
         let (db, fs) = setup();
         insert_session(&db, "2026-04-30T10:00:00", 600);
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db, &fs).push().unwrap();
         assert!(db.pending_events().unwrap().is_empty(),
             "successful push must clear the pending queue");
         let count_after_first = fs.file_count();
-        let stats = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        let stats = no_dirs(&db, &fs).push().unwrap();
         assert_eq!(stats.pushed, 0);
         assert_eq!(fs.file_count(), count_after_first,
             "second push must not write a new file");
@@ -1126,10 +1076,10 @@ mod tests {
         // wasted bandwidth and a confusing trace in the logs.
         let (db, fs) = setup();
         insert_session(&db, "x", 100);
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db, &fs).push().unwrap();
         let listing = fs.list_collection("/Meditate/events/").unwrap();
         let batch_uuid = parse_batch_uuid_from_filename(&listing[0]).unwrap();
-        assert!(db.known_remote(Known::Files).unwrap().contains(&batch_uuid),
+        assert!(db.known_remote(Known::Files).unwrap().contains(batch_uuid),
             "push must record the freshly-written batch_uuid as known");
     }
 
@@ -1144,7 +1094,7 @@ mod tests {
         let original_events: Vec<Event> = db.pending_events().unwrap()
             .into_iter().map(|(_, e)| e).collect();
 
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db, &fs).push().unwrap();
         let listing = fs.list_collection("/Meditate/events/").unwrap();
         let body = fs.get(&format!("/Meditate/events/{}", listing[0]), u64::MAX).unwrap();
         // Must parse as Vec<Event>.
@@ -1161,7 +1111,7 @@ mod tests {
         // drop it; this catches that.
         let (db, fs) = setup();
         insert_session(&db, "2026-04-30T10:00:00", 600);
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db, &fs).push().unwrap();
         let listing = fs.list_collection("/Meditate/events/").unwrap();
         let body = fs.get(&format!("/Meditate/events/{}", listing[0]), u64::MAX).unwrap();
         let body_str = String::from_utf8(body).unwrap();
@@ -1177,7 +1127,7 @@ mod tests {
         // yet, so PROPFIND returns NotFound. Pull must treat that as
         // "nothing upstream" rather than an error.
         let (db, fs) = setup();
-        let stats = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).pull().unwrap();
+        let stats = no_dirs(&db, &fs).pull().unwrap();
         assert_eq!(stats.new_events, 0);
     }
 
@@ -1189,10 +1139,10 @@ mod tests {
         insert_session(&db_peer, "peer-a", 100);
         insert_session(&db_peer, "peer-b", 200);
         insert_session(&db_peer, "peer-c", 300);
-        Sync::new(&db_peer, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db_peer, &fs).push().unwrap();
 
         let (db_us, _) = setup();
-        let stats = Sync::new(&db_us, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).pull().unwrap();
+        let stats = no_dirs(&db_us, &fs).pull().unwrap();
         assert_eq!(stats.new_events, 3);
         let our_sessions = crate::db::list_sessions_from_db(&db_us).unwrap();
         assert_eq!(our_sessions.len(), 3);
@@ -1203,53 +1153,21 @@ mod tests {
         // The dedup contract: once we've pulled a batch_uuid, a
         // subsequent pull MUST skip it (no GET, no replay overhead).
         // Verified by counting GETs via a counting fake.
-        struct CountingGet {
-            inner: FakeWebDav,
-            gets: std::sync::atomic::AtomicUsize,
-        }
-        impl WebDav for CountingGet {
-            fn list_collection(&self, p: &str) -> WebDavResult<Vec<String>> {
-                self.inner.list_collection(p)
-            }
-            fn get_to(&self, p: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> {
-                self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                self.inner.get_to(p, max_bytes, out)
-            }
-            fn put(&self, p: &str, b: &[u8]) -> WebDavResult<()> {
-                self.inner.put(p, b)
-            }
-            fn mkcol(&self, p: &str) -> WebDavResult<()> {
-                self.inner.mkcol(p)
-            }
-            fn delete(&self, p: &str) -> WebDavResult<()> {
-                self.inner.delete(p)
-            }
-            fn move_to(&self, from: &str, to: &str) -> WebDavResult<()> {
-                self.inner.move_to(from, to)
-            }
-        }
-
         let fs = FakeWebDav::new();
         // Peer pushes; we pull once.
         let db_peer = Database::open_in_memory().unwrap();
         insert_session(&db_peer, "from peer", 100);
-        Sync::new(&db_peer, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db_peer, &fs).push().unwrap();
 
-        let counting = CountingGet {
-            inner: fs.clone(),
-            gets: std::sync::atomic::AtomicUsize::new(0),
-        };
+        let counting = Scripted::puts(|_| None).on(&fs);
+        let gets = |w: &Scripted| w.take_requests().iter().filter(|r| r.starts_with("GET")).count();
         let db_us = Database::open_in_memory().unwrap();
-        Sync::new(&db_us, &counting, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).pull().unwrap();
-        assert_eq!(
-            counting.gets.load(std::sync::atomic::Ordering::SeqCst), 1,
-            "first pull must GET the file");
+        no_dirs(&db_us, &counting).pull().unwrap();
+        assert_eq!(gets(&counting), 1, "first pull must GET the file");
 
         // Second pull on the same device: no GETs.
-        Sync::new(&db_us, &counting, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).pull().unwrap();
-        assert_eq!(
-            counting.gets.load(std::sync::atomic::Ordering::SeqCst), 1,
-            "second pull must skip the already-ingested file via known_remote_files");
+        no_dirs(&db_us, &counting).pull().unwrap();
+        assert_eq!(gets(&counting), 0, "second pull must skip the already-ingested file via known_remote_files");
     }
 
     #[test]
@@ -1268,10 +1186,10 @@ mod tests {
         insert_session(&db_peer, "shared", 100);
         let original_event = db_peer.pending_events().unwrap()
             .into_iter().map(|(_, e)| e).next().unwrap();
-        Sync::new(&db_peer, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db_peer, &fs).push().unwrap();
 
         let (db_us, _) = setup();
-        Sync::new(&db_us, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).pull().unwrap();
+        no_dirs(&db_us, &fs).pull().unwrap();
         assert_eq!(crate::db::list_sessions_from_db(&db_us).unwrap().len(), 1);
 
         // Forge a second remote file with the same event under a new
@@ -1280,7 +1198,7 @@ mod tests {
         let body = serde_json::to_vec(&forged).unwrap();
         fs.put("/Meditate/events/00000000000099__forged-batch.json", &body).unwrap();
 
-        let stats = Sync::new(&db_us, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).pull().unwrap();
+        let stats = no_dirs(&db_us, &fs).pull().unwrap();
         assert_eq!(stats.new_events, 0,
             "events whose UUIDs we already know must not be reapplied");
         assert_eq!(crate::db::list_sessions_from_db(&db_us).unwrap().len(), 1,
@@ -1295,7 +1213,7 @@ mod tests {
         let (db, fs) = setup();
         fs.put("/Meditate/events/snapshot.json", b"[]").unwrap();
         fs.put("/Meditate/events/random_garbage", b"junk").unwrap();
-        let stats = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).pull().unwrap();
+        let stats = no_dirs(&db, &fs).pull().unwrap();
         assert_eq!(stats.new_events, 0);
     }
 
@@ -1309,7 +1227,7 @@ mod tests {
             "/Meditate/events/00000000000001__some-batch.json",
             b"this is not JSON",
         ).unwrap();
-        let err = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).pull().unwrap_err();
+        let err = no_dirs(&db, &fs).pull().unwrap_err();
         assert!(matches!(err, SyncError::InvalidEvent(_)),
             "corrupt remote batch must surface as InvalidEvent, got {err:?}");
     }
@@ -1324,10 +1242,10 @@ mod tests {
         insert_session(&db_peer, "peer-session", 100);
         let peer_lamport = db_peer.pending_events().unwrap()
             .iter().map(|(_, e)| e.lamport_ts).max().unwrap();
-        Sync::new(&db_peer, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db_peer, &fs).push().unwrap();
 
         let (db_us, _) = setup();
-        Sync::new(&db_us, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).pull().unwrap();
+        no_dirs(&db_us, &fs).pull().unwrap();
         assert!(db_us.lamport_clock().unwrap() > peer_lamport,
             "local clock {} must exceed observed peer lamport {}",
             db_us.lamport_clock().unwrap(), peer_lamport);
@@ -1341,7 +1259,7 @@ mod tests {
         // local writes. sync() should surface them via push.
         let (db, fs) = setup();
         insert_session(&db, "2026-04-30T10:00:00", 600);
-        let stats = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        let stats = no_dirs(&db, &fs).sync().unwrap();
         assert_eq!(stats.pulled, 0);
         assert_eq!(stats.pushed, 1);
         assert_eq!(fs.file_count(), 1);
@@ -1353,10 +1271,10 @@ mod tests {
         // now have the same state.
         let (phone_db, fs) = setup();
         insert_session(&phone_db, "phone-session", 600);
-        Sync::new(&phone_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&phone_db, &fs).sync().unwrap();
 
         let (laptop_db, _) = setup();
-        Sync::new(&laptop_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&laptop_db, &fs).sync().unwrap();
 
         let phone_sessions = crate::db::list_sessions_from_db(&phone_db).unwrap();
         let laptop_sessions = crate::db::list_sessions_from_db(&laptop_db).unwrap();
@@ -1375,10 +1293,10 @@ mod tests {
         insert_session(&a_db, "from A", 100);
         insert_session(&b_db, "from B", 200);
 
-        Sync::new(&a_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
-        Sync::new(&b_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
-        Sync::new(&a_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
-        Sync::new(&b_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&a_db, &fs).sync().unwrap();
+        no_dirs(&b_db, &fs).sync().unwrap();
+        no_dirs(&a_db, &fs).sync().unwrap();
+        no_dirs(&b_db, &fs).sync().unwrap();
 
         let starts_a: std::collections::HashSet<String> = crate::db::list_sessions_from_db(&a_db)
             .unwrap().iter().map(|(_, s)| s.start_iso.clone()).collect();
@@ -1397,15 +1315,15 @@ mod tests {
         let (a_db, fs) = setup();
         let (b_db, _) = setup();
         let session_id = insert_session(&a_db, "to-be-deleted", 100);
-        Sync::new(&a_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
-        Sync::new(&b_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&a_db, &fs).sync().unwrap();
+        no_dirs(&b_db, &fs).sync().unwrap();
         assert_eq!(crate::db::list_sessions_from_db(&b_db).unwrap().len(), 1);
 
         a_db.delete_session(session_id).unwrap();
-        Sync::new(&a_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&a_db, &fs).sync().unwrap();
         assert!(crate::db::list_sessions_from_db(&a_db).unwrap().is_empty());
 
-        Sync::new(&b_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&b_db, &fs).sync().unwrap();
         assert!(crate::db::list_sessions_from_db(&b_db).unwrap().is_empty(),
             "tombstone must propagate via pull");
     }
@@ -1420,15 +1338,15 @@ mod tests {
         insert_session(&b_db, "from B", 200);
 
         for _ in 0..4 {
-            Sync::new(&a_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
-            Sync::new(&b_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+            no_dirs(&a_db, &fs).sync().unwrap();
+            no_dirs(&b_db, &fs).sync().unwrap();
         }
         assert_eq!(crate::db::list_sessions_from_db(&a_db).unwrap().len(), 2);
         assert_eq!(crate::db::list_sessions_from_db(&b_db).unwrap().len(), 2);
 
         for _ in 0..2 {
-            Sync::new(&a_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
-            Sync::new(&b_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+            no_dirs(&a_db, &fs).sync().unwrap();
+            no_dirs(&b_db, &fs).sync().unwrap();
         }
         assert_eq!(crate::db::list_sessions_from_db(&a_db).unwrap().len(), 2);
         assert_eq!(crate::db::list_sessions_from_db(&b_db).unwrap().len(), 2);
@@ -1441,11 +1359,11 @@ mod tests {
         let (peer_db, fs) = setup();
         for _ in 0..50 { peer_db.bump_lamport_clock().unwrap(); }
         insert_session(&peer_db, "peer", 100);
-        Sync::new(&peer_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&peer_db, &fs).sync().unwrap();
         let peer_max_lamport = peer_db.lamport_clock().unwrap();
 
         let (us_db, _) = setup();
-        Sync::new(&us_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&us_db, &fs).sync().unwrap();
         insert_session(&us_db, "ours", 200);
         let our_event_lamport = us_db.pending_events().unwrap()
             .iter()
@@ -1474,7 +1392,7 @@ mod tests {
         // empty. Cannot trigger because the precondition (we've
         // previously synced) isn't met.
         let (db, fs) = setup();
-        let result = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync();
+        let result = no_dirs(&db, &fs).sync();
         assert!(result.is_ok(),
             "fresh sync against empty remote must not trigger; got {result:?}");
     }
@@ -1486,10 +1404,10 @@ mod tests {
         // false), so pulling the peer's files must not trigger.
         let (peer_db, fs) = setup();
         insert_session(&peer_db, "peer", 100);
-        Sync::new(&peer_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&peer_db, &fs).sync().unwrap();
 
         let (us_db, _) = setup();
-        let result = Sync::new(&us_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync();
+        let result = no_dirs(&us_db, &fs).sync();
         assert!(result.is_ok(),
             "first-time pull from a populated remote must not trigger");
     }
@@ -1501,9 +1419,9 @@ mod tests {
         // "everything got wiped" pattern. Don't trigger.
         let (db, fs) = setup();
         insert_session(&db, "first", 100);
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&db, &fs).sync().unwrap();
         insert_session(&db, "second", 200);
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&db, &fs).sync().unwrap();
         // Now the remote has 2 files; both batch_uuids are in
         // known_remote_files. Manually delete just one.
         let listing: Vec<String> = fs
@@ -1511,7 +1429,7 @@ mod tests {
         assert_eq!(listing.len(), 2);
         fs.delete(&format!("/Meditate/events/{}", listing[0])).unwrap();
 
-        let result = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync();
+        let result = no_dirs(&db, &fs).sync();
         assert!(result.is_ok(),
             "partial wipe must not trigger fail-safe; got {result:?}");
     }
@@ -1523,14 +1441,14 @@ mod tests {
         // empty, but known_remote_files isn't → trigger.
         let (db, fs) = setup();
         insert_session(&db, "first", 100);
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&db, &fs).sync().unwrap();
         assert_eq!(db.known_remote(Known::Files).unwrap().len(), 1);
         // Wipe the remote.
         for name in fs.list_collection("/Meditate/events/").unwrap() {
             fs.delete(&format!("/Meditate/events/{name}")).unwrap();
         }
 
-        let err = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap_err();
+        let err = no_dirs(&db, &fs).sync().unwrap_err();
         assert!(matches!(err, SyncError::RemoteDataLost),
             "wiped remote must surface RemoteDataLost; got {err:?}");
     }
@@ -1543,7 +1461,7 @@ mod tests {
         // view. Trigger so the user sees the prompt.
         let (db, fs) = setup();
         insert_session(&db, "ours", 100);
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&db, &fs).sync().unwrap();
         // Wipe the remote.
         for name in fs.list_collection("/Meditate/events/").unwrap() {
             fs.delete(&format!("/Meditate/events/{name}")).unwrap();
@@ -1551,11 +1469,11 @@ mod tests {
         // Peer authors and pushes its own data.
         let (peer_db, _) = setup();
         insert_session(&peer_db, "peer", 200);
-        Sync::new(&peer_db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&peer_db, &fs).sync().unwrap();
 
         // We sync. Remote has ONE file (the peer's), but it's not one
         // we've previously seen. Our known set has entries → trigger.
-        let err = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap_err();
+        let err = no_dirs(&db, &fs).sync().unwrap_err();
         assert!(matches!(err, SyncError::RemoteDataLost),
             "peer-repopulated wipe must still trigger; got {err:?}");
     }
@@ -1592,6 +1510,113 @@ mod tests {
         assert!(peer_guided.path().join(format!("{GUIDE}.ogg")).exists(), "and the guided file");
     }
 
+    /// A sync of `db` against `w` without audio folders.
+    fn no_dirs<'a, W: WebDav>(db: &'a Database, w: &'a W) -> Sync<'a, W> {
+        Sync::new(db, w, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new())
+    }
+
+    /// #258: a sync used to create both folders and list the events
+    /// folder again for compaction, every time.
+    #[test]
+    fn a_sync_with_nothing_new_lists_once_and_sends_nothing() {
+        let db = Database::open_in_memory().unwrap();
+        insert_session(&db, "2026-11-01T08:00:00Z", 100);
+        let w = Scripted::puts(|_| None);
+        no_dirs(&db, &w).sync().unwrap();
+        w.take_requests();
+        no_dirs(&db, &w).sync().unwrap();
+        assert_eq!(w.take_requests(), ["PROPFIND Meditate/events"]);
+    }
+
+    /// A batch this build can't read fails every pull; its push must
+    /// not create the folders each time.
+    #[test]
+    fn a_failed_pull_still_knows_the_folder_is_there() {
+        let db = Database::open_in_memory().unwrap();
+        insert_session(&db, "2026-11-01T08:00:00Z", 100);
+        let w = Scripted::puts(|_| None);
+        w.put("Meditate/events/00000000000001__unreadable.json", b"not json").unwrap();
+        w.take_requests();
+        assert_matches!(no_dirs(&db, &w).sync(), Err(SyncError::InvalidEvent(_)));
+        let requests = w.take_requests();
+        assert!(!requests.iter().any(|r| r.starts_with("MKCOL")), "{requests:?}");
+        assert!(db.pending_events().unwrap().is_empty(), "the session still went up");
+    }
+
+    #[test]
+    fn a_missing_events_folder_is_created_before_the_upload() {
+        let db = Database::open_in_memory().unwrap();
+        insert_session(&db, "2026-11-01T08:00:00Z", 100);
+        let strict = StrictWebDav::new();
+        no_dirs(&db, &strict).sync().unwrap();
+        let fresh = Database::open_in_memory().unwrap();
+        no_dirs(&fresh, &strict).sync().unwrap();
+        assert_eq!(crate::db::list_sessions_from_db(&fresh).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn compaction_uses_the_listing_of_its_sync() {
+        let db = Database::open_in_memory().unwrap();
+        let w = Scripted::puts(|_| None);
+        for i in 0..COMPACT_THRESHOLD {
+            insert_session(&db, &format!("2026-11-01T08:{:02}:00Z", i % 60), 100);
+            no_dirs(&db, &w).push().unwrap();
+        }
+        insert_session(&db, "2026-11-02T08:00:00Z", 100);
+        w.take_requests();
+        no_dirs(&db, &w).sync().unwrap();
+        let requests = w.take_requests();
+        assert_eq!(requests.iter().filter(|r| r.starts_with("PROPFIND")).count(), 1, "{requests:?}");
+        assert_eq!(w.list_collection("Meditate/events").unwrap().len(), 1, "compacted into one batch");
+    }
+
+    /// A device that joins pulls the other's sessions and sends none back (#92).
+    #[test]
+    fn a_pulled_event_is_not_uploaded_again() {
+        let fs = FakeWebDav::new();
+        let peer = Database::open_in_memory().unwrap();
+        insert_session(&peer, "2026-11-01T08:00:00Z", 100);
+        no_dirs(&peer, &fs).sync().unwrap();
+        let us = Database::open_in_memory().unwrap();
+        no_dirs(&us, &fs).sync().unwrap();
+        assert_eq!(crate::db::list_sessions_from_db(&us).unwrap().len(), 1);
+        no_dirs(&us, &fs).sync().unwrap();
+        assert_eq!(fs.list_collection("Meditate/events").unwrap().len(), 1, "only the peer's batch");
+    }
+
+    /// The upload went through but marking it failed (a full disk, a
+    /// kill): the next pull finds the batch, so it isn't sent twice.
+    #[test]
+    fn a_batch_this_device_sent_but_did_not_record_is_not_sent_again() {
+        let fs = FakeWebDav::new();
+        let db = Database::open_in_memory().unwrap();
+        insert_session(&db, "2026-11-01T08:00:00Z", 100);
+        no_dirs(&db, &fs).push().unwrap();
+        db.flag_all_events_unsynced().unwrap();
+        db.wipe_known_remote(Known::Files).unwrap();
+        no_dirs(&db, &fs).sync().unwrap();
+        assert_eq!(fs.list_collection("Meditate/events").unwrap().len(), 1);
+        assert!(db.pending_events().unwrap().is_empty());
+    }
+
+    #[test]
+    fn push_local_after_pulling_uploads_the_pulled_sessions_too() {
+        let fs = FakeWebDav::new();
+        let peer = Database::open_in_memory().unwrap();
+        insert_session(&peer, "2026-11-01T08:00:00Z", 100);
+        no_dirs(&peer, &fs).sync().unwrap();
+        let us = Database::open_in_memory().unwrap();
+        no_dirs(&us, &fs).sync().unwrap();
+        for path in fs.paths() {
+            fs.delete(&path).unwrap();
+        }
+        crate::sync::settings::prepare_push_local_recovery(&us).unwrap();
+        no_dirs(&us, &fs).sync().unwrap();
+        let fresh = Database::open_in_memory().unwrap();
+        no_dirs(&fresh, &fs).sync().unwrap();
+        assert_eq!(crate::db::list_sessions_from_db(&fresh).unwrap().len(), 1, "the pulled session went up again");
+    }
+
     #[test]
     fn sync_remote_data_lost_does_not_modify_local_state() {
         // The fail-safe gates the destructive write. When it fires,
@@ -1600,7 +1625,7 @@ mod tests {
         // push or wipe, so we leave everything as-is.
         let (db, fs) = setup();
         insert_session(&db, "first", 100);
-        Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&db, &fs).sync().unwrap();
         // Author a new pending event AFTER the successful sync.
         insert_session(&db, "second", 200);
         let pending_before = db.pending_events().unwrap().len();
@@ -1611,7 +1636,7 @@ mod tests {
             fs.delete(&format!("/Meditate/events/{name}")).unwrap();
         }
 
-        let _ = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap_err();
+        let _ = no_dirs(&db, &fs).sync().unwrap_err();
         let pending_after = db.pending_events().unwrap().len();
         let known_after = db.known_remote(Known::Files).unwrap();
         assert_eq!(pending_after, pending_before,
@@ -1645,7 +1670,7 @@ mod tests {
         for i in 0..2700 {
             insert_session(&db, &format!("import-{i:04}"), 100);
         }
-        let stats = Sync::new(&db, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        let stats = no_dirs(&db, &fs).push().unwrap();
         assert_eq!(stats.pushed, 2700);
         assert_eq!(fs.list_collection("/Meditate/events/").unwrap().len(), 1,
             "bulk import must produce exactly one remote file");
@@ -1660,10 +1685,10 @@ mod tests {
         for i in 0..2700 {
             insert_session(&db_a, &format!("a-{i:04}"), 100);
         }
-        Sync::new(&db_a, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db_a, &fs).push().unwrap();
 
         let (db_b, _) = setup();
-        let stats = Sync::new(&db_b, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).pull().unwrap();
+        let stats = no_dirs(&db_b, &fs).pull().unwrap();
         assert_eq!(stats.new_events, 2700);
         assert_eq!(crate::db::list_sessions_from_db(&db_b).unwrap().len(), 2700);
     }
@@ -1678,7 +1703,7 @@ mod tests {
         let (db, _) = setup();
         for i in 0..5 { insert_session(&db, &format!("e-{i}"), 100); }
         let bad = Scripted::puts(|_| Some(WebDavError::Unauthorized));
-        let err = Sync::new(&db, &bad, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap_err();
+        let err = no_dirs(&db, &bad).push().unwrap_err();
         assert_matches!(err, SyncError::WebDav(WebDavError::Unauthorized));
         // No events get marked synced after a failure (we didn't reach
         // the post-PUT mark step). Pending stays full so the next sync
@@ -1940,7 +1965,7 @@ mod tests {
         let (db, fs) = setup();
         insert_session(&db, "x", 100);
         let server = LandsThenTimesOut(fs.clone());
-        Sync::new(&db, &server, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap_err();
+        no_dirs(&db, &server).push().unwrap_err();
         assert!(!fs.paths().iter().any(|p| p.ends_with(".tmp")), "left behind: {:?}", fs.paths());
         assert_eq!(db.pending_events().unwrap().len(), 1);
     }
@@ -1964,12 +1989,12 @@ mod tests {
         }
         let (db_a, fs) = setup();
         insert_session(&db_a, "from-a", 100);
-        Sync::new(&db_a, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).push().unwrap();
+        no_dirs(&db_a, &fs).push().unwrap();
 
         let (db_b, _) = setup();
         insert_session(&db_b, "from-b", 100);
         let server = ListsAGhost(fs.clone());
-        Sync::new(&db_b, &server, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new()).sync().unwrap();
+        no_dirs(&db_b, &server).sync().unwrap();
         assert_eq!(crate::db::list_sessions_from_db(&db_b).unwrap().len(), 2);
         assert!(db_b.pending_events().unwrap().is_empty());
         assert!(!db_b.known_remote(Known::Files).unwrap().contains("ghost"));
@@ -2587,7 +2612,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let uuid = seed_custom_bell_sound(&db, tmp.path(), "Custom A", b"AUDIO", "wav");
 
-        // Full sync = pull THEN push, just like sync_with_progress.
+        // Full sync = pull THEN push, just like `sync`.
         Sync::new(&db, &fs, "Meditate", tmp.path().to_path_buf(), tmp.path().to_path_buf())
             .sync().unwrap();
 
@@ -2629,8 +2654,7 @@ mod tests {
     /// dir accumulates one file per call, mimicking save-triggered
     /// sync minting one batch per session.
     fn push_n_batches(db: &Database, fs: &FakeWebDav, n: usize) {
-        let sync = Sync::new(db, fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new());
+        let sync = no_dirs(db, fs);
         for i in 0..n {
             insert_session(db, &format!("2026-01-01T00:{:02}:00", i % 60), 60);
             sync.push().unwrap();
@@ -2645,8 +2669,7 @@ mod tests {
     fn sync_below_threshold_does_not_compact() {
         let (db, fs) = setup();
         push_n_batches(&db, &fs, 3);
-        Sync::new(&db, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db, &fs)
             .sync().unwrap();
         assert_eq!(events_listing(&fs).len(), 3,
             "3 batches ≤ threshold must stay untouched");
@@ -2662,8 +2685,7 @@ mod tests {
         push_n_batches(&db, &fs, COMPACT_THRESHOLD + 1);
         assert_eq!(events_listing(&fs).len(), COMPACT_THRESHOLD + 1);
 
-        Sync::new(&db, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db, &fs)
             .sync().unwrap();
 
         let listing = events_listing(&fs);
@@ -2677,20 +2699,18 @@ mod tests {
             "every swallowed batch_uuid must be recorded");
         // The survivor is the consolidated file, not a swallowed one.
         let survivor = parse_batch_uuid_from_filename(&listing[0]).unwrap();
-        assert!(!manifest.swallowed.contains(&survivor));
+        assert!(!manifest.swallowed.contains(survivor));
     }
 
     #[test]
     fn fresh_peer_converges_from_consolidated_file() {
         let (db_a, fs) = setup();
         push_n_batches(&db_a, &fs, COMPACT_THRESHOLD + 1);
-        Sync::new(&db_a, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db_a, &fs)
             .sync().unwrap();
 
         let db_b = Database::open_in_memory().unwrap();
-        Sync::new(&db_b, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db_b, &fs)
             .sync().unwrap();
         assert_eq!(
             db_b.known_event_uuids().unwrap(),
@@ -2709,15 +2729,13 @@ mod tests {
         push_n_batches(&db_a, &fs, COMPACT_THRESHOLD + 1);
 
         let db_b = Database::open_in_memory().unwrap();
-        let sync_b = Sync::new(&db_b, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new());
+        let sync_b = no_dirs(&db_b, &fs);
         // pull, not sync: pull never compacts, so B ends up knowing
         // exactly the soon-to-be-swallowed batches and nothing else.
         sync_b.pull().unwrap();
 
         // A compacts them all away.
-        Sync::new(&db_a, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db_a, &fs)
             .sync().unwrap();
         assert_eq!(events_listing(&fs).len(), 1, "compaction ran");
 
@@ -2736,8 +2754,7 @@ mod tests {
     fn genuine_full_wipe_still_fires_remote_data_lost() {
         let (db, fs) = setup();
         push_n_batches(&db, &fs, COMPACT_THRESHOLD + 1);
-        let sync = Sync::new(&db, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new());
+        let sync = no_dirs(&db, &fs);
         sync.sync().unwrap(); // compacted: 1 batch + manifest
 
         // User deletes the whole Meditate folder — manifest included.
@@ -2754,8 +2771,7 @@ mod tests {
         // events listing is still data loss.
         let (db, fs) = setup();
         push_n_batches(&db, &fs, COMPACT_THRESHOLD + 1);
-        let sync = Sync::new(&db, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new());
+        let sync = no_dirs(&db, &fs);
         sync.sync().unwrap();
 
         for p in fs.paths() {
@@ -2772,14 +2788,13 @@ mod tests {
     fn compaction_records_consolidated_batch_as_known() {
         let (db, fs) = setup();
         push_n_batches(&db, &fs, COMPACT_THRESHOLD + 1);
-        let sync = Sync::new(&db, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new());
+        let sync = no_dirs(&db, &fs);
         sync.sync().unwrap();
 
-        let survivor = parse_batch_uuid_from_filename(
-            &events_listing(&fs)[0]).unwrap();
+        let listing = events_listing(&fs);
+        let survivor = parse_batch_uuid_from_filename(&listing[0]).unwrap();
         assert!(
-            db.known_remote(Known::Files).unwrap().contains(&survivor),
+            db.known_remote(Known::Files).unwrap().contains(survivor),
             "compacting device must know its own consolidated file",
         );
         // Follow-up sync: ordinary round, nothing re-ingested, no
@@ -2796,8 +2811,7 @@ mod tests {
         // fresh peer must still converge without duplicate events.
         let (db_a, fs) = setup();
         push_n_batches(&db_a, &fs, COMPACT_THRESHOLD + 1);
-        let sync_a = Sync::new(&db_a, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new());
+        let sync_a = no_dirs(&db_a, &fs);
         sync_a.sync().unwrap();
         // Simulate the loser's upload: a second consolidated file
         // with the same event payload under a fresh uuid.
@@ -2811,8 +2825,7 @@ mod tests {
         ).unwrap();
 
         let db_b = Database::open_in_memory().unwrap();
-        Sync::new(&db_b, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db_b, &fs)
             .pull().unwrap();
         assert_eq!(
             db_b.known_event_uuids().unwrap(),
@@ -2864,7 +2877,7 @@ mod tests {
         let (db, fs) = setup();
         push_n_batches(&db, &fs, COMPACT_THRESHOLD + 1);
         let server = RefusesDeletes::new(&fs);
-        Sync::new(&db, &server, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db, &server)
             .sync().unwrap();
         assert_eq!(server.deletes.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(events_listing(&fs).len(), COMPACT_THRESHOLD + 2, "the old batches and the new one");
@@ -2875,16 +2888,16 @@ mod tests {
         let (db, fs) = setup();
         push_n_batches(&db, &fs, COMPACT_THRESHOLD + 1);
         let server = RefusesDeletes::new(&fs);
-        Sync::new(&db, &server, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db, &server)
             .sync().unwrap();
         let merged = swallowed(&fs);
         let consolidated: Vec<String> = events_listing(&fs)
             .into_iter()
-            .filter(|n| !merged.contains(&parse_batch_uuid_from_filename(n).unwrap()))
+            .filter(|n| !merged.contains(parse_batch_uuid_from_filename(n).unwrap()))
             .collect();
 
         server.rate_limited.store(false, std::sync::atomic::Ordering::SeqCst);
-        Sync::new(&db, &server, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db, &server)
             .sync().unwrap();
         assert_eq!(events_listing(&fs), consolidated, "the old batches went, no second copy of the log came");
     }
@@ -2894,7 +2907,7 @@ mod tests {
         let (db, fs) = setup();
         push_n_batches(&db, &fs, COMPACT_THRESHOLD + 1);
         let server = RefusesDeletes::new(&fs);
-        let sync = || Sync::new(&db, &server, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new())
+        let sync = || no_dirs(&db, &server)
             .sync().unwrap();
         sync();
         push_n_batches(&db, &fs, COMPACT_THRESHOLD);
@@ -2923,7 +2936,7 @@ mod tests {
         let server = RefusesDeletes::new(&fs);
         server.rate_limited.store(false, std::sync::atomic::Ordering::SeqCst);
         *server.forbidden.lock().unwrap() = Some(stuck.clone());
-        let sync = || Sync::new(&db, &server, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new())
+        let sync = || no_dirs(&db, &server)
             .sync().unwrap();
         sync();
         assert_eq!(events_listing(&fs).len(), 2, "the stuck batch and the consolidated one");
@@ -2942,8 +2955,7 @@ mod tests {
         // many compactions behind.
         let (db, fs) = setup();
         push_n_batches(&db, &fs, COMPACT_THRESHOLD + 1);
-        let sync = Sync::new(&db, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new());
+        let sync = no_dirs(&db, &fs);
         sync.sync().unwrap();
         let round1: CompactionManifest = serde_json::from_slice(
             &fs.get("/Meditate/compacted.json", u64::MAX).unwrap(),
@@ -2966,16 +2978,17 @@ mod tests {
         // consolidated file lacks B's events, so B's batch must stay.
         let (db_a, fs) = setup();
         push_n_batches(&db_a, &fs, COMPACT_THRESHOLD + 1);
+        let sync_a = no_dirs(&db_a, &fs);
+        let mut listed = None;
+        sync_a.pull_listing(&mut listed).unwrap();
         let db_b = Database::open_in_memory().unwrap();
         push_n_batches(&db_b, &fs, 1);
         let b_batch = events_listing(&fs).into_iter()
             .find(|n| !db_a.known_remote(Known::Files).unwrap()
-                .contains(&parse_batch_uuid_from_filename(n).unwrap()))
+                .contains(parse_batch_uuid_from_filename(n).unwrap()))
             .unwrap();
 
-        Sync::new(&db_a, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new())
-            .maybe_compact_events().unwrap();
+        sync_a.maybe_compact_events(listed.unwrap()).unwrap();
 
         assert!(events_listing(&fs).contains(&b_batch),
             "an unpulled peer batch must survive compaction");
@@ -2983,11 +2996,10 @@ mod tests {
             &fs.get("/Meditate/compacted.json", u64::MAX).unwrap(),
         ).unwrap();
         assert!(!manifest.swallowed
-            .contains(&parse_batch_uuid_from_filename(&b_batch).unwrap()));
+            .contains(parse_batch_uuid_from_filename(&b_batch).unwrap()));
 
         let db_c = Database::open_in_memory().unwrap();
-        Sync::new(&db_c, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db_c, &fs)
             .pull().unwrap();
         assert!(db_b.known_event_uuids().unwrap()
             .is_subset(&db_c.known_event_uuids().unwrap()),
@@ -3000,9 +3012,10 @@ mod tests {
         push_n_batches(&db, &fs, COMPACT_THRESHOLD + 1);
         fs.put("/Meditate/compacted.json", b"not json").unwrap();
 
-        let sync = Sync::new(&db, &fs, "Meditate",
-            std::path::PathBuf::new(), std::path::PathBuf::new());
-        assert!(sync.maybe_compact_events().is_err());
+        let sync = no_dirs(&db, &fs);
+        let mut listed = None;
+        sync.pull_listing(&mut listed).unwrap();
+        assert!(sync.maybe_compact_events(listed.unwrap()).is_err());
 
         assert_eq!(fs.get("/Meditate/compacted.json", u64::MAX).unwrap(),
             b"not json", "a corrupt manifest must not be overwritten");
@@ -3114,14 +3127,14 @@ mod tests {
         let (db_a, fs) = setup();
         push_n_batches(&db_a, &fs, COMPACT_THRESHOLD + 1);
         let db_b = Database::open_in_memory().unwrap();
-        Sync::new(&db_b, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db_b, &fs)
             .pull().unwrap();
-        Sync::new(&db_a, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new())
+        no_dirs(&db_a, &fs)
             .sync().unwrap();
         assert_eq!(events_listing(&fs).len(), 1, "compaction ran");
 
         let flaky = ManifestGetFails(&fs);
-        let err = Sync::new(&db_b, &flaky, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new())
+        let err = no_dirs(&db_b, &flaky)
             .pull().unwrap_err();
 
         assert_matches!(err, SyncError::WebDav(WebDavError::Network(_)));
@@ -3139,7 +3152,7 @@ mod tests {
 
         let db_b = Database::open_in_memory().unwrap();
         insert_session(&db_b, "2026-10-09T08:00:00", 600);
-        let err = Sync::new(&db_b, &fs, "Meditate", std::path::PathBuf::new(), std::path::PathBuf::new())
+        let err = no_dirs(&db_b, &fs)
             .sync().unwrap_err();
 
         assert_matches!(err, SyncError::Db(_));

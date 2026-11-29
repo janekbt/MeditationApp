@@ -72,14 +72,10 @@ fn run_push_local_recovery(app: &MeditateApplication) {
             meditate_core::log("recovery.push_local", "prepared, triggering sync");
             app.trigger_sync();
         }
-        Some(Err(e)) => {
-            meditate_core::log(
-                "recovery.push_local",
-                &format!("prepare failed: {e:?}"),
-            );
-        }
-        None => {
-            meditate_core::log("recovery.push_local", "DB unavailable");
+        // Nothing changed (one write), so it can be tried again.
+        failed => {
+            meditate_core::log("recovery.push_local", &format!("prepare failed: {failed:?}"));
+            crate::db::show_in_view(gettext("Save failed"));
         }
     }
 }
@@ -124,14 +120,10 @@ fn run_wipe_local_recovery(app: &MeditateApplication) {
             app.data_changed(meditate_core::db::Refresh::ALL);
             app.trigger_sync();
         }
-        Some(Err(e)) => {
-            meditate_core::log(
-                "recovery.wipe_local",
-                &format!("prepare failed: {e:?}"),
-            );
-        }
-        None => {
-            meditate_core::log("recovery.wipe_local", "DB unavailable");
+        // Nothing changed (one write), so it can be tried again.
+        failed => {
+            meditate_core::log("recovery.wipe_local", &format!("prepare failed: {failed:?}"));
+            crate::db::show_in_view(gettext("Save failed"));
         }
     }
 }

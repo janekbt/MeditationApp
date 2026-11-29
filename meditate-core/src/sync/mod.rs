@@ -6,8 +6,8 @@
 //!   tested against an in-memory fake without speaking HTTP.
 //! - `orchestrator` — pull/push/sync semantics on top of `WebDav` and
 //!   the local `Database`'s event log.
-//! - `fake` — in-memory `WebDav` impl used by the sync tests; crate-
-//!   private until we have an external need for it.
+//! - `fake` — in-memory `WebDav` impl for the sync tests, public for the
+//!   integration tests in `tests/`.
 
 pub mod webdav;
 pub mod orchestrator;

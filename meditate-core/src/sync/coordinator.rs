@@ -70,7 +70,7 @@ impl SyncCoordinator {
     /// Called at the START of each pass to clear the re-trigger
     /// flag. A trigger arriving DURING the pass sets it back,
     /// which `should_run_again_after_pass` then observes.
-    pub fn start_pass(&self) {
+    fn start_pass(&self) {
         self.re_trigger.store(false, Ordering::SeqCst);
     }
 
@@ -78,46 +78,20 @@ impl SyncCoordinator {
     /// trigger landed in the meantime. `true` → run another pass
     /// (loop body continues); `false` → release the in-flight slot
     /// and return.
-    pub fn should_run_again_after_pass(&self) -> bool {
+    fn should_run_again_after_pass(&self) -> bool {
         self.re_trigger.load(Ordering::SeqCst)
     }
 
-    /// Free the in-flight slot at the end of the drain loop. Returns
-    /// `true` when the slot was truly released; `false` when a
-    /// re-trigger arrived in the narrow window between
-    /// `should_run_again_after_pass()` reading false and this call
-    /// — in that case `release` re-takes the slot and the caller
-    /// MUST run another pass instead of exiting.
-    ///
-    /// Why the double-check: without it, the sequence
-    ///
-    ///   worker: should_run_again_after_pass() → false  (exit signal)
-    ///   external: request() → re_trigger=true, in_flight still true → AlreadyRunning
-    ///   worker: in_flight=false                       (slot released)
-    ///
-    /// strands `re_trigger=true` with no observing worker. The next
-    /// sync would silently never run unless another trigger arrives.
-    /// The CAS dance below — store false, recheck re_trigger,
-    /// retake the slot if needed — closes that window.
+    /// Free the in-flight slot at the end of the drain loop. `false`
+    /// when a request arrived between `should_run_again_after_pass`
+    /// and this call and this worker took the slot back: it must run
+    /// another pass, or that request would wait for the next one.
+    /// `true` also when another thread's `request` took the slot: it
+    /// runs the pass.
     #[must_use = "caller must run another pass when release returns false"]
-    pub fn release(&self) -> bool {
+    fn release(&self) -> bool {
         self.in_flight.store(false, Ordering::SeqCst);
-        if !self.re_trigger.load(Ordering::SeqCst) {
-            return true;
-        }
-        // A re-trigger snuck in between should_run_again_after_pass()
-        // and release(). Try to re-take the slot. If somebody else
-        // already grabbed it (their own request() raced and saw
-        // in_flight=false from our store), they'll run the pass —
-        // exit cleanly. Otherwise we own the slot again and the
-        // caller's loop must continue.
-        if self.in_flight.swap(true, Ordering::SeqCst) {
-            // Slot taken by someone else; let them run, we exit.
-            true
-        } else {
-            // We re-took the slot; loop must run another pass.
-            false
-        }
+        !self.re_trigger.load(Ordering::SeqCst) || self.in_flight.swap(true, Ordering::SeqCst)
     }
 
     /// The worker loop: run `pass` until no request is waiting,

@@ -1251,8 +1251,7 @@ mod tests {
     #[test]
     fn apply_event_records_the_event_in_the_log() {
         // After apply_event, the event must be in the events table so
-        // future recomputes see it. Sync's push phase will pick it up
-        // via pending_events (since `synced=0` by default).
+        // future recomputes see it; pulled, it is not uploaded again.
         let db = Database::open_in_memory().unwrap();
         let event = synth_session_insert(
             SESSION_X, 5, DEVICE_A,
@@ -1261,8 +1260,8 @@ mod tests {
         );
         let event_uuid = event.event_uuid.clone();
         db.apply_event(&event).unwrap();
-        let pending = db.pending_events().unwrap();
-        assert!(pending.iter().any(|(_, e)| e.event_uuid == event_uuid),
+        assert!(db.pending_events().unwrap().is_empty());
+        assert!(db.all_events().unwrap().iter().any(|e| e.event_uuid == event_uuid),
             "applied event must appear in events table");
     }
 
@@ -1281,7 +1280,7 @@ mod tests {
         // Cache is empty (the event affected nothing it understood),
         // but the event was recorded.
         assert!(list_sessions_from_db(&db).unwrap().is_empty());
-        assert_eq!(db.pending_events().unwrap().len(), 1);
+        assert_eq!(db.all_events().unwrap().len(), 1);
     }
 
     #[test]

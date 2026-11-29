@@ -20,8 +20,8 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
 | [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #448, #534 | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #472, #473, #478, #479 | wrong times, lost words, popping bars |
-| [ ] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
-| [ ] | W. Sync that stops on one bad item | #164, #172, #173, #188, #192, #263, #268 | one bad file or event blocks sync |
+| [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
+| [ ] | W. Sync that stops on one bad item | #164, #172, #173, #188, #192 | one bad file or event blocks sync |
 | [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
@@ -140,10 +140,10 @@ With #297:
 
 ### P11. Startup
 
-With #228, #100:
+With #228:
 
 #### #246 A failed integrity check is only logged
-- (Related: #100, #228, #258.) `mod.rs:308-313`: `quick_check` failures go to the diagnostics log and the app carries on, so the user keeps writing into a damaged file without knowing. AGENTS.md: a failure that only reaches the log is a bug. Not refusing to open is deliberate; telling the user is missing. Do together with #100 and #228 (where quick_check runs).
+- (Related: #228.) `db/mod.rs` `check_integrity`, run once after each app's startup open since sync-requests (#100): `quick_check` failures go to the diagnostics log and the app carries on, so the user keeps writing into a damaged file without knowing. AGENTS.md: a failure that only reaches the log is a bug. Not refusing to open is deliberate; telling the user is missing. Do together with #228.
 
 With #483:
 
@@ -254,18 +254,6 @@ One screen, one device test. REFACTORING #469 touches the same code.
 ### #479 A cancelled date or time pick may come back (plausible)
 - The Material pickers seed `current_date`/`current_time` from `date`/`time` by binding and re-seed only in `changed date`/`changed time` (`date_picker.slint:332, 506`; `time_picker.slint:408, 616`); after Cancel, reopening on the same session date shows the cancelled day, and OK writes it. Depends on whether the popup keeps its state between `show()`s, not checked. Fix: re-seed before `show()`.
 
-## Q. Sync efficiency
-
-### #92 Every pulled event is uploaded again
-- Where: `meditate-core/src/db/events.rs:270-282` (the INSERT leaves `synced` at its default 0, `schema.rs:245`); push `orchestrator.rs:420`.
-- Problem: a device pushes back everything it pulled. A new phone joining a remote with 4,000 events uploads them all again; after Wipe Local a device pushes the whole remote log back. The batch count doubles, so compaction runs twice as often. No case needs this forwarding: compaction serialises all events, and Push local and #89 flag the rows.
-- Fix: set `synced = 1` on the replay path only (`append_event_returning_newness` is shared with `emit_event`). Reword the comment in `tests/sync_roundtrip.rs:857`.
-
-### #100 Every sync attempt runs the full database open with an integrity check
-- Where: `meditate-core/src/db/mod.rs:253-317` (quick_check at 296-305); gtk `sync_runner.rs:109`; android `sync_runner.rs:102`.
-- Problem: each attempt runs the schema setup, a `user_version` write (which takes the write lock before the sync busy timeout is set) and `PRAGMA quick_check`, which reads every page. A failing quick_check counts as "ok" and is never logged.
-- Fix: run quick_check once from the startup opens (gtk `application.rs:136`, android `ui.rs:9673`) and log its error. Update the `open()` docs (mod.rs:160, 186).
-
 ## W. Sync that stops on one bad item
 
 Decided 2026-11-03: each skipped item stays visible in the sync status that the sync symbol opens (popover on Linux, dialog on Android, since the change sync-status-on-tap), never in the log only. #173 waits for the next metainfo change; #192 waits until it happens again on ureq 3.
@@ -297,17 +285,7 @@ Decided 2026-11-03: each skipped item stays visible in the sync status that the 
 - Ruled out (2026-11-03, with the ureq 3 port): a plain-HTTP read on a fresh or reused connection. `webdav.rs` tests `a_server_silent_after_the_headers_ends_the_request` and `a_server_silent_on_a_reused_connection_ends_the_request` end within the read limit on ureq 2 and on ureq 3; the TLS path is unchecked.
 - Fix: find where it blocks, most likely a read inside TLS (test with a self-signed certificate that only the test client trusts); then bound it and test that.
 
-### #263 A push-local recovery cut short leaves the server empty, and the status says OK
-- Where: `settings.rs:252-260` (`prepare_push_local_recovery`). Four separate writes and no rerun marker.
-- Scenario: after "remote data lost" the user picks "push local". The app dies or gets SQLITE_BUSY after the known batches are wiped but before the events are flagged unsynced. On the next sync, the data-lost check is skipped (nothing known) and nothing is pending, so nothing is pushed and the error is cleared. The server stays empty and the status shows success.
-- Fix: #255.
-
-### #268 Re-saving the same server with a trailing slash re-uploads everything
-- Where: `settings.rs:73` (`adopt_account`) compares the URL as text, and `prepare_test` (`credentials.rs:185`) only trims spaces.
-- Scenario: `https://cloud.example.org/.../u` re-saved as `.../u/` counts as a new account. All trackers are wiped, the whole history is flagged unsynced, and the next sync re-reads every batch and re-uploads every event and audio file to the same server.
-- Fix: normalise the URL (trailing slash, host case) before saving and comparing.
-
-- Plausible, smaller, not yet checked (sweep, slice 4): if `record_outcome` fails, it hides a successful sync (`runner.rs:69`); in `sync_with_progress` a push error replaces the pull error before it (`orchestrator.rs:492`); two devices compacting at once can overwrite each other's `compacted.json`.
+- Plausible, smaller, not yet checked (sweep, slice 4): if `record_outcome` fails, it hides a successful sync (`runner.rs:69`); in `Sync::sync` a push error replaces the pull error before it; two devices compacting at once can overwrite each other's `compacted.json`.
 
 
 ## HH. Timer engine and bells

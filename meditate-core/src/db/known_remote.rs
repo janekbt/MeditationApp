@@ -57,6 +57,18 @@ impl Database {
         Ok(())
     }
 
+    /// Forget what this device knows of the server and queue its whole
+    /// history again: another account, or "Push My Data". One write.
+    pub(crate) fn reset_remote_trackers(&self) -> Result<()> {
+        let tx = self.tx()?;
+        for known in Known::ALL {
+            self.wipe_known_remote(known)?;
+        }
+        self.flag_all_events_unsynced()?;
+        self.clear_upload_failures()?;
+        tx.commit()
+    }
+
     /// Clear tracker `known`: on an account swap (the old uuids belong
     /// to another store) and before pushing local data again after
     /// "remote data lost".

@@ -7971,24 +7971,23 @@ fn build_ui() -> MainWindow {
         ui.on_recovery_push_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                let prep = {
-                    let Some(db) = lock_db() else { return; };
-                    meditate_core::sync::settings::prepare_push_local_recovery(&db)
-                };
+                let prep = lock_db().map(|db| meditate_core::sync::settings::prepare_push_local_recovery(&db));
+                // Closed first: the notice below shows over the screen.
+                close_modal(&ui, Modal::Recovery);
                 match prep {
-                    Ok(()) => {
+                    Some(Ok(())) => {
                         meditate_core::log(
                             "recovery.push_local",
                             "prepared, triggering sync",
                         );
                         trigger_sync("recovery push-local");
                     }
-                    Err(e) => meditate_core::log(
-                        "recovery.push_local",
-                        &format!("prepare failed: {e:?}"),
-                    ),
+                    // Nothing changed (one write), so it can be tried again.
+                    failed => {
+                        meditate_core::log("recovery.push_local", &format!("prepare failed: {failed:?}"));
+                        show_notice(&ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
+                    }
                 }
-                close_modal(&ui, Modal::Recovery);
                 refresh_sync_indicator(&ui);
             }
             let _ = weak.clone();
@@ -8004,12 +8003,11 @@ fn build_ui() -> MainWindow {
         ui.on_recovery_wipe_confirm_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                let prep = {
-                    let Some(db) = lock_db() else { return; };
-                    meditate_core::sync::settings::prepare_wipe_local_recovery(&db)
-                };
+                let prep = lock_db().map(|db| meditate_core::sync::settings::prepare_wipe_local_recovery(&db));
+                // Closed first: the notice below shows over the screen.
+                close_modal(&ui, Modal::RecoveryWipeConfirm);
                 match prep {
-                    Ok(()) => {
+                    Some(Ok(())) => {
                         meditate_core::log(
                             "recovery.wipe_local",
                             "purged, triggering sync",
@@ -8020,12 +8018,12 @@ fn build_ui() -> MainWindow {
                         mark_pulled(meditate_core::db::Refresh::ALL);
                         trigger_sync("recovery wipe-local");
                     }
-                    Err(e) => meditate_core::log(
-                        "recovery.wipe_local",
-                        &format!("prepare failed: {e:?}"),
-                    ),
+                    // Nothing changed (one write), so it can be tried again.
+                    failed => {
+                        meditate_core::log("recovery.wipe_local", &format!("prepare failed: {failed:?}"));
+                        show_notice(&ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
+                    }
                 }
-                close_modal(&ui, Modal::RecoveryWipeConfirm);
                 refresh_sync_indicator(&ui);
             }
         });
@@ -9253,6 +9251,7 @@ fn open_database(android_app: &slint::android::AndroidApp) {
     let db_path = dir.join("meditate.db");
     let opened = match meditate_core::Database::open(&db_path) {
         Ok(db) => {
+            db.check_integrity();
             // Mirror the GTK shell's `db::open` (in
             // `meditate-gtk/src/db/mod.rs`): seed non-audio rows
             // (default labels, presets, vibration patterns,

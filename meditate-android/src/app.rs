@@ -2758,9 +2758,6 @@ mod tests {
         let body = &code[trigger..trigger + code[trigger..].find("\n}\n").unwrap()];
         assert!(body.contains("SYNC_COORDINATOR.request()"), "requests go to the coordinator");
         assert!(body.contains("SYNC_COORDINATOR.drain("), "the worker runs core's loop");
-        for step in ["start_pass()", "should_run_again_after_pass()", ".release()"] {
-            assert!(!body.contains(step), "the shell runs the loop step {step} itself");
-        }
         // The spinner reads the same coordinator, so the "done" edge
         // must come after drain has freed the slot, not inside a pass
         // (that left the indicator spinning forever).

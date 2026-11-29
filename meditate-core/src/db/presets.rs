@@ -367,8 +367,10 @@ mod tests {
         phone.update_preset_starred(P_B, crate::db::StarredState::Starred).unwrap();
         laptop.update_preset_name(P_A, "Quiet").unwrap();
         exchange(&laptop, &phone);
+        // A new device gets every device's events from the server.
         let fresh = Database::open_in_memory().unwrap();
         exchange(&laptop, &fresh);
+        exchange(&phone, &fresh);
         for db in [&laptop, &phone, &fresh] {
             assert_eq!(find_preset_by_uuid_from_db(db, P_B).unwrap().unwrap().name, "Calm");
         }

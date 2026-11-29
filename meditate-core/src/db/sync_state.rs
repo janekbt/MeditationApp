@@ -21,6 +21,17 @@ impl Database {
     pub fn set_sync_state(&self, key: &str, value: &str) -> Result<()> {
         self.write_kv("sync_state", key, value)
     }
+
+    /// The values of `keys` in one query, `""` for a key never set.
+    pub(crate) fn sync_states<const N: usize>(&self, keys: [&str; N]) -> Result<[String; N]> {
+        let marks = vec!["?"; N].join(",");
+        let rows: Vec<(String, String)> = self.query_rows(
+            &format!("SELECT key, value FROM sync_state WHERE key IN ({marks})"),
+            rusqlite::params_from_iter(keys),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(keys.map(|key| rows.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()))
+    }
 }
 
 #[cfg(test)]

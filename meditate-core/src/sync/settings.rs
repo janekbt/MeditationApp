@@ -13,20 +13,17 @@
 //! `sync::credentials` module — they don't touch the DB so they
 //! stayed split out.
 
-use crate::db::{Database, Known, Result};
+use crate::db::{Database, Result};
 use crate::sync::indicator::SyncFailureKey;
 
 pub const KEY_URL: &str = "nextcloud_url";
 pub const KEY_USERNAME: &str = "nextcloud_username";
 pub const KEY_LAST_SYNC_UNIX_TS: &str = "nextcloud_last_sync_unix_ts";
+/// The last failure's English text, for the log; non-empty while the
+/// last sync failed.
 pub const KEY_LAST_SYNC_ERROR: &str = "nextcloud_last_sync_error";
-
-/// Tag attached to the last-sync-error so the status-indicator click
-/// handler can route differently for the special "remote data lost"
-/// recovery flow vs generic errors. Stored values: `""` (no error or
-/// generic), `"remote_data_lost"`, `"password_missing"`. Kept as a separate key (not
-/// inferred from the error message) so a copy edit doesn't silently
-/// break the routing.
+/// Why it failed (`LastFailure`), kept apart from the text so a copy
+/// edit can't break the routing.
 pub const KEY_LAST_SYNC_ERROR_KIND: &str = "nextcloud_last_sync_error_kind";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,13 +36,13 @@ pub struct NextcloudAccount {
 /// empty. Callers use this as the "is sync set up?" predicate; they
 /// don't need to know which specific field was missing.
 pub fn nextcloud_account_from_db(db: &Database) -> Result<Option<NextcloudAccount>> {
-    let url = db.get_sync_state(KEY_URL, "")?;
-    let username = db.get_sync_state(KEY_USERNAME, "")?;
-    if url.is_empty() || username.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(NextcloudAccount { url, username }))
-    }
+    let [url, username] = db.sync_states([KEY_URL, KEY_USERNAME])?;
+    Ok(account(url, username))
+}
+
+/// The account the two stored values make: both are needed.
+pub(crate) fn account(url: String, username: String) -> Option<NextcloudAccount> {
+    (!url.is_empty() && !username.is_empty()).then_some(NextcloudAccount { url, username })
 }
 
 /// Persist (or update) the configured account. Both fields are written
@@ -62,27 +59,42 @@ pub fn set_nextcloud_account(db: &Database, url: &str, username: &str) -> Result
 /// The account (URL and username) the upload trackers belong to.
 pub const KEY_TRACKED_ACCOUNT: &str = "tracked_account";
 
+/// The account as the trackers compare it: trailing slashes and the
+/// case of scheme and host don't make another server; the path keeps
+/// its case (Nextcloud user names are case-sensitive). `marker` is
+/// `"<url>\n<username>"`, stored as typed, as 26.11.1 compares it.
+fn same_account(a: &str, b: &str) -> bool {
+    fn normalised(marker: &str) -> Option<String> {
+        let (url, username) = marker.split_once('\n')?;
+        let url = url.trim_end_matches('/');
+        let Some((scheme, rest)) = url.split_once("://") else { return Some(format!("{url}\n{username}")) };
+        let (host, path) = rest.split_once('/').map_or((rest, ""), |(host, path)| (host, path));
+        let sep = if path.is_empty() { "" } else { "/" };
+        Some(format!("{}://{}{sep}{path}\n{username}", scheme.to_ascii_lowercase(), host.to_ascii_lowercase()))
+    }
+    normalised(a).is_some_and(|a| normalised(b) == Some(a))
+}
+
 /// Called by each pass before it talks to the server. When the account
 /// changed since the trackers were written, they describe another
 /// server: forget them, queue the whole history for upload, and drop
-/// the failed uploads the old server answered. Running on the sync thread, a
-/// pass still going for the old account can't mix into the new one.
-/// A missing marker (installs from before it) adopts the account as
-/// is. The marker is written last, so a reset cut short reruns.
+/// the failed uploads the old server answered, in one write with the
+/// new marker. Running on the sync thread, a pass still going for the
+/// old account can't mix into the new one. A missing marker (installs
+/// from before it) adopts the account as is.
 pub fn adopt_account(db: &Database, url: &str, username: &str) -> Result<()> {
     let account = format!("{url}\n{username}");
     let tracked = db.get_sync_state(KEY_TRACKED_ACCOUNT, "")?;
-    if tracked == account {
-        return Ok(());
+    if same_account(&tracked, &account) {
+        // The same server: no reset, only the spelling 26.11.1 compares.
+        return if tracked == account { Ok(()) } else { db.set_sync_state(KEY_TRACKED_ACCOUNT, &account) };
     }
+    let tx = db.tx()?;
     if !tracked.is_empty() {
-        for known in Known::ALL {
-            db.wipe_known_remote(known)?;
-        }
-        db.flag_all_events_unsynced()?;
-        crate::sync::uploads::forget_all(db)?;
+        db.reset_remote_trackers()?;
     }
-    db.set_sync_state(KEY_TRACKED_ACCOUNT, &account)
+    db.set_sync_state(KEY_TRACKED_ACCOUNT, &account)?;
+    tx.commit()
 }
 
 /// Wipe the stored account. After this `nextcloud_account_from_db` returns
@@ -95,130 +107,103 @@ pub fn clear_nextcloud_account(db: &Database) -> Result<()> {
     Ok(())
 }
 
-/// Read the unix timestamp (UTC seconds) of the last successful sync.
-/// Returns `None` when no sync has yet completed on this device. Used
-/// by the status indicator to show "synced N minutes ago".
-pub fn get_last_sync_unix_ts(db: &Database) -> Result<Option<i64>> {
-    let raw = db.get_sync_state(KEY_LAST_SYNC_UNIX_TS, "")?;
-    if raw.is_empty() {
-        return Ok(None);
-    }
-    // Parse failures are reported as None rather than an error — a
-    // corrupted timestamp shouldn't take the status indicator down.
-    Ok(raw.parse::<i64>().ok())
+/// Why the last sync failed, as stored. 26.11's formats stay: the two
+/// bare strings, JSON of a reason, or empty for an error stored before
+/// reasons existed; so either release reads what the other wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastFailure {
+    Reason(Option<SyncFailureKey>),
+    /// The server's folder is gone: a tap opens the recovery dialog.
+    RemoteDataLost,
+    /// No password is stored, so no sync can start.
+    PasswordMissing,
 }
 
-/// Record a successful sync at `unix_ts`. Also clears any previously-
-/// recorded last-sync-error and the error-kind tag — success
-/// supersedes the previous failure for status-display purposes.
+const REMOTE_DATA_LOST: &str = "remote_data_lost";
+const PASSWORD_MISSING: &str = "password_missing";
+
+impl LastFailure {
+    fn read(kind: &str) -> Self {
+        match kind {
+            REMOTE_DATA_LOST => Self::RemoteDataLost,
+            PASSWORD_MISSING => Self::PasswordMissing,
+            kind => Self::Reason(serde_json::from_str(kind).ok()),
+        }
+    }
+
+    fn stored(self) -> String {
+        match self {
+            Self::RemoteDataLost => REMOTE_DATA_LOST.into(),
+            Self::PasswordMissing => PASSWORD_MISSING.into(),
+            Self::Reason(reason) => reason.map(|r| serde_json::to_string(&r).unwrap_or_default()).unwrap_or_default(),
+        }
+    }
+}
+
+fn write_error(db: &Database, message: &str, kind: &str) -> Result<()> {
+    let tx = db.tx()?;
+    db.set_sync_state(KEY_LAST_SYNC_ERROR, message)?;
+    db.set_sync_state(KEY_LAST_SYNC_ERROR_KIND, kind)?;
+    tx.commit()
+}
+
+/// Record a successful sync at `unix_ts`; it clears the last failure.
 pub fn record_successful_sync(db: &Database, unix_ts: i64) -> Result<()> {
+    let tx = db.tx()?;
     db.set_sync_state(KEY_LAST_SYNC_UNIX_TS, &unix_ts.to_string())?;
-    db.set_sync_state(KEY_LAST_SYNC_ERROR, "")?;
-    db.set_sync_state(KEY_LAST_SYNC_ERROR_KIND, "")?;
-    Ok(())
+    write_error(db, "", "")?;
+    tx.commit()
 }
 
-/// Read the most recent sync-error message, if the last attempt failed.
-/// Empty string in storage means "no error" → `None` here.
-pub fn get_last_sync_error(db: &Database) -> Result<Option<String>> {
-    let raw = db.get_sync_state(KEY_LAST_SYNC_ERROR, "")?;
-    if raw.is_empty() { Ok(None) } else { Ok(Some(raw)) }
+/// Record a failed sync. The last success time stays, so "synced 3
+/// minutes ago" stays true.
+pub fn record_failure(db: &Database, message: &str, failure: LastFailure) -> Result<()> {
+    // The text says whether the last sync failed: never empty for one.
+    write_error(db, if message.is_empty() { "sync failed" } else { message }, &failure.stored())
 }
 
-/// Record a sync failure. Doesn't touch the last-sync-success timestamp
-/// — the user wants to see "last successful sync" stay accurate even
-/// when the most recent attempt has failed. The error-kind tag holds
-/// the reason (empty for none), so a previous remote-data-lost tag
-/// can't outlive the failure that set it and route the tap to the
-/// recovery dialog.
-pub fn record_sync_error(db: &Database, message: &str, reason: Option<SyncFailureKey>) -> Result<()> {
-    let kind = reason.map(|r| serde_json::to_string(&r).unwrap_or_default()).unwrap_or_default();
-    db.set_sync_state(KEY_LAST_SYNC_ERROR, message)?;
-    db.set_sync_state(KEY_LAST_SYNC_ERROR_KIND, &kind)?;
-    Ok(())
+/// The last sync's failure, `None` after a success.
+pub fn last_failure(db: &Database) -> Result<Option<LastFailure>> {
+    let [message, kind] = db.sync_states([KEY_LAST_SYNC_ERROR, KEY_LAST_SYNC_ERROR_KIND])?;
+    Ok(failure(&message, &kind))
 }
 
-/// The reason `record_sync_error` stored; `None` for none, for the
-/// other kinds, and for an error stored before reasons existed.
-pub fn last_sync_failure_key(db: &Database) -> Result<Option<SyncFailureKey>> {
-    let kind = db.get_sync_state(KEY_LAST_SYNC_ERROR_KIND, "")?;
-    Ok(serde_json::from_str(&kind).ok())
+/// The failure the two stored values say: an empty text is none.
+pub(crate) fn failure(message: &str, kind: &str) -> Option<LastFailure> {
+    (!message.is_empty()).then(|| LastFailure::read(kind))
 }
 
-/// Record a sync failure caused by `SyncError::RemoteDataLost`.
-/// Tags the kind so a tap on the status indicator opens the recovery
-/// dialog instead of the status. The Display message is still
-/// recorded for the diagnostics log.
-pub fn record_remote_data_lost(db: &Database, message: &str) -> Result<()> {
-    db.set_sync_state(KEY_LAST_SYNC_ERROR, message)?;
-    db.set_sync_state(KEY_LAST_SYNC_ERROR_KIND, "remote_data_lost")?;
-    Ok(())
-}
-
-/// Whether the latest recorded sync failure was a remote-data-lost
-/// detection (as opposed to a generic error or no error at all).
-/// Used by the status indicator to decide between the status and the
-/// recovery dialog.
-pub fn is_last_sync_remote_data_lost(db: &Database) -> Result<bool> {
-    let kind = db.get_sync_state(KEY_LAST_SYNC_ERROR_KIND, "")?;
-    Ok(kind == "remote_data_lost")
-}
-
-/// Record that a pass couldn't start: no password is stored for the
-/// account. Its own kind, because retrying can't help; the status
-/// sends the user to the sync settings instead.
-pub fn record_password_missing(db: &Database) -> Result<()> {
-    db.set_sync_state(KEY_LAST_SYNC_ERROR, "no password saved")?;
-    db.set_sync_state(KEY_LAST_SYNC_ERROR_KIND, "password_missing")?;
-    Ok(())
-}
-
-/// Whether the latest recorded failure was a missing password.
-pub fn is_last_sync_password_missing(db: &Database) -> Result<bool> {
-    Ok(db.get_sync_state(KEY_LAST_SYNC_ERROR_KIND, "")? == "password_missing")
-}
-
-/// Clear any pending sync error (and its kind tag) without touching
-/// the success timestamp. Called by recovery flows that want to take
-/// the indicator out of warning state immediately, before the next
-/// sync attempt has had a chance to land its own success.
+/// Clear the last failure without touching the success time: the
+/// recovery flows take the status out of its warning at once.
 pub fn clear_sync_error(db: &Database) -> Result<()> {
-    db.set_sync_state(KEY_LAST_SYNC_ERROR, "")?;
-    db.set_sync_state(KEY_LAST_SYNC_ERROR_KIND, "")?;
-    Ok(())
+    write_error(db, "", "")
 }
 
-/// Prepare the local DB for a "push local up" recovery: wipe the
-/// dedup tracker, flag every event un-synced (so the next push
-/// bundles them into a fresh batch), and clear any stale sync-error
-/// display state. The caller follows this with an explicit sync
-/// trigger.
+/// Prepare "Push My Data" after a wiped server, in one write: forget
+/// the trackers, queue every event and clear the error. The caller
+/// starts the sync.
 pub fn prepare_push_local_recovery(db: &Database) -> Result<()> {
-    for known in Known::ALL {
-        db.wipe_known_remote(known)?;
-    }
-    db.flag_all_events_unsynced()?;
-    crate::sync::uploads::forget_all(db)?;
+    let tx = db.tx()?;
+    db.reset_remote_trackers()?;
     clear_sync_error(db)?;
-    Ok(())
+    tx.commit()
 }
 
-/// Prepare the local DB for a "wipe local to match remote" recovery:
-/// erase every user-content row (events / sessions / labels /
-/// known_remote_files) and clear any stale sync-error display state.
-/// Settings, sync_state, and device identity survive. The caller
-/// follows this with an explicit sync trigger so the remote's
-/// (possibly empty) state replays into the now-empty local store.
+/// Prepare "wipe local to match remote", in one write: erase every
+/// user-content row (events, sessions, labels, the trackers) and clear
+/// the error. Settings, sync_state and the device identity survive. The
+/// caller starts the sync, which replays the server into the empty store.
 pub fn prepare_wipe_local_recovery(db: &Database) -> Result<()> {
+    let tx = db.tx()?;
     db.wipe_local_event_log()?;
-    crate::sync::uploads::forget_all(db)?;
     clear_sync_error(db)?;
-    Ok(())
+    tx.commit()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Known;
 
     fn fresh() -> Database {
         // In-memory DB so each test starts clean.
@@ -301,6 +286,99 @@ mod tests {
         assert!(db.known_remote(Known::Files).unwrap().is_empty());
     }
 
+    /// The same server, saved again with a slash or another case in its
+    /// host: nothing goes up again (#268).
+    #[test]
+    fn the_same_server_written_another_way_is_the_same_account() {
+        let db = fresh();
+        adopt_account(&db, "https://Cloud.example.org/remote.php/dav/files/u", "u").unwrap();
+        synced_label_known_as(&db, "a");
+        for url in ["https://cloud.example.org/remote.php/dav/files/u/", "HTTPS://CLOUD.example.org/remote.php/dav/files/u//"] {
+            adopt_account(&db, url, "u").unwrap();
+            assert_eq!(db.known_remote(Known::Files).unwrap().len(), 1, "{url}");
+            assert!(db.pending_events().unwrap().is_empty(), "{url}: nothing goes up again");
+        }
+        assert_eq!(
+            db.get_sync_state(KEY_TRACKED_ACCOUNT, "").unwrap(),
+            "HTTPS://CLOUD.example.org/remote.php/dav/files/u//\nu",
+            "stored as typed last: 26.11.1 compares it so",
+        );
+    }
+
+    #[test]
+    fn a_path_written_another_way_is_another_account() {
+        for other in ["https://cloud.example.org/remote.php/dav/files/U", "https://cloud.example.org/remote.php/dav/files/u/Meditate"] {
+            let db = fresh();
+            adopt_account(&db, "https://cloud.example.org/remote.php/dav/files/u", "u").unwrap();
+            synced_label_known_as(&db, "a");
+            adopt_account(&db, other, "u").unwrap();
+            assert!(db.known_remote(Known::Files).unwrap().is_empty(), "{other}");
+            assert_eq!(db.pending_events().unwrap().len(), 1, "{other}: everything goes up again");
+        }
+    }
+
+    /// A keyring that fails with no text: the failure still shows.
+    #[test]
+    fn a_failure_without_text_is_still_a_failure() {
+        let db = fresh();
+        record_failure(&db, "", LastFailure::Reason(Some(SyncFailureKey::Keyring))).unwrap();
+        assert_eq!(last_failure(&db).unwrap(), Some(LastFailure::Reason(Some(SyncFailureKey::Keyring))));
+    }
+
+    /// Re-saved another way: no reset, but the marker takes the new
+    /// spelling, as 26.11.1 compares it.
+    #[test]
+    fn the_marker_follows_the_spelling_saved_last() {
+        let db = fresh();
+        adopt_account(&db, "https://Cloud.example.org/x", "u").unwrap();
+        synced_label_known_as(&db, "a");
+        adopt_account(&db, "https://cloud.example.org/x/", "u").unwrap();
+        assert_eq!(db.get_sync_state(KEY_TRACKED_ACCOUNT, "").unwrap(), "https://cloud.example.org/x/\nu");
+        assert_eq!(db.known_remote(Known::Files).unwrap().len(), 1);
+    }
+
+    /// Makes flagging the events fail, as a full disk or a kill would.
+    fn cut_the_flagging(db: &Database) {
+        crate::db::test_helpers::sql(db, "CREATE TEMP TRIGGER cut BEFORE UPDATE OF synced ON events BEGIN SELECT RAISE(FAIL, 'cut'); END;");
+    }
+
+    fn synced_label_known_as(db: &Database, batch: &str) {
+        db.insert_label("focus").unwrap();
+        let ids: Vec<i64> = db.pending_events().unwrap().iter().map(|(id, _)| *id).collect();
+        db.mark_events_synced(&ids).unwrap();
+        db.record_known_remote(Known::Files, batch).unwrap();
+    }
+
+    /// #263: cut short, the server was left empty and the status green.
+    #[test]
+    fn a_push_local_cut_short_changes_nothing() {
+        let db = fresh();
+        synced_label_known_as(&db, "a");
+        record_failure(&db, "wiped", LastFailure::RemoteDataLost).unwrap();
+        cut_the_flagging(&db);
+        assert!(prepare_push_local_recovery(&db).is_err());
+        assert_eq!(db.known_remote(Known::Files).unwrap().len(), 1, "nothing forgotten");
+        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(last_failure(&db).unwrap(), Some(LastFailure::RemoteDataLost), "the recovery still waits");
+        crate::db::test_helpers::sql(&db, "DROP TRIGGER cut;");
+        prepare_push_local_recovery(&db).unwrap();
+        assert_eq!(db.pending_events().unwrap().len(), 1, "trying again uploads every session");
+    }
+
+    #[test]
+    fn a_reset_for_a_new_account_cut_short_changes_nothing() {
+        let db = fresh();
+        adopt_account(&db, "https://old.example/", "u").unwrap();
+        synced_label_known_as(&db, "a");
+        cut_the_flagging(&db);
+        assert!(adopt_account(&db, "https://new.example/", "u").is_err());
+        assert_eq!(db.known_remote(Known::Files).unwrap().len(), 1, "nothing forgotten");
+        crate::db::test_helpers::sql(&db, "DROP TRIGGER cut;");
+        adopt_account(&db, "https://new.example/", "u").unwrap();
+        assert!(db.known_remote(Known::Files).unwrap().is_empty());
+        assert_eq!(db.pending_events().unwrap().len(), 1, "the next sync does the whole reset");
+    }
+
     /// Installs from before the marker: the trackers belong to the
     /// current account, so nothing goes up again.
     #[test]
@@ -319,12 +397,11 @@ mod tests {
     fn a_missing_password_is_recorded_as_its_own_kind() {
         let db = fresh();
         record_successful_sync(&db, 1_700_000_000).unwrap();
-        record_password_missing(&db).unwrap();
-        assert!(is_last_sync_password_missing(&db).unwrap());
-        assert!(get_last_sync_error(&db).unwrap().is_some());
-        assert_eq!(get_last_sync_unix_ts(&db).unwrap(), Some(1_700_000_000));
-        record_sync_error(&db, "network down", None).unwrap();
-        assert!(!is_last_sync_password_missing(&db).unwrap());
+        record_failure(&db, "no password saved", LastFailure::PasswordMissing).unwrap();
+        assert_eq!(last_failure(&db).unwrap(), Some(LastFailure::PasswordMissing));
+        assert_eq!(db.get_sync_state(KEY_LAST_SYNC_UNIX_TS, "").unwrap(), "1700000000");
+        record_failure(&db, "network down", LastFailure::Reason(None)).unwrap();
+        assert_eq!(last_failure(&db).unwrap(), Some(LastFailure::Reason(None)));
     }
 
     // ── prepare_push_local_recovery ──────────────────────────────────────
@@ -366,19 +443,18 @@ mod tests {
     #[test]
     fn prepare_push_local_recovery_clears_error_and_kind() {
         let db = fresh();
-        record_remote_data_lost(&db, "remote data appears wiped").unwrap();
+        record_failure(&db, "remote data appears wiped", LastFailure::RemoteDataLost).unwrap();
         prepare_push_local_recovery(&db).unwrap();
-        assert_eq!(get_last_sync_error(&db).unwrap(), None);
-        assert!(!is_last_sync_remote_data_lost(&db).unwrap());
+        assert_eq!(last_failure(&db).unwrap(), None);
     }
 
     #[test]
     fn prepare_push_local_recovery_preserves_last_sync_unix_ts() {
         let db = fresh();
         record_successful_sync(&db, 1_700_000_000).unwrap();
-        record_remote_data_lost(&db, "remote data appears wiped").unwrap();
+        record_failure(&db, "remote data appears wiped", LastFailure::RemoteDataLost).unwrap();
         prepare_push_local_recovery(&db).unwrap();
-        assert_eq!(get_last_sync_unix_ts(&db).unwrap(), Some(1_700_000_000),
+        assert_eq!(db.get_sync_state(KEY_LAST_SYNC_UNIX_TS, "").unwrap(), "1700000000",
             "the success timestamp must survive the recovery prep");
     }
 
@@ -424,42 +500,40 @@ mod tests {
     #[test]
     fn prepare_wipe_local_recovery_clears_error_and_kind() {
         let db = fresh();
-        record_remote_data_lost(&db, "remote data appears wiped").unwrap();
+        record_failure(&db, "remote data appears wiped", LastFailure::RemoteDataLost).unwrap();
         prepare_wipe_local_recovery(&db).unwrap();
-        assert_eq!(get_last_sync_error(&db).unwrap(), None);
-        assert!(!is_last_sync_remote_data_lost(&db).unwrap());
+        assert_eq!(last_failure(&db).unwrap(), None);
     }
 
     // ── Error recording invariants ───────────────────────────────────────
 
     #[test]
-    fn record_sync_error_does_not_clobber_last_success_ts() {
+    fn a_failure_keeps_the_last_success_time() {
         let db = fresh();
         record_successful_sync(&db, 1_700_000_000).unwrap();
-        record_sync_error(&db, "boom", None).unwrap();
-        assert_eq!(get_last_sync_unix_ts(&db).unwrap(), Some(1_700_000_000));
-        assert_eq!(get_last_sync_error(&db).unwrap(), Some("boom".to_string()));
+        record_failure(&db, "boom", LastFailure::Reason(None)).unwrap();
+        assert_eq!(db.get_sync_state(KEY_LAST_SYNC_UNIX_TS, "").unwrap(), "1700000000");
+        assert_eq!(db.get_sync_state(KEY_LAST_SYNC_ERROR, "").unwrap(), "boom");
     }
 
     #[test]
     fn record_successful_sync_clears_prior_error_and_kind() {
         let db = fresh();
-        record_remote_data_lost(&db, "wiped").unwrap();
+        record_failure(&db, "wiped", LastFailure::RemoteDataLost).unwrap();
         record_successful_sync(&db, 1_700_000_100).unwrap();
-        assert_eq!(get_last_sync_error(&db).unwrap(), None);
-        assert!(!is_last_sync_remote_data_lost(&db).unwrap());
+        assert_eq!(last_failure(&db).unwrap(), None);
     }
 
     #[test]
-    fn record_sync_error_resets_remote_data_lost_kind_to_generic() {
+    fn a_later_failure_replaces_remote_data_lost() {
         // After a remote-data-lost failure, the next *different*
         // failure must NOT keep the remote-data-lost tag — that
         // would route the indicator click to the recovery dialog
         // for a generic error.
         let db = fresh();
-        record_remote_data_lost(&db, "wiped").unwrap();
-        record_sync_error(&db, "network down", None).unwrap();
-        assert_eq!(get_last_sync_error(&db).unwrap(), Some("network down".to_string()));
-        assert!(!is_last_sync_remote_data_lost(&db).unwrap());
+        record_failure(&db, "wiped", LastFailure::RemoteDataLost).unwrap();
+        record_failure(&db, "network down", LastFailure::Reason(None)).unwrap();
+        assert_eq!(db.get_sync_state(KEY_LAST_SYNC_ERROR, "").unwrap(), "network down");
+        assert_eq!(last_failure(&db).unwrap(), Some(LastFailure::Reason(None)));
     }
 }

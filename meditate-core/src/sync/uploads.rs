@@ -170,11 +170,6 @@ pub(crate) fn release(db: &Database, uuid: &str) -> Result<()> {
     db.clear_upload_failure(uuid)
 }
 
-/// Another server, or the folder pushed again: every file goes up anew.
-pub(crate) fn forget_all(db: &Database) -> Result<()> {
-    db.clear_upload_failures()
-}
-
 /// Every parked file, listed or not, by uuid.
 #[cfg(test)]
 pub(crate) fn parked_files(db: &Database) -> Result<Vec<(String, SyncRefusal)>> {

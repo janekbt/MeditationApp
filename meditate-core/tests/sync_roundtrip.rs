@@ -845,13 +845,11 @@ fn second_sync_with_no_local_changes_is_a_no_op() {
 
 #[test]
 fn label_from_a_reaches_c_via_b_through_the_shared_remote() {
-    // Confirms there's no "only my own events get rebroadcast" bug.
     // A authors a label and pushes; B pulls + authors a preset
     // referencing A's label uuid + pushes; C (which never spoke
     // directly to A) should see both rows after a single sync(),
     // with the preset's config_json still resolving to A's label
-    // UUID — proving B forwarded A's event when B pushed its own
-    // bundle.
+    // UUID: A's batch stays on the server, B doesn't forward it.
     let tempdir = tempfile::tempdir().expect("tempdir");
     let remote = FakeWebDav::new();
 

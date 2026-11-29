@@ -3442,10 +3442,12 @@ dependencies = [
 name = "meditate-core"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "chrono",
  "csv",
  "libc",
  "mockito",
+ "percent-encoding",
  "roxmltree 0.20.0",
  "rusqlite",
  "serde",

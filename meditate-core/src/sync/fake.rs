@@ -133,7 +133,8 @@ pub(crate) struct Scripted<'a> {
     put: PathScript<'a>,
     get: PathScript<'a>,
     refused: std::rc::Rc<std::cell::Cell<usize>>,
-    audio_gets: std::rc::Rc<std::cell::Cell<usize>>,
+    /// Every request, as `"<verb> <path>"`.
+    requests: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
 }
 
 #[cfg(test)]
@@ -145,7 +146,7 @@ impl<'a> Scripted<'a> {
             put: std::rc::Rc::new(put),
             get: std::rc::Rc::new(|_| None),
             refused: Default::default(),
-            audio_gets: Default::default(),
+            requests: Default::default(),
         }
     }
     pub(crate) fn lists(list: impl Fn() -> Option<WebDavError> + 'a) -> Self {
@@ -173,31 +174,47 @@ impl<'a> Scripted<'a> {
     pub(crate) fn refused(&self) -> usize {
         self.refused.get()
     }
-    /// Downloads of audio files asked for so far.
+    /// The audio files requested since the last `take_requests`.
     pub(crate) fn audio_gets(&self) -> usize {
-        self.audio_gets.get()
+        self.requests.borrow().iter().filter(|r| r.starts_with("GET") && (r.contains("/sounds/") || r.contains("/guided/"))).count()
+    }
+    /// The requests sent since the last call.
+    pub(crate) fn take_requests(&self) -> Vec<String> {
+        self.requests.take()
+    }
+    fn log(&self, verb: &str, path: &str) {
+        self.requests.borrow_mut().push(format!("{verb} {path}"));
     }
 }
 
 #[cfg(test)]
 impl WebDav for Scripted<'_> {
     fn list_collection(&self, p: &str) -> WebDavResult<Vec<String>> {
+        self.log("PROPFIND", p);
         (self.list)().map_or_else(|| self.inner.list_collection(p), Err)
     }
     fn get_to(&self, p: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> {
-        if p.contains("/sounds/") || p.contains("/guided/") {
-            self.audio_gets.set(self.audio_gets.get() + 1);
-        }
+        self.log("GET", p);
         (self.get)(p).map_or_else(|| self.inner.get_to(p, max_bytes, out), Err)
     }
     fn put(&self, p: &str, body: &[u8]) -> WebDavResult<()> {
+        self.log("PUT", p);
         let Some(e) = (self.put)(p) else { return self.inner.put(p, body) };
         self.refused.set(self.refused.get() + 1);
         Err(e)
     }
-    fn mkcol(&self, p: &str) -> WebDavResult<()> { self.inner.mkcol(p) }
-    fn delete(&self, p: &str) -> WebDavResult<()> { self.inner.delete(p) }
-    fn move_to(&self, from: &str, to: &str) -> WebDavResult<()> { self.inner.move_to(from, to) }
+    fn mkcol(&self, p: &str) -> WebDavResult<()> {
+        self.log("MKCOL", p);
+        self.inner.mkcol(p)
+    }
+    fn delete(&self, p: &str) -> WebDavResult<()> {
+        self.log("DELETE", p);
+        self.inner.delete(p)
+    }
+    fn move_to(&self, from: &str, to: &str) -> WebDavResult<()> {
+        self.log("MOVE", from);
+        self.inner.move_to(from, to)
+    }
 }
 
 #[cfg(test)]

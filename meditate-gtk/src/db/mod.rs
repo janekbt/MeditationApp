@@ -288,6 +288,7 @@ pub fn open(path: &Path) -> Result<Database> {
             .map_err(|e| DbError::Decode(format!("mkdir {}: {e}", parent.display())))?;
     }
     let db = Database::open(path)?;
+    db.check_integrity();
     db.seed_bundled_bell_sounds(resource_path)?;
     db.seed_all_non_audio()?;
     Ok(db)

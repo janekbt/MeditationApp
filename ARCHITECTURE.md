@@ -99,7 +99,10 @@ cursors, cache version, the mode and Guided file open last), the `known_remote_*
 is a plain file (`<data>/diagnostics.log`) and does not sync either.
 
 `Database::open` applies the schema, turns on WAL, and sets a 1 s
-busy timeout (the sync worker raises its own connection's timeout).
+busy timeout; the sync worker opens with `Database::open_for_sync`,
+the same open with an 8 s timeout, so it waits out an app write.
+Each app runs `check_integrity` (`PRAGMA quick_check`, which reads
+every page) once after its startup open; a problem goes to the log.
 Bundled rows are seeded by the caller after open:
 `seed_all_non_audio` plus `seed_bundled_bell_sounds`, which seeds
 core's bundled bell list at the paths the app gives.
@@ -117,7 +120,7 @@ not multi-user.
   file here (`SyncError::Db`, `InvalidEvent` or `LocalFile`), the
   pass still pushes and returns the pull's error, the push's only
   going to the log, so local sessions keep uploading
-  (`sync/orchestrator.rs`, `sync_with_progress`). An audio download
+  (`sync/orchestrator.rs`, `Sync::sync`). An audio download
   that fails without parking its file (a server error, a lost
   connection) doesn't stop the pull either: it rides out in
   `PullStats::failed_download`, the push runs, and the sync fails
@@ -125,9 +128,13 @@ not multi-user.
 - **Event batches.** Each push writes one file
   `events/<min_lamport:014>__<batch_uuid>.json` holding a JSON array
   of events. Pull lists `events/`, skips batches recorded in
-  `known_remote_files` and replays the rest. Events dedup by
-  `event_uuid`. A `target_id` with path traversal is rejected before
-  dispatch.
+  `known_remote_files` and replays the rest, in one write with their
+  records. Events dedup by `event_uuid`; a pulled event is stored as
+  synced, so only this device's own events go up (an event of a new
+  batch already here counts as on the server too). A `target_id` with
+  path traversal is rejected before dispatch. One sync lists
+  `events/` once: the push creates the folders only when that listing
+  found none, and compaction reuses it.
 - **Audio files.** Custom bell sounds go to `sounds/<uuid>.<ext>`
   and guided files to `guided/<uuid>.ogg`, each its own file,
   tracked in `known_remote_sounds` and `known_remote_guided_files`.
@@ -150,10 +157,20 @@ not multi-user.
   re-runs the pass after 5 s and 10 s in `sync::runner`. Nothing else
   retries. One sync is one coordinator drain: its passes and retries
   share `sync_state.sync_no`, which is what "a second sync" counts.
+  The last failure is two `sync_state` keys (`sync/settings.rs`,
+  `LastFailure`): the English text for the log and its kind, written
+  together; the status reads them with the account in one query.
+- **Account and recovery.** `tracked_account` names the account the
+  trackers belong to, compared without trailing slashes and with the
+  scheme and host in any case. A different account and "Push My Data"
+  reset the trackers in one write (`Database::reset_remote_trackers`):
+  forget the known batches and files, flag every event for upload and
+  drop the failed-upload rows.
 - **Atomic upload.** Every PUT goes to `<path>.tmp` and is then
   MOVEd to its name, so a partial body never sits under a real name.
 - **Compaction.** Once more than 50 batch files this device has
-  already pulled or pushed sit in `events/`, the device first
+  already pulled or pushed sit in `events/` (this sync's listing plus
+  its own upload), the device first
   deletes the ones `compacted.json` already lists; when the others
   still pass 50, it writes one consolidated batch (its full
   post-pull log), records their uuids in `compacted.json` and

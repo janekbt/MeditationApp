@@ -11,9 +11,9 @@
 
 use super::{Database, Event, SessionMode};
 
-/// How many events `db` has authored or received and not yet pushed.
+/// How many events `db` has authored and not yet pushed (pulled events count as on the server).
 pub(crate) fn sent(db: &Database) -> usize {
-    db.pending_events().unwrap().len()
+    db.pending_event_count().unwrap()
 }
 
 /// `to` applies every event `from` has not pushed yet.

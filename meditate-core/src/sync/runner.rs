@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::indicator::SyncFailureKey;
-use super::{settings, HttpWebDav, Sync, SyncError, SyncStats, WebDav, WebDavError, REMOTE_BASE_PATH};
+use super::settings::{self, LastFailure};
+use super::{HttpWebDav, Sync, SyncError, SyncStats, WebDav, WebDavError, REMOTE_BASE_PATH};
 use crate::db::{Database, DbError, Refresh};
 
 #[derive(Debug)]
@@ -65,7 +66,7 @@ pub fn run_attempt(
     mut read_password: impl FnMut(&str, &str) -> Result<Option<String>, String>,
     changed: impl FnMut(Refresh),
 ) -> Result<SyncStats, RunError> {
-    let db = Database::open(db_path).map_err(RunError::OpenDb)?;
+    let db = Database::open_for_sync(db_path).map_err(RunError::OpenDb)?;
     let connect = |url: &str, username: &str| {
         let password = read_password(url, username).map_err(RunError::Keyring)?.ok_or(RunError::PasswordMissing)?;
         Ok(HttpWebDav::new(url, username, &password))
@@ -84,11 +85,9 @@ fn run_with<W: WebDav>(
     mut wait: impl FnMut(Duration),
     mut changed: impl FnMut(Refresh),
 ) -> Result<SyncStats, RunError> {
-    // Off the UI thread: wait out an app write rather than fail. A new
-    // sync starts before the password or the server can fail, so the
-    // follow-ups of a first pass that stopped there share its number.
-    let begun = db.set_busy_timeout(crate::db::SYNC_BUSY_TIMEOUT)
-        .and_then(|()| if *new_sync { super::uploads::start_sync(db) } else { Ok(()) });
+    // A new sync starts before the password or the server can fail, so
+    // the follow-ups of a first pass that stopped there share its number.
+    let begun = if *new_sync { super::uploads::start_sync(db) } else { Ok(()) };
     let result = begun.map_err(RunError::from).and_then(|()| {
         *new_sync = false;
         let mut waits = NETWORK_RETRY_WAITS.iter();
@@ -121,18 +120,9 @@ fn attempt<W: WebDav>(
     settings::adopt_account(db, &account.url, &account.username)?;
 
     let started = std::time::Instant::now();
-    let pending_at_start = db.pending_events().map_or(0, |v| v.len());
-    crate::diag::log("sync.attempt", &format!("starting pending={pending_at_start}"));
-    // One bulk PUT per push, so this fires at most once, at the end.
-    let progress = |pushed: usize, total: usize| {
-        let secs = started.elapsed().as_secs_f64().max(0.001);
-        crate::diag::log(
-            "sync.push",
-            &format!("progress {pushed}/{total} in {secs:.1}s ({:.1}/s)", pushed as f64 / secs),
-        );
-    };
+    crate::diag::log("sync.attempt", &format!("starting pending={}", db.pending_event_count().unwrap_or(0)));
     let sync = Sync::new(db, &webdav, REMOTE_BASE_PATH, sounds_dir.to_path_buf(), guided_dir.to_path_buf());
-    let stats = sync.sync_with_progress(progress);
+    let stats = sync.sync();
     *refresh = sync.refresh();
     let stats = stats.map_err(RunError::Sync)?;
     let total = stats.pulled + stats.pushed;
@@ -155,27 +145,26 @@ fn attempt<W: WebDav>(
 fn record_outcome(db: &Database, result: &Result<SyncStats, RunError>) -> Result<(), RunError> {
     match result {
         Ok(_) => settings::record_successful_sync(db, crate::time::unix_now())?,
-        // Without an account the status is hidden; nothing to show.
-        Err(RunError::Unconfigured) => {}
-        Err(RunError::PasswordMissing) => settings::record_password_missing(db)?,
-        Err(RunError::Sync(e @ SyncError::RemoteDataLost)) => {
-            settings::record_remote_data_lost(db, &e.to_string())?
-        }
-        Err(e) => settings::record_sync_error(db, &e.to_string(), failure_key(e))?,
+        Err(e) => if let Some(failure) = failure(e) {
+            settings::record_failure(db, &e.to_string(), failure)?
+        },
     }
     Ok(())
 }
 
-/// The reason the status names for a failed attempt.
-fn failure_key(e: &RunError) -> Option<SyncFailureKey> {
+/// What the status shows for a failed attempt; `None` records nothing
+/// (without an account the status is hidden).
+fn failure(e: &RunError) -> Option<LastFailure> {
+    use LastFailure::Reason;
     Some(match e {
-        RunError::OpenDb(_) | RunError::Unconfigured | RunError::PasswordMissing => return None,
-        RunError::Keyring(_) => SyncFailureKey::Keyring,
-        RunError::Db(_) | RunError::Sync(SyncError::Db(_)) => SyncFailureKey::LocalDatabase,
-        RunError::Sync(SyncError::RemoteDataLost) => return None,
-        RunError::Sync(SyncError::InvalidEvent(_)) => SyncFailureKey::UnreadableReply,
-        RunError::Sync(SyncError::LocalFile(_)) => SyncFailureKey::LocalFile,
-        RunError::Sync(SyncError::WebDav(w)) => w.into(),
+        RunError::OpenDb(_) | RunError::Unconfigured => return None,
+        RunError::PasswordMissing => LastFailure::PasswordMissing,
+        RunError::Sync(SyncError::RemoteDataLost) => LastFailure::RemoteDataLost,
+        RunError::Keyring(_) => Reason(Some(SyncFailureKey::Keyring)),
+        RunError::Db(_) | RunError::Sync(SyncError::Db(_)) => Reason(Some(SyncFailureKey::LocalDatabase)),
+        RunError::Sync(SyncError::InvalidEvent(_)) => Reason(Some(SyncFailureKey::UnreadableReply)),
+        RunError::Sync(SyncError::LocalFile(_)) => Reason(Some(SyncFailureKey::LocalFile)),
+        RunError::Sync(SyncError::WebDav(w)) => Reason(Some(w.into())),
     })
 }
 
@@ -186,6 +175,23 @@ mod tests {
     use crate::sync::settings::{self, KEY_LAST_SYNC_UNIX_TS};
     use crate::sync::fake::AlwaysErrs;
     use crate::sync::FakeWebDav;
+
+    /// #100: the sync's open waited only the app's 1 s for the lock.
+    #[test]
+    fn a_sync_starts_while_the_app_holds_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meditate.db");
+        let app = Database::open(&path).unwrap();
+        crate::db::test_helpers::sql(&app, "BEGIN IMMEDIATE");
+        let app = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            crate::db::test_helpers::sql(&app, "COMMIT");
+        });
+        // No account: the attempt stops right after the open.
+        let result = run_attempt(&path, PathBuf::new(), PathBuf::new(), &mut true, |_, _| Ok(None), |_| {});
+        app.join().unwrap();
+        assert!(matches!(result, Err(RunError::Unconfigured)), "{result:?}");
+    }
 
     fn configured_db() -> Database {
         let db = Database::open_in_memory().unwrap();
@@ -291,13 +297,13 @@ mod tests {
         let server = FakeWebDav::new();
         assert!(matches!(run(&db, Ok(Some("pw".into())), &server), Err(RunError::Unconfigured)));
         assert_eq!(state_from_db(&db, false), SyncIndicatorState::Hidden);
-        assert_eq!(settings::get_last_sync_error(&db).unwrap(), None);
+        assert_eq!(settings::last_failure(&db).unwrap(), None);
     }
 
     #[test]
     fn a_pass_uploads_and_records_its_time() {
         let db = configured_db();
-        settings::record_sync_error(&db, "401 Unauthorized", None).unwrap();
+        settings::record_failure(&db, "401 Unauthorized", settings::LastFailure::Reason(None)).unwrap();
         let server = FakeWebDav::new();
         let stats = run(&db, Ok(Some("pw".into())), &server).unwrap();
         assert_eq!(stats.pushed, 1);

@@ -105,72 +105,33 @@ pub enum StatusButton {
     EnterPassword,
 }
 
-/// Resolve the indicator state from the inputs the shell already
-/// reads each refresh tick: whether a Nextcloud account is
-/// configured, whether a sync is in flight, the last-success
-/// timestamp, the last error detail, and the remote-data-lost
-/// flag. `Hidden` short-circuits when there's no account;
-/// otherwise `Syncing` wins over a stale `last_error` (the spinner
-/// reflects current reality, not the prior pass).
-pub fn derive(
-    has_account: bool,
-    is_syncing: bool,
-    last_ts: Option<i64>,
-    last_error: Option<String>,
-    is_data_lost: bool,
-) -> SyncIndicatorState {
-    if !has_account {
+/// The indicator's state from the database and whether a sync runs:
+/// one read of the sync state, then the parked files only when the
+/// last sync was good. A failed read shows as no account: the
+/// indicator is observability, never a reason to fail.
+pub fn state_from_db(db: &crate::db::Database, is_syncing: bool) -> SyncIndicatorState {
+    use crate::sync::settings::{self, LastFailure};
+    let [url, username, ts, error, kind] = db
+        .sync_states([settings::KEY_URL, settings::KEY_USERNAME, settings::KEY_LAST_SYNC_UNIX_TS, settings::KEY_LAST_SYNC_ERROR, settings::KEY_LAST_SYNC_ERROR_KIND])
+        .unwrap_or_default();
+    if settings::account(url, username).is_none() {
         return SyncIndicatorState::Hidden;
     }
+    // The spinner shows what happens now, not the last pass.
     if is_syncing {
         return SyncIndicatorState::Syncing;
     }
-    if last_error.is_some() {
-        return SyncIndicatorState::Error {
-            reason: None,
-            data_lost: is_data_lost,
-        };
+    match settings::failure(&error, &kind) {
+        Some(LastFailure::PasswordMissing) => return SyncIndicatorState::NeedsPassword,
+        Some(LastFailure::RemoteDataLost) => return SyncIndicatorState::Error { reason: None, data_lost: true },
+        Some(LastFailure::Reason(reason)) => return SyncIndicatorState::Error { reason, data_lost: false },
+        None => {}
     }
-    match last_ts {
-        Some(ts) => SyncIndicatorState::OkWithTs(ts),
-        None => SyncIndicatorState::OkNoTs,
+    let files = not_synced(db);
+    if !files.is_empty() {
+        return SyncIndicatorState::NotSynced(files);
     }
-}
-
-/// Resolve the indicator state straight off a `Database` handle +
-/// the shell's `is_syncing` bool. Bundles the four sync_state
-/// reads (account, last_ts, last_error, data_lost flag) and the
-/// `derive` dispatch so the shell calls one function instead of
-/// stitching the snapshot together inline. Each underlying DB
-/// read collapses to its safe default on error (no account, no
-/// timestamp, no error string, not data-lost) — the indicator is
-/// observability, not a hard guarantee, and a transient DB read
-/// failure shouldn't change which button the user sees.
-pub fn state_from_db(
-    db: &crate::db::Database,
-    is_syncing: bool,
-) -> SyncIndicatorState {
-    use crate::sync::settings;
-    let has_account = settings::nextcloud_account_from_db(db)
-        .is_ok_and(|opt| opt.is_some());
-    let last_ts = settings::get_last_sync_unix_ts(db).unwrap_or(None);
-    let last_error = settings::get_last_sync_error(db).unwrap_or(None);
-    let is_data_lost = settings::is_last_sync_remote_data_lost(db).unwrap_or(false);
-    let state = derive(has_account, is_syncing, last_ts, last_error, is_data_lost);
-    if let SyncIndicatorState::Error { data_lost, .. } = state {
-        if settings::is_last_sync_password_missing(db).unwrap_or(false) {
-            return SyncIndicatorState::NeedsPassword;
-        }
-        let reason = settings::last_sync_failure_key(db).unwrap_or(None);
-        return SyncIndicatorState::Error { reason, data_lost };
-    }
-    if matches!(state, SyncIndicatorState::OkWithTs(_) | SyncIndicatorState::OkNoTs) {
-        let files = not_synced(db);
-        if !files.is_empty() {
-            return SyncIndicatorState::NotSynced(files);
-        }
-    }
-    state
+    ts.parse().map_or(SyncIndicatorState::OkNoTs, SyncIndicatorState::OkWithTs)
 }
 
 /// The parked files whose row is still here, by their name now.
@@ -190,7 +151,7 @@ fn not_synced(db: &crate::db::Database) -> Vec<NotSynced> {
 /// One transaction, every read checked, so a failure says so.
 pub fn sync_now(db: &crate::db::Database) -> crate::db::Result<()> {
     let tx = db.tx()?;
-    if crate::sync::settings::get_last_sync_error(db)?.is_none() {
+    if crate::sync::settings::last_failure(db)?.is_none() {
         for (uuid, ..) in crate::sync::uploads::listed(db)? {
             crate::sync::uploads::release(db, &uuid)?;
         }
@@ -259,7 +220,7 @@ mod tests {
         uploads::fail(&db, guide, 413, 1).unwrap();
         // A deleted file's row, kept for Undo and not listed.
         uploads::fail(&db, "deleted", 413, 1).unwrap();
-        settings::record_sync_error(&db, "503", Some(SyncFailureKey::Server(Some(503)))).unwrap();
+        settings::record_failure(&db, "503", settings::LastFailure::Reason(Some(SyncFailureKey::Server(Some(503))))).unwrap();
         sync_now(&db).unwrap();
         assert_eq!(uploads::parked_files(&db).unwrap().len(), 2, "the red status didn't list it");
 
@@ -286,7 +247,7 @@ mod tests {
         use crate::sync::settings;
         let db = crate::db::Database::open_in_memory().unwrap();
         settings::set_nextcloud_account(&db, "https://cloud.example", "me").unwrap();
-        settings::record_password_missing(&db).unwrap();
+        settings::record_failure(&db, "no password saved", settings::LastFailure::PasswordMissing).unwrap();
         let state = state_from_db(&db, false);
         assert_eq!(state, SyncIndicatorState::NeedsPassword);
         assert_eq!(action_for(&state), SyncIndicatorAction::ShowStatus);
@@ -333,58 +294,65 @@ mod tests {
                 "{kind}",
             );
         }
-        settings::record_sync_error(&db, "dns", Some(SyncFailureKey::Network)).unwrap();
+        settings::record_failure(&db, "dns", settings::LastFailure::Reason(Some(SyncFailureKey::Network))).unwrap();
         assert_eq!(
             state_from_db(&db, false),
             SyncIndicatorState::Error { reason: Some(SyncFailureKey::Network), data_lost: false },
         );
     }
 
-    #[test]
-    fn derive_hides_when_no_account() {
-        let s = derive(false, false, None, None, false);
-        assert_eq!(s, SyncIndicatorState::Hidden);
-        // Still hidden even with errors / timestamps — no account
-        // wins over everything else.
-        let s = derive(false, true, Some(100), Some("err".into()), true);
-        assert_eq!(s, SyncIndicatorState::Hidden);
+    fn with_account() -> crate::db::Database {
+        let db = crate::db::Database::open_in_memory().unwrap();
+        crate::sync::settings::set_nextcloud_account(&db, "https://cloud.example", "me").unwrap();
+        db
     }
 
     #[test]
-    fn derive_returns_syncing_when_in_flight() {
-        // is_syncing wins over a stale last_error.
-        let s = derive(true, true, Some(100), Some("stale".into()), false);
-        assert_eq!(s, SyncIndicatorState::Syncing);
+    fn no_account_hides_the_indicator_whatever_else_is_stored() {
+        use crate::sync::settings::{self, LastFailure};
+        let db = crate::db::Database::open_in_memory().unwrap();
+        assert_eq!(state_from_db(&db, false), SyncIndicatorState::Hidden);
+        settings::record_failure(&db, "err", LastFailure::RemoteDataLost).unwrap();
+        assert_eq!(state_from_db(&db, true), SyncIndicatorState::Hidden);
+        settings::set_nextcloud_account(&db, "https://cloud.example", "").unwrap();
+        assert_eq!(state_from_db(&db, false), SyncIndicatorState::Hidden, "half an account");
     }
 
     #[test]
-    fn derive_returns_error_with_data_lost_flag() {
-        let s = derive(true, false, Some(100), Some("fail".into()), true);
-        assert_eq!(
-            s,
-            SyncIndicatorState::Error { reason: None, data_lost: true },
-        );
+    fn a_running_sync_wins_over_a_stale_error() {
+        let db = with_account();
+        crate::sync::settings::record_failure(&db, "stale", crate::sync::settings::LastFailure::Reason(None)).unwrap();
+        assert_eq!(state_from_db(&db, true), SyncIndicatorState::Syncing);
     }
 
     #[test]
-    fn derive_returns_error_without_data_lost_flag() {
-        let s = derive(true, false, Some(100), Some("fail".into()), false);
-        assert_eq!(
-            s,
-            SyncIndicatorState::Error { reason: None, data_lost: false },
-        );
+    fn a_wiped_server_shows_the_data_lost_error() {
+        let db = with_account();
+        crate::sync::settings::record_failure(&db, "fail", crate::sync::settings::LastFailure::RemoteDataLost).unwrap();
+        assert_eq!(state_from_db(&db, false), SyncIndicatorState::Error { reason: None, data_lost: true });
+    }
+
+    /// 26.11.1 wrote these two as bare strings; this release writes them
+    /// the same way, so either reads the other's.
+    #[test]
+    fn kinds_stored_by_the_last_release_still_route() {
+        use crate::sync::settings::{KEY_LAST_SYNC_ERROR, KEY_LAST_SYNC_ERROR_KIND};
+        let db = with_account();
+        db.set_sync_state(KEY_LAST_SYNC_ERROR, "no password saved").unwrap();
+        db.set_sync_state(KEY_LAST_SYNC_ERROR_KIND, "password_missing").unwrap();
+        assert_eq!(state_from_db(&db, false), SyncIndicatorState::NeedsPassword);
+        db.set_sync_state(KEY_LAST_SYNC_ERROR_KIND, "remote_data_lost").unwrap();
+        assert_eq!(state_from_db(&db, false), SyncIndicatorState::Error { reason: None, data_lost: true });
+        db.set_sync_state(KEY_LAST_SYNC_ERROR_KIND, r#"{"Server":503}"#).unwrap();
+        assert_eq!(state_from_db(&db, false), SyncIndicatorState::Error { reason: Some(SyncFailureKey::Server(Some(503))), data_lost: false });
     }
 
     #[test]
-    fn derive_returns_ok_with_ts_after_success() {
-        let s = derive(true, false, Some(12345), None, false);
-        assert_eq!(s, SyncIndicatorState::OkWithTs(12345));
-    }
-
-    #[test]
-    fn derive_returns_ok_no_ts_for_fresh_account() {
-        let s = derive(true, false, None, None, false);
-        assert_eq!(s, SyncIndicatorState::OkNoTs);
+    fn a_good_sync_shows_its_time_and_a_new_account_none() {
+        let db = with_account();
+        assert_eq!(state_from_db(&db, false), SyncIndicatorState::OkNoTs);
+        crate::sync::settings::record_successful_sync(&db, 12345).unwrap();
+        assert_eq!(state_from_db(&db, false), SyncIndicatorState::OkWithTs(12345));
     }
 
     #[test]

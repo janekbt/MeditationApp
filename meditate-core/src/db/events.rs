@@ -352,7 +352,7 @@ impl Database {
     /// delivery at-most-once on the local cache regardless of retries
     /// or peer forwarding.
     pub(crate) fn append_event(&self, event: &Event) -> Result<i64> {
-        Ok(self.append_event_returning_newness(event)?.0)
+        Ok(self.append_event_returning_newness(event, false)?.0)
     }
 
     /// Like `append_event` but also tells the caller whether the row
@@ -360,15 +360,17 @@ impl Database {
     /// uses this to avoid re-bumping the Lamport clock on a duplicate
     /// observation — the Lamport rule fires once per *new* observation,
     /// not once per call.
-    fn append_event_returning_newness(&self, event: &Event) -> Result<(i64, bool)> {
+    /// `synced`: a pulled event is on the server already (#92); only
+    /// this device's own events wait for upload.
+    fn append_event_returning_newness(&self, event: &Event, synced: bool) -> Result<(i64, bool)> {
         // INSERT OR IGNORE handles the dedup case without raising the
         // UNIQUE-constraint error to the caller. The number of rows
         // changed tells us which branch SQLite took: 1 = inserted,
         // 0 = ignored due to existing UNIQUE event_uuid.
         let rows_changed = self.conn.execute(
             "INSERT OR IGNORE INTO events
-                (event_uuid, lamport_ts, device_id, kind, target_id, payload)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                (event_uuid, lamport_ts, device_id, kind, target_id, payload, synced)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 event.event_uuid,
                 event.lamport_ts,
@@ -376,6 +378,7 @@ impl Database {
                 event.kind,
                 event.target_id,
                 event.payload,
+                synced,
             ],
         )?;
         let was_new = rows_changed > 0;
@@ -418,6 +421,25 @@ impl Database {
         )
     }
 
+    /// Events a pulled batch holds are on the server: none of them
+    /// waits for upload any more.
+    pub(crate) fn mark_events_on_server(&self, uuids: &[String]) -> Result<()> {
+        // Nearly always nothing waits: no lookup per pulled event then.
+        if self.pending_event_count()? == 0 {
+            return Ok(());
+        }
+        let mut stmt = self.conn.prepare_cached("UPDATE events SET synced = 1 WHERE event_uuid = ?1 AND synced = 0")?;
+        for uuid in uuids {
+            stmt.execute([uuid])?;
+        }
+        Ok(())
+    }
+
+    /// How many events wait for upload.
+    pub(crate) fn pending_event_count(&self) -> Result<usize> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM events WHERE synced = 0", [], |row| row.get::<_, i64>(0))? as usize)
+    }
+
     /// Every `event_uuid` we've seen, in a HashSet for fast existence
     /// checks. Sync's pull phase uses this to diff against a remote
     /// listing — only events we don't have get GETted. Cheap up to
@@ -453,9 +475,8 @@ impl Database {
     /// is gate-less so it's safe to call directly.
     pub(crate) fn wipe_local_event_log(&self) -> Result<()> {
         let tx = self.tx()?;
-        tx.execute("DELETE FROM known_remote_files", [])?;
-        tx.execute("DELETE FROM known_remote_sounds", [])?;
-        tx.execute("DELETE FROM known_remote_guided_files", [])?;
+        // The trackers and failed uploads go with the log they describe.
+        self.reset_remote_trackers()?;
         // The in-flight snapshot is device-local state derived from
         // local activity. If we kept it across a "throw away local,
         // pull from remote" recovery, the next launch would auto-
@@ -642,7 +663,7 @@ impl Database {
 
         // Record first — the recompute query reads from events, so the
         // freshly-arrived event needs to be visible.
-        let (_, was_new) = self.append_event_returning_newness(event)?;
+        let (_, was_new) = self.append_event_returning_newness(event, true)?;
 
         // Lamport's observation rule: when we accept a fresh event,
         // advance our local clock to `max(local, remote) + 1` so any
@@ -1016,9 +1037,9 @@ mod tests {
         };
         db.apply_event(&event).unwrap();
         // Row landed in events table.
-        let pending = db.pending_events().unwrap();
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].1.kind, "session_archive");
+        let events = db.all_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "session_archive");
         // sessions cache stayed empty.
         assert!(crate::db::list_sessions_from_db(&db).unwrap().is_empty());
     }

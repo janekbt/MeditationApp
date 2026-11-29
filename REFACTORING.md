@@ -42,7 +42,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P5. Session engine | done: one-session-end (#270, #271, #273, #275, #313, the end half of #430), one-android-session (#429, #394, #395, #272, the rest of #430), bells-that-ring (#269, and OPEN-ISSUES #279, #280, #293), ring-steps (#274, measured on the Librem 5 first, and #289's `rings_before` half) | HH |
 | [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
 | [x] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); guided-choice (#480, #372's guided delete, #531, batch II); local-folder-job (#371, #481, #439, #532, batch JJ, bug #391) | JJ |
-| [ ] | P8. Sync core | #254, #255, #258, #261 | W, Q |
+| [x] | P8. Sync core | done: sync-redesign, sync-files, sync-requests (#254, #255, #258, #261, bugs #263 and #268, batch Q) | W, Q |
 | [ ] | P9. Stats and Log | #294, #295, #296, #297, #329, #330, #332, #334, #335, #398, #456, #457, #220, #236, #496 | T; bug #308 (the Stats page) |
 | [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
 | [ ] | P11. Startup | #228, #336, #419, #483 | bugs #246, #490, #351 |
@@ -80,6 +80,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - sync-redesign (2026-11-29): phone, storage full during a sync that downloads a guided file: the status says "A file couldn't be saved on this device" in full (German and Russian); the phone's new sessions still reach the laptop.
 - sync-files (2026-11-29): phone, a guided file of about 90 MB: import it and sync (upload); then let a device without it sync (download, the laptop or the phone after "Wipe Local"): both work, the phone app is not closed for memory, and the file plays.
 - sync-files (2026-11-29): both apps, German and Russian: a sound listed as too large to download, as unreadable, or as couldn't be saved (a full phone), under "Some files weren't synced": the lines show in full at phone width, and Sync Now on the list tries them again.
+- sync-requests (2026-11-29): phone and laptop against the real Nextcloud: a sync after an update over the last build goes through (login and folder names are now coded by the base64 and percent-encoding crates); a session saved on one shows on the other.
+- sync-requests (2026-11-29): before the next release, a repro probe: `meditate-core/Cargo.toml` gained `base64` and `percent-encoding` (Cargo.lock: two dependency lines, no new version).
 
 ## Findings
 
@@ -100,7 +102,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 #### #221 Statements per event on imports and wipes
 - Where: `events.rs:490-500` (`emit_event`, `device_id()` twice, bump, re-read, insert), `442` (`mark_events_synced`, one UPDATE per id); `sessions.rs:574-575` (one label SELECT per imported row), `514-519` (two full scans before an import); plain `prepare` on paths that run often (`sessions.rs:641, 839`, `events.rs:209, 816`).
-- Related: #258 (the sync side of the same per-row transactions) and #232's device note; do the batching for both together.
+- Related: #232's device note; do the batching for both together. The sync side (#258) is done: a pull's records and a push's marks are one write each.
 - Problem: clearing or importing 5,000 sessions runs about 25k statements; `reclaim_suffixed_names` re-parses four statements on every sync.
 - Fix: read the device id once per batch and bump the clock with `UPDATE ... RETURNING`; one cached insert statement; memoise label uuids during import; one scan for uuids and start/duration pairs; `prepare_cached`; chunked `WHERE id IN (...)` for `mark_events_synced`.
 
@@ -136,10 +138,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Fix: re-link only when this recompute created the row (a deleted and re-created label counts). Needs a test that sessions still link when the label arrives later.
 
 #### #228 Startup work on every open
-- Where: `mod.rs:308-313` (`PRAGMA quick_check`), `schema.rs:59-64` (ten `pragma_table_info` queries, one per added column), `mod.rs:292-298` (three `execute_batch` calls).
-- Problem: quick_check reads every page on every open, and the event log only grows. Related to #100, which covers the sync worker's open.
-- Related: #100 (the sync worker's open) and #246 (a failure isn't shown); one change for all three.
-- Related: also #258 (the sync worker's open).
+- Where: `db/mod.rs` `check_integrity` (`PRAGMA quick_check`), `schema.rs:59-64` (ten `pragma_table_info` queries, one per added column), `mod.rs:292-298` (three `execute_batch` calls).
+- Problem: quick_check reads every page at every app start (`check_integrity`; since #100 no longer on the sync worker's open), and the event log only grows.
+- Related: #246 (a failure isn't shown); one change for both.
 - Fix: quick_check once per version change or off the UI thread; read each table's columns once; one batch for the pragmas.
 
 #### #229 Preset and guided-file moves read too much
@@ -190,48 +191,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
 
-#### #254 The sync failure state
-- Related: #333 (the GTK indicator polls it every 2 s).
-- Where: `settings.rs:22-30, 114-189` (one key, `KEY_LAST_SYNC_ERROR_KIND`, holds `""`, two bare strings, or JSON; five writers of the same key pair; three readers of the same key), `indicator.rs:94-153` (`derive` builds a state that `state_from_db` then patches: reason, NeedsPassword, NotSynced; `derive` is used only by tests), `indicator.rs:133-134` repeats `sync::should_attempt` (`mod.rs:38-41`), `runner.rs:120-131`.
-- Problem: GTK polls `state_from_db` every 2 s (`window/imp.rs:761`): 5 to 8 SELECTs per tick, the kind key up to three times, and with a refused upload a full read of `bell_sounds` and `guided_files`.
-- Fix: one stored reason enum with `RemoteDataLost` and `PasswordMissing` variants, written by one `set_error`, read once (still accepting the two old bare strings, so no migration); one `state_from_db` that reads the needed keys in one `WHERE key IN (...)`; call `should_attempt`.
-
-#### #255 One transaction for resetting the remote trackers
-- Where: `settings.rs:79-85` (`adopt_account`) and `252-260` (`prepare_push_local_recovery`).
-- Problem: the same four or five writes, each its own transaction, already drifted (adopt also clears refusals). AGENTS.md: multi-step writes are all-or-nothing. Adopt reruns because its marker is written last; recovery has no marker (see #263).
-- Fix: `Database::reset_remote_trackers()` in one transaction, used by both. Fixes #263.
-
-#### #258 Requests and reads per sync
-- Where and problem:
-  - `runner.rs:56`: every sync opens a fresh connection, so it reruns the whole init including `quick_check`. That is #100; see also #228 and #246.
-  - `orchestrator.rs:412`: two MKCOLs on every push, although pull has just listed `events/`.
-  - `524-530`: compaction PROPFINDs `events/` again and re-reads the known batches.
-  - `291`: `known_event_uuids()` loads every event uuid on every pull, even with nothing new.
-  - `runner.rs:90`: loads every pending event with payload only to log the count; push loads them again.
-  - `701`: reads the bell list once per pulled delete event.
-  - `720/826`, `887/926`: pull and push each read the bell and guided lists.
-  - `776`: rewrites `refused_uploads` on every push.
-  - `336-338, 449-450`: one transaction per known batch; push marks synced and records known in two transactions.
-- Fix:
-  - MKCOL only when the listing was `NotFound`; pass pull's listing and the pushed uuid to compaction.
-  - Load uuids lazily on the first unknown batch; `COUNT(*)` for the log line.
-  - Build sets and lists once per sync; skip unchanged writes.
-  - One transaction for the batch records and for mark-synced plus record-known.
-  - The init part goes with #100.
-
-#### #261 Smaller ones
-- `fake` can be `#[cfg(test)]` (the doc at `mod.rs:9-10` already says crate-private).
-- `orchestrator.rs`:
-  - The events listing (244-254, 525-529), the manifest read (550-564, 635-642) and the batch upload (422-447, 565-581) are each written twice: one helper each.
-  - `parse_batch_uuid_from_filename` allocates and runs up to three times per name.
-- The progress callback (`push_with_progress`/`sync_with_progress`, `runner.rs:93-101`) fires once, as `(pushed, pushed)`, and its log line repeats `sync.done`. `push()` and `sync()` are only called by tests; keep one non-generic pair.
-- `coordinator.rs:73, 81, 103`: `start_pass`, `should_run_again_after_pass` and `release` are `pub`, but only `drain` uses them and both apps forbid them by source-text tests; make them private. `release` can be two lines.
-- `runner.rs:135-141`: arms of `failure_key` that `record_outcome` never reaches.
-- `webdav.rs`: the last-segment logic is written twice (408-411, 432-435); `177` can use `format!`. Hand-written base64 and percent coding (440-492, 346): the crates are already in Cargo.lock through ureq but would become direct dependencies (Cargo.toml: ask first). Low priority.
-- `clear_nextcloud_account` (`settings.rs:92`) is dead: already #58.
-
 #### #262 Tests
-- `orchestrator.rs`: `Sync::new(&db, &x, "Meditate", PathBuf::new(), PathBuf::new())` 82 times, so add a `sync_of(db, w)` helper using `REMOTE_BASE_PATH`. Eleven `impl WebDav` wrappers each forward five methods to override one; one `Intercept` double with per-verb closures replaces them.
+- `orchestrator.rs`: four `impl WebDav` wrappers besides `StrictWebDav` each forward five methods to override one; `fake::Scripted` (per-verb scripts and a request log) can replace them. (The `Sync::new` helper is done: `no_dirs`.)
 - `push_on_empty_pending_uploads_zero_files_but_creates_events_dir` (1160) never checks the directory (`FakeWebDav::mkcol` is a no-op): deleting `ensure_events_dir_exists()` keeps it green.
 - `coordinator.rs`:
   - Three tests (196, 329, 387) hand-write the drain loop instead of calling `drain`.
@@ -395,7 +356,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 #### #333 The sync indicator polls every 2 s
 - Where: `window/imp.rs:760-777, 795-862`: 4-6 `sync_state` reads per tick (with a refused upload, all bell sounds and guided files too), and every widget property re-applied, CSS classes removed and re-added. The new-day check rides on this poll, pinned by a source grep (1218-1230).
-- Fix: keep the last `SyncIndicatorState` (it is `PartialEq`) and return early; refresh from the sync worker's main-loop hop and when a sync starts; a separate day watch. Related: #254 (one read in core).
+- Fix: keep the last `SyncIndicatorState` (it is `PartialEq`) and return early; refresh from the sync worker's main-loop hop and when a sync starts; a separate day watch. (`state_from_db` reads the sync state in one query since sync-requests.)
 
 #### #334 Editing a session rebuilds the Log
 - Where: `log/imp.rs:1262-1285`: Save calls `refresh()` (labels, places, guided names, page 1, every card), losing "Load more" pages and the scroll, though `cards_by_id` (54-56) exists for in-place edits; its failure path posts its own `show_toast`s instead of `db::write_ok`; the dialog title is built twice (1145, 1152) and 912 re-parses `init_dt`.

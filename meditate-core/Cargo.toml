@@ -10,9 +10,11 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+base64 = "0.23"
 chrono = "0.4"
 csv = "1"
 libc = "0.2"
+percent-encoding = "2.3"
 roxmltree = "0.20"
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
