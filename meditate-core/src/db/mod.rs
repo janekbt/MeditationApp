@@ -93,14 +93,15 @@ pub use presets::{
 };
 pub use session_in_progress::{FinalizedSession, SessionInProgress};
 pub use sessions::{
-    active_days_in_month_from_db, active_months_from_db, count_sessions_from_db, get_best_streak_from_db,
+    active_days_in_month_from_db, active_months_from_db,
     get_daily_totals_from_db, get_daily_totals_since_from_db,
-    get_longest_session_from_db, get_median_duration_secs_from_db,
-    get_running_average_secs_from_db, get_streak_from_db,
+    get_longest_session_from_db, get_median_duration_secs_from_db, get_streak_from_db,
     hour_buckets_from_db, label_totals_seconds_from_db, list_sessions_for_label_from_db,
-    list_sessions_from_db, query_sessions_from_db,
-    total_seconds_from_db, Session, SessionFilter, SessionMode,
+    list_sessions_from_db, query_sessions_from_db, session_count_and_total_from_db, Session, SessionFilter, SessionMode,
 };
+pub(crate) use sessions::{best_streak, current_streak};
+#[cfg(test)]
+pub use sessions::count_sessions_from_db;
 pub use uuids::{
     BellSoundUuid, GuidedFileUuid, IntervalBellUuid, LabelUuid, PresetUuid,
     SessionUuid, VibrationPatternUuid,
@@ -519,6 +520,21 @@ impl Database {
 
     pub(super) fn emit_tombstone(&self, tx: &Tx<'_>, kind: EventKind, uuid: &str) -> Result<()> {
         self.emit_event(tx, kind, uuid, serde_json::json!({ "uuid": uuid }).to_string())
+    }
+
+    /// Run `read` on one snapshot of the database: every statement in it
+    /// sees the same commit, so a sync's write in between doesn't land
+    /// halfway. Inside a write it just runs.
+    pub fn snapshot<T>(&self, read: impl FnOnce() -> Result<T>) -> Result<T> {
+        if !self.conn.is_autocommit() {
+            return read();
+        }
+        self.conn.execute_batch("BEGIN DEFERRED")?;
+        let value = read();
+        let ended = self.conn.execute_batch("COMMIT").or_else(|_| self.conn.execute_batch("ROLLBACK"));
+        let value = value?;
+        ended?;
+        Ok(value)
     }
 
     /// Every row `sql` returns, each read by `from_row`, collected

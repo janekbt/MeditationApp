@@ -1811,18 +1811,22 @@ fn render_hm(ui: &MainWindow, key: meditate_core::format::HmKey) -> String {
     }
 }
 
-/// Refresh the Stats page values. S-1 covers the Mini-stats
-/// row only: best-streak ("Nd" / "–"), all-time total via the
-/// HmKey renderer, and session count via
-/// `meditate_core::format::mini_stat_or_dash`. Mirrors GTK's
-/// `reload_mini_stats` at `meditate-gtk/src/stats/imp.rs:533`.
+/// Refresh the Stats page from one read. A failed read keeps what the
+/// page shows and says so while Stats is on screen (#308).
 fn refresh_stats(ui: &MainWindow) {
-    let Some(db) = lock_db() else { return; };
+    let shown = ui.get_stat_chart_period();
+    if let Some(page) = stats_read(ui, |db, now| stats_page(db, now, shown)) {
+        show_stats(ui, page, shown);
+    }
+}
 
-    let streak = meditate_core::db::get_best_streak_from_db(&db, meditate_core::time::today_local()).unwrap_or(0);
-    let total = meditate_core::db::total_seconds_from_db(&db).unwrap_or(0);
-    let count = meditate_core::db::count_sessions_from_db(&db).unwrap_or(0);
+/// The Stats page with the chart of period index `shown`.
+fn stats_page(db: &meditate_core::Database, now: i64, shown: i32) -> meditate_core::db::Result<meditate_core::insights::StatsPage> {
+    meditate_core::insights::stats_page_from_db(db, now, week_start_dow(), chart_period_from_index(shown))
+}
 
+fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: i32) {
+    let (streak, total, count) = (page.input.best_streak, page.total_secs, page.input.session_count);
     ui.set_stat_streak(
         if streak == 0 {
             "–".into()
@@ -1840,13 +1844,8 @@ fn refresh_stats(ui: &MainWindow) {
         render_mini_stat(count).into(),
     );
 
-    // Daily-goal hero (was weekly until 2026-07-17 — the
-    // week-start derivation went with it; the heatmap's
-    // week-start comes from `locale_week_start_dow()` at its own
-    // call site). Mirrors GTK's `reload_goal_ring`.
-    let today = meditate_core::time::today_local();
-    let g = meditate_core::goal::today_from_db(&db, today);
-
+    // Daily-goal hero. Mirrors GTK's `reload_goal_ring`.
+    let g = page.goal;
     let mins_dur =
         |m: i64| std::time::Duration::from_secs((m.max(0) as u64) * 60);
     let today_str = render_hm(ui, meditate_core::format::hm_mins_key(
@@ -1879,24 +1878,13 @@ fn refresh_stats(ui: &MainWindow) {
     };
     ui.set_stat_goal_sub(sub.into());
 
-    // Insights (S-3). Batch every insight-driving read inside
-    // this same DB borrow, run the portable compute pass, then
-    // render each typed key to a card. Mirrors GTK's
-    // `reload_insights` + `render_insight` at
-    // `meditate-gtk/src/stats/imp.rs:275`.
-    let input = meditate_core::insights::input_from_db(&db, today);
     // The Timer screen's streak line, like GTK's streak chip.
-    ui.set_streak_text(match meditate_core::format::streak_key(input.current_streak) {
+    ui.set_streak_text(match meditate_core::format::streak_key(page.input.current_streak) {
         meditate_core::format::StreakKey::Zero => ui.global::<Tr>().invoke_streak_zero(),
         meditate_core::format::StreakKey::One => ui.global::<Tr>().invoke_streak_days(1),
         meditate_core::format::StreakKey::Many(n) => ui.global::<Tr>().invoke_streak_days(n as i32),
     });
-    let keys = meditate_core::insights::compute(
-        &input,
-        meditate_core::time::unix_now(),
-        week_start_dow(),
-    );
-    let rows: Vec<InsightRow> = keys
+    let rows: Vec<InsightRow> = page.insights
         .into_iter()
         .map(|k| {
             let accent = k.is_accent();
@@ -1914,11 +1902,9 @@ fn refresh_stats(ui: &MainWindow) {
 
     // By-label totals (S-4). Empty Vec ⇒ the Slint section
     // hides itself (`stat-label-totals.length > 0` gate),
-    // mirroring GTK's `reload_label_totals` visibility logic
-    // at `meditate-gtk/src/stats/imp.rs:553`.
+    // mirroring GTK's `reload_label_totals` visibility logic.
     let label_rows: Vec<LabelTotalRow> =
-        meditate_core::db::label_totals_seconds_from_db(&db)
-            .unwrap_or_default()
+        page.label_totals
             .into_iter()
             .map(|(name, secs, n)| {
                 let dur = render_hm(ui, meditate_core::format::hm_secs_key(
@@ -1935,64 +1921,59 @@ fn refresh_stats(ui: &MainWindow) {
 
     // Contribution heatmap (S-6). 91 cells column-major from
     // core; chunk into 13 week-columns of 7. Mirrors GTK's
-    // `reload_contrib_grid` at
-    // `meditate-gtk/src/stats/imp.rs:191`.
-    {
-        let totals: std::collections::HashMap<chrono::NaiveDate, i64> =
-            meditate_core::db::get_daily_totals_from_db(&db)
-                .unwrap_or_default()
-                .into_iter()
+    // `reload_contrib_grid`.
+    let cols: Vec<ContribCol> = page.heatmap
+        .chunks(7)
+        .map(|week| {
+            let cells: Vec<ContribCellData> = week
+                .iter()
+                .map(|c| ContribCellData { level: c.level as i32, future: c.is_future, today: c.is_today })
                 .collect();
+            ContribCol { cells: std::rc::Rc::new(slint::VecModel::from(cells)).into() }
+        })
+        .collect();
+    // Range caption: oldest-cell month – current month.
+    let range = match (page.heatmap.first(), page.heatmap.iter().find(|c| c.is_today)) {
+        (Some(first), Some(today)) => format!("{} – {}", locale_date(first.date, "MMM", "%b"), locale_date(today.date, "MMM", "%b")),
+        _ => String::new(),
+    };
+    ui.set_stat_contrib_cols(std::rc::Rc::new(slint::VecModel::from(cols)).into());
+    ui.set_stat_contrib_range(range.into());
 
-        let core_cells = meditate_core::contrib::build_grid(
-            today,
-            week_start_dow(),
-            &totals,
-            g.goal_mins,
-        );
-        let cols: Vec<ContribCol> = core_cells
-            .chunks(7)
-            .map(|week| {
-                let cells: Vec<ContribCellData> = week
-                    .iter()
-                    .map(|c| ContribCellData {
-                        level: c.level as i32,
-                        future: c.is_future,
-                        today: c.is_today,
-                    })
-                    .collect();
-                ContribCol {
-                    cells: std::rc::Rc::new(slint::VecModel::from(cells))
-                        .into(),
-                }
-            })
-            .collect();
-        // Range caption: oldest-cell month – current month.
-        let month_abbr = |iso: &str| {
-            chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d")
-                .ok()
-                .map(|d| locale_date(d, "MMM", "%b"))
-                .unwrap_or_default()
-        };
-        let range = match core_cells.first() {
-            Some(first) => format!(
-                "{} – {}",
-                month_abbr(&first.date_iso),
-                locale_date(today, "MMM", "%b"),
-            ),
-            None => String::new(),
-        };
-        ui.set_stat_contrib_cols(
-            std::rc::Rc::new(slint::VecModel::from(cols)).into(),
-        );
-        ui.set_stat_contrib_range(range.into());
+    render_chart(ui, &page.chart, shown);
+}
+
+/// `read` on the database at the current time. A failure or no database leaves
+/// the page as it is and says "Stats can't be read" while Stats shows;
+/// entering Stats refreshes, so one off screen is said on arrival.
+fn stats_read<T>(ui: &MainWindow, read: impl FnOnce(&meditate_core::Database, i64) -> meditate_core::db::Result<T>) -> Option<T> {
+    match lock_db().map(|db| read(&db, meditate_core::time::unix_now())) {
+        Some(Ok(value)) => Some(value),
+        failed => {
+            meditate_core::log("stats.read", &format!("failed: {:?}", failed.map(|r| r.err())));
+            if ui.get_nav_page() == 1 {
+                say_unreadable(ui, ui.global::<Tr>().invoke_stats_unreadable(), &STATS_SAYING, stats_still_unreadable);
+            }
+            None
+        }
     }
+}
 
-    // Chart (S-5a). Drop the DB guard first — `refresh_chart`
-    // re-locks it itself, and holding two nested locks on the
-    // same Mutex would deadlock.
-    drop(db);
-    refresh_chart(ui);
+/// Whether the waiting "Stats can't be read" is still due: not once the
+/// user left Stats, and a read that passes by now fills the page instead.
+fn stats_still_unreadable(ui: &MainWindow) -> bool {
+    STATS_SAYING.set(false);
+    if ui.get_nav_page() != 1 {
+        return false; // entering Stats reads again
+    }
+    let shown = ui.get_stat_chart_period();
+    match lock_db().map(|db| stats_page(&db, meditate_core::time::unix_now(), shown)) {
+        Some(Ok(page)) => {
+            show_stats(ui, page, shown);
+            false
+        }
+        _ => true,
+    }
 }
 
 /// Map the Stats chart SegmentedButton index (0 Week / 1
@@ -2008,63 +1989,49 @@ fn chart_period_from_index(i: i32) -> meditate_core::date_math::ChartPeriod {
     }
 }
 
-/// Sparse x-axis caption for chart bar `i`. Mirrors GTK's
-/// `x_label_text` at `meditate-gtk/src/stats/imp.rs:742`: the
-/// `x_label_kind` decision lives in core, the locale-aware
-/// rendering is shell-side, in the phone's locale.
-fn chart_x_label(
-    date_str: &str,
-    i: usize,
-    days: u32,
-    months: &[u32],
-) -> String {
-    use meditate_core::date_math::{x_label_kind, XLabelKind};
-    let parse = || chrono::NaiveDate::parse_from_str(date_str, "%Y-%m-%d").ok();
-    match x_label_kind(i, days, months) {
-        XLabelKind::Empty => String::new(),
-        XLabelKind::Weekday => parse()
-            .map(|d| locale_date(d, "EEE", "%a"))
-            .unwrap_or_default(),
-        XLabelKind::MonthShortDay => parse()
-            .map(|d| locale_date(d, "MMMd", "%b %-d"))
-            .unwrap_or_default(),
-        XLabelKind::MonthLetter => parse()
-            .map(|d| meditate_core::date_math::month_initial(&locale_date(d, "MMMMM", "%b")))
-            .unwrap_or_default(),
+/// A chart label's text in the phone's locale. Mirrors GTK's
+/// `x_label_text`.
+fn chart_x_label(label: meditate_core::date_math::XLabel) -> String {
+    use meditate_core::date_math::XLabelKind;
+    match label.kind {
+        XLabelKind::Weekday => locale_date(label.date, "EEE", "%a"),
+        XLabelKind::MonthShortDay => locale_date(label.date, "MMMd", "%b %-d"),
+        XLabelKind::MonthLetter => meditate_core::date_math::month_initial(&locale_date(label.date, "MMMMM", "%b")),
     }
 }
 
-/// Recompute the Stats chart from the active period. Builds a
-/// dense (0-filled) daily series for the trailing window,
-/// aggregates it (monthly ≥1y, weekly ≥3m, else daily) via
-/// core, derives the y-axis ticks, and emits one `ChartBar`
-/// per data point. Mirrors GTK's `reload_chart` at
-/// `meditate-gtk/src/stats/imp.rs:437` (S-5a = bars only; the
-/// line variant is S-5b).
-fn refresh_chart(ui: &MainWindow) {
-    let Some(db) = lock_db() else { return; };
+thread_local! {
+    /// The period index the chart's bars show, for a change whose read
+    /// failed; none before the first chart.
+    static SHOWN_PERIOD: Cell<Option<i32>> = const { Cell::new(None) };
+}
 
-    let period = chart_period_from_index(ui.get_stat_chart_period());
+/// The chart alone, on a period, Bars/Line or size change. A failed
+/// read puts the period back to the one the bars show.
+fn refresh_chart(ui: &MainWindow) {
+    let shown = ui.get_stat_chart_period();
+    match stats_read(ui, |db, now| meditate_core::insights::chart_from_db(db, now, chart_period_from_index(shown))) {
+        Some(chart) => render_chart(ui, &chart, shown),
+        None => if let Some(shown) = SHOWN_PERIOD.get() {
+            ui.set_stat_chart_period(shown);
+        },
+    }
+}
+
+/// Draw `data`, the bars of period index `shown`: bars, their labels,
+/// the line and the axis.
+fn render_chart(ui: &MainWindow, data: &[(chrono::NaiveDate, i64)], shown: i32) {
+    SHOWN_PERIOD.set(Some(shown));
+    let period = chart_period_from_index(shown);
     let days = period.days();
-    let today = meditate_core::time::today_local();
-    let totals = meditate_core::db::get_daily_totals_since_from_db(&db, period.window_start(today))
-        .unwrap_or_default();
-    let data = meditate_core::date_math::chart_series(&totals, today, period);
     let series: Vec<i64> = data.iter().map(|(_, d)| *d).collect();
     let ticks = meditate_core::date_math::chart_y_axis_ticks(&series);
-    let months: Vec<u32> = data
-        .iter()
-        .map(|(d, _)| d.get(5..7).and_then(|s| s.parse().ok()).unwrap_or(0))
+    let bars: Vec<f32> = series.iter().map(|v| (*v as f32 / ticks.max as f32).clamp(0.0, 1.0)).collect();
+    let labels: Vec<ChartLabel> = meditate_core::date_math::chart_x_labels(data, period)
+        .into_iter()
+        .map(|l| ChartLabel { text: chart_x_label(l).into(), index: l.index as i32, span: l.span as i32 })
         .collect();
-
-    let bars: Vec<ChartBar> = data
-        .iter()
-        .enumerate()
-        .map(|(i, (date_str, v))| ChartBar {
-            ratio: (*v as f32 / ticks.max as f32).clamp(0.0, 1.0),
-            label: chart_x_label(date_str, i, days, &months).into(),
-        })
-        .collect();
+    put_rows(ui.get_stat_chart_labels(), labels, |m| ui.set_stat_chart_labels(m));
 
     // Line + area SVG paths (S-5b) in the plot's own pixel
     // coords (BF-1): the Slint Path viewbox is pinned to the
@@ -2094,8 +2061,8 @@ fn refresh_chart(ui: &MainWindow) {
         let py = |r: f32| vbh - r.clamp(0.0, 1.0) * vbh;
         let mut line = String::new();
         let mut area = format!("M {:.2} {:.2}", px(0), vbh);
-        for (i, b) in bars.iter().enumerate() {
-            let (x, y) = (px(i), py(b.ratio));
+        for (i, ratio) in bars.iter().enumerate() {
+            let (x, y) = (px(i), py(*ratio));
             if i == 0 {
                 line.push_str(&format!("M {x:.2} {y:.2}"));
             } else {
@@ -3354,25 +3321,26 @@ fn name_or_unreadable(ui: &MainWindow, read: meditate_core::db::Result<meditate_
 fn names_read<T>(ui: &MainWindow, read: meditate_core::db::Result<T>) -> Option<T> {
     read.map_err(|e| {
         meditate_core::log("bells.names", &format!("failed: {e:?}"));
-        say_names_unreadable(ui);
+        say_unreadable(ui, ui.global::<Tr>().invoke_names_unreadable(), &NAMES_SAYING, names_still_unreadable);
     })
     .ok()
 }
 
 thread_local! {
-    /// A "can't be read" notice is waiting or showing.
-    static SAYING: Cell<bool> = const { Cell::new(false) };
+    /// A "can't be read" notice of its kind is waiting or showing.
+    static NAMES_SAYING: Cell<bool> = const { Cell::new(false) };
+    static STATS_SAYING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// "Sounds and patterns can't be read", once for a refresh that fails
-/// at every row, and only when no other notice (an Undo offer) is up.
-fn say_names_unreadable(ui: &MainWindow) {
-    let text = ui.global::<Tr>().invoke_names_unreadable();
+/// A "can't be read" notice, once for a refresh that fails at every
+/// row, and only when no other notice (an Undo offer) is up. `saying`
+/// is its kind's guard; `due` decides once the snackbar is free.
+fn say_unreadable(ui: &MainWindow, text: slint::SharedString, saying: &'static std::thread::LocalKey<Cell<bool>>, due: fn(&MainWindow) -> bool) {
     let showing = ui.get_snackbar_visible() && ui.get_snackbar_text() == text;
-    if showing || SAYING.replace(true) {
+    if showing || saying.replace(true) {
         return;
     }
-    show_notice_when_free(ui.as_weak(), text, Duration::ZERO, names_still_unreadable);
+    show_notice_when_free(ui.as_weak(), text, Duration::ZERO, due);
 }
 
 /// Whether the waiting "can't be read" notice is still due once the
@@ -3380,7 +3348,7 @@ fn say_names_unreadable(ui: &MainWindow) {
 /// by now (a lock that passed), they are filled in instead of a false
 /// alarm.
 fn names_still_unreadable(ui: &MainWindow) -> bool {
-    SAYING.set(false);
+    NAMES_SAYING.set(false);
     let readable = lock_db().is_some_and(|db| db.list_bell_sounds().is_ok() && meditate_core::db::list_vibration_patterns_from_db(&db).is_ok());
     if readable {
         refresh_bell_rows(ui);
@@ -7813,7 +7781,7 @@ fn build_ui() -> MainWindow {
                 // Daily goal (ST) — seed the Stats group row.
                 let goal_mins = {
                     let Some(db) = lock_db() else { return; };
-                    meditate_core::goal::daily_goal_mins_from_db(&db)
+                    meditate_core::goal::daily_goal_mins_from_db(&db).unwrap_or(meditate_core::goal::DAILY_GOAL_DEFAULT)
                 };
                 ui.set_prefs_goal_mins(goal_mins as i32);
                 ui.set_prefs_bells_as_alarm(bells_as_alarm());

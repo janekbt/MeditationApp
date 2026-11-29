@@ -148,7 +148,7 @@ template $StatsView : Gtk.Widget {
           halign: center;
 
           Adw.Toggle {
-            name: "7d";
+            name: "1w";
             label: _("Week");
           }
           Adw.Toggle {
@@ -225,7 +225,8 @@ template $StatsView : Gtk.Widget {
             Gtk.Label mini_streak_value {
               css-classes: ["title-2", "accent"];
               halign: center;
-              ellipsize: end;
+              wrap: true;
+              justify: center;
               label: "–";
             }
 
@@ -248,7 +249,8 @@ template $StatsView : Gtk.Widget {
             Gtk.Label mini_total_value {
               css-classes: ["title-2"];
               halign: center;
-              ellipsize: end;
+              wrap: true;
+              justify: center;
               label: "–";
             }
 
@@ -269,7 +271,8 @@ template $StatsView : Gtk.Widget {
             Gtk.Label mini_sessions_value {
               css-classes: ["title-2"];
               halign: center;
-              ellipsize: end;
+              wrap: true;
+              justify: center;
               label: "–";
             }
 

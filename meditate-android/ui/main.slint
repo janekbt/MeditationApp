@@ -106,6 +106,7 @@ export global Tr {
     public pure function file-too-large() -> string { return @tr("File is larger than 10 MB"); }
     public pure function missing() -> string { return @tr("Missing"); }
     public pure function names-unreadable() -> string { return @tr("Sounds and patterns can't be read"); }
+    public pure function stats-unreadable() -> string { return @tr("Stats can't be read"); }
     public pure function preset-unreadable() -> string { return @tr("This preset can't be read"); }
     public pure function no-audio-track() -> string { return @tr("This file has no audio track"); }
     public pure function recovered-min(n: int) -> string { return @tr("Recovered {} min session", n); }
@@ -470,9 +471,12 @@ export struct LabelTotalRow {
 // `meditate-gtk/src/stats/imp.rs:677 / :742`; the GTK shell
 // custom-paints with Cairo, here each bar is a declarative
 // bottom-anchored Rectangle.
-export struct ChartBar {
-    ratio: float,
-    label: string,
+// A label under the chart: at bar `index`, covering `span` bars up to
+// the next label, so a long one has room (#462).
+export struct ChartLabel {
+    text: string,
+    index: int,
+    span: int,
 }
 
 // One cell of the 13×7 contribution heatmap. `level` 0..4 is
@@ -3503,7 +3507,8 @@ export component MainWindow inherits Window {
     // on a pick and Rust recomputes `stat-chart-bars` +
     // y-axis labels. Mirrors GTK's `period_toggle_group` +
     // `reload_chart` at `meditate-gtk/src/stats/imp.rs:437`.
-    in property <[ChartBar]> stat-chart-bars: [];
+    in property <[float]> stat-chart-bars: [];
+    in property <[ChartLabel]> stat-chart-labels: [];
     in property <string> stat-chart-ymax: "0m";
     in property <string> stat-chart-ymid: "0m";
     // Axis caption — "MINUTES / DAY" | "… / WEEK" | "… /
@@ -4587,7 +4592,7 @@ export component MainWindow inherits Window {
                             font-weight: 700;
                             color: MaterialPalette.on-surface;
                             horizontal-alignment: left;
-                            overflow: elide;
+                            wrap: word-wrap;
                         }
                         Text {
                             text: root.stat-goal-sub;
@@ -4773,7 +4778,7 @@ export component MainWindow inherits Window {
                 // GTK's `period_toggle_group` + chart_card at
                 // `meditate-gtk/data/ui/stats_view.blp:143`.
                 // The bar plot is declarative here (one bottom-
-                // anchored Rectangle per `ChartBar`) rather than
+                // anchored Rectangle per bar) rather than
                 // Cairo-painted; the line variant is S-5b.
                 VerticalLayout {
                     spacing: 12px;
@@ -4889,14 +4894,14 @@ export component MainWindow inherits Window {
                                         // Bars (kind 0).
                                         if root.stat-chart-kind == 0 : HorizontalLayout {
                                             spacing: 2px;
-                                            for bar in root.stat-chart-bars : Rectangle {
+                                            for ratio in root.stat-chart-bars : Rectangle {
                                                 horizontal-stretch: 1;
                                                 bar-rect := Rectangle {
                                                     width: parent.width * 0.7;
                                                     x: (parent.width - self.width) / 2;
-                                                    height: bar.ratio <= 0
+                                                    height: ratio <= 0
                                                         ? 0px
-                                                        : max(3px, parent.height * bar.ratio);
+                                                        : max(3px, parent.height * ratio);
                                                     y: parent.height - self.height;
                                                     border-radius: 2px;
                                                     background: MaterialPalette.primary;
@@ -4933,18 +4938,29 @@ export component MainWindow inherits Window {
                                         }
                                     }
 
-                                    // X-axis labels — sparse;
-                                    // Rust emits "" for slots
-                                    // GTK would leave blank.
-                                    HorizontalLayout {
-                                        spacing: 2px;
-                                        for bar in root.stat-chart-bars : Text {
-                                            horizontal-stretch: 1;
-                                            text: bar.label;
+                                    // X-axis labels, placed on the
+                                    // bars' own slots (the bar row's
+                                    // 2px spacing); one spans its bars
+                                    // up to the next label.
+                                    Rectangle {
+                                        // As tall as a label in this
+                                        // language's font.
+                                        height: label-sample.preferred-height;
+                                        label-sample := Text {
+                                            text: "Ag9月";
+                                            font-size: 9px;
+                                            visible: false;
+                                        }
+                                        property <int> n: max(1, root.stat-chart-bars.length);
+                                        property <length> slot: (self.width - 2px * (self.n - 1)) / self.n;
+                                        for label in root.stat-chart-labels : Text {
+                                            x: label.index * (parent.slot + 2px);
+                                            y: 0;
+                                            width: label.span * parent.slot + (label.span - 1) * 2px;
+                                            text: label.text;
                                             font-size: 9px;
                                             color: MaterialPalette.on-surface-variant;
-                                            horizontal-alignment: center;
-                                            overflow: elide;
+                                            horizontal-alignment: label.span == 1 ? center : left;
                                         }
                                     }
                                 }
@@ -4980,7 +4996,7 @@ export component MainWindow inherits Window {
                                 font-size: 22px;
                                 font-weight: 700;
                                 horizontal-alignment: center;
-                                overflow: elide;
+                                wrap: word-wrap;
                                 // GTK tints only the streak value
                                 // with `.accent`; mirror with the
                                 // Material primary colour.
@@ -5041,12 +5057,14 @@ export component MainWindow inherits Window {
                                         font-weight: 700;
                                         color: MaterialPalette.on-surface;
                                         horizontal-alignment: left;
+                                        wrap: word-wrap;
                                     }
                                     Text {
                                         text: row.subtitle;
                                         font-size: 13px;
                                         color: MaterialPalette.on-surface-variant;
                                         horizontal-alignment: left;
+                                        wrap: word-wrap;
                                     }
                                 }
                             }

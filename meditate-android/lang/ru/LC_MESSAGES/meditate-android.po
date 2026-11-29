@@ -1315,6 +1315,9 @@ msgstr "Это название уже используется"
 msgid "Sounds and patterns can't be read"
 msgstr "Не удаётся прочитать звуки и шаблоны"
 
+msgid "Stats can't be read"
+msgstr "Не удаётся прочитать статистику"
+
 msgid "This preset can't be read"
 msgstr "Не удаётся прочитать этот пресет"
 

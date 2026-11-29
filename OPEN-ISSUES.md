@@ -124,20 +124,6 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 
 Each is fixed in the REFACTORING package that rewrites its code, not before (2026-11-11). Under each package, the refactor item that covers it.
 
-### P9. Stats and Log
-
-With #297:
-
-#### #308 A failed read shows on the Stats page as "no data"
-- Where: `insights.rs:55-80` turns every read error into 0 or empty (`unwrap_or_default`, `unwrap_or(0)`), not even logged; `goal::today_from_db` the same.
-- Scenario: the database is locked at refresh; Stats shows an empty history or a 0-minute goal ring as if the user had never meditated.
-- Fix: return the error and show it; do with #297. Same class as #291 and #251.
-- From K3 (2026-11-10, maintainer: with #308), the same class at other reads:
-  - Session start (#291's other half): `bells.rs` `session_bells_from_db` reads the interval bells with `unwrap_or_default`, so a failed read starts a session with no interval bells, silently; `SessionSettings::from_db` reads every other setting the same way.
-  - Setup's loaded values: a failed read at a page load puts defaults into the shell's state, and the next write starts from them. (Box Breath: a step, a length and "Save current setup" start from the stored pattern in both apps since one-breath-rule, 2026-11-27; the tiles still show 4-4-4-4 after a failed load.) Both apps: a failed read of the Timer length leaves 10 minutes in the length cell, which "Save current setup" and a preset tap's Undo snapshot then store.
-  - The active-preset check: `preset_config::active_presets` logs an unreadable setup (`preset.active`) and shows no preset active, with no message.
-- Package split: the Stats page with #297 (P9); the K3 sub-bullets (session start, Setup's loaded values, the active-preset check) with #502, readers that return `Result` (P15).
-
 ### P11. Startup
 
 With #228:
@@ -185,6 +171,14 @@ With #338 (one core `retry_now()` for "Sync Now" in both apps):
 - Scenario: the write fails (locked or full database); the sync runs and the popover keeps saying "Some files weren't synced" with nothing saying why. Fix: show "Save failed" as GTK does, or a core `retry_now()` (#338).
 
 ### P15. Core speed and smaller ones
+
+With #502:
+
+#### #308 A failed read shows defaults as if they were stored
+- The Stats page says "Stats can't be read" since stats-reads (2026-11-29). The same class at other reads, from K3 (2026-11-10, maintainer: with #308):
+  - Session start (#291's other half): `bells.rs` `session_bells_from_db` reads the interval bells with `unwrap_or_default`, so a failed read starts a session with no interval bells, silently; `SessionSettings::from_db` reads every other setting the same way.
+  - Setup's loaded values: a failed read at a page load puts defaults into the shell's state, and the next write starts from them. (Box Breath: a step, a length and "Save current setup" start from the stored pattern in both apps since one-breath-rule, 2026-11-27; the tiles still show 4-4-4-4 after a failed load.) Both apps: a failed read of the Timer length leaves 10 minutes in the length cell, which "Save current setup" and a preset tap's Undo snapshot then store.
+  - The active-preset check: `preset_config::active_presets` logs an unreadable setup (`preset.active`) and shows no preset active, with no message.
 
 With #504:
 
@@ -338,16 +332,15 @@ What breaks when Android rebuilds the screen, and the home-screen widget. #445 n
 - Fix what the first run lists: wrap, give the slot room, or shorten the translation; never "…". Changing how buttons are arranged (stacking them, moving them) is the last resort and needs Janek's yes each time (2026-10-18).
 
 ### #434 Long Log notes end in "…", a glyph the phone's font lacks
-- `truncate_note_for_card` (1113-1122) cuts notes over 120 characters and appends "…"; the test (1280-1284) pins it. On the FP5 the card ends in a box. Against both Android text rules. GTK cuts the same notes with `lines: 2; ellipsize: end`. Decide whether a card preview may be cut (then elide in Slint, #433) or must show in full. Same class: #452 (widget), #462 (Setup and Stats). The comment at main.slint 4402-4411 describes a clip wrapper that does not exist (#461).
+- `truncate_note_for_card` (1113-1122) cuts notes over 120 characters and appends "…"; the test (1280-1284) pins it. On the FP5 the card ends in a box. Against both Android text rules. GTK cuts the same notes with `lines: 2; ellipsize: end`. Decide whether a card preview may be cut (then elide in Slint, #433) or must show in full. Same class: #452 (widget), #462 (Setup and the Log). The comment at main.slint 4402-4411 describes a clip wrapper that does not exist (#461).
 
 ### #452 Widget rows cut long names with "…"
 - `res/layout/widget_item.xml:22-23, 31-32` (`maxLines="1"`, `ellipsize="end"`). A long preset name or a German subtitle is cut on the home screen. Same class as #434, #462.
 
-### #462 Setup and Stats cut text with "…"
-- Where: `overflow: elide` at 4023 (the Guided current file name), 4177 (the empty-starred hint), 4666 (the daily-goal line, 20px bold), 5023 (chart x-axis labels, 9px) and 5059 (the mini-stat values, 22px bold in a third of the width).
-- Scenario: Guided with no starred file on a 360 px phone shows "Tap Open File then Import File, or st..." in every language, and never says where to star; German Total "123 Std 45 Min" and the goal "1 Std 48 Min / 2 Std 30 Min" are cut; a long file name ends in a box on the FP5. Widths are estimates from font size, not measured.
-- Also without wrap and clipped by BoxedList's `clip: true`: the BY LABEL row name (5115) and the Log section date (4386), so a long label name is cut silently (plausible).
-- Fix: wrap or stack each (the mini-stats could stack value over caption); the current-file row's fixed `height: 64px` (4008) becomes a minimum so a wrapping subtitle fits. Same class: #434, #452.
+### #462 Setup and the Log cut text with "…"
+- Where: `overflow: elide` at the Guided current file name and the empty-starred hint (Setup); the Log section date has no wrap. (The Stats page's goal line, chart labels, tile values and BY LABEL rows show in full since stats-reads, 2026-11-29.)
+- Scenario: Guided with no starred file on a 360 px phone shows "Tap Open File then Import File, or st..." in every language, and never says where to star; a long file name ends in a box on the FP5. Widths are estimates from font size, not measured.
+- Fix: wrap each; the current-file row's fixed `height: 64px` becomes a minimum so a wrapping subtitle fits. Same class: #434, #452.
 
 ### #463 The bell volume reveal can clip its own content (plausible)
 - RevealVolume opens to a hand-summed `full-height: 105px` (2090) instead of measuring; a translation that wraps "Volume", or a bigger system font, is cut at the bottom. Fixed by #453's measured `Reveal`.

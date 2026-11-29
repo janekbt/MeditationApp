@@ -78,6 +78,10 @@ counted only when the outermost write commits. A write that would
 change nothing reads first and takes no lock where it runs at every
 start or on every Setup refresh (the seeds, crash recovery, a phase
 edit).
+Reads that must agree run in `Database::snapshot`, one read
+transaction: the Stats page (`insights::stats_page_from_db`) reads the
+day totals once and the rest in the same snapshot, so a sync's commit
+lands in all of its figures or in none.
 
 One table is not a cache and writes no events: `local_guided_files`,
 the Guided Local Folder's files (length, star, play count, and

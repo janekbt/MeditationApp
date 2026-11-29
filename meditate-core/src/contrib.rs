@@ -25,10 +25,8 @@ pub(crate) const CONTRIB_ROWS: usize = 7;
 /// `level == 4` gets the goal-exceeded glyph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContribCell {
-    /// ISO-formatted date string the cell represents. Carried so the
-    /// shell's accessible-name composer can re-format via its native
-    /// datetime API.
-    pub date_iso: String,
+    /// The day the cell represents, for the shell's accessible name.
+    pub date: NaiveDate,
     /// `true` for any date strictly later than `today` — the shell
     /// renders these dimmed and skips the level/glyph logic.
     pub is_future: bool,
@@ -95,7 +93,7 @@ pub fn build_grid(
                 minutes_to_level(mins, daily_goal_mins)
             };
             cells.push(ContribCell {
-                date_iso: date.format("%Y-%m-%d").to_string(),
+                date,
                 is_future,
                 is_today,
                 mins,
@@ -119,7 +117,7 @@ mod tests {
         // The Log shows a 40 s session as "1 min" (#55).
         let totals = HashMap::from([(iso("2026-05-10"), 40)]);
         let cells = build_grid(iso("2026-05-11"), 1, &totals, 20);
-        let cell = cells.iter().find(|c| c.date_iso == "2026-05-10").unwrap();
+        let cell = cells.iter().find(|c| c.date == iso("2026-05-10")).unwrap();
         assert_eq!(cell.mins, 1);
         assert_eq!(cell.level, 1);
     }
@@ -137,7 +135,7 @@ mod tests {
         // is 2026-05-11 itself; 12 weeks earlier is 2026-02-16.
         let totals = HashMap::new();
         let cells = build_grid(iso("2026-05-11"), 1, &totals, 21);
-        assert_eq!(cells[0].date_iso, "2026-02-16");
+        assert_eq!(cells[0].date, iso("2026-02-16"));
     }
 
     #[test]
@@ -148,7 +146,7 @@ mod tests {
         let totals = HashMap::new();
         let cells = build_grid(iso("2026-05-11"), 1, &totals, 21);
         assert!(cells[84].is_today, "today must be at expected slot");
-        assert_eq!(cells[84].date_iso, "2026-05-11");
+        assert_eq!(cells[84].date, iso("2026-05-11"));
     }
 
     #[test]
@@ -158,7 +156,7 @@ mod tests {
         let totals = HashMap::new();
         let cells = build_grid(iso("2026-05-11"), 1, &totals, 21);
         for cell in &cells[85..=90] {
-            assert!(cell.is_future, "{} should be future", cell.date_iso);
+            assert!(cell.is_future, "{} should be future", cell.date);
             assert_eq!(cell.level, 0);
             assert_eq!(cell.mins, 0);
         }
@@ -196,6 +194,6 @@ mod tests {
         let totals = HashMap::new();
         let cells = build_grid(iso("2026-05-11"), 7, &totals, 21);
         assert!(cells[85].is_today);
-        assert_eq!(cells[84].date_iso, "2026-05-10"); // Sunday at row 0
+        assert_eq!(cells[84].date, iso("2026-05-10")); // Sunday at row 0
     }
 }

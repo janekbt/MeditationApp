@@ -88,17 +88,15 @@ pub fn days_since_week_start(today_dow: i32, week_start_dow: i32) -> i32 {
 /// Mon–Wed of the previous week, or Mon–Tue while today has less
 /// than a rounded minute.
 ///
-/// `daily_totals` is a list of `(YYYY-MM-DD, seconds)` pairs in any
-/// order; this helper maps it internally. `now_unix` is the
-/// reference moment as a Unix timestamp (UTC seconds); chrono::Local
-/// converts it to local-time day-of-week + date keys.
+/// `daily_totals` is a list of `(day, seconds)` pairs in any order;
+/// `now_unix` is the reference moment, read in local time.
 pub fn week_over_week(
-    daily_totals: &[(String, i64)],
+    daily_totals: &[(chrono::NaiveDate, i64)],
     now_unix: i64,
     week_start_dow: i32,
 ) -> (i64, i64) {
     use chrono::{Datelike, Duration, TimeZone};
-    let map: HashMap<&str, i64> = daily_totals.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    let map: HashMap<chrono::NaiveDate, i64> = daily_totals.iter().copied().collect();
     let Some(now) = chrono::Local.timestamp_opt(now_unix, 0).single() else {
         return (0, 0);
     };
@@ -106,70 +104,60 @@ pub fn week_over_week(
     let today = now.date_naive();
     // Today joins once it has a minute of practice (#59); before that a
     // full day last week would face an empty morning.
-    let today_key = today.format("%Y-%m-%d").to_string();
-    let today_counts = map.get(today_key.as_str()).copied().unwrap_or(0) >= 30;
+    let today_counts = map.get(&today).copied().unwrap_or(0) >= 30;
     let first = if today_counts { 0 } else { -1 };
     let days = days_since_week_start(today_dow, week_start_dow) + 1 + first;
     let sum_range = |start_offset: i32| -> i64 {
         (0..days)
-            .filter_map(|i| {
-                let offset = i64::from(start_offset - i);
-                let dt = today.checked_add_signed(Duration::days(offset))?;
-                let key = dt.format("%Y-%m-%d").to_string();
-                Some(map.get(key.as_str()).copied().unwrap_or(0))
-            })
+            .filter_map(|i| today.checked_add_signed(Duration::days(i64::from(start_offset - i))))
+            .map(|d| map.get(&d).copied().unwrap_or(0))
             .sum()
     };
     (sum_range(first), sum_range(first - 7))
 }
 
-/// X-axis label decision for the stats chart at bar `i`. The shell
-/// maps each variant to its native locale-aware rendering (gtk uses
-/// `glib::DateTime::format`, Android uses its native formatter).
-/// `Empty` means render nothing at this bar (label thinning).
+/// What a chart label shows. The shell renders each in its locale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XLabelKind {
-    /// Localised weekday name (Mon / Tue / …). Used in the 7-day view.
+    /// Localised weekday name (Mon / Tue / …). The 7-day view.
     Weekday,
-    /// Localised month abbreviation + day-of-month (e.g. "Apr 17").
-    /// Used in the 28-day view at every 7th bar.
+    /// Localised month abbreviation and day ("Apr 17"). The 28-day
+    /// view, every 7th bar.
     MonthShortDay,
-    /// Single-letter month code (J/F/M/A/M/J/J/A/S/O/N/D).
-    /// Used on longer views when the month changes from the
-    /// previous bar.
+    /// The month's letter (or number), where the month changes.
+    /// The longer views.
     MonthLetter,
-    /// Render nothing at this bar.
-    Empty,
 }
 
-/// Pick the right `XLabelKind` for bar `i` in a chart covering
-/// `days` total. `months` is the month-number (1..=12) of each
-/// bar, in display order — the longer-view branch consults it to
-/// detect month-change transitions.
-pub fn x_label_kind(i: usize, days: u32, months: &[u32]) -> XLabelKind {
-    match days {
-        7 => XLabelKind::Weekday,
-        28 => {
-            if i % 7 == 0 {
-                XLabelKind::MonthShortDay
-            } else {
-                XLabelKind::Empty
+/// One label under the chart: it sits at bar `index` and covers `span`
+/// bars, up to the next label, so a long one has room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct XLabel {
+    pub index: usize,
+    pub span: usize,
+    pub date: chrono::NaiveDate,
+    pub kind: XLabelKind,
+}
+
+/// The labels under the chart's `bars` of `period`.
+pub fn chart_x_labels(bars: &[(chrono::NaiveDate, i64)], period: ChartPeriod) -> Vec<XLabel> {
+    use chrono::Datelike;
+    let mut labels: Vec<XLabel> = Vec::new();
+    for (index, &(date, _)) in bars.iter().enumerate() {
+        let kind = match period {
+            ChartPeriod::Week => Some(XLabelKind::Weekday),
+            ChartPeriod::FourWeeks => (index % 7 == 0).then_some(XLabelKind::MonthShortDay),
+            ChartPeriod::ThreeMonths | ChartPeriod::OneYear => {
+                (index == 0 || bars[index - 1].0.month() != date.month()).then_some(XLabelKind::MonthLetter)
             }
-        }
-        _ => {
-            let cur = months.get(i).copied().unwrap_or(0);
-            let prev = if i == 0 {
-                0
-            } else {
-                months.get(i - 1).copied().unwrap_or(0)
-            };
-            if cur != prev {
-                XLabelKind::MonthLetter
-            } else {
-                XLabelKind::Empty
-            }
+        };
+        match (kind, labels.last_mut()) {
+            (Some(kind), _) => labels.push(XLabel { index, span: 1, date, kind }),
+            (None, Some(last)) => last.span += 1,
+            (None, None) => {}
         }
     }
+    labels
 }
 
 /// A `MonthLetter` label from the locale's month name: its leading
@@ -249,57 +237,36 @@ pub fn chart_series(
     totals: &[(chrono::NaiveDate, i64)],
     today: chrono::NaiveDate,
     period: ChartPeriod,
-) -> Vec<(String, i64)> {
+) -> Vec<(chrono::NaiveDate, i64)> {
     let map: HashMap<chrono::NaiveDate, i64> = totals.iter().copied().collect();
-    let daily: Vec<(String, i64)> = period
+    let daily: Vec<_> = period
         .window_start(today)
         .iter_days()
         .take_while(|d| *d <= today)
-        .map(|d| (d.format("%Y-%m-%d").to_string(), map.get(&d).copied().unwrap_or(0)))
+        .map(|d| (d, map.get(&d).copied().unwrap_or(0)))
         .collect();
     aggregate_for_chart_period(&daily, period.days())
 }
 
-/// Roll a `(YYYY-MM-DD, secs)` daily series up into the granularity
-/// the stats chart wants for `days`:
-///
-/// - `days >= 365`: collapse into months (same `YYYY-MM` prefix).
-///   Each month-bar carries the sum of every day in that month
-///   plus a representative date_str (the first day seen).
-/// - `days >= 90`: collapse into chunks of 7 (weeks). The chunk's
-///   first date_str represents the week.
-/// - otherwise: daily, untouched.
-///
-/// Caller passes the dense daily series (with zero-filled gaps).
-/// Returns owned `(String, i64)` rows in display order.
+/// Roll a dense daily series up into the granularity the stats chart
+/// wants for `days`: months for a year (each bar dated by its first
+/// day seen), chunks of 7 days from 90 days, else daily.
 pub fn aggregate_for_chart_period(
-    daily: &[(String, i64)],
+    daily: &[(chrono::NaiveDate, i64)],
     days: u32,
-) -> Vec<(String, i64)> {
+) -> Vec<(chrono::NaiveDate, i64)> {
+    use chrono::Datelike;
     if days >= 365 {
-        let mut months: Vec<(String, i64)> = Vec::new();
-        for (date_str, dur) in daily {
-            // Month-key match — both keys are YYYY-MM-DD so the
-            // first 7 chars are YYYY-MM.
-            let same = months
-                .last()
-                .is_some_and(|(k, _)| k.len() >= 7 && date_str.len() >= 7 && k[..7] == date_str[..7]);
-            if same {
-                months.last_mut().unwrap().1 += dur;
-            } else {
-                months.push((date_str.clone(), *dur));
+        let mut months: Vec<(chrono::NaiveDate, i64)> = Vec::new();
+        for &(day, secs) in daily {
+            match months.last_mut() {
+                Some((first, sum)) if (first.year(), first.month()) == (day.year(), day.month()) => *sum += secs,
+                _ => months.push((day, secs)),
             }
         }
         months
     } else if days >= 90 {
-        daily
-            .chunks(7)
-            .map(|c| {
-                let key = c.first().map(|(k, _)| k.clone()).unwrap_or_default();
-                let sum = c.iter().map(|(_, d)| d).sum();
-                (key, sum)
-            })
-            .collect()
+        daily.chunks(7).map(|c| (c[0].0, c.iter().map(|(_, s)| s).sum())).collect()
     } else {
         daily.to_vec()
     }
@@ -416,41 +383,32 @@ mod tests {
     }
 
     #[test]
-    fn x_label_kind_seven_day_view_always_weekday() {
-        for i in 0..7 {
-            assert_eq!(x_label_kind(i, 7, &[]), XLabelKind::Weekday);
-        }
+    fn each_chart_label_reaches_to_the_next_one() {
+        let today = ymd(2026, 10, 9);
+        let bars = chart_series(&[], today, ChartPeriod::FourWeeks);
+        let labels = chart_x_labels(&bars, ChartPeriod::FourWeeks);
+        let got: Vec<_> = labels.iter().map(|l| (l.index, l.span, l.date, l.kind)).collect();
+        assert_eq!(got, [
+            (0, 7, ymd(2026, 9, 12), XLabelKind::MonthShortDay),
+            (7, 7, ymd(2026, 9, 19), XLabelKind::MonthShortDay),
+            (14, 7, ymd(2026, 9, 26), XLabelKind::MonthShortDay),
+            (21, 7, ymd(2026, 10, 3), XLabelKind::MonthShortDay),
+        ]);
     }
 
     #[test]
-    fn x_label_kind_28_day_view_every_seventh_bar() {
-        assert_eq!(x_label_kind(0, 28, &[]), XLabelKind::MonthShortDay);
-        assert_eq!(x_label_kind(6, 28, &[]), XLabelKind::Empty);
-        assert_eq!(x_label_kind(7, 28, &[]), XLabelKind::MonthShortDay);
-        assert_eq!(x_label_kind(14, 28, &[]), XLabelKind::MonthShortDay);
-        assert_eq!(x_label_kind(15, 28, &[]), XLabelKind::Empty);
-    }
-
-    #[test]
-    fn x_label_kind_long_view_letters_on_month_change() {
-        // 90-day view (or any other != 7, 28). Month numbers per bar.
-        // April for the first three bars, then May.
-        let months = [4u32, 4, 4, 5, 5, 5, 5];
-        assert_eq!(x_label_kind(0, 90, &months), XLabelKind::MonthLetter);
-        assert_eq!(x_label_kind(1, 90, &months), XLabelKind::Empty);
-        assert_eq!(x_label_kind(2, 90, &months), XLabelKind::Empty);
-        // Month change at bar 3.
-        assert_eq!(x_label_kind(3, 90, &months), XLabelKind::MonthLetter);
-        assert_eq!(x_label_kind(4, 90, &months), XLabelKind::Empty);
-    }
-
-    #[test]
-    fn x_label_kind_long_view_first_bar_always_labelled() {
-        // The prev-month sentinel (0) at i==0 always trips a "month
-        // change", so the first bar of a long view always gets the
-        // month-letter — caller doesn't need a special case.
-        let months = [4u32, 4, 4];
-        assert_eq!(x_label_kind(0, 365, &months), XLabelKind::MonthLetter);
+    fn the_week_labels_every_day_and_the_long_views_each_month() {
+        let today = ymd(2026, 10, 9);
+        let week = chart_x_labels(&chart_series(&[], today, ChartPeriod::Week), ChartPeriod::Week);
+        assert_eq!(week.len(), 7);
+        assert!(week.iter().all(|l| l.span == 1 && l.kind == XLabelKind::Weekday));
+        // 13 weekly bars from 2026-07-11: July 3, August 5, September 4, October 1.
+        let quarter = chart_x_labels(&chart_series(&[], today, ChartPeriod::ThreeMonths), ChartPeriod::ThreeMonths);
+        let got: Vec<_> = quarter.iter().map(|l| (l.index, l.span, l.kind)).collect();
+        assert_eq!(got, [(0, 3, XLabelKind::MonthLetter), (3, 5, XLabelKind::MonthLetter), (8, 4, XLabelKind::MonthLetter), (12, 1, XLabelKind::MonthLetter)]);
+        let year = chart_x_labels(&chart_series(&[], today, ChartPeriod::OneYear), ChartPeriod::OneYear);
+        assert_eq!(year.len(), 12);
+        assert!(year.iter().all(|l| l.span == 1));
     }
 
     // ── ChartPeriod ───────────────────────────────────────────────────
@@ -502,19 +460,19 @@ mod tests {
             (ymd(2026, 10, 12), 999), // after today
         ];
         let bars = chart_series(&totals, ymd(2026, 10, 9), ChartPeriod::OneYear);
-        let keys: Vec<&str> = bars.iter().map(|(k, _)| &k[..7]).collect();
+        let keys: Vec<String> = bars.iter().map(|(k, _)| k.format("%Y-%m").to_string()).collect();
         assert_eq!(keys, [
             "2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04",
             "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10",
         ]);
-        assert_eq!(bars[0].0, "2025-11-01");
+        assert_eq!(bars[0].0, ymd(2025, 11, 1));
         let secs: Vec<i64> = bars.iter().map(|(_, v)| *v).collect();
         assert_eq!(secs, [100, 0, 0, 0, 600, 0, 0, 0, 0, 0, 0, 30]);
 
         let jan = chart_series(&[], ymd(2026, 1, 31), ChartPeriod::OneYear);
         assert_eq!(jan.len(), 12);
-        assert_eq!(jan[0].0, "2025-02-01");
-        assert_eq!(jan[11].0, "2026-01-01");
+        assert_eq!(jan[0].0, ymd(2025, 2, 1));
+        assert_eq!(jan[11].0, ymd(2026, 1, 1));
     }
 
     #[test]
@@ -522,28 +480,28 @@ mod tests {
         let totals = [(ymd(2026, 10, 2), 7), (ymd(2026, 10, 3), 5), (ymd(2026, 10, 9), 9)];
         let bars = chart_series(&totals, ymd(2026, 10, 9), ChartPeriod::Week);
         assert_eq!(bars, vec![
-            ("2026-10-03".to_string(), 5),
-            ("2026-10-04".to_string(), 0),
-            ("2026-10-05".to_string(), 0),
-            ("2026-10-06".to_string(), 0),
-            ("2026-10-07".to_string(), 0),
-            ("2026-10-08".to_string(), 0),
-            ("2026-10-09".to_string(), 9),
+            (ymd(2026, 10, 3), 5),
+            (ymd(2026, 10, 4), 0),
+            (ymd(2026, 10, 5), 0),
+            (ymd(2026, 10, 6), 0),
+            (ymd(2026, 10, 7), 0),
+            (ymd(2026, 10, 8), 0),
+            (ymd(2026, 10, 9), 9),
         ]);
     }
 
     // ── aggregate_for_chart_period ────────────────────────────────────
 
-    fn daily(rows: &[(&str, i64)]) -> Vec<(String, i64)> {
-        rows.iter().map(|(d, v)| (d.to_string(), *v)).collect()
+    fn daily(rows: &[(u32, u32, i64)]) -> Vec<(chrono::NaiveDate, i64)> {
+        rows.iter().map(|&(m, d, v)| (ymd(2024, m, d), v)).collect()
     }
 
     #[test]
     fn aggregate_short_periods_stay_daily() {
         let rows = daily(&[
-            ("2024-04-15", 10),
-            ("2024-04-16", 20),
-            ("2024-04-17", 30),
+            (4, 15, 10),
+            (4, 16, 20),
+            (4, 17, 30),
         ]);
         assert_eq!(aggregate_for_chart_period(&rows, 7), rows);
         assert_eq!(aggregate_for_chart_period(&rows, 28), rows);
@@ -551,30 +509,21 @@ mod tests {
 
     #[test]
     fn aggregate_three_month_view_chunks_into_weeks_of_seven() {
-        let mut rows: Vec<(String, i64)> = Vec::new();
-        for i in 0..14 {
-            rows.push((format!("2024-04-{:02}", i + 1), 10));
-        }
+        let rows: Vec<_> = (1..=14).map(|d| (ymd(2024, 4, d), 10)).collect();
         let out = aggregate_for_chart_period(&rows, 90);
         // 14 days → 2 weeks → 2 rows of 70 each.
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].1, 70);
         assert_eq!(out[1].1, 70);
         // Key of each chunk is the first day of the week.
-        assert_eq!(out[0].0, "2024-04-01");
-        assert_eq!(out[1].0, "2024-04-08");
+        assert_eq!(out[0].0, ymd(2024, 4, 1));
+        assert_eq!(out[1].0, ymd(2024, 4, 8));
     }
 
     #[test]
     fn aggregate_one_year_view_collapses_into_months() {
-        let mut rows: Vec<(String, i64)> = Vec::new();
-        // 5 days in April + 3 days in May.
-        for d in 28..=30 {
-            rows.push((format!("2024-04-{d}"), 10));
-        }
-        for d in 1..=3 {
-            rows.push((format!("2024-05-0{d}"), 20));
-        }
+        // 3 days in April + 3 days in May.
+        let rows: Vec<_> = (28..=30).map(|d| (ymd(2024, 4, d), 10)).chain((1..=3).map(|d| (ymd(2024, 5, d), 20))).collect();
         let out = aggregate_for_chart_period(&rows, 365);
         assert_eq!(out.len(), 2);
         // First month: 3 × 10 = 30. Second: 3 × 20 = 60.
@@ -606,14 +555,14 @@ mod tests {
         let now_unix = now.timestamp();
 
         let totals = vec![
-            ("2024-04-15".into(), 100),   // Monday this week
-            ("2024-04-16".into(), 200),   // Tuesday this week
-            ("2024-04-17".into(), 300),   // Wednesday this week (today)
-            ("2024-04-18".into(), 999),   // Thursday — should NOT count
-            ("2024-04-08".into(),  10),   // Monday last week
-            ("2024-04-09".into(),  20),   // Tuesday last week
-            ("2024-04-10".into(),  30),   // Wednesday last week
-            ("2024-04-11".into(), 888),   // Thursday last week — should NOT count
+            (ymd(2024, 4, 15), 100),   // Monday this week
+            (ymd(2024, 4, 16), 200),   // Tuesday this week
+            (ymd(2024, 4, 17), 300),   // Wednesday this week (today)
+            (ymd(2024, 4, 18), 999),   // Thursday — should NOT count
+            (ymd(2024, 4, 8),  10),   // Monday last week
+            (ymd(2024, 4, 9),  20),   // Tuesday last week
+            (ymd(2024, 4, 10),  30),   // Wednesday last week
+            (ymd(2024, 4, 11), 888),   // Thursday last week — should NOT count
         ];
         let (this_week, last_week) = week_over_week(&totals, now_unix, 1);
         assert_eq!(this_week, 600);
@@ -629,14 +578,14 @@ mod tests {
             return;
         };
         let totals = vec![
-            ("2024-04-14".into(),  50),   // Sunday this week
-            ("2024-04-15".into(), 100),   // Monday this week
-            ("2024-04-16".into(), 200),   // Tuesday this week
-            ("2024-04-17".into(),  20),   // today, under 30 s
-            ("2024-04-07".into(),   5),   // Sunday last week
-            ("2024-04-08".into(),  10),   // Monday last week
-            ("2024-04-09".into(),  20),   // Tuesday last week
-            ("2024-04-10".into(),  30),   // Wednesday last week: not yet compared
+            (ymd(2024, 4, 14),  50),   // Sunday this week
+            (ymd(2024, 4, 15), 100),   // Monday this week
+            (ymd(2024, 4, 16), 200),   // Tuesday this week
+            (ymd(2024, 4, 17),  20),   // today, under 30 s
+            (ymd(2024, 4, 7),   5),   // Sunday last week
+            (ymd(2024, 4, 8),  10),   // Monday last week
+            (ymd(2024, 4, 9),  20),   // Tuesday last week
+            (ymd(2024, 4, 10),  30),   // Wednesday last week: not yet compared
         ];
         assert_eq!(week_over_week(&totals, now.timestamp(), 1), (300, 30));
         assert_eq!(week_over_week(&totals, now.timestamp(), 7), (350, 35));

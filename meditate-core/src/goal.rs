@@ -33,13 +33,11 @@ pub const DAILY_GOAL_KEY: &str = "daily_goal_mins";
 
 /// Read the user's persisted daily goal in minutes, falling back to
 /// `DAILY_GOAL_DEFAULT` when the row is missing, unparseable, or
-/// non-positive (a zero goal would collapse the ring math).
-pub fn daily_goal_mins_from_db(db: &Database) -> i64 {
-    db.get_setting(DAILY_GOAL_KEY, &DAILY_GOAL_DEFAULT.to_string())
-        .ok()
-        .and_then(|s| s.parse::<i64>().ok())
-        .filter(|v| *v > 0)
-        .unwrap_or(DAILY_GOAL_DEFAULT)
+/// non-positive (a zero goal would collapse the ring math). A failed
+/// read is an error.
+pub fn daily_goal_mins_from_db(db: &Database) -> crate::db::Result<i64> {
+    let stored = db.get_setting(DAILY_GOAL_KEY, &DAILY_GOAL_DEFAULT.to_string())?;
+    Ok(stored.parse::<i64>().ok().filter(|v| *v > 0).unwrap_or(DAILY_GOAL_DEFAULT))
 }
 
 /// Persist a new daily goal. The shell calls this from its
@@ -80,17 +78,6 @@ pub struct GoalProgress {
     /// zero once goal is met or exceeded.
     pub remaining_mins: i64,
     pub status: GoalStatus,
-}
-
-/// Today's goal progress from the log: only today's sessions count,
-/// not one dated later.
-pub fn today_from_db(db: &Database, today: chrono::NaiveDate) -> GoalProgress {
-    let today_secs = crate::db::get_daily_totals_since_from_db(db, today)
-        .unwrap_or_default()
-        .into_iter()
-        .find_map(|(day, secs)| (day == today).then_some(secs))
-        .unwrap_or(0);
-    compute(today_secs, daily_goal_mins_from_db(db))
 }
 
 /// Compute the daily-goal snapshot from today's elapsed seconds
@@ -149,22 +136,8 @@ mod tests {
         assert!((DAILY_GOAL_MIN..=DAILY_GOAL_MAX).contains(&1));
         let db = Database::open_in_memory().unwrap();
         write_daily_goal_mins(&db, 1).unwrap();
-        assert_eq!(daily_goal_mins_from_db(&db), 1);
+        assert_eq!(daily_goal_mins_from_db(&db).unwrap(), 1);
         assert_eq!(compute(60, 1).status, GoalStatus::Reached);
-    }
-
-    #[test]
-    fn today_from_db_counts_only_today() {
-        // A session dated tomorrow counted toward today's goal (#18).
-        let db = Database::open_in_memory().unwrap();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 4, 27).unwrap();
-        for (day, secs) in [("2026-04-26", 300), ("2026-04-27", 600), ("2026-04-28", 900)] {
-            db.insert_session(&crate::db::Session::timer(format!("{day}T10:00:00"), secs, ""))
-            .unwrap();
-        }
-        let g = today_from_db(&db, today);
-        assert_eq!(g.today_mins, 10);
-        assert_eq!(g.goal_mins, DAILY_GOAL_DEFAULT);
     }
 
     #[test]
@@ -221,20 +194,20 @@ mod tests {
     #[test]
     fn read_daily_goal_falls_back_to_default() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(daily_goal_mins_from_db(&db), DAILY_GOAL_DEFAULT);
+        assert_eq!(daily_goal_mins_from_db(&db).unwrap(), DAILY_GOAL_DEFAULT);
         db.set_setting("daily_goal_mins", "garbage").unwrap();
-        assert_eq!(daily_goal_mins_from_db(&db), DAILY_GOAL_DEFAULT);
+        assert_eq!(daily_goal_mins_from_db(&db).unwrap(), DAILY_GOAL_DEFAULT);
         db.set_setting("daily_goal_mins", "0").unwrap();
-        assert_eq!(daily_goal_mins_from_db(&db), DAILY_GOAL_DEFAULT, "zero filters out");
+        assert_eq!(daily_goal_mins_from_db(&db).unwrap(), DAILY_GOAL_DEFAULT, "zero filters out");
         db.set_setting("daily_goal_mins", "-10").unwrap();
-        assert_eq!(daily_goal_mins_from_db(&db), DAILY_GOAL_DEFAULT, "negative filters out");
+        assert_eq!(daily_goal_mins_from_db(&db).unwrap(), DAILY_GOAL_DEFAULT, "negative filters out");
     }
 
     #[test]
     fn read_daily_goal_returns_persisted_value() {
         let db = Database::open_in_memory().unwrap();
         write_daily_goal_mins(&db, 45).unwrap();
-        assert_eq!(daily_goal_mins_from_db(&db), 45);
+        assert_eq!(daily_goal_mins_from_db(&db).unwrap(), 45);
     }
 
     #[test]
@@ -244,6 +217,6 @@ mod tests {
         // policy — re-entering the goal once is the migration).
         let db = Database::open_in_memory().unwrap();
         db.set_setting("weekly_goal_mins", "700").unwrap();
-        assert_eq!(daily_goal_mins_from_db(&db), DAILY_GOAL_DEFAULT);
+        assert_eq!(daily_goal_mins_from_db(&db).unwrap(), DAILY_GOAL_DEFAULT);
     }
 }

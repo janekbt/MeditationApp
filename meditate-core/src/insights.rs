@@ -29,9 +29,9 @@ pub struct InsightInput {
     pub last_30_secs: i64,
     /// The 30 days before those.
     pub prev_30_secs: i64,
-    /// 14 days of `(YYYY-MM-DD, secs)` rows, oldest first. Used by
-    /// the week-over-week comparison.
-    pub daily_totals: Vec<(String, i64)>,
+    /// 14 days of `(day, secs)` rows, oldest first. Used by the
+    /// week-over-week comparison.
+    pub daily_totals: Vec<(chrono::NaiveDate, i64)>,
     /// Longest single session ever: `(duration_secs, start_unix)`.
     /// `None` when no sessions are stored.
     pub longest: Option<(i64, i64)>,
@@ -46,38 +46,95 @@ pub struct InsightInput {
     pub session_count: i64,
 }
 
-/// Read every insight input from the log for `today`. A failed read
-/// counts as no data, so the cards degrade instead of vanishing.
-pub fn input_from_db(db: &crate::db::Database, today: chrono::NaiveDate) -> InsightInput {
+/// Everything the Stats page shows, read in one pass over the log.
+#[derive(Debug, Clone)]
+pub struct StatsPage {
+    pub input: InsightInput,
+    pub insights: Vec<InsightKey>,
+    pub goal: crate::goal::GoalProgress,
+    pub heatmap: Vec<crate::contrib::ContribCell>,
+    pub chart: Vec<(chrono::NaiveDate, i64)>,
+    /// Every session, a future-dated one too.
+    pub total_secs: i64,
+    pub label_totals: Vec<(String, i64, i64)>,
+}
+
+/// The Stats page at `now_unix`, the chart for `period`, read from one
+/// snapshot. A failed read is an error: the apps say so instead of
+/// showing an empty history.
+pub fn stats_page_from_db(
+    db: &crate::db::Database,
+    now_unix: i64,
+    week_start_dow: i32,
+    period: date_math::ChartPeriod,
+) -> crate::db::Result<StatsPage> {
+    db.snapshot(|| read_page(db, day_of(now_unix), now_unix, week_start_dow, period))
+}
+
+/// The chart alone at `now_unix`, for a period change.
+pub fn chart_from_db(
+    db: &crate::db::Database,
+    now_unix: i64,
+    period: date_math::ChartPeriod,
+) -> crate::db::Result<Vec<(chrono::NaiveDate, i64)>> {
+    let today = day_of(now_unix);
+    Ok(date_math::chart_series(&crate::db::get_daily_totals_since_from_db(db, period.window_start(today))?, today, period))
+}
+
+/// The local day of `now_unix`: one clock read gives every figure its today.
+fn day_of(now_unix: i64) -> chrono::NaiveDate {
+    chrono::DateTime::from_timestamp(now_unix, 0)
+        .map_or_else(crate::time::today_local, |t| t.with_timezone(&chrono::Local).date_naive())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs between the page's first read and the rest, for a test.
+    static BETWEEN_READS: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn read_page(
+    db: &crate::db::Database,
+    today: chrono::NaiveDate,
+    now_unix: i64,
+    week_start_dow: i32,
+    period: date_math::ChartPeriod,
+) -> crate::db::Result<StatsPage> {
     use crate::db as d;
+    let all = d::get_daily_totals_from_db(db)?;
+    #[cfg(test)]
+    BETWEEN_READS.with_borrow(|between| between.as_ref().map(|f| f()));
     let days_ago = |n| today - chrono::Duration::days(n);
-    // 60 days up to today; a session dated later isn't in any window.
-    let totals: Vec<_> = d::get_daily_totals_since_from_db(db, days_ago(59))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(day, _)| *day <= today)
-        .collect();
-    let sum_since = |from, to| -> i64 {
-        totals.iter().filter(|(day, _)| *day >= from && *day < to).map(|(_, secs)| secs).sum()
+    // The days come sorted; `from` on, as a slice.
+    let since = |from| &all[all.partition_point(|(day, _)| *day < from)..];
+    // A session dated later than today is in no window and no streak.
+    let past = &all[..all.partition_point(|(day, _)| *day <= today)];
+    let sum = |from, to| -> i64 { since(from).iter().take_while(|(day, _)| *day <= to).map(|(_, secs)| secs).sum() };
+    let days: Vec<_> = past.iter().map(|(day, _)| *day).collect();
+    let (session_count, total_secs) = d::session_count_and_total_from_db(db)?;
+    let input = InsightInput {
+        current_streak: d::current_streak(&days, today),
+        best_streak: d::best_streak(&days, today),
+        last_30_secs: sum(days_ago(29), today),
+        prev_30_secs: sum(days_ago(59), days_ago(30)),
+        daily_totals: since(days_ago(13)).iter().copied().take_while(|(day, _)| *day <= today).collect(),
+        longest: d::get_longest_session_from_db(db)?.map(|(_, s)| (i64::from(s.duration_secs), s.start_unix())),
+        typical_secs: d::get_median_duration_secs_from_db(db)?.map_or(0, i64::from),
+        avg_secs_7d: sum(days_ago(6), today) / 7,
+        hour_buckets: d::hour_buckets_from_db(db)?,
+        session_count,
     };
-    InsightInput {
-        current_streak: d::get_streak_from_db(db, today).unwrap_or(0),
-        best_streak: d::get_best_streak_from_db(db, today).unwrap_or(0),
-        last_30_secs: sum_since(days_ago(29), today + chrono::Duration::days(1)),
-        prev_30_secs: sum_since(days_ago(59), days_ago(29)),
-        daily_totals: totals
-            .iter()
-            .filter(|(day, _)| *day >= days_ago(13))
-            .map(|(day, secs)| (day.format("%Y-%m-%d").to_string(), *secs))
-            .collect(),
-        longest: d::get_longest_session_from_db(db)
-            .unwrap_or(None)
-            .map(|(_, s)| (i64::from(s.duration_secs), s.start_unix())),
-        typical_secs: d::get_median_duration_secs_from_db(db).unwrap_or(None).map_or(0, i64::from),
-        avg_secs_7d: d::get_running_average_secs_from_db(db, today, 7).unwrap_or(0.0) as i64,
-        hour_buckets: d::hour_buckets_from_db(db).unwrap_or((0, 0, 0)),
-        session_count: d::count_sessions_from_db(db).unwrap_or(0),
-    }
+    let goal = crate::goal::compute(sum(today, today), crate::goal::daily_goal_mins_from_db(db)?);
+    Ok(StatsPage {
+        insights: compute(&input, now_unix, week_start_dow),
+        // 13 weeks reach back past the grid's first cell.
+        heatmap: crate::contrib::build_grid(today, week_start_dow, &since(days_ago(13 * 7)).iter().copied().collect(), goal.goal_mins),
+        chart: date_math::chart_series(since(period.window_start(today)), today, period),
+        total_secs,
+        label_totals: d::label_totals_seconds_from_db(db)?,
+        input,
+        goal,
+    })
 }
 
 /// Typed key the shell renders into a translated card. Variants
@@ -281,7 +338,7 @@ mod tests {
             return;
         };
         let input = InsightInput {
-            daily_totals: vec![("2024-04-08".into(), 1800)],
+            daily_totals: vec![(ymd(2024, 4, 8), 1800)],
             ..baseline()
         };
         let out = compute(&input, now.timestamp(), 1);
@@ -292,31 +349,92 @@ mod tests {
             return;
         };
         let input = InsightInput {
-            daily_totals: vec![("2024-04-07".into(), 1800)],
+            daily_totals: vec![(ymd(2024, 4, 7), 1800)],
             ..baseline()
         };
         let out = compute(&input, sunday.timestamp(), 7);
         assert!(!out.iter().any(|k| matches!(k, InsightKey::WeekOverWeek { .. })), "{out:?}");
     }
 
+    /// Noon of `today`, local time.
+    fn noon(today: chrono::NaiveDate) -> i64 {
+        crate::time::local_naive_to_unix(today.and_hms_opt(12, 0, 0).unwrap())
+    }
+
+    fn page(db: &crate::db::Database, today: chrono::NaiveDate) -> StatsPage {
+        stats_page_from_db(db, noon(today), 1, date_math::ChartPeriod::Week).unwrap()
+    }
+
+    fn ymd(y: i32, m: u32, d: u32) -> chrono::NaiveDate {
+        chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
     #[test]
-    fn input_from_db_reads_the_log() {
-        // Both apps built this by hand; core reads it once.
+    fn the_stats_page_counts_one_history_everywhere() {
         let db = crate::db::Database::open_in_memory().unwrap();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 4, 27).unwrap();
-        for (day, secs) in [("2026-04-26", 300), ("2026-04-27", 1200)] {
-            db.insert_session(&crate::db::Session::timer(format!("{day}T10:00:00"), secs, ""))
-            .unwrap();
+        let empty = page(&db, ymd(2026, 4, 27));
+        assert_eq!(empty.insights, vec![InsightKey::NoData]);
+        assert_eq!(empty.chart.len(), 7);
+        assert!(empty.chart.iter().all(|(_, secs)| *secs == 0));
+        assert_eq!((empty.total_secs, empty.input.session_count, empty.goal.today_mins), (0, 0, 0));
+
+        for (day, secs) in [("2026-04-27", 1200), ("2026-04-26", 600), ("2026-04-25", 300), ("2026-04-20", 900), ("2026-04-28", 5000)] {
+            db.insert_session(&crate::db::Session::timer(format!("{day}T10:00:00"), secs, "")).unwrap();
         }
-        let input = input_from_db(&db, today);
-        assert_eq!(input.current_streak, 2);
-        assert_eq!(input.best_streak, 2);
-        assert_eq!(input.session_count, 2);
-        assert_eq!(input.last_30_secs, 1500);
-        assert_eq!(input.typical_secs, 300);
-        assert_eq!(input.longest.map(|(secs, _)| secs), Some(1200));
-        assert_eq!(input.daily_totals.len(), 2);
-        assert_eq!(input.avg_secs_7d, 1500 / 7);
+        let p = page(&db, ymd(2026, 4, 27));
+        assert_eq!(p.goal.today_mins, 20, "today in the ring");
+        let today_cell = p.heatmap.iter().find(|c| c.is_today).unwrap();
+        assert_eq!(today_cell.mins, 20, "today in the heatmap");
+        assert_eq!(p.heatmap.iter().find(|c| c.date == ymd(2026, 4, 28)).map(|c| (c.is_future, c.mins)), Some((true, 0)));
+        assert_eq!(p.chart.first(), Some(&(ymd(2026, 4, 21), 0)));
+        assert_eq!(p.chart.last(), Some(&(ymd(2026, 4, 27), 1200)), "today on the chart");
+        assert_eq!((p.input.current_streak, p.input.best_streak), (3, 3), "no day after today");
+        assert_eq!(p.input.last_30_secs, 3000, "not tomorrow's session");
+        assert_eq!(p.input.typical_secs, 900);
+        assert_eq!(p.input.avg_secs_7d, 2100 / 7, "the last 7 days");
+        assert_eq!(p.total_secs, 8000, "every session");
+        assert_eq!(p.input.session_count, 5);
+
+        // A start that isn't a date counts in the total and the count,
+        // and in no day.
+        db.insert_session(&crate::db::Session::timer("garbage".into(), 100, "")).unwrap();
+        let q = page(&db, ymd(2026, 4, 27));
+        assert_eq!((q.total_secs, q.input.session_count), (8100, 6), "the tiles cover the same rows");
+        assert_eq!((q.goal.today_mins, &q.chart, q.input.best_streak), (20, &p.chart, 3), "no day got it");
+    }
+
+    #[test]
+    fn a_sync_writing_mid_read_lands_in_no_figure() {
+        // A sync commits through its own connection while the page reads.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let app = crate::db::Database::open(&path).unwrap();
+        let sync = crate::db::Database::open(&path).unwrap();
+        app.insert_session(&crate::db::Session::timer("2026-04-27T10:00:00".into(), 600, "")).unwrap();
+        BETWEEN_READS.set(Some(Box::new(move || {
+            sync.insert_session(&crate::db::Session::timer("2026-04-27T11:00:00".into(), 600, "")).unwrap();
+        })));
+        let mid = page(&app, ymd(2026, 4, 27));
+        BETWEEN_READS.set(None);
+        assert_eq!((mid.goal.today_mins, mid.input.session_count, mid.total_secs), (10, 1, 600), "one moment of the log");
+        let after = page(&app, ymd(2026, 4, 27));
+        assert_eq!((after.goal.today_mins, after.input.session_count, after.total_secs), (20, 2, 1200));
+    }
+
+    #[test]
+    fn an_unreadable_log_is_an_error_not_an_empty_page() {
+        // #308: a failed read showed 0 minutes and no streak.
+        let db = crate::db::Database::open_in_memory().unwrap();
+        crate::db::test_helpers::sql(&db, "ALTER TABLE sessions RENAME TO gone");
+        let today = ymd(2026, 4, 27);
+        assert!(stats_page_from_db(&db, noon(today), 1, date_math::ChartPeriod::Week).is_err());
+        assert!(chart_from_db(&db, noon(today), date_math::ChartPeriod::Week).is_err());
+        // Each later read too: the labels, the goal setting.
+        for table in ["labels", "settings"] {
+            let db = crate::db::Database::open_in_memory().unwrap();
+            crate::db::test_helpers::sql(&db, &format!("ALTER TABLE {table} RENAME TO gone"));
+            assert!(stats_page_from_db(&db, noon(today), 1, date_math::ChartPeriod::Week).is_err(), "{table}");
+        }
     }
 
     #[test]
@@ -330,7 +448,7 @@ mod tests {
             db.insert_session(&crate::db::Session::timer(format!("{}T10:00:00", day.format("%Y-%m-%d")), secs, ""))
             .unwrap();
         }
-        let input = input_from_db(&db, today);
+        let input = page(&db, today).input;
         assert_eq!(input.last_30_secs, 600 + 300, "today back to 29 days ago, not tomorrow");
         assert_eq!(input.prev_30_secs, 1200 + 60, "30 to 59 days ago");
     }

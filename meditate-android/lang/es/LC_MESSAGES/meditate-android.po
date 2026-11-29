@@ -1281,6 +1281,9 @@ msgstr "Este nombre ya está en uso"
 msgid "Sounds and patterns can't be read"
 msgstr "No se pueden leer los sonidos ni los patrones"
 
+msgid "Stats can't be read"
+msgstr "No se pueden leer las estadísticas"
+
 msgid "This preset can't be read"
 msgstr "No se puede leer este preajuste"
 

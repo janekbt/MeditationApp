@@ -7,7 +7,7 @@
 use rusqlite::{params, OptionalExtension};
 
 use super::events::EventKind;
-use super::{Database, DbError, Result};
+use super::{Database, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
@@ -197,85 +197,89 @@ fn session_by_id(db: &Database, id: i64) -> Result<Option<Session>> {
         .map(|(_, s)| s))
 }
 
+fn parse_day(day: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()
+}
+
+/// The run of consecutive days ending today, or yesterday while today
+/// has no session yet. `days` ascending; a day after today doesn't count.
+pub(crate) fn current_streak(days: &[chrono::NaiveDate], today: chrono::NaiveDate) -> u32 {
+    let mut past = days.iter().rev().copied().skip_while(|d| *d > today).peekable();
+    let mut expected = match past.peek() {
+        Some(&d) if d == today || Some(d) == today.pred_opt() => d,
+        _ => return 0,
+    };
+    let mut count = 0;
+    for d in past {
+        if d != expected {
+            break;
+        }
+        count += 1;
+        // At `NaiveDate::MIN` there is no day before: the run ends.
+        let Some(prev) = d.pred_opt() else { break };
+        expected = prev;
+    }
+    count
+}
+
+/// The longest run of consecutive days up to `today`. `days` ascending.
+pub(crate) fn best_streak(days: &[chrono::NaiveDate], today: chrono::NaiveDate) -> u32 {
+    let (mut best, mut run, mut prev) = (0, 0, None);
+    for &d in days.iter().take_while(|d| **d <= today) {
+        run = if d.pred_opt() == prev { run + 1 } else { 1 };
+        best = best.max(run);
+        prev = Some(d);
+    }
+    best
+}
+
+#[cfg(test)]
 pub fn count_sessions_from_db(db: &Database) -> Result<i64> {
     Ok(db
         .conn
         .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))?)
 }
-pub fn get_best_streak_from_db(db: &Database, today: chrono::NaiveDate) -> Result<u32> {
-    db.best_streak(today)
+/// The number of sessions and their seconds, every row.
+pub fn session_count_and_total_from_db(db: &Database) -> Result<(i64, i64)> {
+    Ok(db.conn.query_row("SELECT COUNT(*), COALESCE(SUM(duration_secs), 0) FROM sessions", [], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 /// Lower-median session duration in seconds, or `None` when the
 /// sessions table is empty. The `Option` distinguishes "no data
 /// to report" from a real zero — useful for any shell rendering
 /// "n/a" vs "0s".
 pub fn get_median_duration_secs_from_db(db: &Database) -> Result<Option<u32>> {
-    let mut stmt = db
-        .conn
-        .prepare("SELECT duration_secs FROM sessions ORDER BY duration_secs")?;
-    let durations: Vec<u32> = stmt
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if durations.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(durations[(durations.len() - 1) / 2]))
-}
-pub fn get_running_average_secs_from_db(db: &Database, today: chrono::NaiveDate, days: u32) -> Result<f64> {
-    if days == 0 {
-        return Ok(0.0);
-    }
-    let cutoff = today - chrono::Duration::days(i64::from(days - 1));
-    let cutoff_str = cutoff.format("%Y-%m-%d").to_string();
-    // Bounded at today: a session dated in the future isn't part of it.
-    let total: i64 = db.conn.query_row(
-        "SELECT COALESCE(SUM(duration_secs), 0) FROM sessions
-         WHERE SUBSTR(start_iso, 1, 10) BETWEEN ?1 AND ?2",
-        [cutoff_str, today.format("%Y-%m-%d").to_string()],
+    db.query_one(
+        "SELECT duration_secs FROM sessions ORDER BY duration_secs
+         LIMIT 1 OFFSET (SELECT (COUNT(*) - 1) / 2 FROM sessions)",
+        [],
         |row| row.get(0),
-    )?;
-    Ok(total as f64 / f64::from(days))
+    )
 }
+/// Sum of `duration_secs` grouped by start date (`SUBSTR(start_iso,
+/// 1, 10)`). A session that began at 23:55 and ran 30 minutes
+/// attributes the full 30 minutes to the start date — none of it
+/// is split into the next day. Matches the `hour_buckets`
+/// attribution rule (see its doc comment) and the peer-app
+/// convention. Intended behaviour.
 pub fn get_daily_totals_from_db(db: &Database) -> Result<Vec<(chrono::NaiveDate, i64)>> {
-    db.daily_totals()
+    db.day_totals("SELECT SUBSTR(start_iso, 1, 10) AS day, SUM(duration_secs) FROM sessions GROUP BY day ORDER BY day", [])
 }
-/// Same shape as `get_daily_totals`, but only days on or after
-/// `since`. Pushes the date filter into the SQL `WHERE` instead
-/// of materialising every row in Rust and filtering after —
-/// matters once a heatmap user has a year+ of sessions; cheap
-/// even on tiny libraries because the comparison is on the
-/// `SUBSTR(start_iso, 1, 10)` GROUP key which sorts
-/// lexicographically identical to date order.
+/// `get_daily_totals_from_db` from `since` on. A plain range on the
+/// start, so the start index serves it.
 pub fn get_daily_totals_since_from_db(
     db: &Database,
     since: chrono::NaiveDate,
 ) -> Result<Vec<(chrono::NaiveDate, i64)>> {
-    let since_str = since.format("%Y-%m-%d").to_string();
-    let mut stmt = db.conn.prepare_cached(
-        "SELECT SUBSTR(start_iso, 1, 10) AS day, SUM(duration_secs)
-         FROM sessions
-         WHERE SUBSTR(start_iso, 1, 10) >= ?1
-         GROUP BY day
-         ORDER BY day",
-    )?;
-    let totals = stmt
-        .query_map(params![since_str], |row| {
-            let day_str: String = row.get(0)?;
-            let total_secs: i64 = row.get(1)?;
-            Ok((day_str, total_secs))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .filter_map(|(s, secs)| {
-            chrono::NaiveDate::parse_from_str(&s, "%Y-%m-%d")
-                .ok()
-                .map(|d| (d, secs))
-        })
-        .collect();
-    Ok(totals)
+    db.day_totals(
+        "SELECT SUBSTR(start_iso, 1, 10) AS day, SUM(duration_secs) FROM sessions
+         WHERE start_iso >= ?1 GROUP BY day ORDER BY day",
+        params![since.format("%Y-%m-%d").to_string()],
+    )
 }
+/// The current streak, by the same days the Stats page counts.
 pub fn get_streak_from_db(db: &Database, today: chrono::NaiveDate) -> Result<u32> {
-    db.streak(today)
+    let days: Vec<_> = get_daily_totals_from_db(db)?.into_iter().map(|(day, _)| day).collect();
+    Ok(current_streak(&days, today))
 }
 /// The longest single session — `(id, Session)`, or None on empty DB.
 /// Tie-break is unspecified (whichever SQLite returns first); callers
@@ -296,7 +300,7 @@ pub fn get_longest_session_from_db(db: &Database) -> Result<Option<(i64, Session
 /// a "split across midnight" SUM would require. Documented as
 /// intended behaviour, not a defect.
 pub fn hour_buckets_from_db(db: &Database) -> Result<(i64, i64, i64)> {
-    let mut stmt = db.conn.prepare_cached(
+    let buckets = db.query_one(
         "SELECT
            COALESCE(SUM(CASE WHEN h <  12 THEN 1 ELSE 0 END), 0),
            COALESCE(SUM(CASE WHEN h >= 12 AND h < 18 THEN 1 ELSE 0 END), 0),
@@ -305,21 +309,23 @@ pub fn hour_buckets_from_db(db: &Database) -> Result<(i64, i64, i64)> {
            SELECT CAST(SUBSTR(start_iso, 12, 2) AS INTEGER) AS h
            FROM sessions
          )",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    Ok(stmt.query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?)
+    Ok(buckets.unwrap_or_default())
 }
 /// Distinct (year, month) pairs that have at least one session,
 /// ordered most-recent first. Used by the calendar-picker dropdown.
 pub fn active_months_from_db(db: &Database) -> Result<Vec<(i32, u32)>> {
-    let mut stmt = db.conn.prepare_cached(
+    db.query_rows(
         "SELECT DISTINCT
              CAST(SUBSTR(start_iso, 1, 4) AS INTEGER),
              CAST(SUBSTR(start_iso, 6, 2) AS INTEGER)
          FROM sessions
          ORDER BY 1 DESC, 2 DESC",
-    )?;
-    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
 }
 /// Day-of-month numbers in `(year, month)` that have at least one
 /// session, ascending. Caller maps these directly to calendar cells.
@@ -329,25 +335,14 @@ pub fn active_days_in_month_from_db(db: &Database, year: i32, month: u32) -> Res
     let (next_year, next_month) =
         if month == 12 { (year + 1, 1) } else { (year, month + 1) };
     let end = format!("{next_year:04}-{next_month:02}-01");
-    let mut stmt = db.conn.prepare_cached(
+    db.query_rows(
         "SELECT DISTINCT CAST(SUBSTR(start_iso, 9, 2) AS INTEGER)
          FROM sessions
          WHERE start_iso >= ?1 AND start_iso < ?2
          ORDER BY 1",
-    )?;
-    let rows = stmt.query_map(params![start, end], |row| row.get::<_, u32>(0))?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-/// Total of `duration_secs` across every session (no filter). Returns
-/// 0 on an empty DB. Use this when you want the underlying precision
-/// (e.g. weekly-goal ring, longest-session display); use
-/// `total_minutes` for stats lines that show "X min".
-pub fn total_seconds_from_db(db: &Database) -> Result<i64> {
-    Ok(db.conn.query_row(
-        "SELECT COALESCE(SUM(duration_secs), 0) FROM sessions",
-        [],
+        params![start, end],
         |row| row.get(0),
-    )?)
+    )
 }
 /// Per-label `(name, total_secs, session_count)` ordered by total
 /// seconds DESC, ties broken by name NOCASE ASC. Excludes unlabeled
@@ -591,134 +586,11 @@ impl Database {
 
 
 
-    fn best_streak(&self, today: chrono::NaiveDate) -> Result<u32> {
-        let mut days = self.distinct_session_days_ascending()?;
-        days.retain(|d| *d <= today);
-        if days.is_empty() {
-            return Ok(0);
-        }
-        let mut best = 1u32;
-        let mut current = 1u32;
-        for window in days.windows(2) {
-            let Some(next_day) = window[0].succ_opt() else {
-                return Err(DbError::DateOutOfRange);
-            };
-            if window[1] == next_day {
-                current += 1;
-                best = best.max(current);
-            } else {
-                current = 1;
-            }
-        }
-        Ok(best)
+    /// `(day, secs)` rows of `sql`; a day that isn't a date is skipped.
+    fn day_totals(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<(chrono::NaiveDate, i64)>> {
+        let rows: Vec<(String, i64)> = self.query_rows(sql, params, |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.into_iter().filter_map(|(day, secs)| Some((parse_day(&day)?, secs))).collect())
     }
-
-    /// Sum of `duration_secs` grouped by start date (`SUBSTR(start_iso,
-    /// 1, 10)`). A session that began at 23:55 and ran 30 minutes
-    /// attributes the full 30 minutes to the start date — none of it
-    /// is split into the next day. Matches the `hour_buckets`
-    /// attribution rule (see its doc comment) and the peer-app
-    /// convention. Intended behaviour.
-    fn daily_totals(&self) -> Result<Vec<(chrono::NaiveDate, i64)>> {
-        // `prepare_cached`: fires on every Stats / Insights / contrib
-        // heatmap / streak refresh — among the hottest reads in the
-        // crate. Caching the parse is free on the first call and
-        // shaves a noticeable slice off every subsequent tab open.
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT SUBSTR(start_iso, 1, 10) AS day, SUM(duration_secs)
-             FROM sessions
-             GROUP BY day
-             ORDER BY day",
-        )?;
-        let totals = stmt
-            .query_map([], |row| {
-                let day_str: String = row.get(0)?;
-                let total_secs: i64 = row.get(1)?;
-                Ok((day_str, total_secs))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .into_iter()
-            .filter_map(|(s, secs)| {
-                chrono::NaiveDate::parse_from_str(&s, "%Y-%m-%d")
-                    .ok()
-                    .map(|d| (d, secs))
-            })
-            .collect();
-        Ok(totals)
-    }
-
-    fn distinct_session_days_ascending(&self) -> Result<Vec<chrono::NaiveDate>> {
-        // `prepare_cached`: streak refresh on every Setup view open
-        // + every Stats tab open. Same hotness profile as
-        // `daily_totals` above.
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT DISTINCT SUBSTR(start_iso, 1, 10) FROM sessions
-             ORDER BY 1",
-        )?;
-        let days = stmt
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .into_iter()
-            .filter_map(|s| chrono::NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok())
-            .collect();
-        Ok(days)
-    }
-
-
-
-    fn streak(&self, today: chrono::NaiveDate) -> Result<u32> {
-        // A session dated in the future must not break today's streak.
-        let mut days = self.distinct_session_days_ascending()?;
-        days.retain(|d| *d <= today);
-        let Some(&most_recent) = days.last() else {
-            return Ok(0);
-        };
-        // `pred_opt()` returns None only at `NaiveDate::MIN_DATE`
-        // (chrono year -262144). Practically unreachable on real
-        // session data, but the streak path runs on every Setup
-        // view open — a panic here would be a sharp edge for any
-        // future caller (CSV import of a synthetic test row, fuzz
-        // input, etc.). Treat the boundary as "no prior day exists"
-        // → no streak.
-        let Some(yesterday) = today.pred_opt() else {
-            return Ok(0);
-        };
-        let mut expected = if most_recent == today {
-            today
-        } else if most_recent == yesterday {
-            yesterday
-        } else {
-            return Ok(0);
-        };
-
-        let mut count = 0u32;
-        for day in days.iter().rev() {
-            if *day == expected {
-                count += 1;
-                // Same boundary: walking past MIN_DATE means the
-                // streak terminates here, not that we panic.
-                let Some(prev) = expected.pred_opt() else { break };
-                expected = prev;
-            } else {
-                break;
-            }
-        }
-        Ok(count)
-    }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     fn list_sessions_filtered(&self, label_filter: Option<i64>) -> Result<Vec<(i64, Session)>> {
         self.query_rows(
@@ -796,7 +668,6 @@ impl Database {
 mod tests {
     use super::*;
     use crate::db::test_helpers::*;
-    use crate::test_macros::assert_f64_eq;
 
     #[test]
     fn only_guided_carries_a_guided_file() {
@@ -2305,49 +2176,6 @@ mod tests {
             "the returned Session must have every field of the long row, not just duration");
     }
 
-    // ── total_seconds: precision-preserving aggregate ─────────────────────────
-
-    #[test]
-    fn total_seconds_is_zero_for_empty_db() {
-        let db = Database::open_in_memory().unwrap();
-        assert_eq!(total_seconds_from_db(&db).unwrap(), 0);
-    }
-
-    #[test]
-    fn total_seconds_sums_all_durations() {
-        // Sums every session, regardless of label / mode / notes.
-        let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T11:00:00Z".to_string(),
-            duration_secs: 1245, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        // Sub-minute remainder must NOT be lost — the whole point of
-        // having a seconds aggregate alongside total_minutes.
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T12:00:00Z".to_string(),
-            duration_secs: 17, label_id: None, notes: None,
-            mode: SessionMode::BoxBreath,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        assert_eq!(total_seconds_from_db(&db).unwrap(), 600 + 1245 + 17);
-    }
-
-    // ── query_sessions: rich filter for the log feed ──────────────────────────
-
     #[test]
     fn query_sessions_default_filter_returns_all_newest_first() {
         // Default-constructed SessionFilter: no filter, no pagination —
@@ -3207,14 +3035,13 @@ mod tests {
     }
 
     #[test]
-    fn a_session_dated_in_the_future_counts_neither_streak_nor_average() {
+    fn a_session_dated_in_the_future_breaks_no_streak() {
         // A session added for tomorrow zeroed the streak (#18).
         let db = Database::open_in_memory().unwrap();
         db.insert_session(&session_on("2026-04-26")).unwrap();
         db.insert_session(&session_on("2026-04-27")).unwrap();
         db.insert_session(&session_on("2026-04-28")).unwrap();
         assert_eq!(get_streak_from_db(&db, date(2026, 4, 27)).unwrap(), 2);
-        assert_f64_eq!(get_running_average_secs_from_db(&db, date(2026, 4, 27), 1).unwrap(), 600.0);
     }
 
     #[test]
@@ -3275,10 +3102,15 @@ mod tests {
         assert_eq!(get_streak_from_db(&db, date(2026, 4, 27)).unwrap(), 1);
     }
 
+    fn best(db: &Database, today: chrono::NaiveDate) -> u32 {
+        let days: Vec<_> = get_daily_totals_from_db(db).unwrap().into_iter().map(|(day, _)| day).collect();
+        best_streak(&days, today)
+    }
+
     #[test]
     fn best_streak_is_zero_for_empty_db() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(get_best_streak_from_db(&db, date(2026, 4, 27)).unwrap(), 0);
+        assert_eq!(best(&db, date(2026, 4, 27)), 0);
     }
 
     #[test]
@@ -3321,7 +3153,7 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(get_streak_from_db(&db, today).unwrap(), 3, "current streak");
-        assert_eq!(get_best_streak_from_db(&db, date(2026, 4, 27)).unwrap(), 6, "best historical streak");
+        assert_eq!(best(&db, date(2026, 4, 27)), 6, "best historical streak");
     }
 
     #[test]
@@ -3331,7 +3163,7 @@ mod tests {
         for day in ["2026-04-23", "2026-04-24", "2026-04-25", "2026-04-26", "2026-04-27", "2026-04-28"] {
             db.insert_session(&session_on(day)).unwrap();
         }
-        assert_eq!(get_best_streak_from_db(&db, date(2026, 4, 27)).unwrap(), 5);
+        assert_eq!(best(&db, date(2026, 4, 27)), 5);
     }
 
     #[test]
@@ -3347,7 +3179,7 @@ mod tests {
         db.insert_session(&session_on("2026-04-13")).unwrap();
         // Run of 1: Apr 20
         db.insert_session(&session_on("2026-04-20")).unwrap();
-        assert_eq!(get_best_streak_from_db(&db, date(2026, 4, 27)).unwrap(), 4);
+        assert_eq!(best(&db, date(2026, 4, 27)), 4);
     }
 
     #[test]
@@ -3439,65 +3271,6 @@ mod tests {
             crate::db::list_labels_from_db(&db).unwrap().into_iter().map(|l| l.name).collect();
         assert_eq!(names, vec!["Morning"]);
         assert_eq!(count_sessions_from_db(&db).unwrap(), 1);
-    }
-
-    #[test]
-    fn running_average_is_zero_for_empty_db() {
-        let db = Database::open_in_memory().unwrap();
-        assert_f64_eq!(
-            get_running_average_secs_from_db(&db, date(2026, 4, 27), 7).unwrap(),
-            0.0,
-        );
-    }
-
-    #[test]
-    fn running_average_handles_zero_days_without_divide_by_zero() {
-        let db = Database::open_in_memory().unwrap();
-        db.insert_session(&session_on("2026-04-27")).unwrap();
-        assert_f64_eq!(
-            get_running_average_secs_from_db(&db, date(2026, 4, 27), 0).unwrap(),
-            0.0,
-        );
-    }
-
-    #[test]
-    fn running_average_divides_total_by_window_days() {
-        let db = Database::open_in_memory().unwrap();
-        // 600s today, window of 1 day → average = 600.
-        db.insert_session(&Session {
-            duration_secs: 600,
-            ..session_on("2026-04-27")
-        })
-        .unwrap();
-        assert_f64_eq!(
-            get_running_average_secs_from_db(&db, date(2026, 4, 27), 1).unwrap(),
-            600.0,
-        );
-        // Same data, window of 2 days → average = 300.
-        assert_f64_eq!(
-            get_running_average_secs_from_db(&db, date(2026, 4, 27), 2).unwrap(),
-            300.0,
-        );
-    }
-
-    #[test]
-    fn running_average_excludes_sessions_outside_window() {
-        let db = Database::open_in_memory().unwrap();
-        // Today: 600s — inside any window.
-        db.insert_session(&Session {
-            duration_secs: 600,
-            ..session_on("2026-04-27")
-        })
-        .unwrap();
-        // 10 days ago: 1200s — outside a 7-day window.
-        db.insert_session(&Session {
-            duration_secs: 1200,
-            ..session_on("2026-04-17")
-        })
-        .unwrap();
-        // Window of 7 days = today and 6 prior days; only today's 600s counts.
-        let avg = get_running_average_secs_from_db(&db, date(2026, 4, 27), 7).unwrap();
-        assert!((avg - (600.0 / 7.0)).abs() < 1e-9, "got {avg}");
     }
 
     #[test]

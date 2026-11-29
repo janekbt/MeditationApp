@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 09:51+0100\n"
+"POT-Creation-Date: 2026-11-29 11:56+0100\n"
 "PO-Revision-Date: 2026-04-20 18:32+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: Simplified Chinese\n"
@@ -16,11 +16,11 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-#: src/application.rs:244
+#: src/application.rs:241
 msgid "Database is newer than this app"
 msgstr "数据库版本比本应用更新"
 
-#: src/application.rs:246
+#: src/application.rs:243
 #, rust-format
 msgid ""
 "The local database (version {db}) was written by a newer build than this one "
@@ -30,32 +30,32 @@ msgstr ""
 "本地数据库（版本 {db}）由比当前版本（版本 {build}）更新的构建写入。请安装匹配"
 "的版本，或将该文件移至别处以重新开始。"
 
-#: src/application.rs:255
+#: src/application.rs:252
 msgid "Couldn't open database"
 msgstr "无法打开数据库"
 
-#: src/application.rs:257
+#: src/application.rs:254
 msgid ""
 "An unexpected error prevented opening the local database. Check the "
 "diagnostics log in About → Troubleshooting for details."
 msgstr ""
 "意外错误导致无法打开本地数据库。详情请查看“关于 → 故障排除”中的诊断日志。"
 
-#: src/application.rs:277
+#: src/application.rs:274
 msgid "Open Data Folder"
 msgstr "打开数据文件夹"
 
-#: src/application.rs:285 data/ui/shortcuts.ui:42
+#: src/application.rs:282 data/ui/shortcuts.ui:42
 msgid "Quit"
 msgstr "退出"
 
-#: src/application.rs:297 data/ui/window.blp:20 data/ui/window.blp:32
+#: src/application.rs:294 data/ui/window.blp:20 data/ui/window.blp:32
 #: data/io.github.janekbt.Meditate.desktop.in:2
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:7
 msgid "Meditate"
 msgstr "Meditate"
 
-#: src/application.rs:395
+#: src/application.rs:392
 #, rust-format
 msgid "Recovered 1 min session"
 msgid_plural "Recovered {n} min session"
@@ -88,7 +88,7 @@ msgstr "此铃声将不再在会话期间响起。"
 #: src/bells.rs:314 src/guided.rs:183 src/guided.rs:740 src/labels.rs:303
 #: src/name_dialog.rs:154 src/preferences.rs:646 src/preferences.rs:719
 #: src/presets.rs:480 src/presets.rs:529 src/recovery_dialog.rs:42
-#: src/recovery_dialog.rs:103 src/sounds.rs:429 src/sounds.rs:753
+#: src/recovery_dialog.rs:99 src/sounds.rs:429 src/sounds.rs:753
 #: src/timer/imp.rs:1880 src/timer/imp.rs:3520 src/vibration_editor.rs:139
 #: src/vibrations.rs:411
 msgid "Cancel"
@@ -253,7 +253,8 @@ msgid "«{name}» is already taken"
 msgstr "“{name}”已被占用"
 
 #: src/db/mod.rs:52 src/guided.rs:811 src/labels.rs:367 src/local_folder.rs:86
-#: src/name_dialog.rs:19 src/preferences.rs:463
+#: src/name_dialog.rs:19 src/preferences.rs:463 src/recovery_dialog.rs:78
+#: src/recovery_dialog.rs:126
 msgid "Save failed"
 msgstr "保存失败"
 
@@ -1161,11 +1162,11 @@ msgstr "清除本地"
 msgid "Push My Data"
 msgstr "推送我的数据"
 
-#: src/recovery_dialog.rs:93
+#: src/recovery_dialog.rs:89
 msgid "Wipe local data?"
 msgstr "清除本地数据？"
 
-#: src/recovery_dialog.rs:95
+#: src/recovery_dialog.rs:91
 msgid ""
 "This permanently deletes every session, label, and event stored on this "
 "device. Your Nextcloud account, sync settings, and app preferences are "
@@ -1178,7 +1179,7 @@ msgstr ""
 "\n"
 "此操作无法撤销。"
 
-#: src/recovery_dialog.rs:104
+#: src/recovery_dialog.rs:100
 msgid "Wipe Local Data"
 msgstr "清除本地数据"
 
@@ -1262,162 +1263,166 @@ msgstr "删除声音？"
 msgid "Bells that reference this sound will lose their audio."
 msgstr "引用此声音的铃声将失去音频。"
 
-#: src/stats/imp.rs:172
+#: src/stats/imp.rs:184
+msgid "Stats can't be read"
+msgstr "无法读取统计数据"
+
+#: src/stats/imp.rs:205
 #, rust-format
 msgid "Goal reached ✓ · {duration} today"
 msgstr "已达成目标 ✓ · 今天 {duration}"
 
-#: src/stats/imp.rs:174
+#: src/stats/imp.rs:207
 #, rust-format
 msgid "{duration} to go today"
 msgstr "今天还差 {duration}"
 
 #. Accessible name for the Cairo-drawn ring — no intrinsic text for
 #. screen readers to fall back on.
-#: src/stats/imp.rs:181
+#: src/stats/imp.rs:214
 #, rust-format
 msgid "Daily goal: {pct}%, {done} of {goal}"
 msgstr "每日目标：{pct}%，已完成 {done}，目标 {goal}"
 
-#: src/stats/imp.rs:239
+#: src/stats/imp.rs:247
 #, rust-format
 msgid "{date}: goal exceeded, {mins} minutes"
 msgstr "{date}：超额达成目标，{mins} 分钟"
 
-#: src/stats/imp.rs:243
+#: src/stats/imp.rs:251
 #, rust-format
 msgid "{date}: {mins} minutes"
 msgstr "{date}：{mins} 分钟"
 
-#: src/stats/imp.rs:247
+#: src/stats/imp.rs:255
 #, rust-format
 msgid "{date}: no sessions"
 msgstr "{date}：无会话"
 
-#: src/stats/imp.rs:300
+#: src/stats/imp.rs:294
 #, rust-format
 msgid "1 day, new record"
 msgid_plural "{n} days, new record"
 msgstr[0] "{n} 天，新纪录"
 
-#: src/stats/imp.rs:304
+#: src/stats/imp.rs:298
 #, rust-format
 msgid "1 day · best was {best}"
 msgid_plural "{n} days · best was {best}"
 msgstr[0] "{n} 天 · 最佳纪录 {best}"
 
-#: src/stats/imp.rs:311
+#: src/stats/imp.rs:305
 msgid "1 day · keep going"
 msgstr "1 天 · 继续保持"
 
-#: src/stats/imp.rs:313
+#: src/stats/imp.rs:307
 msgid "Current streak"
 msgstr "当前连续天数"
 
-#: src/stats/imp.rs:317
+#: src/stats/imp.rs:311
 #, rust-format
 msgid "{pct}% up vs last week ({this} vs {last})"
 msgstr "较上周增加 {pct}%（{this} vs {last}）"
 
-#: src/stats/imp.rs:319
+#: src/stats/imp.rs:313
 #, rust-format
 msgid "{pct}% down vs last week ({this} vs {last})"
 msgstr "较上周减少 {pct}%（{this} vs {last}）"
 
-#: src/stats/imp.rs:325
+#: src/stats/imp.rs:319
 msgid "This week's practice"
 msgstr "本周练习"
 
-#: src/stats/imp.rs:329
+#: src/stats/imp.rs:323
 msgid "Practising more"
 msgstr "练习增多"
 
-#: src/stats/imp.rs:331
+#: src/stats/imp.rs:325
 msgid "Practising less"
 msgstr "练习减少"
 
-#: src/stats/imp.rs:333
+#: src/stats/imp.rs:327
 #, rust-format
 msgid "{pct}% vs the 30 days before ({this} vs {last})"
 msgstr "较前 30 天变化 {pct}%（{this} vs {last}）"
 
-#: src/stats/imp.rs:341
+#: src/stats/imp.rs:335
 #, rust-format
 msgid "{pct}% of sessions are in the morning"
 msgstr "{pct}% 的会话在上午进行"
 
-#: src/stats/imp.rs:342
+#: src/stats/imp.rs:336
 #, rust-format
 msgid "{pct}% of sessions are in the afternoon"
 msgstr "{pct}% 的会话在下午进行"
 
-#: src/stats/imp.rs:343
+#: src/stats/imp.rs:337
 #, rust-format
 msgid "{pct}% of sessions are in the evening"
 msgstr "{pct}% 的会话在晚上进行"
 
-#: src/stats/imp.rs:345
+#: src/stats/imp.rs:339
 msgid "Preferred time"
 msgstr "偏好时段"
 
-#: src/stats/imp.rs:348
+#: src/stats/imp.rs:342
 #, rust-format
 msgid "About {duration}"
 msgstr "约 {duration}"
 
-#: src/stats/imp.rs:350
+#: src/stats/imp.rs:344
 msgid "Typical session"
 msgstr "典型时长"
 
-#: src/stats/imp.rs:356
+#: src/stats/imp.rs:350
 #, rust-format
 msgid "{duration} on {date}"
 msgstr "{duration}（{date}）"
 
-#: src/stats/imp.rs:361
+#: src/stats/imp.rs:355
 msgid "Longest session"
 msgstr "最长会话"
 
-#: src/stats/imp.rs:365
+#: src/stats/imp.rs:359
 #, rust-format
 msgid "1 session to your {target}th"
 msgid_plural "{n} sessions to your {target}th"
 msgstr[0] "距第 {target} 个会话还差 {n} 个"
 
-#: src/stats/imp.rs:371
+#: src/stats/imp.rs:365
 msgid "Next milestone"
 msgstr "下一里程碑"
 
-#: src/stats/imp.rs:374
+#: src/stats/imp.rs:368
 #, rust-format
 msgid "{duration} average over last 7 days"
 msgstr "过去 7 天平均 {duration}"
 
-#: src/stats/imp.rs:376
+#: src/stats/imp.rs:370
 msgid "Daily rhythm"
 msgstr "每日节奏"
 
-#: src/stats/imp.rs:379
+#: src/stats/imp.rs:373
 msgid "No sessions yet"
 msgstr "暂无会话"
 
-#: src/stats/imp.rs:380
+#: src/stats/imp.rs:374
 msgid "Complete a meditation to start seeing insights here"
 msgstr "完成一次冥想后，这里将显示分析"
 
-#: src/stats/imp.rs:431 data/ui/stats_view.blp:182
+#: src/stats/imp.rs:414 data/ui/stats_view.blp:182
 msgid "Minutes / Day"
 msgstr "分钟 / 天"
 
-#: src/stats/imp.rs:432
+#: src/stats/imp.rs:415
 msgid "Minutes / Week"
 msgstr "分钟 / 周"
 
-#: src/stats/imp.rs:433
+#: src/stats/imp.rs:416
 msgid "Minutes / Month"
 msgstr "分钟 / 月"
 
-#: src/stats/imp.rs:548
+#: src/stats/imp.rs:508
 #, rust-format
 msgid "{duration} · 1 session"
 msgid_plural "{duration} · {n} sessions"
@@ -1918,19 +1923,19 @@ msgstr "年"
 msgid "Bars"
 msgstr "柱状图"
 
-#: data/ui/stats_view.blp:233
+#: data/ui/stats_view.blp:234
 msgid "Best streak"
 msgstr "最长连续天数"
 
-#: data/ui/stats_view.blp:256
+#: data/ui/stats_view.blp:258
 msgid "Total"
 msgstr "总计"
 
-#: data/ui/stats_view.blp:277
+#: data/ui/stats_view.blp:280
 msgid "Sessions"
 msgstr "会话"
 
-#: data/ui/stats_view.blp:293
+#: data/ui/stats_view.blp:296
 msgid "By label"
 msgstr "按标签"
 

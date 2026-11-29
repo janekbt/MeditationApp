@@ -1281,6 +1281,9 @@ msgstr "Deze naam is al in gebruik"
 msgid "Sounds and patterns can't be read"
 msgstr "Geluiden en patronen zijn niet leesbaar"
 
+msgid "Stats can't be read"
+msgstr "De statistieken zijn niet leesbaar"
+
 msgid "This preset can't be read"
 msgstr "Deze voorinstelling is niet leesbaar"
 

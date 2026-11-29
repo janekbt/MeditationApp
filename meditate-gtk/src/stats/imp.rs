@@ -9,6 +9,9 @@ use crate::i18n::{gettext, ngettext};
 
 // ── GObject impl ──────────────────────────────────────────────────────────────
 
+/// A chart's period and its bars.
+type ShownChart = (meditate_core::date_math::ChartPeriod, Vec<(chrono::NaiveDate, i64)>);
+
 #[derive(Debug, Default, CompositeTemplate)]
 #[template(resource = "/io/github/janekbt/Meditate/ui/stats_view.ui")]
 pub struct StatsView {
@@ -45,6 +48,9 @@ pub struct StatsView {
     pub goal_pct:       Cell<f64>,
     /// True once the 91 contribution cells + legend swatches have been built.
     cells_built:        Cell<bool>,
+    /// The chart on screen and its period: redrawn for Bars/Line, and
+    /// the period a toggle whose read failed goes back to.
+    shown:              RefCell<Option<ShownChart>>,
 }
 
 #[glib::object_subclass]
@@ -82,12 +88,17 @@ impl WidgetImpl for StatsView {}
 impl StatsView {
     fn wire_signals(&self) {
         let obj = self.obj();
-        let reload = clone!(
+        self.period_toggle_group.connect_active_name_notify(clone!(
             #[weak(rename_to = this)] obj,
-            move |_: &adw::ToggleGroup| this.imp().reload_chart()
-        );
-        self.period_toggle_group.connect_active_name_notify(reload.clone());
-        self.chart_kind_toggle.connect_active_name_notify(reload);
+            move |_| this.imp().reread_chart()
+        ));
+        // Bars or line: the same bars, drawn again.
+        self.chart_kind_toggle.connect_active_name_notify(clone!(
+            #[weak(rename_to = this)] obj,
+            move |_| if let Some((period, chart)) = &*this.imp().shown.borrow() {
+                this.imp().reload_chart(chart, *period);
+            }
+        ));
     }
 
     fn install_ring_draw(&self) {
@@ -142,22 +153,61 @@ impl StatsView {
             self.build_contrib_cells_and_legend();
             self.cells_built.set(true);
         }
-        self.reload_goal_ring();
-        self.reload_contrib_grid();
-        self.reload_insights();
-        self.reload_chart();
-        self.reload_mini_stats();
-        self.reload_label_totals();
+        let period = self.current_chart_period();
+        let Some(page) = self.read("stats.page", |db, now| {
+            meditate_core::insights::stats_page_from_db(db, now, locale_week_start_dow(), period)
+        }) else { return };
+        self.reload_goal_ring(&page.goal);
+        self.reload_contrib_grid(&page.heatmap);
+        self.reload_mini_stats(&page);
+        self.show_chart(page.chart, period);
+        self.reload_insights(page.insights);
+        self.reload_label_totals(page.label_totals);
     }
 
-    fn reload_goal_ring(&self) {
-        // Total time logged since local midnight — the daily-goal
-        // ring resets each day (was weekly until 2026-07-17).
-        let g = self.get_app()
-            .and_then(|app| app.with_db(|db| {
-                meditate_core::goal::today_from_db(db, meditate_core::time::today_local())
-            }))
-            .unwrap_or_else(|| meditate_core::goal::compute(0, meditate_core::goal::DAILY_GOAL_DEFAULT));
+    /// A period change: the chart alone. A failed read puts the toggle
+    /// back to the period the bars show.
+    fn reread_chart(&self) {
+        let period = self.current_chart_period();
+        let shown = self.shown.borrow().as_ref().map(|(p, _)| *p);
+        if shown == Some(period) {
+            return; // the toggle put back
+        }
+        match self.read("stats.chart", |db, now| meditate_core::insights::chart_from_db(db, now, period)) {
+            Some(chart) => self.show_chart(chart, period),
+            None => if let Some(shown) = shown {
+                self.period_toggle_group.set_active_name(Some(shown.as_db_str()));
+            },
+        }
+    }
+
+    fn show_chart(&self, chart: Vec<(chrono::NaiveDate, i64)>, period: meditate_core::date_math::ChartPeriod) {
+        self.reload_chart(&chart, period);
+        self.shown.replace(Some((period, chart)));
+    }
+
+    /// `read` on the database at the current time. A failure leaves the page as it
+    /// was, says "Stats can't be read" while Stats is on screen, and
+    /// marks Stats to re-read (and say it) on the next visit.
+    fn read<T>(&self, tag: &str, read: impl FnOnce(&meditate_core::Database, i64) -> meditate_core::db::Result<T>) -> Option<T> {
+        let app = self.get_app();
+        let result = app.as_ref().and_then(|app| app.with_db(|db| read(db, meditate_core::time::unix_now())));
+        match result {
+            Some(Ok(value)) => Some(value),
+            failed => {
+                meditate_core::log(tag, &format!("failed: {:?}", failed.map(|r| r.err())));
+                if self.obj().is_mapped() {
+                    crate::db::show_in_view(gettext("Stats can't be read"));
+                }
+                if let Some(app) = app {
+                    app.mark_stale(meditate_core::db::Refresh::STATS);
+                }
+                None
+            }
+        }
+    }
+
+    fn reload_goal_ring(&self, g: &meditate_core::goal::GoalProgress) {
         self.goal_pct.set(g.arc_pct);
         self.goal_ring.queue_draw();
         self.goal_pct_label.set_label(&format!("{}%", g.display_pct));
@@ -185,32 +235,7 @@ impl StatsView {
         self.goal_ring.update_property(&[gtk::accessible::Property::Label(&ring_name)]);
     }
 
-    fn reload_contrib_grid(&self) {
-        let now = crate::time::now_local();
-
-        // Fetch 91 days of totals (12 weeks back through today) and
-        // the user's daily goal in a single DB borrow. Core's
-        // `get_daily_totals` returns NaiveDate keys directly.
-        let (totals_vec, goal_mins) = self.get_app()
-            .and_then(|app| app.with_db(|db| {
-                let t = meditate_core::db::get_daily_totals_from_db(db).unwrap_or_default();
-                let g = meditate_core::goal::daily_goal_mins_from_db(db);
-                (t, g)
-            }))
-            .unwrap_or_else(|| (Vec::new(), meditate_core::goal::DAILY_GOAL_DEFAULT));
-        let totals: std::collections::HashMap<chrono::NaiveDate, i64> =
-            totals_vec.into_iter().collect();
-
-        // Core owns the cell classification (future / today / past +
-        // level dispatch). Shell only renders.
-        let today_naive = meditate_core::time::today_local();
-        let core_cells = meditate_core::contrib::build_grid(
-            today_naive,
-            locale_week_start_dow(),
-            &totals,
-            goal_mins,
-        );
-
+    fn reload_contrib_grid(&self, core_cells: &[meditate_core::contrib::ContribCell]) {
         let cells = self.contrib_cells.borrow();
         for (idx, c) in core_cells.iter().enumerate() {
             let cell = &cells[idx];
@@ -233,8 +258,8 @@ impl StatsView {
 
             // Accessible name — without this the ★ reads as "black star"
             // and empty cells announce nothing useful.
-            let readable = crate::time::glib_datetime_from_iso(&c.date_iso)
-                .map_or_else(|| c.date_iso.clone(), |d| crate::format::heatmap_date(&d));
+            let readable = crate::time::glib_date(c.date)
+                .map_or_else(|| c.date.to_string(), |d| crate::format::heatmap_date(&d));
             let name = if c.is_goal_exceeded() {
                 gettext("{date}: goal exceeded, {mins} minutes")
                     .replace("{date}", &readable)
@@ -252,34 +277,16 @@ impl StatsView {
 
         // Date-range caption: "<oldest month> – <current month>". %b
         // renders through the locale's LC_TIME so no msgid is needed.
-        // The oldest cell's date_iso anchors the left edge.
-        let since_dt = core_cells.first()
-            .and_then(|c| crate::time::glib_datetime_from_iso(&c.date_iso));
-        let range = format!("{} – {}",
-            since_dt.as_ref()
-                .and_then(|d| d.format("%b").ok())
-                .map(|s| s.to_string())
-                .unwrap_or_default(),
-            now.format("%b").map(|s| s.to_string()).unwrap_or_default(),
-        );
+        // The oldest cell anchors the left edge.
+        let month = |c: Option<&meditate_core::contrib::ContribCell>| {
+            c.and_then(|c| crate::time::glib_date(c.date)).and_then(|d| d.format("%b").ok()).map(|s| s.to_string()).unwrap_or_default()
+        };
+        let range = format!("{} – {}", month(core_cells.first()), month(core_cells.iter().find(|c| c.is_today)));
         self.contrib_range_label.set_label(&range);
     }
 
-    fn reload_insights(&self) {
-        while let Some(c) = self.insights_list.first_child() {
-            self.insights_list.remove(&c);
-        }
-
-        let Some(app) = self.get_app() else { return; };
-        let data = app.with_db(|db| {
-            meditate_core::insights::input_from_db(db, meditate_core::time::today_local())
-        }).unwrap_or_default();
-
-        let keys = meditate_core::insights::compute(
-            &data,
-            meditate_core::time::unix_now(),
-            locale_week_start_dow(),
-        );
+    fn reload_insights(&self, keys: Vec<meditate_core::insights::InsightKey>) {
+        self.insights_list.remove_all();
         for k in keys {
             self.render_insight(k);
         }
@@ -408,19 +415,8 @@ impl StatsView {
         self.insights_list.append(&row);
     }
 
-    fn reload_chart(&self) {
-        let period = self.current_chart_period();
+    fn reload_chart(&self, data: &[(chrono::NaiveDate, i64)], period: meditate_core::date_math::ChartPeriod) {
         let days = period.days();
-        let today = meditate_core::time::today_local();
-        let totals = self
-            .get_app()
-            .and_then(|app| app.with_db(|db| {
-                meditate_core::db::get_daily_totals_since_from_db(db, period.window_start(today))
-            }))
-            .and_then(std::result::Result::ok)
-            .unwrap_or_default();
-        let data = meditate_core::date_math::chart_series(&totals, today, period);
-
         // Axis caption tracks the aggregation tier — "/ Day" for
         // the daily views, "/ Week" for 3m, "/ Month" for 1y.
         // The unit decision is portable (core); only the
@@ -440,10 +436,8 @@ impl StatsView {
         }
 
         let bars_h = 120i32;
-        let chart_h = f64::from(bars_h);
-        let series: Vec<i64> = data.iter().map(|(_, d)| *d).collect();
-        let ticks = meditate_core::date_math::chart_y_axis_ticks(&series);
-        let max_val = ticks.max;
+        let values: Vec<i64> = data.iter().map(|(_, v)| *v).collect();
+        let ticks = meditate_core::date_math::chart_y_axis_ticks(&values);
 
         // Y-axis with max and midpoint labels
         let y_axis = gtk::Box::builder()
@@ -466,27 +460,21 @@ impl StatsView {
             .hexpand(true)
             .build();
         let is_line = self.chart_kind_toggle.active_name().as_deref() == Some("line");
-        let values: Vec<i64> = data.iter().map(|(_, v)| *v).collect();
-        let max_snap = max_val;
+        let max_val = ticks.max;
         plot.set_draw_func(move |_, cr, w, h| {
-            draw_chart_plot(cr, w, h, &values, max_snap, is_line);
+            draw_chart_plot(cr, w, h, &values, max_val, is_line);
         });
-        let _ = chart_h;
 
-        let xlabels_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .hexpand(true)
-            .spacing(2)
-            .build();
-        for (i, _) in data.iter().enumerate() {
-            xlabels_box.append(
-                &gtk::Label::builder()
-                    .label(x_label_text(&data, i, days))
-                    .css_classes(["caption", "dimmed"])
-                    .halign(gtk::Align::Center)
-                    .hexpand(true)
-                    .build(),
-            );
+        // One column per bar, as the plot draws them; a label spans
+        // its bars up to the next label, so the labels cover them all.
+        let xlabels_box = gtk::Grid::builder().column_homogeneous(true).hexpand(true).build();
+        for label in meditate_core::date_math::chart_x_labels(data, period) {
+            let text = gtk::Label::builder()
+                .label(x_label_text(label))
+                .css_classes(["caption", "dimmed"])
+                .halign(if label.span == 1 { gtk::Align::Center } else { gtk::Align::Start })
+                .build();
+            xlabels_box.attach(&text, label.index as i32, 0, label.span as i32, 1);
         }
 
         let right_area = gtk::Box::builder()
@@ -501,17 +489,8 @@ impl StatsView {
         self.chart_container.append(&right_area);
     }
 
-    fn reload_mini_stats(&self) {
-        let Some(app) = self.get_app() else { return; };
-        let (streak, total, sessions) = app
-            .with_db(|db| {
-                let streak = meditate_core::db::get_best_streak_from_db(db, meditate_core::time::today_local()).unwrap_or(0);
-                let total  = meditate_core::db::total_seconds_from_db(db).unwrap_or(0);
-                let count  = meditate_core::db::count_sessions_from_db(db).unwrap_or(0);
-                (streak, total, count)
-            })
-            .unwrap_or((0, 0, 0));
-
+    fn reload_mini_stats(&self, page: &meditate_core::insights::StatsPage) {
+        let (streak, total, sessions) = (page.input.best_streak, page.total_secs, page.input.session_count);
         self.mini_streak_value.set_label(
             &if streak == 0 {
                 "–".to_string()
@@ -525,17 +504,8 @@ impl StatsView {
         );
     }
 
-    fn reload_label_totals(&self) {
-        // Clear any prior rows — refresh is called on every tab entry and
-        // after label rename/delete, so we can't count on stability.
-        while let Some(c) = self.label_totals_list.first_child() {
-            self.label_totals_list.remove(&c);
-        }
-
-        let totals = self.get_app()
-            .and_then(|app| app.with_db(|db| meditate_core::db::label_totals_seconds_from_db(db).unwrap_or_default()))
-            .unwrap_or_default();
-
+    fn reload_label_totals(&self, totals: Vec<(String, i64, i64)>) {
+        self.label_totals_list.remove_all();
         if totals.is_empty() {
             // No labeled sessions yet — hide the section entirely rather
             // than show an empty list.
@@ -702,30 +672,18 @@ fn draw_goal_ring(area: &gtk::DrawingArea, cr: &cairo::Context, w: i32, h: i32, 
     }
 }
 
-/// Returns the x-axis label text for bar `i`. The decision (which
-/// kind of label to render) lives in core; gtk just dispatches.
-fn x_label_text(data: &[(String, i64)], i: usize, days: u32) -> String {
+/// The text of a chart label, in the locale.
+fn x_label_text(label: meditate_core::date_math::XLabel) -> String {
     use meditate_core::date_math::XLabelKind;
-    let months: Vec<u32> = data
-        .iter()
-        .map(|(d, _)| d[5..7].parse().unwrap_or(0))
-        .collect();
-    let date_str = &data[i].0;
-    let date = crate::time::glib_datetime_from_iso(date_str);
-    match meditate_core::date_math::x_label_kind(i, days, &months) {
+    let Some(date) = crate::time::glib_date(label.date) else { return String::new() };
+    match label.kind {
         // %a whole: cutting it repeats labels (Portuguese "se te qu qu se").
-        XLabelKind::Weekday => date
-            .and_then(|d| d.format("%a").ok())
-            .map(|s| s.to_string())
-            .unwrap_or_default(),
-        XLabelKind::MonthShortDay => date
-            .map(|d| crate::format::short_date(&d, false))
-            .unwrap_or_default(),
+        XLabelKind::Weekday => date.format("%a").map(|s| s.to_string()).unwrap_or_default(),
+        XLabelKind::MonthShortDay => crate::format::short_date(&date, false),
         XLabelKind::MonthLetter => date
-            .and_then(|d| d.format("%b").ok())
+            .format("%b")
             .map(|s| meditate_core::date_math::month_initial(&s))
             .unwrap_or_default(),
-        XLabelKind::Empty => String::new(),
     }
 }
 
@@ -735,10 +693,42 @@ use meditate_core::goal::GoalStatus;
 
 #[cfg(test)]
 mod tests {
+    /// #308: a failed read says so and overwrites nothing; the next
+    /// visit reads again. A source check: the view only runs in a window.
+    #[test]
+    fn a_failed_stats_read_says_so_and_keeps_the_page() {
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/stats/imp.rs")).unwrap();
+        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let read = &code[code.find("    fn read<T>(").unwrap()..];
+        let read = &read[..read.find("\n    }\n").unwrap()];
+        assert!(read.contains("show_in_view(gettext(\"Stats can't be read\"))"), "{read}");
+        assert!(read.contains("mark_stale(meditate_core::db::Refresh::STATS)"), "the next visit retries");
+        let all = &code[code.find("    pub fn reload_all(").unwrap()..code.find("    fn reread_chart(").unwrap()];
+        assert_eq!(all.matches("self.read(").count(), 1, "one read, then every part");
+        assert!(all.find("else { return }").unwrap() < all.find("self.reload_goal_ring(").unwrap(), "nothing drawn after a failure");
+        assert!(!code.contains("with_db(|db| meditate_core::db::"), "no reader of its own outside the page");
+        let shown = read.find("if self.obj().is_mapped()").expect("only while Stats is on screen");
+        assert!(shown < read.find("show_in_view(").unwrap());
+        let kind = &code[code.find("self.chart_kind_toggle.connect_active_name_notify(").unwrap()..code.find("    fn install_ring_draw(").unwrap()];
+        assert!(kind.contains("this.imp().shown.borrow()") && !kind.contains("read(") && !kind.contains("reload_all"), "Bars/Line redraws, no read");
+        let chart = &code[code.find("    fn reread_chart(").unwrap()..code.find("    fn show_chart(").unwrap()];
+        let failed = &chart[chart.find("None =>").unwrap()..];
+        assert!(failed.contains("set_active_name(") && !failed.contains("reload_chart("), "the toggle goes back, the bars stay");
+        // The toggle names are the periods' own, so going back selects one.
+        let blp = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/data/ui/stats_view.blp")).unwrap();
+        let group = &blp[blp.find("Adw.ToggleGroup period_toggle_group").unwrap()..blp.find("Gtk.Box chart_card").unwrap()];
+        let names: Vec<&str> = group.match_indices("name: \"").map(|(at, _)| group[at + 7..].split('"').next().unwrap()).collect();
+        assert_eq!(names.len(), 4);
+        for name in names {
+            assert_eq!(meditate_core::date_math::ChartPeriod::from_db_str(name).as_db_str(), name);
+        }
+    }
+
     #[test]
     fn a_weekday_label_is_the_whole_short_name() {
         let monday = glib::DateTime::from_local(2026, 10, 19, 0, 0, 0.0).unwrap();
-        let week = [("2026-10-19".to_string(), 0)];
-        assert_eq!(super::x_label_text(&week, 0, 7), monday.format("%a").unwrap().to_string());
+        let week = [(chrono::NaiveDate::from_ymd_opt(2026, 10, 19).unwrap(), 0)];
+        let label = meditate_core::date_math::chart_x_labels(&week, meditate_core::date_math::ChartPeriod::Week)[0];
+        assert_eq!(super::x_label_text(label), monday.format("%a").unwrap().to_string());
     }
 }

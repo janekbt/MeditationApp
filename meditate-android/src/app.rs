@@ -1894,8 +1894,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        assert!(lib.contains("meditate_core::insights::input_from_db(&db, today)"));
-        assert!(lib.contains("meditate_core::goal::today_from_db(&db, today)"));
+        assert!(lib.contains("meditate_core::insights::stats_page_from_db(db, now, "));
         assert!(!lib.contains("total_secs_since_from_db"));
         assert!(lib.contains("ui.set_streak_text("));
         // The trend compares rolling 30-day windows, and says so.
@@ -5821,22 +5820,42 @@ mod tests {
         assert!(failed.contains("return false"), "nothing is applied");
     }
 
+    /// #308: a failed Stats read keeps the page and says so, through
+    /// the same notice path as the bell names. A source check: `ui.rs`
+    /// doesn't run on the host.
+    #[test]
+    fn a_failed_stats_read_says_so_and_keeps_the_page() {
+        let code = ui_code();
+        let read = ui_fn(&code, "fn stats_read<");
+        assert!(read.contains("say_unreadable(ui, ui.global::<Tr>().invoke_stats_unreadable(), &STATS_SAYING, stats_still_unreadable)"), "its own guard: a waiting names notice doesn't swallow it");
+        assert!(read.contains("ui.get_nav_page() == 1"), "only while Stats shows");
+        let refresh = ui_fn(&code, "fn refresh_stats(");
+        assert!(refresh.contains("if let Some(page) = stats_read(ui, |db, now| stats_page(db, now, shown))"), "{refresh}");
+        let show = ui_fn(&code, "fn show_stats(");
+        assert!(!show.contains("lock_db()") && !show.contains("stats_read("), "no read of its own");
+        let chart = ui_fn(&code, "fn refresh_chart(");
+        assert!(chart.contains("None => if let Some(shown) = SHOWN_PERIOD.get()"), "the toggle goes back to a period the bars showed");
+        let due = ui_fn(&code, "fn stats_still_unreadable(");
+        let freed = due.find("STATS_SAYING.set(false);").unwrap();
+        let left = due.find("ui.get_nav_page() != 1").expect("not after leaving Stats");
+        assert!(freed < left && left < due.find("show_stats(ui, page, shown);").unwrap(), "{due}");
+    }
+
     #[test]
     fn an_unreadable_sound_library_says_so_once() {
         // #365: a failed read leaves the names empty, never "Missing",
         // and says so once, without taking an Undo offer's place.
         let code = ui_code();
-        let say = ui_fn(&code, "fn say_names_unreadable(");
-        assert!(say.contains("invoke_names_unreadable()"));
+        let say = ui_fn(&code, "fn say_unreadable(");
         assert!(say.contains("ui.get_snackbar_text() == text"), "not again while it shows");
-        assert!(say.contains("SAYING.replace(true)"), "one at a time");
-        assert!(say.contains("show_notice_when_free(ui.as_weak(), text, Duration::ZERO, names_still_unreadable)"), "waits for a free snackbar");
+        assert!(say.contains("saying.replace(true)"), "one at a time, per kind");
+        assert!(say.contains("show_notice_when_free(ui.as_weak(), text, Duration::ZERO, due)"), "waits for a free snackbar");
         let due = ui_fn(&code, "fn names_still_unreadable(");
-        let freed = due.find("SAYING.set(false);").expect("free again once due, not on a timer");
+        let freed = due.find("NAMES_SAYING.set(false);").expect("free again once due, not on a timer");
         let healed = due.find("refresh_bell_rows(ui);").expect("readable again: the names, not a false alarm");
         assert!(freed < healed && due.contains("!readable"));
         assert!(ui_fn(&code, "fn name_or_unreadable(").contains("names_read(ui, read)"));
-        assert!(ui_fn(&code, "fn names_read<").contains("say_names_unreadable(ui)"));
+        assert!(ui_fn(&code, "fn names_read<").contains("say_unreadable(ui, ui.global::<Tr>().invoke_names_unreadable(), &NAMES_SAYING, names_still_unreadable)"));
         for f in ["fn refresh_bell_rows(", "fn populate_interval_bells(", "fn refresh_boxbreath_cues(", "fn bell_sound_name(", "fn pattern_name("] {
             let body = ui_fn(&code, f);
             assert!(!body.contains("list_bell_sounds().unwrap_or_default()"), "{f} turns a failed read into Missing");

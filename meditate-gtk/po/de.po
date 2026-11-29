@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 09:51+0100\n"
+"POT-Creation-Date: 2026-11-29 11:56+0100\n"
 "PO-Revision-Date: 2026-04-20 18:10+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: German\n"
@@ -16,11 +16,11 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/application.rs:244
+#: src/application.rs:241
 msgid "Database is newer than this app"
 msgstr "Datenbank ist neuer als diese App"
 
-#: src/application.rs:246
+#: src/application.rs:243
 #, rust-format
 msgid ""
 "The local database (version {db}) was written by a newer build than this one "
@@ -31,11 +31,11 @@ msgstr ""
 "App geschrieben (Version {build}). Installiere eine passende Version oder "
 "verschiebe die Datei, um neu zu beginnen."
 
-#: src/application.rs:255
+#: src/application.rs:252
 msgid "Couldn't open database"
 msgstr "Datenbank konnte nicht geöffnet werden"
 
-#: src/application.rs:257
+#: src/application.rs:254
 msgid ""
 "An unexpected error prevented opening the local database. Check the "
 "diagnostics log in About → Troubleshooting for details."
@@ -43,21 +43,21 @@ msgstr ""
 "Ein unerwarteter Fehler hat das Öffnen der lokalen Datenbank verhindert. "
 "Details findest du im Diagnoseprotokoll unter Über → Fehlerbehebung."
 
-#: src/application.rs:277
+#: src/application.rs:274
 msgid "Open Data Folder"
 msgstr "Datenordner öffnen"
 
-#: src/application.rs:285 data/ui/shortcuts.ui:42
+#: src/application.rs:282 data/ui/shortcuts.ui:42
 msgid "Quit"
 msgstr "Beenden"
 
-#: src/application.rs:297 data/ui/window.blp:20 data/ui/window.blp:32
+#: src/application.rs:294 data/ui/window.blp:20 data/ui/window.blp:32
 #: data/io.github.janekbt.Meditate.desktop.in:2
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:7
 msgid "Meditate"
 msgstr "Meditate"
 
-#: src/application.rs:395
+#: src/application.rs:392
 #, rust-format
 msgid "Recovered 1 min session"
 msgid_plural "Recovered {n} min session"
@@ -91,7 +91,7 @@ msgstr "Diese Glocke läutet dann nicht mehr während der Sitzungen."
 #: src/bells.rs:314 src/guided.rs:183 src/guided.rs:740 src/labels.rs:303
 #: src/name_dialog.rs:154 src/preferences.rs:646 src/preferences.rs:719
 #: src/presets.rs:480 src/presets.rs:529 src/recovery_dialog.rs:42
-#: src/recovery_dialog.rs:103 src/sounds.rs:429 src/sounds.rs:753
+#: src/recovery_dialog.rs:99 src/sounds.rs:429 src/sounds.rs:753
 #: src/timer/imp.rs:1880 src/timer/imp.rs:3520 src/vibration_editor.rs:139
 #: src/vibrations.rs:411
 msgid "Cancel"
@@ -262,7 +262,8 @@ msgid "«{name}» is already taken"
 msgstr "„{name}“ ist bereits vergeben"
 
 #: src/db/mod.rs:52 src/guided.rs:811 src/labels.rs:367 src/local_folder.rs:86
-#: src/name_dialog.rs:19 src/preferences.rs:463
+#: src/name_dialog.rs:19 src/preferences.rs:463 src/recovery_dialog.rs:78
+#: src/recovery_dialog.rs:126
 msgid "Save failed"
 msgstr "Speichern fehlgeschlagen"
 
@@ -1200,11 +1201,11 @@ msgstr "Lokal löschen"
 msgid "Push My Data"
 msgstr "Meine Daten hochladen"
 
-#: src/recovery_dialog.rs:93
+#: src/recovery_dialog.rs:89
 msgid "Wipe local data?"
 msgstr "Lokale Daten löschen?"
 
-#: src/recovery_dialog.rs:95
+#: src/recovery_dialog.rs:91
 msgid ""
 "This permanently deletes every session, label, and event stored on this "
 "device. Your Nextcloud account, sync settings, and app preferences are "
@@ -1217,7 +1218,7 @@ msgstr ""
 "\n"
 "Dies kann nicht rückgängig gemacht werden."
 
-#: src/recovery_dialog.rs:104
+#: src/recovery_dialog.rs:100
 msgid "Wipe Local Data"
 msgstr "Lokale Daten löschen"
 
@@ -1301,165 +1302,169 @@ msgstr "Klang löschen?"
 msgid "Bells that reference this sound will lose their audio."
 msgstr "Glocken, die diesen Klang verwenden, verlieren ihren Ton."
 
-#: src/stats/imp.rs:172
+#: src/stats/imp.rs:184
+msgid "Stats can't be read"
+msgstr "Die Statistik ist nicht lesbar"
+
+#: src/stats/imp.rs:205
 #, rust-format
 msgid "Goal reached ✓ · {duration} today"
 msgstr "Ziel erreicht ✓ · {duration} heute"
 
-#: src/stats/imp.rs:174
+#: src/stats/imp.rs:207
 #, rust-format
 msgid "{duration} to go today"
 msgstr "Noch {duration} heute"
 
 #. Accessible name for the Cairo-drawn ring — no intrinsic text for
 #. screen readers to fall back on.
-#: src/stats/imp.rs:181
+#: src/stats/imp.rs:214
 #, rust-format
 msgid "Daily goal: {pct}%, {done} of {goal}"
 msgstr "Tagesziel: {pct} %, {done} von {goal}"
 
-#: src/stats/imp.rs:239
+#: src/stats/imp.rs:247
 #, rust-format
 msgid "{date}: goal exceeded, {mins} minutes"
 msgstr "{date}: Ziel übertroffen, {mins} Minuten"
 
-#: src/stats/imp.rs:243
+#: src/stats/imp.rs:251
 #, rust-format
 msgid "{date}: {mins} minutes"
 msgstr "{date}: {mins} Minuten"
 
-#: src/stats/imp.rs:247
+#: src/stats/imp.rs:255
 #, rust-format
 msgid "{date}: no sessions"
 msgstr "{date}: keine Sitzungen"
 
-#: src/stats/imp.rs:300
+#: src/stats/imp.rs:294
 #, rust-format
 msgid "1 day, new record"
 msgid_plural "{n} days, new record"
 msgstr[0] "1 Tag, neuer Rekord"
 msgstr[1] "{n} Tage, neuer Rekord"
 
-#: src/stats/imp.rs:304
+#: src/stats/imp.rs:298
 #, rust-format
 msgid "1 day · best was {best}"
 msgid_plural "{n} days · best was {best}"
 msgstr[0] "1 Tag · Bestwert war {best}"
 msgstr[1] "{n} Tage · Bestwert war {best}"
 
-#: src/stats/imp.rs:311
+#: src/stats/imp.rs:305
 msgid "1 day · keep going"
 msgstr "1 Tag · weiter so"
 
-#: src/stats/imp.rs:313
+#: src/stats/imp.rs:307
 msgid "Current streak"
 msgstr "Aktuelle Serie"
 
-#: src/stats/imp.rs:317
+#: src/stats/imp.rs:311
 #, rust-format
 msgid "{pct}% up vs last week ({this} vs {last})"
 msgstr "{pct} % mehr als letzte Woche ({this} gegen {last})"
 
-#: src/stats/imp.rs:319
+#: src/stats/imp.rs:313
 #, rust-format
 msgid "{pct}% down vs last week ({this} vs {last})"
 msgstr "{pct} % weniger als letzte Woche ({this} gegen {last})"
 
-#: src/stats/imp.rs:325
+#: src/stats/imp.rs:319
 msgid "This week's practice"
 msgstr "Praxis diese Woche"
 
-#: src/stats/imp.rs:329
+#: src/stats/imp.rs:323
 msgid "Practising more"
 msgstr "Mehr Praxis"
 
-#: src/stats/imp.rs:331
+#: src/stats/imp.rs:325
 msgid "Practising less"
 msgstr "Weniger Praxis"
 
-#: src/stats/imp.rs:333
+#: src/stats/imp.rs:327
 #, rust-format
 msgid "{pct}% vs the 30 days before ({this} vs {last})"
 msgstr "{pct} % gegen die 30 Tage davor ({this} gegen {last})"
 
-#: src/stats/imp.rs:341
+#: src/stats/imp.rs:335
 #, rust-format
 msgid "{pct}% of sessions are in the morning"
 msgstr "{pct} % der Sitzungen finden morgens statt"
 
-#: src/stats/imp.rs:342
+#: src/stats/imp.rs:336
 #, rust-format
 msgid "{pct}% of sessions are in the afternoon"
 msgstr "{pct} % der Sitzungen finden nachmittags statt"
 
-#: src/stats/imp.rs:343
+#: src/stats/imp.rs:337
 #, rust-format
 msgid "{pct}% of sessions are in the evening"
 msgstr "{pct} % der Sitzungen finden abends statt"
 
-#: src/stats/imp.rs:345
+#: src/stats/imp.rs:339
 msgid "Preferred time"
 msgstr "Bevorzugte Zeit"
 
-#: src/stats/imp.rs:348
+#: src/stats/imp.rs:342
 #, rust-format
 msgid "About {duration}"
 msgstr "Etwa {duration}"
 
-#: src/stats/imp.rs:350
+#: src/stats/imp.rs:344
 msgid "Typical session"
 msgstr "Typische Sitzung"
 
-#: src/stats/imp.rs:356
+#: src/stats/imp.rs:350
 #, rust-format
 msgid "{duration} on {date}"
 msgstr "{duration} am {date}"
 
-#: src/stats/imp.rs:361
+#: src/stats/imp.rs:355
 msgid "Longest session"
 msgstr "Längste Sitzung"
 
-#: src/stats/imp.rs:365
+#: src/stats/imp.rs:359
 #, rust-format
 msgid "1 session to your {target}th"
 msgid_plural "{n} sessions to your {target}th"
 msgstr[0] "Noch 1 Sitzung bis zur {target}."
 msgstr[1] "Noch {n} Sitzungen bis zur {target}."
 
-#: src/stats/imp.rs:371
+#: src/stats/imp.rs:365
 msgid "Next milestone"
 msgstr "Nächster Meilenstein"
 
-#: src/stats/imp.rs:374
+#: src/stats/imp.rs:368
 #, rust-format
 msgid "{duration} average over last 7 days"
 msgstr "{duration} im Schnitt in den letzten 7 Tagen"
 
-#: src/stats/imp.rs:376
+#: src/stats/imp.rs:370
 msgid "Daily rhythm"
 msgstr "Tagesrhythmus"
 
-#: src/stats/imp.rs:379
+#: src/stats/imp.rs:373
 msgid "No sessions yet"
 msgstr "Noch keine Sitzungen"
 
-#: src/stats/imp.rs:380
+#: src/stats/imp.rs:374
 msgid "Complete a meditation to start seeing insights here"
 msgstr "Meditiere einmal, damit hier Einblicke erscheinen"
 
-#: src/stats/imp.rs:431 data/ui/stats_view.blp:182
+#: src/stats/imp.rs:414 data/ui/stats_view.blp:182
 msgid "Minutes / Day"
 msgstr "Minuten / Tag"
 
-#: src/stats/imp.rs:432
+#: src/stats/imp.rs:415
 msgid "Minutes / Week"
 msgstr "Minuten / Woche"
 
-#: src/stats/imp.rs:433
+#: src/stats/imp.rs:416
 msgid "Minutes / Month"
 msgstr "Minuten / Monat"
 
-#: src/stats/imp.rs:548
+#: src/stats/imp.rs:508
 #, rust-format
 msgid "{duration} · 1 session"
 msgid_plural "{duration} · {n} sessions"
@@ -1975,19 +1980,19 @@ msgstr "Jahr"
 msgid "Bars"
 msgstr "Balken"
 
-#: data/ui/stats_view.blp:233
+#: data/ui/stats_view.blp:234
 msgid "Best streak"
 msgstr "Beste Serie"
 
-#: data/ui/stats_view.blp:256
+#: data/ui/stats_view.blp:258
 msgid "Total"
 msgstr "Gesamt"
 
-#: data/ui/stats_view.blp:277
+#: data/ui/stats_view.blp:280
 msgid "Sessions"
 msgstr "Sitzungen"
 
-#: data/ui/stats_view.blp:293
+#: data/ui/stats_view.blp:296
 msgid "By label"
 msgstr "Nach Label"
 

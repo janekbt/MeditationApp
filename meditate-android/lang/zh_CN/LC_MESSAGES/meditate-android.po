@@ -1247,6 +1247,9 @@ msgstr "此名称已被使用"
 msgid "Sounds and patterns can't be read"
 msgstr "无法读取声音和模式"
 
+msgid "Stats can't be read"
+msgstr "无法读取统计数据"
+
 msgid "This preset can't be read"
 msgstr "无法读取此预设"
 

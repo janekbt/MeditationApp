@@ -43,13 +43,13 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
 | [x] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); guided-choice (#480, #372's guided delete, #531, batch II); local-folder-job (#371, #481, #439, #532, batch JJ, bug #391) | JJ |
 | [x] | P8. Sync core | done: sync-redesign, sync-files, sync-requests (#254, #255, #258, #261, bugs #263 and #268, batch Q) | W, Q |
-| [ ] | P9. Stats and Log | #294, #295, #296, #297, #329, #330, #332, #334, #335, #398, #456, #457, #220, #236, #496 | T; bug #308 (the Stats page) |
+| [ ] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part); open: #295, #296, #329, #330, #334, #335, #398 (Log half), #456, #457, #236, #496 (the rest) | T |
 | [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
 | [ ] | P11. Startup | #228, #336, #419, #483 | bugs #246, #490, #351 |
 | [ ] | P12. Android screens (Slint) | #453, #454, #458, #459, #460, #461, #464, #467, #469, #471, #404, #417 | GG, T, LL |
 | [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #438, #441, #442 | FF, KK |
 | [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323, #340 |
-| [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308 (the other reads), the daily goal cap |
+| [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
 
@@ -74,6 +74,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - local-folder-run (2026-11-28): phone, a Local Folder on Nextcloud or Drive: revoke the app's access to it in the system settings (or take the provider offline), start a file, tap Refresh on the message: "Folder not reachable"; access back, the next start walks quietly.
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a cloud Local Folder: start a file right after opening the app, while the quiet walk runs: "not found" with Refresh is the agreed answer; once the walk ends, Start plays.
 - local-folder-run (2026-11-28): both apps, delete a scanned Local Folder file outside the app and start it: "File not found in the local folder" with Refresh, which walks the folder; the file leaves the lists (on the phone in German: the snackbar's "Aktualisieren" shows in full).
+- stats-reads (2026-11-29): phone, 360 px, German and Chinese: Stats shows the 4-week, 3-month and year charts with every date label in full under its bars, none cut or ending in "…"; a total over 100 h, a 2 h 30 min goal and a long label name wrap in their tile or row, the three tiles equally tall.
+- stats-reads (2026-11-29): Linux and Librem 5: the chart's date labels line up with the bars in all four periods (each spans to the next label); Bars/Line switches without a flicker of other data; the tile values wrap on the Librem 5.
+- stats-reads (2026-11-29): both apps, Stats with sessions today, yesterday and a week ago: the ring, today's heatmap cell, today's bar, the streaks and the tiles show the same as before this change.
 - sync-redesign (2026-11-29): phone after the app starts with Wi-Fi still asleep: the status shows synced, not the network error (core retries after 5 s and 10 s); same on the laptop with the network off for a few seconds.
 - sync-redesign (2026-11-29): both apps, Preferences, Test with a wrong password, then a wrong address path (404): the toasts read "Authentication failed" and "Not a WebDAV folder", in full at phone width (German and Russian).
 - sync-redesign (2026-11-29): both apps, updated over 26.11.1 with a file listed as not uploaded: the status still lists it; Sync Now on that list sends it again.
@@ -93,12 +96,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: `recompute_session` (`sessions.rs`, the "newest event that named the file" query) and `update_session_in`, which keeps the stored name for an edit without one so the local row matches. The column fill in `schema.rs` is gone (2026-11-10, change writes-keep-peer-edits: the start-up rebuild fills old rows).
 - Problem: an explicit JSON `null` counts like a missing key, so an edit that clears the name would bring the old one back. Latent: both Log editors keep the original name today (`log/imp.rs:1259`, android `ui.rs:8849`).
 - Fix: fall back only when the key is missing (`v.get("guided_file_name").is_none()`), in both places.
-
-#### #220 Insights queries
-- Where: `sessions.rs:707` and `782` (`best_streak`, `streak`, called back to back from `insights.rs:64-65`); `152` (median); `173`, `197` (running average, daily totals since).
-- Problem: every Insights open scans and parses all session days twice; the median loads every duration to read one; `WHERE SUBSTR(start_iso, 1, 10) ...` can't use `sessions_start_idx`, so both are full scans (the doc at 184-188 says it's cheap).
-- Related: #297 (one day-totals read for the whole Stats page: do together).
-- Fix: one `distinct_session_days_ascending(today)` with `<= today` in the SQL, feeding both streaks; median with `LIMIT 1 OFFSET (SELECT (COUNT(*)-1)/2 ...)`; plain ranges `start_iso >= ?1 AND start_iso < ?2` as at 301. `daily_totals` (735-761) duplicates the `since` query: see #58, which deletes it.
 
 #### #221 Statements per event on imports and wipes
 - Where: `events.rs:490-500` (`emit_event`, `device_id()` twice, bump, re-read, insert), `442` (`mark_events_synced`, one UPDATE per id); `sessions.rs:574-575` (one label SELECT per imported row), `514-519` (two full scans before an import); plain `prepare` on paths that run often (`sessions.rs:641, 839`, `events.rs:209, 816`).
@@ -232,11 +229,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
 
-#### #294 Dates as `NaiveDate`, not text
-- Where: `insights.rs:68-72` formats each day as `"%Y-%m-%d"`; `week_over_week` (`date_math.rs:95-124`) formats the days it walks again to look them up in a `HashMap<&str>`; `aggregate_for_chart_period` groups months by `k[..7]` (275-307); `chart_series` (248) and `ContribCell.date_iso` (`contrib.rs:31, 98`) hand strings to the apps.
-- Problem: both apps parse them back: GTK rebuilds a month list with `d[5..7].parse()` on every bar (`stats/imp.rs:707-711`) and splits the heatmap date (`time.rs:22`); Android parses `get(5..7)` (`ui.rs:2277`), `chart_x_label` and `month_abbr(&date_iso)` (2210). About six format/parse round trips and two parsers in the apps.
-- Fix: carry `NaiveDate` end to end: `week_over_week(&[(NaiveDate, i64)], today)`, `chart_series` returns `Vec<(NaiveDate, i64)>`, `ContribCell.date: NaiveDate`.
-
 #### #295 One minute-rounding rule, one hours-and-minutes split
 - Where: `(secs + 30) / 60` at `format.rs:128, 144, 162, 390`, `contrib.rs:91`, `goal.rs:100`, `bells.rs:457`, and as `>= 30` in `date_math.rs:110`; `log_card_total_secs` (`format.rs:396`) exists only to keep the day caption in step with the rounded cards. `hm_compact_key`, `hm_mins_key`, `hm_secs_key` (127-169) each repeat the split and the three-arm match; they already disagree under 30 s (`Empty` vs "0m"). Tests at 1274-1291 repeat the same way.
 - Fix: one `round_mins(secs)` used everywhere; one private `hm(total_mins) -> HmKey` with each picker adding only its zero or 100 h rule.
@@ -245,11 +237,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: `format.rs:281` (`IntervalsCountKey`), 346 (`StreakKey`), 369 (`SessionCountKey`), 481 and 583-587 (`BellsCountKey`, a copy of the first without `None`).
 - Problem: every `One` arm in both apps calls the same plural function as `Many` (gtk `timer/imp.rs:3340, 4507`, `log/imp.rs:684`, `preset_subtitle.rs:57`; android `invoke_streak_days(1)`, `invoke_n_enabled(1)`, `invoke_n_bells(1)`). The One/Many split is the English rule; ngettext already picks the form per language.
 - Fix: keep only the real decisions (`StreakKey { Zero, Days(n) }`, `IntervalsCountKey { None, Enabled(n) }`, a plain count for sessions and bells).
-
-#### #297 One read of the day totals for the Stats page
-- Related: #332 (the GTK half).
-- Where: `insights.rs:51-80` (`input_from_db`, eight queries, plus a ninth for the running average that `totals` already holds), `goal.rs:89-96` (`today_from_db`, another day-totals read), the apps' mini stats re-read best streak and session count (gtk `stats/imp.rs:507-509`, android `ui.rs:2048-2050`), and the heatmap reads the whole history (gtk 196, android 2172).
-- Fix: read the day totals once from the oldest window needed and derive streaks, the goal, the 30/60-day sums, the 7-day average, the heatmap and the chart from that list. Related: #220 (the query half: do together), #58 (the heatmap's `daily_totals`).
 
 #### #299 Settings readers that bypass `read_*`
 - Related: #399 (Android's bell rows read keys by hand).
@@ -349,11 +336,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: GTK `window/imp.rs:992-1049` reaches into `log_view.imp()` fields (`filter_label_ids`, `building_filter`, `filter_label_id`); `log/imp.rs:143-147` and `355-360` both clear a deleted filter label (the second then calls `refresh()`); labels and places are reloaded four ways (139-149, 289-298, 348-356, 1168-1171; the label map built twice, 224, 300); `has_filter` written three times (164, 834, `log/mod.rs:43`); two guards (`is_active()` and `building_filter`) for one problem; every Log tab switch runs `refresh_filter_labels` (`window/imp.rs:980`) though the popover rebuilds on show (`log/imp.rs:1012-1020`). Android (`ui.rs:2859-2872, 3241-3271, 9008-9021`) re-queries `all_labels_ordered()` on pick, the stale-mapping bug GTK fixed with `filter_label_ids`.
 - Fix: a core `LogFilter { notes_only, label_id }` with `has_active()`, `dropdown(&labels)`, `pick(index, &ids)`, `reconcile(&labels)`; LogView gets one `set_filter_from_index`; one `reload_labels(&app)`; drop the tab-switch call. Related: slice 18.
 
-#### #332 One read for a Stats reload
-- Related: #398 (Android reads streak and count twice, the whole history for the heatmap).
-- Where: `stats/imp.rs:140-151, 153-558`: six `get_app()` + `with_db` calls; day totals read four times (goal, heatmap over the whole history, insights, chart), `daily_goal_mins` twice, best streak and session count twice.
-- Fix: one `with_db` per reload over the core list from #297. Related: #297 (core half), #220, #58.
-
 #### #333 The sync indicator polls every 2 s
 - Where: `window/imp.rs:760-777, 795-862`: 4-6 `sync_state` reads per tick (with a refused upload, all bell sounds and guided files too), and every widget property re-applied, CSS classes removed and re-added. The new-day check rides on this poll, pinned by a source grep (1218-1230).
 - Fix: keep the last `SyncIndicatorState` (it is `PartialEq`) and return early; refresh from the sync worker's main-loop hop and when a sync starts; a separate day watch. (`state_from_db` reads the sync state in one query since sync-requests.)
@@ -379,7 +361,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `window/imp.rs:673-682`: the running page prunes the stack with a hard-coded tag list (`"setup-session" | "setup-bells" | "interval-bells"`); mark the pages where they are built.
 - Box Breath: each frame computes `phase_at` twice and sets three labels with `gettext` even when unchanged (411-463, 497-534); the pattern is kept twice (`pattern_cell`, `pattern_for_tick`, 407-409, 493); the stopwatch target is computed twice (355, 526).
 - The bell ring's 250 ms timer keeps running unmapped and after Stop (`fn bell_ring`'s `refresh`).
-- Stats: `x_label_text` rebuilds the month list for every bar (707-712, see #294); `series`/`values`, `max_snap`, `chart_h` (442-474); `cells_built` (47) is `contrib_cells.is_empty()`; the heatmap formats five class names per cell per reload (214-251); `while first_child` loops where `remove_all()` exists (269-271, 531-533); the progress clamped twice (100, 699); the best-streak dash by hand (515-521, Android `ui.rs:2050-2056`, see #301).
+- Stats: `cells_built` (47) is `contrib_cells.is_empty()`; the heatmap formats five class names per cell per reload; a `while first_child` loop on `chart_container` where `remove_all()` exists; the progress clamped twice; the best-streak dash by hand (also Android, see #301). (The month list, `max_snap`, `chart_h` and the insight and label loops went in stats-reads.)
 - "Sync Now" (`window/imp.rs:726-729`, Android `ui.rs:9734`) clears refused uploads then syncs in both apps: one core `retry_now()` returning `Result`.
 - The Stats icon is set in code (80-82) and in `window.blp:144`; `switcher_bar` is an unread template child; `imp::add_toast` vs `toast_overlay` directly (1052, `mod.rs:27`); `ObjectSubclassIsExt` imported inside 17 methods; `gdk::Display::default()` twice (`application.rs:209, 217`).
 - Pass-throughs to core: `log/imp.rs:650, 677`, `stats/imp.rs:582`, `db/mod.rs:377`. `SessionCountKey`'s two arms (`log/imp.rs:683-688`): see #296.
@@ -478,10 +460,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Fix: poll each drop file only while its action is pending (a flag set by the picker and the export; the widget launch on Resume); extract `poll_import_result`; compare without the clone and build the payload only when the minute, buttons or pause state changed. Related: #409.
 
 #### #398 Stats and Log reads
-- Related: #456 (chart and heatmap work), #457 (the Log feed).
-- `refresh_stats` reads the best streak and the session count (2048-2050), then `insights::input_from_db` reads both again (2113); the 91-cell heatmap loads the daily totals of the whole history (2171-2175) where `get_daily_totals_since_from_db` exists for this (GTK does the same, `stats/imp.rs:196`); after the block the DB is dropped and `refresh_chart` locks it again (2170, 2224).
+- Related: #457 (the Log feed). The Stats half is done (stats-reads, 2026-11-29).
 - `render_log_feed` (2959-2976) takes three locks and rebuilds three lookup maps (label names, colour places, guided names) on every render, including each delete, each Undo and the midnight re-render.
-- Fix: use `input.best_streak`/`session_count`; the `_since` read; cache the maps until a label or guided change. Related: #332, #297.
+- Fix: cache the maps until a label or guided change.
 
 #### #399 Settings read and written by hand
 - Related: #85 (the same helpers listed earlier: `read_signal_mode_for_mode`, `read_global_setting`).
@@ -724,7 +705,6 @@ Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base su
 ### #58 Dead and duplicated code (core and Android)
 - Related: #438 (`service.rs::call` and every other JNI bridge).
 - Related: #405, #421.
-- Core: `daily_totals()` / `get_daily_totals_from_db` (related: #297) (`db/sessions.rs:179-181, 735-761`, tests 3472, 3480, export `db/mod.rs:91`) feed only the 91-cell heatmaps (gtk `stats/imp.rs:196`, android `ui.rs:2026`); call the `_since` version with the grid's first cell (`cur_week_start - 12 weeks`, locale week start) and delete it.
 - Android: 59 `let _ = weak.clone();` in `ui.rs` (first at 5220); in 7 closures it is the only use, so their `let weak = ui.as_weak();` goes too (5209/5220, 5310/5317, 5603/5610, 7251/7255, 9064/9069, 9073/9078, 9187/9195). 4 `let _ = current_mode.get();` (5045, 7908, 7978, 8029). Other no-ops: `let _ = &weak;` 9018, `let _ = value;` 6319, 7539, 7585, `let _ = v;` 6394, 6406, `let _ = i;` 6420. `AppState::remaining` (`app.rs:640`) is test-only. Kotlin `MeditateKeychain.clearPassword` (`MeditateKeychain.kt:104-106`) has no caller.
 - gtk `keychain::delete_password` (141-156) with `Backend::delete` (313-325) has no caller (edit the source-text test at `keychain.rs:422`); core `settings::clear_nextcloud_account` (`sync/settings.rs:91-95`) has none either; then fix the comment at android `keychain.rs:63-67`. Stale `chooser_bell_volume` doc (`ui.rs:10016-10018`, talks of integer targets 0..6).
 - `service.rs::call` (105-152) repeats `jni_call::load_class` (112-125).
@@ -772,7 +752,7 @@ Only together with other work in the same area; none has a bug behind it.
 - **#533, the Bluetooth answer from device-change messages** (2026-11-28, /simplify of change guided-choice): `sound.rs` keeps the last "is the output Bluetooth" answer and refreshes it at app start, Preferences, a session start and after each bell; a running `DeviceMonitor` with its device-changed messages would keep it current and drop the refresh calls and the one-stale-bell trade-off. Changes Janek's #389 decision (2026-11-28): ask first.
 - **#494, one index for the winner of a target** (2026-11-10, /simplify of change writes-keep-peer-edits): `winning_mutate` (`db/events.rs`) and the Box Breath recompute sort every event of a target to pick one, with only `events_target_idx ON events(target_id)` (`db/schema.rs`); every local write now runs it. An additive `CREATE INDEX IF NOT EXISTS events(target_id, lamport_ts, device_id)` makes it one index seek, for replay and the start-up rebuild too. No migration.
 - **#495, one row type per synced table** (2026-11-10, /simplify of change one-path-per-table): each table still hand-writes its keyed lookup, its edit function (load, edit, compare, name check, write; vibration patterns return `bool`, bell sounds and Box Breath have no closure form) and passes its table name as a string to `insert_new_in` / `delete_synced_row`. A small `SyncedRow` trait (`TABLE`, `COLUMNS`, `from_row`, `write_in`, an equality hook for patterns and preset configs, an optional name check) with one generic `find`, `edit_row_in` and delete would make a new column one edit. K3 (change writes-all-or-nothing) added the nesting `Database::tx()` and folded the `_in` twins, so a generic `edit_row` now needs no transaction parameter.
-- **#496, `query_rows` for the stats readers** (2026-11-10, /simplify of change one-path-per-table): `db/sessions.rs` median, daily totals, hour buckets, active months and days, distinct days, and `guided_file_names_from_db` still hand-write prepare, query_map, collect; `Database::query_rows` (any `FromIterator`) makes each about three lines shorter. Do with P9 (Stats and Log).
+- **#496, `query_rows` for `guided_file_names_from_db`** (2026-11-10, /simplify of change one-path-per-table): it still hand-writes prepare, query_map, collect; `Database::query_rows` makes it shorter. The stats readers use it since stats-reads (2026-11-29). Do with #236 (P9, log-sections), which rewrites it.
 - **#501, one "read first, lock only for a change" helper** (2026-11-10, /simplify of change writes-all-or-nothing): the seeds, crash recovery and the Box Breath phase edit each check before `tx()` and again inside it; `set_setting` and the `edit_*` helpers don't (OPEN-ISSUES #499). One core helper (`write_if(needs, write)`) would give every write the same rule.
 - **#502, readers that return `Result`** (2026-11-10, /simplify of change writes-all-or-nothing; one-breath-rule 2026-11-27: the four Box Breath phase rows are now one read, so a failed read gives a session no phase cues at all and leaves both apps' cue rows as they were, silently): `settings_keys` now has `read_bool`/`try_read_bool`, `read_u32`/`try_read_u32`, `breathing_from_db`/`try_breathing_from_db`, two ways to read every setting. Readers returning `Result`, with `.unwrap_or(default)` at the callers that want a default, would leave one; touches every caller in both apps.
 - **#503, savepoints through the statement cache** (2026-11-10, /simplify of change writes-all-or-nothing): `tx()`, `commit` and `Drop` send `SAVEPOINT w` / `RELEASE w` / `ROLLBACK TO w` through `execute_batch`, parsed each time; `prepare_cached` would skip the parse. Microseconds per nested write today; matters for a label merge over thousands of sessions.

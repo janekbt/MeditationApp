@@ -24,12 +24,6 @@ pub enum DbError {
     /// `user_version` exceeds this build's `SCHEMA_VERSION`).
     /// Opening would risk silent corruption.
     SchemaVersionTooNew { db: u32, build: u32 },
-    /// A date computation walked past `chrono::NaiveDate::MAX` or
-    /// `MIN` (year ±262144). Reachable via `import_csv` admitting a
-    /// row with `start_iso` at the calendar boundary — without this
-    /// variant the streak/aggregation code would panic via
-    /// `succ_opt().expect()` / `pred_opt().expect()`.
-    DateOutOfRange,
 }
 
 impl From<rusqlite::Error> for DbError {
@@ -49,7 +43,6 @@ impl std::fmt::Display for DbError {
             Self::EmptyName => write!(f, "empty name"),
             Self::SchemaVersionTooNew { db, build } =>
                 write!(f, "db schema_version={db} exceeds build schema_version={build}"),
-            Self::DateOutOfRange => write!(f, "date out of range"),
             Self::Decode(s) => write!(f, "decode error: {s}"),
             Self::Sqlite(e) => write!(f, "{e}"),
         }
@@ -184,7 +177,6 @@ mod tests {
             DbError::DuplicateVibrationPattern("Pulse".into()).to_string(),
             "duplicate vibration pattern: Pulse",
         );
-        assert_eq!(DbError::DateOutOfRange.to_string(), "date out of range");
         assert_eq!(DbError::EmptyName.to_string(), "empty name");
         assert_eq!(DbError::DuplicateBellSound("Gong".into()).to_string(), "duplicate bell sound: Gong");
     }

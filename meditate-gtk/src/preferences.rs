@@ -61,6 +61,7 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
     // and the heatmap thresholds.
     let current_goal_mins = app
         .with_db(daily_goal_mins_from_db)
+        .and_then(Result::ok)
         .unwrap_or(DAILY_GOAL_DEFAULT);
     let goal_row = adw::SpinRow::builder()
         .title(gettext("Daily goal"))

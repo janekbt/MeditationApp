@@ -382,7 +382,7 @@ mod tests {
         ] {
             assert!(clash_text(&err).is_some_and(|t| t.contains("Zen")), "{err:?}");
         }
-        assert_eq!(clash_text(&E::DateOutOfRange), None);
+        assert_eq!(clash_text(&E::EmptyName), None);
     }
 
     /// The bundled bells are seeded only by `db::open`; core's own opener skips them.
