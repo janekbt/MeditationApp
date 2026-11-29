@@ -40,7 +40,7 @@ Every date both apps show SHALL follow the word order and names of the system's 
 #### Scenario: Android Log headers use the phone's date format
 - **WHEN** the Android Log shows a day that is neither today nor yesterday
 - **THEN** its header is the phone's own short date with the month name, with the year only for an earlier year, and no number pattern is left to translate
-- **TEST** `meditate-android/src/app.rs::log_sections_render_through_core`
+- **TEST** `meditate-android/src/app.rs::log_day_headers_render_through_core`
 
 #### Scenario: English desktop with German formats
 - **WHEN** Linux runs with English as its language and German as its Formats, and the Log shows 9 October 2025

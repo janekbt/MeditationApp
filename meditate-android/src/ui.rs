@@ -460,21 +460,6 @@ fn now_since_epoch() -> Duration {
     meditate_core::time::boot_time_now()
 }
 
-/// Changes a model's rows in place, so a repeater keeps its items
-/// across the 200 ms refresh; a new model only when the count changes.
-fn put_rows<T: Clone + PartialEq + 'static>(model: slint::ModelRc<T>, rows: Vec<T>, set: impl FnOnce(slint::ModelRc<T>)) {
-    use slint::Model;
-    if model.row_count() != rows.len() || model.as_any().downcast_ref::<slint::VecModel<T>>().is_none() {
-        set(slint::ModelRc::new(slint::VecModel::from(rows)));
-        return;
-    }
-    for (i, row) in rows.into_iter().enumerate() {
-        if model.row_data(i).as_ref() != Some(&row) {
-            model.set_row_data(i, row);
-        }
-    }
-}
-
 fn refresh(ui: &MainWindow, state: &AppState, now: Duration) {
     let target = configured_duration(ui);
     let stopwatch_on = ui.get_stopwatch_on();
@@ -490,12 +475,12 @@ fn refresh(ui: &MainWindow, state: &AppState, now: Duration) {
             let beads: Vec<RingBead> = ring.beads.iter()
                 .map(|b| RingBead { at: b.at as f32, large: b.large, rung: b.rung })
                 .collect();
-            put_rows(ui.get_ring_beads(), beads, |m| ui.set_ring_beads(m));
+            app::put_rows(ui.get_ring_beads(), beads, |m| ui.set_ring_beads(m));
         }
         let counts: Vec<BellCount> = bells.counters.iter()
             .map(|c| BellCount { rung: c.rung as i32, total: c.total.map_or(-1, |t| t as i32) })
             .collect();
-        put_rows(ui.get_bell_counts(), counts, |m| ui.set_bell_counts(m));
+        app::put_rows(ui.get_bell_counts(), counts, |m| ui.set_bell_counts(m));
     }
     // Duration-row value suffix: always shows the configured target
     // in HH:MM (mirrors the GTK Adw.ActionRow value label). On Setup
@@ -702,7 +687,7 @@ fn refresh_preset_list(ui: &MainWindow, mode: meditate_core::SessionMode) {
     // zero presets (GTK keeps the button box visible while the
     // section is); the row list hides itself when empty.
     ui.set_presets_supported(presets_supported(mode));
-    put_rows(ui.get_presets_list(), list_starred_presets_for_mode(ui, mode), |m| ui.set_presets_list(m));
+    app::put_rows(ui.get_presets_list(), list_starred_presets_for_mode(ui, mode), |m| ui.set_presets_list(m));
 }
 
 /// After a preset write: the chooser (while open), Setup's list and
@@ -745,7 +730,7 @@ fn populate_preset_chooser(
     ui: &MainWindow,
     mode: meditate_core::SessionMode,
 ) {
-    put_rows(ui.get_preset_chooser_items(), list_presets_for_mode(ui, mode), |m| ui.set_preset_chooser_items(m));
+    app::put_rows(ui.get_preset_chooser_items(), list_presets_for_mode(ui, mode), |m| ui.set_preset_chooser_items(m));
 }
 
 /// The widget's rows, Timer, Guided, Box Breath: each mode's starred
@@ -1189,7 +1174,7 @@ fn finish_import(
 /// duration. The Slint side shows a dim empty-state row when the
 /// model is empty.
 fn refresh_guided_files(ui: &MainWindow) {
-    put_rows(ui.get_guided_files(), starred_file_items(ui), |m| ui.set_guided_files(m));
+    app::put_rows(ui.get_guided_files(), starred_file_items(ui), |m| ui.set_guided_files(m));
     // The widget lists the same rows.
     refresh_widget(ui);
 }
@@ -1253,12 +1238,15 @@ fn refresh_guided_manage(ui: &MainWindow) {
     .into_iter()
     .map(guided_file_item)
     .collect();
-    put_rows(ui.get_guided_manage_items(), items, |m| ui.set_guided_manage_items(m));
+    app::put_rows(ui.get_guided_manage_items(), items, |m| ui.set_guided_manage_items(m));
 }
 
 /// After a guided-file write: Manage Files (while open), the Starred
-/// list and the widget. The selection follows where the caller says.
+/// list, the widget and the Log's names. The selection follows where
+/// the caller says.
 fn guided_files_changed(ui: &MainWindow) {
+    // The Log's cards name the files; the next render shows the change.
+    reload_log_names();
     if ui.get_guided_manage_page() {
         refresh_guided_manage(ui);
     }
@@ -1462,7 +1450,7 @@ fn refresh_local_page(ui: &MainWindow) {
             })
             .collect()
     };
-    put_rows(ui.get_local_rows(), rows, |m| ui.set_local_rows(m));
+    app::put_rows(ui.get_local_rows(), rows, |m| ui.set_local_rows(m));
 }
 
 /// Each tick: adopt a chosen folder, a finished walk and read
@@ -1675,7 +1663,7 @@ fn refresh_chooser_items(ui: &MainWindow, current_id: Option<i64>) {
             selected,
         })
         .collect();
-    put_rows(ui.get_label_items(), items, |m| ui.set_label_items(m));
+    app::put_rows(ui.get_label_items(), items, |m| ui.set_label_items(m));
 }
 
 /// Pull the active mode's resolved label name out of the DB and
@@ -1882,7 +1870,7 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
             }
         })
         .collect();
-    put_rows(ui.get_stat_insights(), rows, |m| ui.set_stat_insights(m));
+    app::put_rows(ui.get_stat_insights(), rows, |m| ui.set_stat_insights(m));
 
     // By-label totals (S-4). Empty Vec ⇒ the Slint section
     // hides itself (`stat-label-totals.length > 0` gate),
@@ -1899,7 +1887,7 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
                 }
             })
             .collect();
-    put_rows(ui.get_stat_label_totals(), label_rows, |m| ui.set_stat_label_totals(m));
+    app::put_rows(ui.get_stat_label_totals(), label_rows, |m| ui.set_stat_label_totals(m));
 
     // Contribution heatmap (S-6). 91 cells column-major from
     // core; chunk into 13 week-columns of 7. Mirrors GTK's
@@ -2013,7 +2001,7 @@ fn render_chart(ui: &MainWindow, data: &[(chrono::NaiveDate, i64)], shown: i32) 
         .into_iter()
         .map(|l| ChartLabel { text: chart_x_label(l).into(), index: l.index as i32, span: l.span as i32 })
         .collect();
-    put_rows(ui.get_stat_chart_labels(), labels, |m| ui.set_stat_chart_labels(m));
+    app::put_rows(ui.get_stat_chart_labels(), labels, |m| ui.set_stat_chart_labels(m));
 
     // Line + area SVG paths (S-5b) in the plot's own pixel
     // coords (BF-1): the Slint Path viewbox is pinned to the
@@ -2073,7 +2061,7 @@ fn render_chart(ui: &MainWindow, data: &[(chrono::NaiveDate, i64)], shown: i32) 
     ui.set_stat_chart_ymid(hm(ticks.mid).into());
     ui.set_stat_chart_line_cmd(line_cmd.into());
     ui.set_stat_chart_area_cmd(area_cmd.into());
-    put_rows(ui.get_stat_chart_bars(), bars, |m| ui.set_stat_chart_bars(m));
+    app::put_rows(ui.get_stat_chart_bars(), bars, |m| ui.set_stat_chart_bars(m));
 }
 
 /// Bundled-SVG selector for an insight row, replacing GTK's
@@ -2329,7 +2317,7 @@ fn edit_bb_phases(ui: &MainWindow, mut edit: impl FnMut(meditate_core::breath::P
         edit(phase, &mut row);
         row
     }).collect();
-    put_rows(model, rows, |m| ui.set_bb_phases(m));
+    app::put_rows(model, rows, |m| ui.set_bb_phases(m));
 }
 
 /// The Box Breath phase a Setup row's index names.
@@ -2387,32 +2375,23 @@ fn load_log_page(offset: u32, limit: u32, filter: meditate_core::db::LogFilter) 
     }
 }
 
-/// Load the label name lookup once per refresh. Cheap (a few
-/// rows) and keeps the grouping fn free of DB access.
-fn load_label_name_map() -> std::collections::HashMap<i64, String> {
-    let Some(db) = lock_db() else { return Default::default(); };
-    meditate_core::db::list_labels_from_db(&db)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|l| (l.id, l.name))
-        .collect()
+thread_local! {
+    /// The names the Log's cards show, read when the Log reloads.
+    static LOG_NAMES: RefCell<app::LogNames> = RefCell::default();
+    /// Whether older sessions remain (core's `log_page_from_db`): the
+    /// Log ends in Load more, as GTK shows its button.
+    static LOG_MORE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Each label's colour place (creation order, from core), once per
-/// refresh like the label map.
-fn load_label_color_places() -> std::collections::HashMap<i64, usize> {
-    let Some(db) = lock_db() else { return Default::default(); };
-    meditate_core::db::label_color_places_from_db(&db).unwrap_or_else(|e| {
-        meditate_core::log("log.label_places", &format!("{e:?}"));
-        Default::default()
-    })
-}
-
-/// Guided-file names for the Log's file line, once per refresh like
-/// the label map. Core includes files deleted since (their last name).
-fn load_guided_file_names() -> std::collections::HashMap<String, String> {
-    let Some(db) = lock_db() else { return Default::default(); };
-    meditate_core::db::guided_file_names_from_db(&db).unwrap_or_default()
+/// Re-read the Log's names (GTK's `reload_labels` and
+/// `reload_guided_names`); a failed read keeps the last ones, logged.
+fn reload_log_names() {
+    let Some(db) = lock_db() else { return; };
+    LOG_NAMES.with_borrow_mut(|names| names.update(
+        meditate_core::db::list_labels_from_db(&db),
+        meditate_core::db::label_color_places_from_db(&db),
+        meditate_core::db::guided_file_names_from_db(&db),
+    ));
 }
 
 /// System clock convention, cached per `android_main` run (a
@@ -2506,7 +2485,8 @@ fn reload_log_feed(
     ui.set_filter_label_id(filter.label_id.unwrap_or(0) as i32);
     let (rows, more) = load_log_page(0, rows, filter);
     *loaded.borrow_mut() = rows;
-    ui.set_log_has_more(more);
+    LOG_MORE.set(more);
+    reload_log_names();
     render_log_feed(ui, loaded, pending);
 }
 
@@ -2632,7 +2612,7 @@ fn extend_log_feed(
     let offset = loaded.borrow().len() as u32;
     let (rows, more) = load_log_page(offset, meditate_core::db::LOG_PAGE_SIZE, log_filter(ui));
     loaded.borrow_mut().extend(rows);
-    ui.set_log_has_more(more);
+    LOG_MORE.set(more);
     render_log_feed(ui, loaded, pending);
 }
 
@@ -2680,69 +2660,47 @@ fn commit_pending_deletes(
     refresh_stats(ui);
 }
 
-/// Re-render the Log feed from the current shadow state.
-/// Hidden-ids = the rowids currently in `pending_deletes`
-/// (in-flight undo window) — they're filtered out during
-/// grouping so the cards visually disappear immediately on
-/// delete-tap and reappear on Undo. `log-has-more` is left
-/// untouched here; the readers (`reload_log_feed`,
-/// `extend_log_feed`) set it from core's `log_page_from_db`.
+/// Re-render the Log feed from the loaded sessions and the cached
+/// names, without the database: a header per day, its cards, then
+/// Load more while older sessions remain (`LOG_MORE`, set by the
+/// readers). Sessions waiting for Undo (`pending`) leave their day.
 fn render_log_feed(
     ui: &MainWindow,
     loaded: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
     pending: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
 ) {
-    let hidden: std::collections::HashSet<i64> = pending
-        .borrow()
-        .iter()
-        .map(|(id, _)| *id)
-        .collect();
-    let label_map = load_label_name_map();
-    let label_places = load_label_color_places();
-    let guided_names = load_guided_file_names();
-    let sections = app::group_log_sessions(
-        &loaded.borrow(), &label_map, &label_places, &guided_names, &hidden, &clock_format(),
-    );
-    push_log_sections_to_ui(ui, sections);
-}
-
-/// Push the cumulative loaded session list (already grouped)
-/// into the Slint `log-sections` property. `log-has-more` is
-/// set by the readers (`reload_log_feed`, `extend_log_feed`). Pure render
-/// — does not touch the DB.
-fn push_log_sections_to_ui(
-    ui: &MainWindow,
-    sections: Vec<app::LogDaySectionData>,
-) {
+    let hidden: std::collections::HashSet<i64> = pending.borrow().iter().map(|(id, _)| *id).collect();
+    let sections = LOG_NAMES.with_borrow(|names| app::group_log_sessions(&loaded.borrow(), names, &hidden, &clock_format()));
     let now_unix = meditate_core::time::unix_now();
-    let items: Vec<LogDaySection> = sections
-        .into_iter()
-        .map(|sec| {
-            let cards: Vec<LogCardItem> = sec
-                .items
-                .into_iter()
-                .map(|it| LogCardItem {
-                    id: it.id,
-                    minutes: it.minutes,
-                    time_of_day: it.time_of_day.into(),
-                    label_name: it.label_name.into(),
-                    guided_name: it.guided_name.into(),
-                    note: it.note.into(),
-                    color_index: it.color_index,
-                })
-                .collect();
-            LogDaySection {
-                date_display: day_header_text(ui, app::day_header(sec.start_unix, now_unix)),
-                caption: ui.global::<Tr>().invoke_day_caption(
-                    sec.count as i32,
-                    render_hm(ui, meditate_core::format::hm_compact_key(sec.total_secs))
-                    .into(),
-                ),
-                items: std::rc::Rc::new(slint::VecModel::from(cards)).into(),
-            }
-        })
-        .collect();
-    ui.set_log_sections(std::rc::Rc::new(slint::VecModel::from(items)).into());
+    let mut rows = Vec::new();
+    for sec in sections {
+        rows.push(LogRow {
+            kind: LogRowKind::Header,
+            date_display: day_header_text(ui, app::day_header(sec.start_unix, now_unix)),
+            caption: ui.global::<Tr>().invoke_day_caption(
+                sec.count as i32,
+                render_hm(ui, meditate_core::format::hm_compact_key(sec.total_secs)).into(),
+            ),
+            ..Default::default()
+        });
+        rows.extend(sec.items.into_iter().map(|it| LogRow {
+            kind: LogRowKind::Card,
+            card: LogCardItem {
+                id: it.id,
+                minutes: it.minutes,
+                time_of_day: it.time_of_day.into(),
+                label_name: it.label_name.into(),
+                guided_name: it.guided_name.into(),
+                note: it.note.into(),
+                color_index: it.color_index,
+            },
+            ..Default::default()
+        }));
+    }
+    if LOG_MORE.get() {
+        rows.push(LogRow { kind: LogRowKind::More, ..Default::default() });
+    }
+    app::put_rows(ui.get_log_rows(), rows, |m| ui.set_log_rows(m));
 }
 
 /// The label a session of `mode` saves with (core's rule).

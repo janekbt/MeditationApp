@@ -296,15 +296,25 @@ export struct LogCardItem {
     color-index: int,
 }
 
-// One date section in the Log feed — a header (date + dimmed
-// count / total caption) plus the cards for that day. Built in
-// Rust via `build_section_frame` in the GTK shell; here Slint
-// renders the same shape via a `for section in log-sections`
-// inside the Log page.
-export struct LogDaySection {
+// The compiler builds only the rows on screen of a `for` inside an
+// element named ListView with these lengths; Material 1.0's ListView
+// lacks the `content-*` ones Slint 1.18 asks for, and a bare Flickable
+// shows no scroll bar, as the Log always had.
+component ListView inherits Flickable {
+    out property <length> visible-width: self.width;
+    out property <length> visible-height: self.height;
+}
+
+// One row of the Log feed: a day header (date + dimmed count / total
+// caption, GTK's `build_section_frame` header), a card, or the Load
+// more button. One flat list, so the ListView builds only rows on screen.
+export enum LogRowKind { header, card, more }
+
+export struct LogRow {
+    kind: LogRowKind,
     date-display: string,
     caption: string,
-    items: [LogCardItem],
+    card: LogCardItem,
 }
 
 // Row data for the Label chooser overlay screen. `id` is the
@@ -495,8 +505,7 @@ export struct ContribCellData {
 
 // One column (week) of the heatmap — 7 cells, top-to-bottom
 // from the locale's first weekday. Rust emits 13 of these in
-// column-major order. Nested-array shape mirrors the
-// LogDaySection { items: [..] } pattern.
+// column-major order.
 export struct ContribCol {
     cells: [ContribCellData],
 }
@@ -2839,15 +2848,11 @@ export component MainWindow inherits Window {
     // children; this slice ships only the first two destinations.
     in-out property <int> nav-page: 0;
 
-    // Sessions rendered in the Log page. Rust pre-groups by date
-    // and pushes a `[LogDaySection]`; Slint iterates sections +
-    // their items. Empty array → Log empty state.
-    in property <[LogDaySection]> log-sections: [];
-    // True while older sessions remain (core's `log_page_from_db`).
-    // Drives the "Load more" button's visibility, as on GTK.
-    in property <bool> log-has-more: false;
-    // Older sessions keep the list (and its Load more) even with every loaded card deleted.
-    property <bool> log-shows-list: root.log-sections.length > 0 || root.log-has-more;
+    // The Log's rows, grouped by date in Rust; with Load more as its
+    // last row, so older sessions keep the list even with every
+    // loaded card deleted. Empty: the Log's empty state.
+    in property <[LogRow]> log-rows: [];
+    property <bool> log-shows-list: root.log-rows.length > 0;
 
     // Who opened the shared label chooser, so a pick goes back there.
     in-out property <LabelTarget> label-target;
@@ -4211,10 +4216,8 @@ export component MainWindow inherits Window {
 
     // ── Log page (base layer, nav-page == 2) ────────────────────
     // Mirrors GTK's `log_view.blp` Stack: empty state vs. list.
-    // Scrollable via Flickable to match GTK's outer
-    // `Gtk.ScrolledWindow`. Date sections + cards are rendered
-    // from `log-sections` which Rust populates after every Save
-    // and on every navigation into the Log page.
+    // A ListView (GTK's `Gtk.ScrolledWindow`) of `log-rows`, which
+    // Rust fills after every Save and on every way into the Log.
     Rectangle {
         visible: root.nav-page == 2;
         x: 0;
@@ -4222,17 +4225,10 @@ export component MainWindow inherits Window {
         height: parent.height;
         background: MaterialPalette.surface;
 
-        // Empty state — mirrors GTK's `Adw.StatusPage` with
-        // icon + title + description. Two variants in GTK's
-        // `view_stack` at `data/ui/log_view.blp:10-33`:
-        //
-        //   * "empty"          → no rows in the DB at all
-        //   * "filtered-empty" → rows exist but the current filter
-        //                        masks all of them
-        //
-        // Same gating here via `filter-has-active`: an engaged filter
-        // swaps the empty state's copy and caption.
-        if !root.log-shows-list && !root.filter-has-active : VerticalLayout {
+        // Empty state, GTK's `Adw.StatusPage`; an engaged filter
+        // swaps its copy as GTK's "filtered-empty" page
+        // (`data/ui/log_view.blp`).
+        if !root.log-shows-list : VerticalLayout {
             alignment: center;
             spacing: 12px;
             padding-left: 32px;
@@ -4241,13 +4237,13 @@ export component MainWindow inherits Window {
             padding-bottom: root.nav-bar-height + root.bottom-bar-inset;
 
             Text {
-                text: @tr("No Sessions Yet");
+                text: root.filter-has-active ? @tr("No Matching Sessions") : @tr("No Sessions Yet");
                 font-size: 22px;
                 horizontal-alignment: center;
                 color: MaterialPalette.on-surface;
             }
             Text {
-                text: @tr("Start meditating to see your sessions here.");
+                text: root.filter-has-active ? @tr("Try changing your filters.") : @tr("Start meditating to see your sessions here.");
                 font-size: 14px;
                 horizontal-alignment: center;
                 color: MaterialPalette.on-surface-variant;
@@ -4255,249 +4251,208 @@ export component MainWindow inherits Window {
             }
         }
 
-        if !root.log-shows-list && root.filter-has-active : VerticalLayout {
-            alignment: center;
-            spacing: 12px;
-            padding-left: 32px;
-            padding-right: 32px;
-            padding-top: root.status-bar-inset + root.header-bar-height;
-            padding-bottom: root.nav-bar-height + root.bottom-bar-inset;
-
-            Text {
-                text: @tr("No Matching Sessions");
-                font-size: 22px;
-                horizontal-alignment: center;
-                color: MaterialPalette.on-surface;
-            }
-            Text {
-                text: @tr("Try changing your filters.");
-                font-size: 14px;
-                horizontal-alignment: center;
-                color: MaterialPalette.on-surface-variant;
-                wrap: word-wrap;
-            }
-        }
-
-        if root.log-shows-list : Flickable {
+        if root.log-shows-list : ListView {
             width: 100%;
             height: 100%;
+            // As wide as the page: a long header never scrolls sideways.
             content-width: self.width;
-            content-height: log-stack.preferred-height;
 
-            log-stack := VerticalLayout {
+            // Paddings stand in for the old stack's insets and spacing:
+            // 14 px before a day and Load more, 8 px before a card.
+            for row[idx] in root.log-rows : VerticalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
-                padding-top: root.status-bar-inset + root.header-bar-height + 12px;
-                padding-bottom: root.nav-bar-height + root.bottom-bar-inset + 12px;
-                spacing: 14px;
+                padding-top: idx == 0 ? root.status-bar-inset + root.header-bar-height + 12px : row.kind == LogRowKind.card ? 8px : 14px;
+                padding-bottom: idx == root.log-rows.length - 1 ? root.nav-bar-height + root.bottom-bar-inset + 12px : 0;
 
-                for section in root.log-sections : VerticalLayout {
+                // Date header, GTK's `build_section_frame` header.
+                if row.kind == LogRowKind.header : HorizontalLayout {
                     spacing: 8px;
+                    Text {
+                        text: row.date-display;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: MaterialPalette.on-surface;
+                        horizontal-alignment: left;
+                    }
+                    Text {
+                        text: row.caption;
+                        font-size: 12px;
+                        color: MaterialPalette.on-surface-variant;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        horizontal-alignment: left;
+                    }
+                }
 
-                    // Date header — date label + dimmed
-                    // count/total caption. Mirrors GTK's
-                    // `build_section_frame` header at
-                    // `log/imp.rs:331-347`.
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: section.date-display;
-                            font-size: 16px;
-                            font-weight: 700;
-                            color: MaterialPalette.on-surface;
-                            horizontal-alignment: left;
-                        }
-                        Text {
-                            text: section.caption;
-                            font-size: 12px;
-                            color: MaterialPalette.on-surface-variant;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            horizontal-alignment: left;
-                        }
+                // A session card. Height grows with content
+                // (`min-height: 84px` keeps a sane floor).
+                if row.kind == LogRowKind.card : card := Rectangle {
+                    property <color> label-color:
+                        row.card.color-index < 0 ? MaterialPalette.on-surface.with-alpha(0.15) :
+                        Palette.color-scheme == ColorScheme.dark ? root.label-palette-dark[row.card.color-index] :
+                        root.label-palette-light[row.card.color-index];
+
+                    min-height: 84px;
+                    border-radius: 12px;
+                    background: MaterialPalette.surface-container;
+
+                    // Card-tap → edit-session dialog. Declared
+                    // BEFORE the HorizontalLayout (and therefore
+                    // its child IconButton) so the trash button's
+                    // own click handler claims the trash hit-area
+                    // and the surrounding card area falls through
+                    // to this TouchArea — mirrors GTK's separate
+                    // `card.add_controller(click)` +
+                    // `delete_btn.connect_clicked` wiring at
+                    // `meditate-gtk/src/log/imp.rs:492 / :472`.
+                    TouchArea {
+                        clicked => { root.card-tap(row.card.id); }
                     }
 
-                    // Cards in this section. Height grows with
-                    // content (`min-height: 84px` keeps a sane
-                    // floor); the note text wraps + clips at
-                    // 2 lines via a fixed-height + clip wrapper
-                    // (Slint's `overflow: elide` doesn't clip
-                    // multi-line wrapped Text against `max-height`,
-                    // so the wrapper is the reliable cap —
-                    // mirrors GTK's `lines: 2; ellipsize: end` on
-                    // the note Label, minus the literal ellipsis
-                    // dots).
-                    for item in section.items : card := Rectangle {
-                        property <color> label-color:
-                            item.color-index < 0 ? MaterialPalette.on-surface.with-alpha(0.15) :
-                            Palette.color-scheme == ColorScheme.dark ? root.label-palette-dark[item.color-index] :
-                            root.label-palette-light[item.color-index];
+                    HorizontalLayout {
+                        padding-left: 6px; // stripe inset like GTK's margin_start(6)
+                        padding-right: 16px;
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        spacing: 12px;
+                        alignment: stretch;
 
-                        min-height: 84px;
-                        border-radius: 12px;
-                        background: MaterialPalette.surface-container;
-
-                        // Card-tap → edit-session dialog. Declared
-                        // BEFORE the HorizontalLayout (and therefore
-                        // its child IconButton) so the trash button's
-                        // own click handler claims the trash hit-area
-                        // and the surrounding card area falls through
-                        // to this TouchArea — mirrors GTK's separate
-                        // `card.add_controller(click)` +
-                        // `delete_btn.connect_clicked` wiring at
-                        // `meditate-gtk/src/log/imp.rs:492 / :472`.
-                        TouchArea {
-                            clicked => { root.card-tap(item.id); }
+                        // Colored label stripe — 3 px wide,
+                        // colour-matched to the label name
+                        // from the accent's label palette
+                        // (mirrors GTK's `log_c0`..`log_c15`).
+                        // The dim grey
+                        // fallback (in `label-color` above)
+                        // matches GTK's `log-c-none` style
+                        // for unlabelled sessions.
+                        Rectangle {
+                            width: 3px;
+                            border-radius: 1.5px;
+                            background: card.label-color;
                         }
 
-                        HorizontalLayout {
-                            padding-left: 6px; // stripe inset like GTK's margin_start(6)
-                            padding-right: 16px;
-                            padding-top: 12px;
-                            padding-bottom: 12px;
-                            spacing: 12px;
-                            alignment: stretch;
-
-                            // Colored label stripe — 3 px wide,
-                            // colour-matched to the label name
-                            // from the accent's label palette
-                            // (mirrors GTK's `log_c0`..`log_c15`).
-                            // The dim grey
-                            // fallback (in `label-color` above)
-                            // matches GTK's `log-c-none` style
-                            // for unlabelled sessions.
-                            Rectangle {
-                                width: 3px;
-                                border-radius: 1.5px;
-                                background: card.label-color;
+                        // Left column: minutes + "min" +
+                        // time of day. Mirrors GTK's
+                        // `left_col` at `log/imp.rs:401-407`.
+                        VerticalLayout {
+                            width: 64px;
+                            alignment: center;
+                            spacing: 0;
+                            Text {
+                                text: row.card.minutes;
+                                font-size: 22px;
+                                font-weight: 700;
+                                color: MaterialPalette.on-surface;
+                                horizontal-alignment: left;
                             }
-
-                            // Left column: minutes + "min" +
-                            // time of day. Mirrors GTK's
-                            // `left_col` at `log/imp.rs:401-407`.
-                            VerticalLayout {
-                                width: 64px;
-                                alignment: center;
-                                spacing: 0;
-                                Text {
-                                    text: item.minutes;
-                                    font-size: 22px;
-                                    font-weight: 700;
-                                    color: MaterialPalette.on-surface;
-                                    horizontal-alignment: left;
-                                }
-                                Text {
-                                    text: @tr("min");
-                                    font-size: 10px;
-                                    color: MaterialPalette.on-surface-variant;
-                                    horizontal-alignment: left;
-                                }
-                                Text {
-                                    text: item.time-of-day;
-                                    font-size: 12px;
-                                    color: MaterialPalette.on-surface-variant;
-                                    horizontal-alignment: left;
-                                }
+                            Text {
+                                text: @tr("min");
+                                font-size: 10px;
+                                color: MaterialPalette.on-surface-variant;
+                                horizontal-alignment: left;
                             }
+                            Text {
+                                text: row.card.time-of-day;
+                                font-size: 12px;
+                                color: MaterialPalette.on-surface-variant;
+                                horizontal-alignment: left;
+                            }
+                        }
 
-                            // Right column: label chip + guided file + note.
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: 4px;
-                                // Label chip, GTK's `.log-label-chip.log-cN`:
-                                // the stripe's colour tinted behind a dot and
-                                // the name in that colour.
-                                if item.label-name != "" : HorizontalLayout {
-                                    alignment: start;
-                                    Rectangle {
-                                        // A full stadium on one line; a wrapped name keeps its corners clear.
-                                        border-radius: min(self.height / 2, 11px);
-                                        background: card.label-color.with-alpha(0.14);
-                                        HorizontalLayout {
-                                            // As the streak chip: the descender room
-                                            // below the baseline sits the name high.
-                                            padding-top: 3px;
-                                            padding-bottom: 1px;
-                                            padding-left: 8px;
-                                            padding-right: 10px;
-                                            spacing: 5px;
-                                            VerticalLayout {
-                                                alignment: center;
-                                                Rectangle {
-                                                    width: 6px;
-                                                    height: 6px;
-                                                    border-radius: 3px;
-                                                    background: card.label-color;
-                                                }
+                        // Right column: label chip + guided file + note.
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 4px;
+                            // Label chip, GTK's `.log-label-chip.log-cN`:
+                            // the stripe's colour tinted behind a dot and
+                            // the name in that colour.
+                            if row.card.label-name != "" : HorizontalLayout {
+                                alignment: start;
+                                Rectangle {
+                                    // A full stadium on one line; a wrapped name keeps its corners clear.
+                                    border-radius: min(self.height / 2, 11px);
+                                    background: card.label-color.with-alpha(0.14);
+                                    HorizontalLayout {
+                                        // As the streak chip: the descender room
+                                        // below the baseline sits the name high.
+                                        padding-top: 3px;
+                                        padding-bottom: 1px;
+                                        padding-left: 8px;
+                                        padding-right: 10px;
+                                        spacing: 5px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 6px;
+                                                height: 6px;
+                                                border-radius: 3px;
+                                                background: card.label-color;
                                             }
-                                            Text {
-                                                text: item.label-name;
-                                                wrap: word-wrap;
-                                                font-size: 12px;
-                                                font-weight: 600;
-                                                color: card.label-color;
-                                            }
+                                        }
+                                        Text {
+                                            text: row.card.label-name;
+                                            wrap: word-wrap;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            color: card.label-color;
                                         }
                                     }
                                 }
-                                // Guided library file, mirroring
-                                // GTK's dimmed caption line.
-                                if item.guided-name != "" : Text {
-                                    text: item.guided-name;
-                                    wrap: word-wrap;
-                                    font-size: 12px;
-                                    color: MaterialPalette.on-surface-variant;
-                                    horizontal-alignment: left;
-                                }
-                                // Note text. Truncation to ~120
-                                // chars + "…" happens Rust-side
-                                // (`truncate_note_for_card`) so
-                                // we don't have to coax Slint's
-                                // multi-line elide. The Text
-                                // grows naturally with `wrap:
-                                // word-wrap`; the card's
-                                // min-height keeps short notes
-                                // visually balanced.
-                                Text {
-                                    text: item.note != ""
-                                        ? item.note
-                                        : @tr("No note added");
-                                    font-size: 14px;
-                                    color: item.note != ""
-                                        ? MaterialPalette.on-surface
-                                        : MaterialPalette.on-surface-variant;
-                                    horizontal-alignment: left;
-                                    wrap: word-wrap;
-                                }
                             }
+                            // Guided library file, mirroring
+                            // GTK's dimmed caption line.
+                            if row.card.guided-name != "" : Text {
+                                text: row.card.guided-name;
+                                wrap: word-wrap;
+                                font-size: 12px;
+                                color: MaterialPalette.on-surface-variant;
+                                horizontal-alignment: left;
+                            }
+                            // Note text. Truncation to ~120
+                            // chars + "…" happens Rust-side
+                            // (`truncate_note_for_card`) so
+                            // we don't have to coax Slint's
+                            // multi-line elide. The Text
+                            // grows naturally with `wrap:
+                            // word-wrap`; the card's
+                            // min-height keeps short notes
+                            // visually balanced.
+                            Text {
+                                text: row.card.note != ""
+                                    ? row.card.note
+                                    : @tr("No note added");
+                                font-size: 14px;
+                                color: row.card.note != ""
+                                    ? MaterialPalette.on-surface
+                                    : MaterialPalette.on-surface-variant;
+                                horizontal-alignment: left;
+                                wrap: word-wrap;
+                            }
+                        }
 
-                            // Trash IconButton — destructive tint
-                            // via `has_error`, vertically centred
-                            // against the full card height (the
-                            // surrounding HorizontalLayout already
-                            // stretches each child, so the button's
-                            // base will park itself at the row's
-                            // middle without extra alignment glue).
-                            // Mirrors GTK's flat / circular /
-                            // destructive `delete_btn` at
-                            // `log/imp.rs:460`.
-                            IconButton {
-                                icon: @image-url("assets/delete.svg");
-                                has_error: true;
-                                clicked => { root.delete-tap(item.id); }
-                            }
+                        // Trash IconButton — destructive tint
+                        // via `has_error`, vertically centred
+                        // against the full card height (the
+                        // surrounding HorizontalLayout already
+                        // stretches each child, so the button's
+                        // base will park itself at the row's
+                        // middle without extra alignment glue).
+                        // Mirrors GTK's flat / circular /
+                        // destructive `delete_btn` at
+                        // `log/imp.rs:460`.
+                        IconButton {
+                            icon: @image-url("assets/delete.svg");
+                            has_error: true;
+                            clicked => { root.delete-tap(row.card.id); }
                         }
                     }
                 }
 
-                // Pagination button — visible only when the most
-                // recent page came back full (more rows might
-                // exist). Mirrors GTK's `load_more_btn` at
-                // `meditate-gtk/src/log/imp.rs:62`. TonalButton is
-                // the closest Material analogue to GTK's
-                // `pill` style.
-                if root.log-has-more : HorizontalLayout {
+                // Load more, GTK's `load_more_btn` (TonalButton for
+                // its `pill` style); a row only while older sessions remain.
+                if row.kind == LogRowKind.more : HorizontalLayout {
                     alignment: center;
                     TonalButton {
                         text: @tr("Load more");

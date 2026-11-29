@@ -950,6 +950,28 @@ pub struct LogCardItemData {
     pub color_index: i32,
 }
 
+/// Changes a model's rows in place, so a repeater keeps its items:
+/// the shared rows updated, the rest added or removed at the end; a
+/// new model only when the property holds no `VecModel` yet.
+pub fn put_rows<T: Clone + PartialEq + 'static>(model: slint::ModelRc<T>, rows: Vec<T>, set: impl FnOnce(slint::ModelRc<T>)) {
+    use slint::Model;
+    let Some(vec) = model.as_any().downcast_ref::<slint::VecModel<T>>() else {
+        set(slint::ModelRc::new(slint::VecModel::from(rows)));
+        return;
+    };
+    let keep = rows.len();
+    let mut rows = rows.into_iter();
+    for (i, row) in rows.by_ref().take(vec.row_count()).enumerate() {
+        if vec.row_data(i).as_ref() != Some(&row) {
+            vec.set_row_data(i, row);
+        }
+    }
+    vec.extend(rows);
+    while vec.row_count() > keep {
+        vec.remove(vec.row_count() - 1);
+    }
+}
+
 pub struct LogDaySectionData {
     /// When the section's first session started; its header is
     /// rendered from this (core's Today / Yesterday / date).
@@ -959,13 +981,40 @@ pub struct LogDaySectionData {
     pub items: Vec<LogCardItemData>,
 }
 
+/// What the Log's cards look up: label names and colour places by
+/// id, guided-file names by uuid. Read when the Log reloads.
+#[derive(Default)]
+pub struct LogNames {
+    pub labels: std::collections::HashMap<i64, String>,
+    pub places: std::collections::HashMap<i64, usize>,
+    pub guided: std::collections::HashMap<String, String>,
+}
+
+impl LogNames {
+    /// Take each read that worked; a failed one keeps the last names.
+    pub fn update(
+        &mut self,
+        labels: meditate_core::db::Result<Vec<meditate_core::db::Label>>,
+        places: meditate_core::db::Result<std::collections::HashMap<i64, usize>>,
+        guided: meditate_core::db::Result<std::collections::HashMap<String, String>>,
+    ) {
+        fn keep<T>(slot: &mut T, read: meditate_core::db::Result<T>, key: &str) {
+            match read {
+                Ok(value) => *slot = value,
+                Err(e) => meditate_core::log(key, &format!("{e:?}")),
+            }
+        }
+        keep(&mut self.labels, labels.map(|l| l.into_iter().map(|l| (l.id, l.name)).collect()), "log.labels");
+        keep(&mut self.places, places, "log.label_places");
+        keep(&mut self.guided, guided, "log.guided_names");
+    }
+}
+
 /// Group newest-first sessions into day sections by core's
 /// `log_days`; `hidden_ids` (waiting for Undo) leave their day.
 pub fn group_log_sessions(
     rows: &[(i64, meditate_core::db::Session)],
-    label_name_by_id: &std::collections::HashMap<i64, String>,
-    label_places: &std::collections::HashMap<i64, usize>,
-    guided_names: &std::collections::HashMap<String, String>,
+    names: &LogNames,
     hidden_ids: &std::collections::HashSet<i64>,
     clock: &ClockFormat,
 ) -> Vec<LogDaySectionData> {
@@ -973,12 +1022,12 @@ pub fn group_log_sessions(
         let start_unix = s.start_unix();
         let label_name = s
             .label_id
-            .and_then(|id| label_name_by_id.get(&id).cloned())
+            .and_then(|id| names.labels.get(&id).cloned())
             .unwrap_or_default();
         let color_index = s
             .label_id
             .filter(|_| !label_name.is_empty())
-            .and_then(|id| label_places.get(&id))
+            .and_then(|id| names.places.get(&id))
             .map_or(-1, |p| *p as i32);
         LogCardItemData {
             id: *rowid as i32,
@@ -990,7 +1039,7 @@ pub fn group_log_sessions(
             guided_name: meditate_core::db::guided_file_name_for(
                 s.guided_file_uuid.as_ref().map(|u| u.as_str()),
                 s.guided_file_name.as_deref(),
-                guided_names,
+                &names.guided,
             )
             .unwrap_or_default()
             .to_string(),
@@ -1113,7 +1162,36 @@ mod log_feed_tests {
 
     fn group(rows: &[(i64, Session)], hidden: &[i64], clock: &ClockFormat) -> Vec<LogDaySectionData> {
         let hidden: HashSet<i64> = hidden.iter().copied().collect();
-        group_log_sessions(rows, &HashMap::new(), &HashMap::new(), &HashMap::new(), &hidden, clock)
+        group_log_sessions(rows, &LogNames::default(), &hidden, clock)
+    }
+
+    #[test]
+    fn put_rows_changes_a_list_in_place() {
+        use slint::Model;
+        let model: slint::ModelRc<i32> = std::rc::Rc::new(slint::VecModel::from(vec![1, 2, 3])).into();
+        put_rows(model.clone(), vec![1, 5, 3, 4], |_| panic!("grown in place"));
+        assert_eq!(model.iter().collect::<Vec<_>>(), [1, 5, 3, 4]);
+        put_rows(model.clone(), vec![1], |_| panic!("shrunk in place"));
+        assert_eq!(model.iter().collect::<Vec<_>>(), [1]);
+        // A property that holds no VecModel yet gets a new one.
+        let set = std::cell::RefCell::new(Vec::new());
+        put_rows(slint::ModelRc::default(), vec![7], |m| *set.borrow_mut() = m.iter().collect());
+        assert_eq!(*set.borrow(), [7]);
+    }
+
+    #[test]
+    fn log_names_keep_the_last_on_a_failed_read() {
+        use meditate_core::db::{DbError, Label, LabelUuid};
+        let label = |id, name: &str| Label { id, name: name.into(), uuid: LabelUuid::new("") };
+        let mut names = LogNames::default();
+        names.update(Ok(vec![label(7, "Zen")]), Ok(HashMap::from([(7, 2)])), Ok(HashMap::from([("g".into(), "Scan".into())])));
+        assert_eq!((names.labels[&7].as_str(), names.places[&7], names.guided["g"].as_str()), ("Zen", 2, "Scan"));
+        // A rename lands; the places and the guided names fail to read.
+        names.update(Ok(vec![label(7, "Morning")]), Err(DbError::EmptyName), Err(DbError::EmptyName));
+        assert_eq!((names.labels[&7].as_str(), names.places[&7], names.guided["g"].as_str()), ("Morning", 2, "Scan"));
+        names.update(Err(DbError::EmptyName), Ok(HashMap::new()), Ok(HashMap::new()));
+        assert_eq!(names.labels[&7], "Morning");
+        assert!(names.places.is_empty() && names.guided.is_empty());
     }
 
     #[test]
@@ -1167,25 +1245,80 @@ mod log_feed_tests {
     }
 
     #[test]
+    fn the_log_is_one_virtualized_row_list() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        assert!(slint.contains("export enum LogRowKind { header, card, more }"));
+        assert!(slint.contains("in property <[LogRow]> log-rows: [];"));
+        assert!(!slint.contains("LogDaySection") && !slint.contains("log-sections"));
+        // A ListView builds only the rows on screen; it takes one `for`.
+        let open = "if root.log-shows-list : ListView {";
+        let list = slint.find(open).expect("the feed is a ListView") + open.len();
+        let rows = list + slint[list..].find("for row[idx] in root.log-rows : ").unwrap();
+        assert!(!slint[list..rows].contains('{'), "nothing but the rows in the ListView");
+        // As wide as the page, or a long header pans the feed sideways.
+        assert!(slint[list..rows].contains("content-width: self.width;"));
+        // The compiler's test (i-slint-compiler object_tree.rs): a ListView
+        // with content-* (Flickable's) and visible-* lengths.
+        assert!(slint.contains("component ListView inherits Flickable {\n    out property <length> visible-width: self.width;\n    out property <length> visible-height: self.height;\n}"));
+        assert!(!slint.contains("ListView,\n} from \"@material\""), "Material 1.0's ListView is not virtualized");
+        // One empty state; the filter picks its texts.
+        assert_eq!(slint.matches("if !root.log-shows-list").count(), 1);
+        assert!(slint.contains("root.filter-has-active ? @tr(\"No Matching Sessions\") : @tr(\"No Sessions Yet\")"));
+        assert!(slint.contains("root.filter-has-active ? @tr(\"Try changing your filters.\") : @tr(\"Start meditating to see your sessions here.\")"));
+        // Rows change in place.
+        let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
+        let at = lib.find("fn render_log_feed(").unwrap();
+        assert!(lib[at..at + lib[at..].find("\n}\n").unwrap()].contains("app::put_rows(ui.get_log_rows(), rows, |m| ui.set_log_rows(m));"));
+    }
+
+    #[test]
+    fn the_log_reads_its_names_on_reload_only() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
+        let fn_body = |sig: &str| { let at = lib.find(sig).unwrap(); &lib[at..at + lib[at..].find("\n}\n").unwrap()] };
+        let render = fn_body("fn render_log_feed(");
+        assert!(!render.contains("lock_db") && !render.contains("_from_db"), "a render reads no database");
+        assert!(render.contains("LOG_NAMES.with_borrow("));
+        let reload = fn_body("fn reload_log_feed(");
+        assert!(reload.find("reload_log_names();").unwrap() < reload.find("render_log_feed(").unwrap());
+        // A failed read keeps the last names, logged.
+        // All three, through `LogNames::update` (log_names_keep_the_last_on_a_failed_read).
+        let names = fn_body("fn reload_log_names(");
+        for read in ["list_labels_from_db(&db)", "label_color_places_from_db(&db)", "guided_file_names_from_db(&db)"] {
+            assert!(names.contains(read), "{read}");
+        }
+        assert!(names.contains(".update("));
+        // A guided rename or delete, here or by sync, reaches the names.
+        assert!(fn_body("fn guided_files_changed(").contains("reload_log_names();"));
+        // Every label change reloads the Log: rename, delete, merge, a sync.
+        let changes: Vec<usize> = lib.match_indices("refresh_after_label_change(&ui, mode);").map(|(i, _)| i).collect();
+        assert_eq!(changes.len(), 3);
+        for at in changes {
+            assert!(lib[at..at + 200].contains("reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);"));
+        }
+        assert!(fn_body("fn refresh_after_pull(").contains("if refresh.log {\n        reset_log_feed(ui, loaded, pending);"));
+    }
+
+    #[test]
     fn the_log_keeps_load_more_while_older_sessions_remain() {
         // Every loaded card deleted with older sessions left: the list
         // with Load more, not "No sessions yet", as on the laptop.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        assert!(slint.contains("property <bool> log-shows-list: root.log-sections.length > 0 || root.log-has-more;"));
-        assert!(slint.contains("if !root.log-shows-list && !root.filter-has-active : VerticalLayout {"));
-        assert!(slint.contains("if !root.log-shows-list && root.filter-has-active : VerticalLayout {"));
-        assert!(slint.contains("if root.log-shows-list : Flickable {"));
+        assert!(slint.contains("property <bool> log-shows-list: root.log-rows.length > 0;"));
         // A delete's commit leaves Load more alone, as on the laptop.
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let fn_body = |sig: &str| { let at = lib.find(sig).unwrap(); &lib[at..at + lib[at..].find("\n}\n").unwrap()] };
-        assert!(!fn_body("fn commit_pending_deletes(").contains("set_log_has_more"));
+        // The Load more row follows what the readers set.
+        assert!(fn_body("fn render_log_feed(").contains("if LOG_MORE.get() {"));
+        assert!(!fn_body("fn commit_pending_deletes(").contains("LOG_MORE"));
         // Load more as core says, also after a save's re-read of every
         // loaded row.
         assert!(fn_body("fn load_log_page(").contains("meditate_core::db::log_page_from_db(&db, &filter, limit)"));
         for sig in ["fn reload_log_feed(", "fn extend_log_feed("] {
             assert!(fn_body(sig).contains("let (rows, more) = load_log_page("), "{sig}");
-            assert!(fn_body(sig).contains("ui.set_log_has_more(more);"), "{sig}");
+            assert!(fn_body(sig).contains("LOG_MORE.set(more);"), "{sig}");
         }
         // A failed read is an empty page: no rows of another filter stay.
         assert!(fn_body("fn reload_log_feed(").contains("load_log_page(0, rows, filter);\n    *loaded.borrow_mut() = rows;"));
@@ -1202,9 +1335,11 @@ mod log_feed_tests {
         let rows = [(2, labelled), (1, orphan)];
         let days = group_log_sessions(
             &rows,
-            &HashMap::from([(7, "Walking".to_string())]),
-            &HashMap::from([(7, 3), (9, 4)]),
-            &HashMap::from([("g-1".to_string(), "Body scan".to_string())]),
+            &LogNames {
+                labels: HashMap::from([(7, "Walking".to_string())]),
+                places: HashMap::from([(7, 3), (9, 4)]),
+                guided: HashMap::from([("g-1".to_string(), "Body scan".to_string())]),
+            },
             &HashSet::new(),
             &ClockFormat::H24,
         );
@@ -3457,7 +3592,7 @@ mod tests {
     /// / Yesterday / the phone's short date, and the total as
     /// "2h 5m" (core's HmKey) instead of "125 min".
     #[test]
-    fn log_sections_render_through_core() {
+    fn log_day_headers_render_through_core() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
@@ -3513,7 +3648,7 @@ mod tests {
             assert!(row[height..name].contains("preferred-height)"), "{list}");
         }
         // The Log card's label name: the card already grows with it.
-        let label = slint.find("text: item.label-name;").unwrap();
+        let label = slint.find("text: row.card.label-name;").unwrap();
         assert!(slint[label..label + 120].contains("wrap: word-wrap;"), "Log card label wraps");
     }
 
@@ -3660,18 +3795,15 @@ mod tests {
 
         // Between the label line and the note, small and muted; no line
         // for sessions without a library file.
-        let label = slint.find("text: item.label-name;").unwrap();
+        let label = slint.find("text: row.card.label-name;").unwrap();
         let note = label + slint[label..].find(": @tr(\"No note added\");").unwrap();
-        let guided = label + slint[label..note].find("if item.guided-name != \"\" : Text {").expect("guided line after the label");
+        let guided = label + slint[label..note].find("if row.card.guided-name != \"\" : Text {").expect("guided line after the label");
         let line = &slint[guided..note];
-        assert!(line.contains("text: item.guided-name;"));
+        assert!(line.contains("text: row.card.guided-name;"));
         assert!(line.contains("color: MaterialPalette.on-surface-variant;"));
         assert!(line.contains("wrap: word-wrap;"));
 
         // Names come from core, deleted files included.
-        let render = lib.find("fn render_log_feed(").unwrap();
-        assert!(lib[render..render + 1200].contains("load_guided_file_names()"));
-        assert!(lib.contains("meditate_core::db::guided_file_names_from_db(&db)"));
         assert!(lib.contains("guided_name: it.guided_name.into(),"));
     }
 
