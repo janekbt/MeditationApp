@@ -2625,9 +2625,8 @@ fn filter_label_id(ui: &MainWindow) -> Option<i64> {
 
 /// Recompute `filter-has-active` from the live filter
 /// properties. Drives the "No Sessions Yet" vs "No Matching
-/// Sessions" empty-state split. Mirrors GTK's `has_filter`
-/// (`notes_only || label_id.is_some()`) at
-/// `meditate-gtk/src/log/imp.rs:144`.
+/// Sessions" empty-state split. Mirrors GTK's `LogView::layout`
+/// (`notes_only || label_id.is_some()`).
 fn sync_filter_has_active(ui: &MainWindow) {
     ui.set_filter_has_active(
         ui.get_filter_notes_only() || filter_label_id(ui).is_some(),
@@ -2636,7 +2635,7 @@ fn sync_filter_has_active(ui: &MainWindow) {
 
 /// "Load more" — query the next page (offset = current loaded
 /// count), append to the shadow list, re-group, push. Mirrors
-/// GTK's `LogView::load_more` chain at `imp.rs:156-197`.
+/// GTK's `LogView::load_more`.
 fn extend_log_feed(
     ui: &MainWindow,
     loaded: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,

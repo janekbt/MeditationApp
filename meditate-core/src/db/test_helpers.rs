@@ -11,6 +11,20 @@
 
 use super::{Database, Event, SessionMode};
 
+/// A 23 min guided session with no file, for the tests to fill in.
+pub(crate) fn guided_session() -> super::Session {
+    super::Session {
+        start_iso: "2026-10-12T07:00:00".into(),
+        duration_secs: 1380,
+        label_id: None,
+        notes: None,
+        mode: SessionMode::Guided,
+        uuid: super::SessionUuid::new(""),
+        guided_file_uuid: None,
+        guided_file_name: None,
+    }
+}
+
 /// How many events `db` has authored and not yet pushed (pulled events count as on the server).
 pub(crate) fn sent(db: &Database) -> usize {
     db.pending_event_count().unwrap()

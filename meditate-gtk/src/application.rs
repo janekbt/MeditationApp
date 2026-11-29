@@ -710,7 +710,7 @@ mod tests {
         let stats = std::fs::read_to_string(root.join("src/stats/imp.rs")).unwrap();
         let log = std::fs::read_to_string(root.join("src/log/imp.rs")).unwrap();
         assert!(stats.contains("meditate_core::insights::stats_page_from_db(db, "));
-        assert_eq!(log.matches("meditate_core::format::log_card_total_secs(").count(), 2, "append, delete");
+        assert_eq!(log.matches("meditate_core::format::log_days(").count(), 1, "one recaption");
         // The trend compares rolling 30-day windows, and says so.
         assert!(stats.contains("gettext(\"{pct}% vs the 30 days before ({this} vs {last})\")"));
         for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {

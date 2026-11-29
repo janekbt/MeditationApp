@@ -2845,10 +2845,10 @@ export component MainWindow inherits Window {
     in property <[LogDaySection]> log-sections: [];
     // True when the last page returned a full PAGE_SIZE rows
     // (more might still exist). Drives the "Load more" button's
-    // visibility — mirrors GTK's
-    // `load_more_btn.set_visible(n == PAGE_SIZE)` at
-    // `meditate-gtk/src/log/imp.rs:195`.
+    // visibility, as GTK's `load_page` does.
     in property <bool> log-has-more: false;
+    // Older sessions keep the list (and its Load more) even with every loaded card deleted.
+    property <bool> log-shows-list: root.log-sections.length > 0 || root.log-has-more;
 
     // Who opened the shared label chooser, so a pick goes back there.
     in-out property <LabelTarget> label-target;
@@ -4243,7 +4243,7 @@ export component MainWindow inherits Window {
         // Same gating here via `filter-has-active`: Rust flips it
         // true whenever any of the L-5b/c filters engage, and the
         // empty state swaps copy + caption accordingly.
-        if root.log-sections.length == 0 && !root.filter-has-active : VerticalLayout {
+        if !root.log-shows-list && !root.filter-has-active : VerticalLayout {
             alignment: center;
             spacing: 12px;
             padding-left: 32px;
@@ -4266,7 +4266,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.log-sections.length == 0 && root.filter-has-active : VerticalLayout {
+        if !root.log-shows-list && root.filter-has-active : VerticalLayout {
             alignment: center;
             spacing: 12px;
             padding-left: 32px;
@@ -4289,7 +4289,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.log-sections.length > 0 : Flickable {
+        if root.log-shows-list : Flickable {
             width: 100%;
             height: 100%;
             content-width: self.width;

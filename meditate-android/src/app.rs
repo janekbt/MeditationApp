@@ -951,7 +951,6 @@ pub struct LogCardItemData {
 }
 
 pub struct LogDaySectionData {
-    pub date_key: String,
     /// When the section's first session started; its header is
     /// rendered from this (core's Today / Yesterday / date).
     pub start_unix: i64,
@@ -960,17 +959,8 @@ pub struct LogDaySectionData {
     pub items: Vec<LogCardItemData>,
 }
 
-/// Group an already-ordered (newest-first) flat list of
-/// sessions into day sections. Pure function — no DB / no
-/// global state — so the pagination handler can call it on
-/// every "Load more" press over the cumulative loaded list.
-/// `hidden_ids` is the set of rowids currently being deleted
-/// (the in-flight undo-toast window) — they're skipped during
-/// grouping so section counts/totals stay consistent with the
-/// rendered cards. Mirrors GTK's `set_visible(false)` on the
-/// card widget — the row stays in `loaded_log_sessions` (so the
-/// undo path can restore it) but doesn't show up in the
-/// rendered feed until the snackbar dismisses without Undo.
+/// Group newest-first sessions into day sections by core's
+/// `log_days`; `hidden_ids` (waiting for Undo) leave their day.
 pub fn group_log_sessions(
     rows: &[(i64, meditate_core::db::Session)],
     label_name_by_id: &std::collections::HashMap<i64, String>,
@@ -979,14 +969,8 @@ pub fn group_log_sessions(
     hidden_ids: &std::collections::HashSet<i64>,
     clock: &ClockFormat,
 ) -> Vec<LogDaySectionData> {
-    let mut sections: Vec<LogDaySectionData> = Vec::new();
-    for (rowid, s) in rows {
-        if hidden_ids.contains(rowid) { continue; }
-        // Day, header and card time all come from the start instant in
-        // the device's current zone, as in GTK. The stored wall-clock
-        // text disagrees with them after a time-zone change.
+    let card = |(rowid, s): &(i64, meditate_core::db::Session)| {
         let start_unix = s.start_unix();
-        let date_key = meditate_core::format::date_group_key(start_unix);
         let label_name = s
             .label_id
             .and_then(|id| label_name_by_id.get(&id).cloned())
@@ -996,11 +980,9 @@ pub fn group_log_sessions(
             .filter(|_| !label_name.is_empty())
             .and_then(|id| label_places.get(&id))
             .map_or(-1, |p| *p as i32);
-        let item = LogCardItemData {
+        LogCardItemData {
             id: *rowid as i32,
-            minutes: meditate_core::format::log_card_minutes(
-                s.duration_secs as i64,
-            ) as i32,
+            minutes: meditate_core::format::log_card_minutes(s.duration_secs.into()) as i32,
             time_of_day: meditate_core::format::time_of_day_key(start_unix)
                 .map(|key| render_time_of_day(key, clock))
                 .unwrap_or_default(),
@@ -1012,29 +994,23 @@ pub fn group_log_sessions(
             )
             .unwrap_or_default()
             .to_string(),
-            note: truncate_note_for_card(
-                s.notes.as_deref().unwrap_or_default(),
-            ),
+            note: truncate_note_for_card(s.notes.as_deref().unwrap_or_default()),
             color_index,
-        };
-        let duration_secs_i64 = i64::from(s.duration_secs);
-        if let Some(last) = sections.last_mut() {
-            if last.date_key == date_key {
-                last.count += 1;
-                last.total_secs += meditate_core::format::log_card_total_secs(duration_secs_i64);
-                last.items.push(item);
-                continue;
-            }
         }
-        sections.push(LogDaySectionData {
-            date_key,
-            start_unix,
-            count: 1,
-            total_secs: meditate_core::format::log_card_total_secs(duration_secs_i64),
-            items: vec![item],
-        });
-    }
-    sections
+    };
+    // Day, header and card time all come from the start instant in the
+    // device's current zone, as in GTK.
+    meditate_core::format::log_days(
+        rows.iter().map(|(id, s)| (s.start_unix(), s.duration_secs.into(), hidden_ids.contains(id))),
+    )
+    .into_iter()
+    .map(|day| LogDaySectionData {
+        start_unix: day.start_unix,
+        count: day.rows.len() as i64,
+        total_secs: day.total_secs,
+        items: day.rows.iter().map(|&i| card(&rows[i])).collect(),
+    })
+    .collect()
 }
 
 /// Truncate a session note to ~120 characters + "…" so a long
@@ -1149,11 +1125,11 @@ mod log_feed_tests {
         ];
         // The total sums what the cards show: 10:20 counts as 10 minutes.
         let days = group(&rows, &[], &ClockFormat::H24);
-        let summary: Vec<(&str, i64, i64, Vec<i32>)> = days
+        let summary: Vec<(String, i64, i64, Vec<i32>)> = days
             .iter()
-            .map(|d| (d.date_key.as_str(), d.count, d.total_secs, d.items.iter().map(|c| c.id).collect()))
+            .map(|d| (local_date(d.start_unix).to_string(), d.count, d.total_secs, d.items.iter().map(|c| c.id).collect()))
             .collect();
-        assert_eq!(summary, [("2026-03-11", 2, 30 * 60, vec![3, 2]), ("2026-03-10", 1, 5 * 60, vec![1])]);
+        assert_eq!(summary, [("2026-03-11".into(), 2, 30 * 60, vec![3, 2]), ("2026-03-10".into(), 1, 5 * 60, vec![1])]);
         assert_eq!(days[0].items[1].minutes, 10);
         assert!(group(&[], &[], &ClockFormat::H24).is_empty());
     }
@@ -1178,11 +1154,32 @@ mod log_feed_tests {
         let rows = [
             (2, session("2026-03-11T12:00:00", 10 * 60)),
             (1, session("2026-03-11T12:00:00", 5 * 60)),
+            (0, session("2026-03-10T12:00:00", 7 * 60)),
         ];
-        let days = group(&rows, &[2], &ClockFormat::H24);
+        // A day whose only session waits for Undo shows no header.
+        let days = group(&rows, &[2, 0], &ClockFormat::H24);
         assert_eq!(days.len(), 1);
         assert_eq!((days[0].count, days[0].total_secs), (1, 5 * 60));
         assert_eq!(days[0].items.iter().map(|c| c.id).collect::<Vec<_>>(), [1]);
+        // Undo brings both days back.
+        let back: Vec<(i64, i64)> = group(&rows, &[], &ClockFormat::H24).iter().map(|d| (d.count, d.total_secs)).collect();
+        assert_eq!(back, [(2, 15 * 60), (1, 7 * 60)]);
+    }
+
+    #[test]
+    fn the_log_keeps_load_more_while_older_sessions_remain() {
+        // Every loaded card deleted with older sessions left: the list
+        // with Load more, not "No sessions yet", as on the laptop.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        assert!(slint.contains("property <bool> log-shows-list: root.log-sections.length > 0 || root.log-has-more;"));
+        assert!(slint.contains("if !root.log-shows-list && !root.filter-has-active : VerticalLayout {"));
+        assert!(slint.contains("if !root.log-shows-list && root.filter-has-active : VerticalLayout {"));
+        assert!(slint.contains("if root.log-shows-list : Flickable {"));
+        // A delete's commit leaves Load more alone, as on the laptop.
+        let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
+        let at = lib.find("fn commit_pending_deletes(").unwrap();
+        assert!(!lib[at..at + lib[at..].find("\n}\n").unwrap()].contains("set_log_has_more"));
     }
 
     #[test]

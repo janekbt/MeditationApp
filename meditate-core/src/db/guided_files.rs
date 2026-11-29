@@ -47,29 +47,25 @@ fn from_row(row: &rusqlite::Row) -> rusqlite::Result<GuidedFile> {
 pub fn list_guided_files_from_db(db: &Database) -> Result<Vec<GuidedFile>> {
     db.query_rows(&format!("SELECT {COLUMNS} FROM guided_files ORDER BY created_iso ASC, uuid ASC"), [], from_row)
 }
-/// Display name of every guided file this device has ever known,
-/// keyed by uuid, for the Log's per-session file line. Current
+/// Display name of every library file and of every deleted file a
+/// session played, keyed by uuid, for the Log's per-session file line. Current
 /// library rows give today's name; a file deleted since keeps the
 /// last name its insert / rename events carried, so deleting a
 /// track from the library does not blank the history of sessions
 /// that played it. The event log is never pruned (compaction keeps
 /// every event), which is what makes the fallback complete.
 pub fn guided_file_names_from_db(db: &Database) -> Result<std::collections::HashMap<String, String>> {
-    let mut names = std::collections::HashMap::new();
-    let mut stmt = db.conn.prepare(
+    let events: Vec<(String, String)> = db.query_rows(
         "SELECT target_id, payload FROM events
-         WHERE kind IN (?1, ?2)
+         WHERE target_id IN (SELECT guided_file_uuid FROM sessions)
+           AND target_id NOT IN (SELECT uuid FROM guided_files)
+           AND kind IN (?1, ?2)
          ORDER BY lamport_ts ASC, device_id ASC",
+        params![EventKind::GuidedFileInsert.as_db_str(), EventKind::GuidedFileUpdate.as_db_str()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let rows = stmt.query_map(
-        params![
-            EventKind::GuidedFileInsert.as_db_str(),
-            EventKind::GuidedFileUpdate.as_db_str(),
-        ],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-    )?;
-    for row in rows {
-        let (uuid, payload) = row?;
+    let mut names = std::collections::HashMap::new();
+    for (uuid, payload) in events {
         let name = serde_json::from_str::<serde_json::Value>(&payload)
             .ok()
             .and_then(|v| v.get("name")?.as_str().map(str::to_string));
@@ -350,8 +346,17 @@ mod tests {
         db.rename_guided_file("gf-1", "Body Scan Long").unwrap();
         db.delete_guided_file("gf-1").unwrap();
         assert!(find_guided_file_by_uuid_from_db(&db, "gf-1").unwrap().is_none());
+        // A deleted file no session played is not read (#236).
+        db.insert_guided_file_with_uuid("gf-2", "Metta", "guided/gf-2.ogg", 900, false).unwrap();
+        db.rename_guided_file("gf-2", "Metta Long").unwrap();
+        db.delete_guided_file("gf-2").unwrap();
+        db.insert_session(&crate::db::Session {
+            guided_file_uuid: Some("gf-1".into()),
+            ..crate::db::test_helpers::guided_session()
+        }).unwrap();
         let names = guided_file_names_from_db(&db).unwrap();
         assert_eq!(names.get("gf-1").map(String::as_str), Some("Body Scan Long"));
+        assert!(!names.contains_key("gf-2"));
     }
 
     #[test]

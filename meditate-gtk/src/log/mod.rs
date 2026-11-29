@@ -184,24 +184,24 @@ mod tests {
         assert!(!start.contains("0.0"), "no longer built at second 0");
     }
 
-    /// Cards add rounded minutes; the delete took raw seconds off.
+    /// The sections are core's days, which leave out a session waiting
+    /// for Undo (#35, #329); every change to the cards lays them out again.
     #[test]
-    fn a_delete_subtracts_what_the_card_added() {
+    fn the_log_captions_come_from_core_days() {
         let imp = production("log/imp.rs");
-        let b = body(&imp, "fn commit_delete_in_place(");
-        assert!(b.contains("sec.total_secs.get() - meditate_core::format::log_card_total_secs(session.duration_secs)"));
-    }
-
-    /// A rebuild during Undo brought the card back and a second delete
-    /// counted it twice.
-    #[test]
-    fn a_pending_delete_stays_hidden_and_counts_once() {
-        let imp = production("log/imp.rs");
-        let b = body(&imp, "fn commit_delete_in_place(");
-        let found = b.find("let Some(card) = self.cards_by_id.borrow_mut().remove(&session_id) else { return; };")
-            .expect("only a card on screen is taken off");
-        assert!(found < b.find("sec.count.set(").unwrap(), "before any count changes");
-        assert!(body(&imp, "fn append_session_to_feed(").contains("card.set_visible(!self.is_pending_delete(session.id));"));
+        let l = body(&imp, "fn layout(");
+        assert!(l.contains("meditate_core::format::log_days(") && l.contains("pending.contains(&s.id)"));
+        assert!(l.contains("self.load_more_btn.is_visible()") && l.contains("\"filtered-empty\""), "nothing left showing and no Load more: the empty state, as on the phone");
+        for sig in ["fn load_page(", "pub(super) fn commit_all_pending("] {
+            assert!(body(&imp, sig).contains("self.layout();"), "{sig}");
+        }
+        assert_eq!(body(&imp, "pub fn on_delete_clicked(").matches("layout();").count(), 2, "delete and Undo");
+        // Load more continues after the loaded rows, a committed delete drops its row.
+        let page = body(&imp, "fn load_page(");
+        assert!(!page.contains("return"), "every page, an empty one too, is laid out");
+        assert!(page.contains("offset:          Some(self.sessions.borrow().len() as u32),"));
+        assert!(page.find("self.load_more_btn.set_visible(").unwrap() < page.find("self.layout();").unwrap(), "the empty state sees this page's Load more");
+        assert!(body(&imp, "pub(super) fn commit_all_pending(").contains("self.sessions.borrow_mut().retain(|s| s.id != *id);"));
     }
 
     #[test]
@@ -211,7 +211,7 @@ mod tests {
         let imp = production("log/imp.rs");
         let b = body(&imp, "fn commit_all_pending(");
         let ok = b.find("if write_ok(").expect("the delete result decides");
-        let gone = b.find("self.commit_delete_in_place(").expect("the card is removed");
+        let gone = b.find("self.cards_by_id.borrow_mut().remove(id);").expect("the card is removed");
         assert!(ok < gone, "the card goes only after a successful delete");
         assert!(b.contains("Failed::Delete"));
         assert!(b.contains("log: failed"), "a failure reloads the Log");

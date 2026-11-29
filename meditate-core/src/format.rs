@@ -313,8 +313,35 @@ pub fn log_card_minutes(duration_secs: i64) -> u64 {
 
 /// A card's rounded minutes in seconds: a day caption sums these, so
 /// its total agrees with the cards under it.
-pub fn log_card_total_secs(duration_secs: i64) -> i64 {
+fn log_card_total_secs(duration_secs: i64) -> i64 {
     log_card_minutes(duration_secs) as i64 * 60
+}
+
+/// One Log day: the positions of its shown rows and what their cards add up to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogDay {
+    /// When the day's first shown row started; its header shows this date.
+    pub start_unix: i64,
+    pub rows: Vec<usize>,
+    pub total_secs: i64,
+}
+
+/// Group newest-first `(start_unix, duration_secs, hidden)` rows into
+/// days: neighbouring shown rows of one local day are one day. A hidden
+/// row (waiting for Undo) counts nowhere.
+pub fn log_days(rows: impl IntoIterator<Item = (i64, i64, bool)>) -> Vec<LogDay> {
+    let mut days: Vec<(String, LogDay)> = Vec::new();
+    for (i, (start_unix, secs, hidden)) in rows.into_iter().enumerate() {
+        if hidden { continue; }
+        let key = date_group_key(start_unix);
+        if days.last().map_or(true, |(k, _)| *k != key) {
+            days.push((key, LogDay { start_unix, rows: Vec::new(), total_secs: 0 }));
+        }
+        let (_, day) = days.last_mut().expect("pushed above");
+        day.rows.push(i);
+        day.total_secs += log_card_total_secs(secs);
+    }
+    days.into_iter().map(|(_, day)| day).collect()
 }
 
 /// Duration a Log edit saves, from the dialog's whole hours and
@@ -654,11 +681,9 @@ mod tests {
 
     #[test]
     fn the_longest_session_names_its_year_only_from_an_earlier_year() {
-        use chrono::TimeZone;
-        let at = |y, m, d| chrono::Local.with_ymd_and_hms(y, m, d, 12, 0, 0).unwrap().timestamp();
-        let now = at(2026, 10, 22);
-        assert!(date_shows_year(at(2025, 3, 3), now));
-        assert!(!date_shows_year(at(2026, 3, 3), now));
+        let now = local_noon(2026, 10, 22);
+        assert!(date_shows_year(local_noon(2025, 3, 3), now));
+        assert!(!date_shows_year(local_noon(2026, 3, 3), now));
     }
 
     #[test]
@@ -763,12 +788,43 @@ mod tests {
         assert_eq!(log_edit_duration_secs(Some(0), 0, 0), None);
     }
 
+    fn local_noon(y: i32, m: u32, d: u32) -> i64 {
+        use chrono::TimeZone;
+        chrono::Local.with_ymd_and_hms(y, m, d, 12, 0, 0).single().unwrap().timestamp()
+    }
+
+    fn day_summary(days: &[LogDay]) -> Vec<(Vec<usize>, i64)> {
+        days.iter().map(|d| (d.rows.clone(), d.total_secs)).collect()
+    }
+
     #[test]
-    fn a_day_caption_sums_the_card_minutes() {
+    fn a_log_day_totals_what_its_cards_show() {
+        let (today, yesterday) = (local_noon(2026, 3, 11), local_noon(2026, 3, 10));
+        let days = log_days([(today, 20 * 60, false), (today - 60, 10 * 60 + 20, false), (yesterday, 5 * 60, false)]);
+        // 10:20 shows as 10 min, so the day reads 30 min.
+        assert_eq!(day_summary(&days), [(vec![0, 1], 30 * 60), (vec![2], 5 * 60)]);
+        assert_eq!((days[0].start_unix, days[1].start_unix), (today, yesterday));
         // Two 10m40s cards read "11 min" each; the caption said 21m (#35).
-        let total: i64 = [640, 640].into_iter().map(log_card_total_secs).sum();
-        assert_eq!(total, 22 * 60);
-        assert_eq!(log_card_total_secs(10), 60, "a card never shows 0");
+        assert_eq!(log_days([(today, 640, false), (today, 640, false)])[0].total_secs, 22 * 60);
+        assert_eq!(log_days([(today, 10, false)])[0].total_secs, 60, "a card never shows 0");
+        assert!(log_days([]).is_empty());
+    }
+
+    #[test]
+    fn a_hidden_session_leaves_its_log_day() {
+        let (today, yesterday) = (local_noon(2026, 3, 11), local_noon(2026, 3, 10));
+        // The 10:20 one is deleted: the day reads 5 min; a day whose only
+        // session is deleted is gone.
+        let days = log_days([
+            (today, 10 * 60 + 20, true),
+            (today, 5 * 60, false),
+            (yesterday, 7 * 60, true),
+        ]);
+        assert_eq!(day_summary(&days), [(vec![1], 5 * 60)]);
+        // A shown row after hidden ones still joins its day.
+        let days = log_days([(yesterday, 7 * 60, true), (yesterday, 3 * 60, false)]);
+        assert_eq!(day_summary(&days), [(vec![1], 3 * 60)]);
+        assert_eq!(days[0].start_unix, yesterday);
     }
 
     #[test]

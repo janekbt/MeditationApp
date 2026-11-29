@@ -38,29 +38,14 @@ pub struct LogView {
     /// whose selection notifications are not the user's pick.
     pub building_filter:   Cell<bool>,
 
-    // Pagination: how many rows are currently rendered. Rebuilding 2000+
-    // rows upfront makes the whole app sluggish, so we load in pages and
-    // append more on demand.
-    loaded_count: Cell<usize>,
-
-    /// Key (`YYYY-MM-DD`) of the section currently being filled — lets
-    /// load_more extend the last-loaded day across a page boundary
-    /// instead of starting a new header.
-    current_section_key: RefCell<Option<String>>,
-
-    /// All visible sections, keyed by their local-date string. Lets the
-    /// delete-undo flow find the right section when a card is removed.
-    sections_by_key: RefCell<std::collections::HashMap<String, DateSection>>,
-
-    /// session_id → card widget. Needed for both in-place edit and
-    /// in-place delete so neither has to rebuild the whole feed (which
-    /// resets the scroll position).
+    /// session_id → card widget, built once per loaded session; `layout`
+    /// puts the shown ones under their day.
     cards_by_id: RefCell<std::collections::HashMap<i64, gtk::Box>>,
 
     /// Sessions whose card is hidden but whose DB row still exists, waiting
     /// on a coalesced undo-toast to either restore them (Undo) or commit
     /// the deletes (timer expiry). Drains in `commit_all_pending`.
-    pending_deletes: RefCell<Vec<(i64, Session)>>,
+    pending_deletes: RefCell<Vec<i64>>,
 
     /// The current "N sessions deleted · Undo" toast, if any. We hold a ref
     /// so a follow-up delete can dismiss-and-replace it (libadwaita has no
@@ -68,22 +53,6 @@ pub struct LogView {
     /// distinguishes "we replaced it" from "timer expired" — see
     /// `on_delete_clicked` for the swap order that makes that work.
     active_delete_toast: RefCell<Option<adw::Toast>>,
-}
-
-/// One "Today" / "Yesterday" / "Apr 17" group in the feed.
-#[derive(Debug, Clone)]
-struct DateSection {
-    /// Outer section Gtk.Box — used to remove the whole group when the
-    /// last card in it gets deleted.
-    outer: gtk::Box,
-    /// Subtitle under the date header: "3 sessions · 1h 04m".
-    caption: gtk::Label,
-    /// Vertical Gtk.Box that holds the cards.
-    cards_box: gtk::Box,
-    /// Number of cards currently in the section. Interior mutability so
-    /// the HashMap can store the section by value without &mut dances.
-    count: Cell<u32>,
-    total_secs: Cell<i64>,
 }
 
 #[glib::object_subclass]
@@ -150,30 +119,12 @@ impl LogView {
         self.reload_label_places(&app);
         self.reload_guided_names(&app);
 
-        // Reset pagination + DOM + section tracking.
-        self.loaded_count.set(0);
         self.sessions.borrow_mut().clear();
         self.cards_by_id.borrow_mut().clear();
-        self.sections_by_key.borrow_mut().clear();
-        *self.current_section_key.borrow_mut() = None;
-        while let Some(child) = self.feed_box.first_child() {
-            self.feed_box.remove(&child);
-        }
-
-        let loaded = self.load_page(&app);
-
-        let has_filter = self.filter_notes_only.get() || self.filter_label_id.get().is_some();
-        if loaded == 0 {
-            self.view_stack.set_visible_child_name(
-                if has_filter { "filtered-empty" } else { "empty" },
-            );
-            self.load_more_btn.set_visible(false);
-            return;
-        }
-        self.view_stack.set_visible_child_name("list");
+        self.load_page(&app);
     }
 
-    /// Append the next page to the existing feed without rebuilding anything.
+    /// Append the next page to the feed.
     pub fn load_more(&self) {
         let Some(app) = self.get_app() else { return; };
         self.load_page(&app);
@@ -195,84 +146,63 @@ impl LogView {
         *self.guided_names.borrow_mut() = names;
     }
 
-    /// Query the next page of sessions and append them, grouping by date.
-    /// Returns how many rows were appended; also toggles `load_more_btn`
-    /// visibility based on whether the query returned a full page.
-    fn load_page(&self, app: &crate::application::MeditateApplication) -> usize {
+    /// Query the next page of sessions and append them, grouping by date;
+    /// Load more shows while the last page came back full.
+    fn load_page(&self, app: &crate::application::MeditateApplication) {
         const PAGE_SIZE: u32 = 15;
 
         let filter = SessionFilter {
             label_id:        self.filter_label_id.get(),
             only_with_notes: self.filter_notes_only.get(),
             limit:           Some(PAGE_SIZE),
-            offset:          Some(self.loaded_count.get() as u32),
+            offset:          Some(self.sessions.borrow().len() as u32),
         };
         let page = app
             .with_db(|db| crate::db::list_sessions(db, &filter))
             .and_then(std::result::Result::ok)
             .unwrap_or_default();
 
-        let n = page.len();
-        if n == 0 {
-            self.load_more_btn.set_visible(false);
-            return 0;
-        }
-
-        let labels_ref = self.labels.borrow();
+        let labels = self.labels.borrow();
         let label_map: std::collections::HashMap<i64, &str> =
-            labels_ref.iter().map(|l| (l.id, l.name.as_str())).collect();
+            labels.iter().map(|l| (l.id, l.name.as_str())).collect();
+        let mut cards = self.cards_by_id.borrow_mut();
         for session in &page {
-            self.append_session_to_feed(session, &label_map, &self.guided_names.borrow());
+            cards.insert(session.id, build_card(session, &label_map, &self.label_places.borrow(), &self.guided_names.borrow()));
         }
-        drop(labels_ref);
-
-        self.loaded_count.set(self.loaded_count.get() + n);
+        drop((cards, labels));
+        self.load_more_btn.set_visible(page.len() == PAGE_SIZE as usize);
         self.sessions.borrow_mut().extend(page);
-
-        self.load_more_btn.set_visible(n == PAGE_SIZE as usize);
-        n
+        self.layout();
     }
 
-    /// Add a session to either the current date-section (extending its
-    /// counter + caption) or start a new section. Called once per row
-    /// from `load_page`.
-    fn append_session_to_feed(
-        &self,
-        session: &Session,
-        label_map: &std::collections::HashMap<i64, &str>,
-        guided_names: &std::collections::HashMap<String, String>,
-    ) {
-        let key = date_group_key(session.start_time);
-
-        // Create a new section if this date just rolled over.
-        let need_new = self.current_section_key.borrow().as_deref() != Some(&key);
-        if need_new {
-            let (section_box, caption_label, cards_box) = build_section_frame(session.start_time);
-            self.feed_box.append(&section_box);
-            let section = DateSection {
-                outer:      section_box,
-                caption:    caption_label,
-                cards_box,
-                count:      Cell::new(0),
-                total_secs: Cell::new(0),
-            };
-            self.sections_by_key.borrow_mut().insert(key.clone(), section);
-            *self.current_section_key.borrow_mut() = Some(key.clone());
+    /// Lay the loaded cards out under core's days: a card waiting for
+    /// Undo stays off the feed, and a day with none left has no header.
+    fn layout(&self) {
+        let days = {
+            let pending = self.pending_deletes.borrow();
+            meditate_core::format::log_days(self.sessions.borrow().iter().map(|s| {
+                (s.start_time, s.duration_secs, pending.contains(&s.id))
+            }))
+        };
+        while let Some(child) = self.feed_box.first_child() {
+            self.feed_box.remove(&child);
         }
-
-        // Append the card into the (possibly just-created) section and
-        // bump its counters.
-        let sections = self.sections_by_key.borrow();
-        let sec = sections.get(&key).expect("section populated above");
-        let card = build_card(session, label_map, &self.label_places.borrow(), guided_names);
-        card.set_visible(!self.is_pending_delete(session.id));
-        sec.cards_box.append(&card);
-        self.cards_by_id.borrow_mut().insert(session.id, card);
-        sec.count.set(sec.count.get() + 1);
-        sec.total_secs.set(sec.total_secs.get() + meditate_core::format::log_card_total_secs(session.duration_secs));
-        sec.caption.set_label(
-            &section_caption_text(sec.count.get(), sec.total_secs.get()),
-        );
+        let (sessions, cards) = (self.sessions.borrow(), self.cards_by_id.borrow());
+        for day in &days {
+            let cards_box = build_section(day.start_unix, &section_caption_text(day.rows.len() as u32, day.total_secs), &self.feed_box);
+            for card in day.rows.iter().filter_map(|&i| cards.get(&sessions[i].id)) {
+                card.unparent();
+                cards_box.append(card);
+            }
+        }
+        let page = if !days.is_empty() || self.load_more_btn.is_visible() {
+            "list"
+        } else if self.filter_notes_only.get() || self.filter_label_id.get().is_some() {
+            "filtered-empty"
+        } else {
+            "empty"
+        };
+        self.view_stack.set_visible_child_name(page);
     }
 
     /// Populate the label combo in the filter popover.
@@ -312,10 +242,9 @@ impl LogView {
 
 // ── Pure builders (no `self`) ─────────────────────────────────────────────────
 
-/// Build the date-section scaffold: a vertical Gtk.Box holding the header
-/// row (date + caption) plus an empty vertical `cards_box` for sessions
-/// to be appended into. Returns `(outer_box, caption_label, cards_box)`.
-fn build_section_frame(unix_secs: i64) -> (gtk::Box, gtk::Label, gtk::Box) {
+/// A day section in `feed`: the header (date + caption) over an
+/// empty box the day's cards go into, which it returns.
+fn build_section(unix_secs: i64, caption: &str, feed: &gtk::Box) -> gtk::Box {
     let outer = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(8)
@@ -332,7 +261,7 @@ fn build_section_frame(unix_secs: i64) -> (gtk::Box, gtk::Label, gtk::Box) {
         .halign(gtk::Align::Start)
         .build();
     let caption = gtk::Label::builder()
-        .label("")
+        .label(caption)
         .css_classes(["caption", "dimmed"])
         .halign(gtk::Align::Start)
         .build();
@@ -346,7 +275,8 @@ fn build_section_frame(unix_secs: i64) -> (gtk::Box, gtk::Label, gtk::Box) {
 
     outer.append(&header);
     outer.append(&cards_box);
-    (outer, caption, cards_box)
+    feed.append(&outer);
+    cards_box
 }
 
 /// One session card. Uses bare Gtk widgets (not AdwActionRow) so we can
@@ -575,13 +505,6 @@ fn label_color_class(place: usize) -> &'static str {
     CLASSES[place % CLASSES.len()]
 }
 
-/// Local `YYYY-MM-DD` — used as a grouping key. Not shown to the
-/// user. Delegates to core; gtk wrapper kept so the call sites
-/// don't all spell out `meditate_core::format::date_group_key`.
-fn date_group_key(unix_secs: i64) -> String {
-    meditate_core::format::date_group_key(unix_secs)
-}
-
 /// Human-readable section header: "Today", "Yesterday", or "Apr 17"
 /// (year elided for dates in the current calendar year, shown
 /// otherwise). Classification lives in core; the locale-aware
@@ -623,27 +546,21 @@ impl LogView {
     /// successive deletes update the count and reset the timer instead of
     /// stacking individual toasts.
     pub fn on_delete_clicked(&self, session_id: i64) {
-        let Some(card) = self.cards_by_id.borrow().get(&session_id).cloned() else { return; };
-        let sess = self.sessions.borrow().iter().find(|s| s.id == session_id).cloned();
-        let Some(session) = sess else { return; };
-
-        card.set_visible(false);
-        self.pending_deletes.borrow_mut().push((session_id, session));
+        if !self.cards_by_id.borrow().contains_key(&session_id) { return; }
+        self.pending_deletes.borrow_mut().push(session_id);
+        self.layout();
 
         let count = self.pending_deletes.borrow().len();
         let title = ngettext("Session deleted", "{n} sessions deleted", count as u32)
             .replace("{n}", &count.to_string());
 
-        // Undo: restore every hidden card and clear pending state, so
+        // Undo: clear the pending state, which brings the cards back, so
         // the dismissed handler below skips the commit.
         let obj_undo = self.obj().clone();
         let new_toast = crate::db::undo_toast(title, move || {
             let imp = obj_undo.imp();
-            let pending = std::mem::take(&mut *imp.pending_deletes.borrow_mut());
-            let cards = imp.cards_by_id.borrow();
-            for (id, _) in &pending {
-                if let Some(c) = cards.get(id) { c.set_visible(true); }
-            }
+            imp.pending_deletes.borrow_mut().clear();
+            imp.layout();
             *imp.active_delete_toast.borrow_mut() = None;
         }, || {});
 
@@ -666,87 +583,36 @@ impl LogView {
         crate::db::post_toast(&*self.obj(), Some("log.delete"), new_toast);
     }
 
-    /// A rebuild during the Undo time must keep the card hidden.
-    fn is_pending_delete(&self, session_id: i64) -> bool {
-        self.pending_deletes.borrow().iter().any(|(id, _)| *id == session_id)
-    }
-
     /// Drain `pending_deletes`, delete each row from the DB, and tear down
     /// the corresponding cards. One `data_changed` at the end rather
     /// than per-row. Called from the toast's dismissed handler when the
     /// timer naturally expires.
     pub(super) fn commit_all_pending(&self) {
+        let Some(app) = self.get_app() else { return; };
         let pending = std::mem::take(&mut *self.pending_deletes.borrow_mut());
         *self.active_delete_toast.borrow_mut() = None;
         if pending.is_empty() { return; }
 
-        if let Some(app) = self.get_app() {
-            let was_stale = app.log_dirty();
-            let mut failed = false;
-            // A toast's end runs this, whatever the user looks at now:
-            // the window means the page in view.
-            let anchor: gtk::Widget = self.obj().root().map_or_else(|| self.obj().clone().upcast(), |r| r.upcast());
-            for (id, session) in &pending {
-                let deleted = app.with_db(|db| db.delete_session(*id));
-                if write_ok(&anchor, "log.delete", deleted, Failed::Delete) {
-                    self.commit_delete_in_place(*id, session);
-                } else {
-                    failed = true;
-                }
-            }
-            // The cards came off in place: keep the Log's pages (#342),
-            // unless a sync marked it before. A failed delete's hidden
-            // card is still a row: reload to show it.
-            if !was_stale { app.take_log_dirty(); }
-            app.data_changed(Refresh { stats: true, log: failed, ..Refresh::NONE });
-        }
-    }
-
-    /// Actually remove the already-hidden card from its section, update
-    /// the section caption, and drop the section entirely if it's now
-    /// empty. Called only after the user lets the undo toast expire.
-    fn commit_delete_in_place(&self, session_id: i64, session: &Session) {
-        let key = date_group_key(session.start_time);
-
-        // Remove widget from its section + update the section's counter.
-        // Cloned out of the borrow so we can mutate the map below.
-        // A rebuild may have left this session off the screen (a filter,
-        // a page not loaded): then no count includes it.
-        let Some(card) = self.cards_by_id.borrow_mut().remove(&session_id) else { return; };
-        let section = self.sections_by_key.borrow().get(&key).cloned();
-        let section_empty = if let Some(sec) = section.as_ref() {
-            sec.cards_box.remove(&card);
-            sec.count.set(sec.count.get().saturating_sub(1));
-            sec.total_secs.set((sec.total_secs.get() - meditate_core::format::log_card_total_secs(session.duration_secs)).max(0));
-            sec.caption.set_label(
-                &section_caption_text(sec.count.get(), sec.total_secs.get()),
-            );
-            sec.cards_box.first_child().is_none()
-        } else {
-            false
-        };
-
-        if let Some(sec) = section {
-            if section_empty {
-                self.feed_box.remove(&sec.outer);
-                self.sections_by_key.borrow_mut().remove(&key);
-                if self.current_section_key.borrow().as_deref() == Some(&key) {
-                    *self.current_section_key.borrow_mut() = None;
-                }
+        let was_stale = app.log_dirty();
+        let mut failed = false;
+        // A toast's end runs this, whatever the user looks at now:
+        // the window means the page in view.
+        let anchor: gtk::Widget = self.obj().root().map_or_else(|| self.obj().clone().upcast(), |r| r.upcast());
+        for id in &pending {
+            let deleted = app.with_db(|db| db.delete_session(*id));
+            if write_ok(&anchor, "log.delete", deleted, Failed::Delete) {
+                self.cards_by_id.borrow_mut().remove(id);
+                self.sessions.borrow_mut().retain(|s| s.id != *id);
+            } else {
+                // Its row stays: so does its card, laid out again.
+                failed = true;
             }
         }
-
-        self.sessions.borrow_mut().retain(|s| s.id != session_id);
-        self.loaded_count.set(self.loaded_count.get().saturating_sub(1));
-
-        // If the feed became entirely empty, flip to the empty state.
-        if self.feed_box.first_child().is_none() {
-            let has_filter = self.filter_notes_only.get()
-                || self.filter_label_id.get().is_some();
-            self.view_stack.set_visible_child_name(
-                if has_filter { "filtered-empty" } else { "empty" },
-            );
-        }
+        self.layout();
+        // The cards came off in place: keep the Log's pages (#342),
+        // unless a sync marked it before. A failed delete reloads.
+        if !was_stale { app.take_log_dirty(); }
+        app.data_changed(Refresh { stats: true, log: failed, ..Refresh::NONE });
     }
 }
 

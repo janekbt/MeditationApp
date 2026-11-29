@@ -474,19 +474,6 @@ mod tests {
         db.conn.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0)).unwrap()
     }
 
-    fn guided_session() -> crate::db::Session {
-        crate::db::Session {
-            start_iso: "2026-10-12T07:00:00".into(),
-            duration_secs: 1380,
-            label_id: None,
-            notes: None,
-            mode: crate::db::SessionMode::Guided,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }
-    }
-
     #[test]
     fn changing_the_folder_keeps_the_old_folders_stars_and_plays() {
         let db = Database::open_in_memory().unwrap();
@@ -494,7 +481,7 @@ mod tests {
         db.apply_local_scan("/a", &crate::db::test_helpers::found(&["x.ogg"])).unwrap();
         let x = list_local_files_from_db(&db, "/a").unwrap()[0].id;
         db.set_local_file_starred(x, true).unwrap();
-        db.insert_session_counting_local_play(&guided_session(), Some(x)).unwrap();
+        db.insert_session_counting_local_play(&crate::db::test_helpers::guided_session(), Some(x)).unwrap();
         db.set_local_folder("/b").unwrap();
         db.apply_local_scan("/b", &crate::db::test_helpers::found(&["x.ogg"])).unwrap();
         assert_eq!(local_folder_from_db(&db).unwrap().as_deref(), Some("/b"));
@@ -517,7 +504,7 @@ mod tests {
         db.set_local_file_starred(id, true).unwrap();
         db.set_local_file_duration(id, 600).unwrap();
         assert_eq!(event_count(&db), before);
-        db.insert_session_counting_local_play(&guided_session(), Some(id)).unwrap();
+        db.insert_session_counting_local_play(&crate::db::test_helpers::guided_session(), Some(id)).unwrap();
         assert_eq!(event_count(&db), before + 1, "only the session's own event");
         assert_eq!(local_folder_from_db(&db).unwrap().as_deref(), Some(ROOT));
         let setting: i64 = db
@@ -533,7 +520,7 @@ mod tests {
         db.apply_local_scan(ROOT, &walk(&[sized("Sleep/b.ogg", 10, 100)])).unwrap();
         let id = file(&db, "Sleep/b.ogg").id;
         db.conn.execute("UPDATE local_guided_files SET play_count = 2 WHERE id = ?1", [id]).unwrap();
-        db.insert_session_counting_local_play(&guided_session(), Some(id)).unwrap();
+        db.insert_session_counting_local_play(&crate::db::test_helpers::guided_session(), Some(id)).unwrap();
         assert_eq!(file(&db, "Sleep/b.ogg").play_count, 3);
         assert_eq!(crate::db::list_sessions_from_db(&db).unwrap().len(), 1);
     }
@@ -542,7 +529,7 @@ mod tests {
         db.apply_local_scan(ROOT, &walk(&[sized("Sleep/b.ogg", 10, 100)])).unwrap();
         let id = file(db, "Sleep/b.ogg").id;
         db.conn.execute("UPDATE local_guided_files SET play_count = ?1 WHERE id = ?2", [i64::from(plays), id]).unwrap();
-        let (_, saved) = db.insert_session_counting_local_play(&guided_session(), Some(id)).unwrap();
+        let (_, saved) = db.insert_session_counting_local_play(&crate::db::test_helpers::guided_session(), Some(id)).unwrap();
         (id, saved.uuid.to_string())
     }
 
@@ -585,7 +572,7 @@ mod tests {
                 "CREATE TRIGGER no_sessions BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'full'); END;",
             )
             .unwrap();
-        assert!(db.insert_session_counting_local_play(&guided_session(), Some(id)).is_err());
+        assert!(db.insert_session_counting_local_play(&crate::db::test_helpers::guided_session(), Some(id)).is_err());
         assert_eq!(file(&db, "b.ogg").play_count, 0);
     }
 
