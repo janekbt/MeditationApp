@@ -5,7 +5,7 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gtk::{glib, CompositeTemplate};
 
-use crate::db::{write_ok, Failed, Label, Session, SessionData, SessionFilter, SessionMode};
+use crate::db::{write_ok, Failed, Label, Session, SessionData, SessionMode};
 use crate::i18n::{gettext, ngettext};
 use glib::clone;
 
@@ -29,8 +29,7 @@ pub struct LogView {
     label_places:    RefCell<std::collections::HashMap<i64, usize>>,
 
     // Filter state
-    pub filter_notes_only: Cell<bool>,
-    pub filter_label_id:   Cell<Option<i64>>,
+    pub filter:            Cell<meditate_core::db::LogFilter>,
     /// Label ids in the order the filter dropdown shows them, after
     /// "All labels".
     pub filter_label_ids:  RefCell<Vec<i64>>,
@@ -105,18 +104,7 @@ impl LogView {
     pub fn refresh(&self) {
         let Some(app) = self.get_app() else { return; };
 
-        // Fetch labels first (needed for card rendering)
-        let read = app
-            .with_db(meditate_core::db::list_labels_from_db)
-            .and_then(std::result::Result::ok);
-        // The filtered label was deleted (a sync, a merge): show everything.
-        if let (Some(labels), Some(id)) = (&read, self.filter_label_id.get()) {
-            if !labels.iter().any(|l| l.id == id) {
-                self.filter_label_id.set(None);
-            }
-        }
-        *self.labels.borrow_mut() = read.unwrap_or_default();
-        self.reload_label_places(&app);
+        self.reload_labels(&app);
         self.reload_guided_names(&app);
 
         // Every card again: a label's name or place may have changed.
@@ -131,12 +119,24 @@ impl LogView {
         self.read_sessions(&app, loaded, meditate_core::db::LOG_PAGE_SIZE);
     }
 
-    fn reload_label_places(&self, app: &crate::application::MeditateApplication) {
-        let places = app
+    /// The labels and their colour places; a filter on a label gone (a
+    /// sync, a merge) shows everything. A failed read keeps the last ones.
+    fn reload_labels(&self, app: &crate::application::MeditateApplication) {
+        let read = app.with_db(meditate_core::db::list_labels_from_db)
+            .and_then(|r| r.map_err(|e| meditate_core::log("log.labels", &format!("{e:?}"))).ok());
+        if let Some(labels) = read {
+            let ids: Vec<i64> = labels.iter().map(|l| l.id).collect();
+            let mut filter = self.filter.get();
+            filter.reconcile(&ids);
+            self.filter.set(filter);
+            *self.labels.borrow_mut() = labels;
+        }
+        if let Some(places) = app
             .with_db(meditate_core::db::label_color_places_from_db)
             .and_then(|r| r.map_err(|e| meditate_core::log("log.label_places", &format!("{e:?}"))).ok())
-            .unwrap_or_default();
-        *self.label_places.borrow_mut() = places;
+        {
+            *self.label_places.borrow_mut() = places;
+        }
     }
 
     fn reload_guided_names(&self, app: &crate::application::MeditateApplication) {
@@ -152,12 +152,7 @@ impl LogView {
     /// otherwise they are the next page. False when the read failed
     /// (an empty page, #545).
     fn read_sessions(&self, app: &crate::application::MeditateApplication, offset: usize, limit: u32) -> bool {
-        let filter = SessionFilter {
-            label_id:        self.filter_label_id.get(),
-            only_with_notes: self.filter_notes_only.get(),
-            limit:           None,
-            offset:          Some(offset as u32),
-        };
+        let filter = self.filter.get().page(offset as u32);
         let (page, more, read) = match app.with_db(|db| crate::db::list_sessions(db, &filter, limit)) {
             Some(Ok((page, more))) => (page, more, true),
             Some(Err(err)) => { meditate_core::log("log.read", &format!("failed: {err:?}")); (Vec::new(), false, false) }
@@ -213,7 +208,7 @@ impl LogView {
         }
         let page = if !days.is_empty() || self.load_more_btn.is_visible() {
             "list"
-        } else if self.filter_notes_only.get() || self.filter_label_id.get().is_some() {
+        } else if self.filter.get().has_active() {
             "filtered-empty"
         } else {
             "empty"
@@ -221,34 +216,24 @@ impl LogView {
         self.view_stack.set_visible_child_name(page);
     }
 
-    /// Populate the label combo in the filter popover.
+    /// Populate the label combo in the filter popover from the labels
+    /// `refresh` read: every label change marks the Log first.
     pub fn refresh_filter_labels(&self, combo: &adw::ComboRow) {
-        if let Some(fresh) = self.get_app()
-            .and_then(|app| app.with_db(meditate_core::db::list_labels_from_db))
-            .and_then(std::result::Result::ok)
-        {
-            *self.labels.borrow_mut() = fresh;
-        }
-        if let Some(app) = self.get_app() {
-            self.reload_label_places(&app);
-        }
-        let labels = self.labels.borrow().clone();
-        // The filtered label was deleted: show everything, as Android does.
-        if let Some(id) = self.filter_label_id.get() {
-            if !labels.iter().any(|l| l.id == id) {
-                self.obj().set_filter_label_id(None);
+        // set_model fires `selected`: no label borrow may be held then.
+        let (model, ids) = {
+            let labels = self.labels.borrow();
+            let model = gtk::StringList::new(&[&gettext("All labels")]);
+            for label in labels.iter() {
+                model.append(&label.name);
             }
-        }
-        let all_label = gettext("All labels");
-        let names: Vec<&str> = std::iter::once(all_label.as_str())
-            .chain(labels.iter().map(|l| l.name.as_str()))
-            .collect();
-        let ids: Vec<i64> = labels.iter().map(|l| l.id).collect();
+            (model, labels.iter().map(|l| l.id).collect::<Vec<i64>>())
+        };
+        let row = self.filter.get().row(&ids);
         self.building_filter.set(true);
-        combo.set_model(Some(&gtk::StringList::new(&names)));
-        combo.set_selected(filter_position(&ids, self.filter_label_id.get()));
-        *self.filter_label_ids.borrow_mut() = ids;
+        combo.set_model(Some(&model));
+        combo.set_selected(row);
         self.building_filter.set(false);
+        *self.filter_label_ids.borrow_mut() = ids;
     }
 
     pub fn show_add_dialog(&self) {
@@ -1096,9 +1081,3 @@ fn format_date(unix_secs: i64) -> String {
 
 
 
-/// The filter dropdown's row for the active label: 0 is "All labels".
-pub(super) fn filter_position(ids: &[i64], active: Option<i64>) -> u32 {
-    active
-        .and_then(|id| ids.iter().position(|&i| i == id))
-        .map_or(0, |i| i as u32 + 1)
-}

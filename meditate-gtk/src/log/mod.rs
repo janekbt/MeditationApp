@@ -30,13 +30,25 @@ impl LogView {
     }
 
     pub fn set_filter_notes_only(&self, value: bool) {
-        self.imp().filter_notes_only.set(value);
+        let imp = self.imp();
+        imp.filter.set(meditate_core::db::LogFilter { notes_only: value, ..imp.filter.get() });
         self.reload();
     }
 
-    pub fn set_filter_label_id(&self, id: Option<i64>) {
-        self.imp().filter_label_id.set(id);
+    /// Filter by the label at the dropdown's `index`; true when that
+    /// changed the filter (not while the dropdown is rebuilt).
+    pub fn pick_filter_label(&self, index: u32) -> bool {
+        let imp = self.imp();
+        if imp.building_filter.get() {
+            return false;
+        }
+        let mut filter = imp.filter.get();
+        if !filter.pick(index, &imp.filter_label_ids.borrow()) {
+            return false;
+        }
+        imp.filter.set(filter);
         self.reload();
+        true
     }
 
     /// A filter change touches no data, so it reads the Log now instead
@@ -78,7 +90,7 @@ mod tests {
     #[test]
     fn a_filter_change_reloads_without_marking_the_data_stale() {
         let m = production("log/mod.rs");
-        for sig in ["pub fn set_filter_notes_only(", "pub fn set_filter_label_id("] {
+        for sig in ["pub fn set_filter_notes_only(", "pub fn pick_filter_label("] {
             assert!(body(&m, sig).contains("self.reload();"), "{sig}");
         }
         let reload = body(&m, "fn reload(");
@@ -122,26 +134,34 @@ mod tests {
     }
 
     /// The dropdown came back at "All labels" while still filtering,
-    /// and after a rename picked the wrong label.
+    /// and after a rename picked the wrong label. Core's `LogFilter`
+    /// holds the rules; this checks the wiring.
     #[test]
     fn the_filter_shows_and_maps_the_labels_it_was_built_from() {
         let imp = production("log/imp.rs");
         let b = body(&imp, "pub fn refresh_filter_labels(");
-        assert!(b.contains("*self.filter_label_ids.borrow_mut() ="), "remembers what it shows");
-        assert!(b.contains("combo.set_selected(filter_position(&ids, self.filter_label_id.get()))"), "selects the active filter");
+        assert!(b.contains("*self.filter_label_ids.borrow_mut() = ids;"), "remembers what it shows");
+        assert!(b.contains("combo.set_selected(row)") && b.contains("self.filter.get().row(&ids)"), "selects the active filter");
         let on = b.find("self.building_filter.set(true)").expect("guards its own rebuild");
         let model = b.find("combo.set_model(").unwrap();
         let off = b.find("self.building_filter.set(false)").unwrap();
         assert!(on < model && model < off);
-        assert!(b.contains("list_labels"), "current names, not the ones of the last reload");
+        assert!(b.find("    };\n").unwrap() < model, "set_model fires selected: no label borrow held");
+        // Every label change marks the Log, which re-read them first.
+        assert!(!b.contains("with_db"), "the labels refresh read, no second read");
+
+        let m = production("log/mod.rs");
+        let pick = body(&m, "pub fn pick_filter_label(");
+        assert!(pick.contains("building_filter.get()"));
+        assert!(pick.contains(".pick(index, &imp.filter_label_ids.borrow())"), "maps through the shown ids");
 
         let win = production("window/imp.rs");
         let h = &win[win.find("self.filter_label_row.connect_notify_local(").unwrap()..];
         let h = &h[..h.find("\n        );").unwrap()];
-        assert!(h.contains("filter_label_ids.borrow().get(selected - 1)"), "maps through the shown ids");
-        assert!(!h.contains("labels.borrow()"));
-        assert!(h.contains("building_filter.get()"));
-        assert!(h.contains("label_id == log.filter_label_id.get()"), "no reload when nothing changed");
+        assert!(h.contains("if imp.log_view.pick_filter_label(row.selected()) {"), "no reload or popdown when nothing changed");
+        assert!(!h.contains("is_active()"), "one guard, building_filter");
+        let notes = &win[win.find("self.filter_notes_row.connect_notify_local(").unwrap()..];
+        assert!(!notes[..notes.find("\n        );").unwrap()].contains("log_filter_btn.is_active()"), "nothing sets the switch in code");
         assert!(win.contains("popover.connect_show("), "rebuilt each time the filter opens");
     }
 
@@ -150,25 +170,21 @@ mod tests {
     #[test]
     fn a_deleted_filter_label_clears_the_filter() {
         let imp = production("log/imp.rs");
-        let b = body(&imp, "pub fn refresh_filter_labels(");
-        let gone = b.find("!labels.iter().any(|l| l.id == id)").expect("checks the label still exists");
-        let clear = b.find("self.obj().set_filter_label_id(None)").expect("clears the filter, which reloads the Log");
-        assert!(gone < clear);
-        // A sync that deletes the label reloads the Log on screen.
         let r = body(&imp, "pub fn refresh(&self)");
-        let gone = r.find("!labels.iter().any(|l| l.id == id)").expect("every reload checks the label");
-        assert!(r[..gone].contains("if let (Some(labels), Some(id)) = (&read, self.filter_label_id.get())"),
-            "a failed read is no deleted label");
-        let cleared = r.find("self.filter_label_id.set(None)").unwrap();
-        assert!(gone < cleared && cleared < r.find("self.read_sessions(&app, 0,").unwrap());
-    }
-
-    #[test]
-    fn the_dropdown_selects_the_active_label() {
-        let ids = [7, 3, 9];
-        assert_eq!(super::imp::filter_position(&ids, None), 0, "All labels");
-        assert_eq!(super::imp::filter_position(&ids, Some(3)), 2, "after All labels");
-        assert_eq!(super::imp::filter_position(&ids, Some(4)), 0, "unknown id");
+        let labels = r.find("self.reload_labels(&app);").expect("every reload checks the labels");
+        assert!(labels < r.find("self.read_sessions(&app, 0,").unwrap(), "before the read uses the filter");
+        let l = body(&imp, "fn reload_labels(");
+        let read = l.find("if let Some(labels) = read {")
+            .expect("a failed read is no deleted label");
+        assert!(read < l.find(".reconcile(&ids);").unwrap());
+        assert!(l[..read].contains("meditate_core::log(\"log.labels\""), "a failed read is logged (#545)");
+        // A sync while the popover is open: the list it shows follows.
+        let win = production("window/imp.rs");
+        let shown = &win[win.find("Some(\"log\") => {").expect("the Log arm")..];
+        let refresh = shown.find("self.log_view.refresh();").unwrap();
+        let rebuild = shown.find("if refresh.labels && self.log_filter_btn.is_active() {").expect("an open popover");
+        assert!(refresh < rebuild && shown[rebuild..].contains("self.log_view.refresh_filter_labels(&self.filter_label_row);"),
+            "after the refresh that cleared a deleted label");
     }
 
     /// A note-only edit moved 07:12:45 to 07:12:00 and synced it.

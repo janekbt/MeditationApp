@@ -1188,7 +1188,7 @@ mod log_feed_tests {
             assert!(fn_body(sig).contains("ui.set_log_has_more(more);"), "{sig}");
         }
         // A failed read is an empty page: no rows of another filter stay.
-        assert!(fn_body("fn reload_log_feed(").contains("    );\n    *loaded.borrow_mut() = rows;"));
+        assert!(fn_body("fn reload_log_feed(").contains("load_log_page(0, rows, filter);\n    *loaded.borrow_mut() = rows;"));
     }
 
     #[test]
@@ -2394,6 +2394,31 @@ mod tests {
         assert!(slint.contains(
             "changed preferences-page => {\n        if !self.preferences-page {\n            root-focus.focus();"
         ));
+    }
+
+    /// A pick re-read the labels, so one a sync added after the sheet
+    /// opened shifted the rows and the Log filtered by another label.
+    #[test]
+    fn the_filter_maps_a_pick_through_the_labels_it_shows() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
+        let fn_body = |sig: &str| { let at = lib.find(sig).unwrap(); &lib[at..at + lib[at..].find("\n}\n").unwrap()] };
+        let build = fn_body("fn refresh_filter_label_items(");
+        let read = build.find("else { return; };").expect("a failed read leaves the list as it was");
+        assert!(read < build.find("FILTER_LABEL_IDS.with(").unwrap());
+        assert!(build.contains("FILTER_LABEL_IDS.with(|shown| *shown.borrow_mut() = ids);"), "remembers what it shows");
+        assert!(build.contains("meditate_core::log(\"log.labels\""), "a failed read is logged (#545)");
+        let at = lib.find("ui.on_filter_label_selected(").unwrap();
+        let pick = &lib[at..at + lib[at..].find("\n        });").unwrap()];
+        assert!(pick.contains("FILTER_LABEL_IDS.with(|shown| filter.pick(idx.max(0) as u32, &shown.borrow()))"));
+        assert!(!lib.contains("all_labels_ordered"), "no second read");
+        let reload = pick.find("reset_log_feed(").expect("a new filter reloads");
+        assert!(pick[..reload].contains("if FILTER_LABEL_IDS"), "the same row does not");
+        assert!(pick.contains("    }\n            ui.set_filter_sheet_open(false);"), "the sheet closes either way");
+        // Active is display state of the two filter properties.
+        let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        assert!(slint.contains("out property <bool> filter-has-active: root.filter-notes-only || root.filter-label-id > 0;"));
+        assert!(!lib.contains("set_filter_has_active"));
     }
 
     /// A merge left an Edit or Done page on the merged-away label, so
@@ -4044,7 +4069,11 @@ mod tests {
         assert!(create.contains("ui.set_edit_label_id(label.id as i32);"));
         let at = lib.find("fn refresh_filter_label_items(").unwrap();
         let filter = &lib[at..at + lib[at..].find("\n}\n").unwrap()];
-        assert!(filter.contains("ui.set_filter_label_id(0);"));
+        assert!(filter.contains("let row = log_filter(ui).row(&ids);"), "selects the active filter");
+        let at = lib.find("fn reload_log_feed(").unwrap();
+        let reload = &lib[at..at + lib[at..].find("\n}\n").unwrap()];
+        let clear = reload.find("FILTER_LABEL_IDS.with(|shown| filter.reconcile(&shown.borrow()));").expect("a deleted label clears the filter");
+        assert!(clear < reload.find("load_log_page(0, rows, filter)").unwrap(), "before the read");
         let at = lib.find("fn refresh_after_pull(").unwrap();
         let pull = &lib[at..at + lib[at..].find("\n}\n").unwrap()];
         assert!(pull.contains("if refresh.setup || refresh.labels {\n        refresh_label_users(ui, mode);"), "a pulled setting can switch the ticked label");

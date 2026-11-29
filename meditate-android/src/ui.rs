@@ -2378,18 +2378,8 @@ fn write_label_uuid_for_mode(ui: &MainWindow, mode: meditate_core::SessionMode, 
 
 /// Fetch `limit` sessions from `offset` and whether older ones
 /// follow (Load more); a failed read is an empty page (#545).
-fn load_log_page(
-    offset: u32,
-    limit: u32,
-    notes_only: bool,
-    label_id: Option<i64>,
-) -> (Vec<(i64, meditate_core::db::Session)>, bool) {
-    let filter = meditate_core::db::SessionFilter {
-        limit: None,
-        offset: Some(offset),
-        only_with_notes: notes_only,
-        label_id,
-    };
+fn load_log_page(offset: u32, limit: u32, filter: meditate_core::db::LogFilter) -> (Vec<(i64, meditate_core::db::Session)>, bool) {
+    let filter = filter.page(offset);
     match lock_db().map(|db| meditate_core::db::log_page_from_db(&db, &filter, limit)) {
         Some(Ok(page)) => page,
         Some(Err(err)) => { meditate_core::log("log.read", &format!("failed: {err:?}")); (Vec::new(), false) }
@@ -2509,12 +2499,12 @@ fn reload_log_feed(
     pending: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
     rows: u32,
 ) {
-    let (rows, more) = load_log_page(
-        0,
-        rows,
-        ui.get_filter_notes_only(),
-        filter_label_id(ui),
-    );
+    // A filtered label the sheet no longer lists (deleted here or by
+    // a sync) shows everything, as GTK's `refresh`.
+    let mut filter = log_filter(ui);
+    FILTER_LABEL_IDS.with(|shown| filter.reconcile(&shown.borrow()));
+    ui.set_filter_label_id(filter.label_id.unwrap_or(0) as i32);
+    let (rows, more) = load_log_page(0, rows, filter);
     *loaded.borrow_mut() = rows;
     ui.set_log_has_more(more);
     render_log_feed(ui, loaded, pending);
@@ -2622,21 +2612,13 @@ fn refresh_after_pull(
     }
 }
 
-/// Resolve the Slint `filter-label-id` property (0 = "All
-/// labels") into the `Option<i64>` the `SessionFilter` expects.
-fn filter_label_id(ui: &MainWindow) -> Option<i64> {
-    let id = ui.get_filter_label_id() as i64;
-    if id > 0 { Some(id) } else { None }
-}
-
-/// Recompute `filter-has-active` from the live filter
-/// properties. Drives the "No Sessions Yet" vs "No Matching
-/// Sessions" empty-state split. Mirrors GTK's `LogView::layout`
-/// (`notes_only || label_id.is_some()`).
-fn sync_filter_has_active(ui: &MainWindow) {
-    ui.set_filter_has_active(
-        ui.get_filter_notes_only() || filter_label_id(ui).is_some(),
-    );
+/// The Log filter the sheet's properties hold (`filter-label-id` 0 is
+/// "All labels").
+fn log_filter(ui: &MainWindow) -> meditate_core::db::LogFilter {
+    meditate_core::db::LogFilter {
+        notes_only: ui.get_filter_notes_only(),
+        label_id: Some(i64::from(ui.get_filter_label_id())).filter(|&id| id > 0),
+    }
 }
 
 /// "Load more" — query the next page (offset = current loaded
@@ -2648,12 +2630,7 @@ fn extend_log_feed(
     pending: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
 ) {
     let offset = loaded.borrow().len() as u32;
-    let (rows, more) = load_log_page(
-        offset,
-        meditate_core::db::LOG_PAGE_SIZE,
-        ui.get_filter_notes_only(),
-        filter_label_id(ui),
-    );
+    let (rows, more) = load_log_page(offset, meditate_core::db::LOG_PAGE_SIZE, log_filter(ui));
     loaded.borrow_mut().extend(rows);
     ui.set_log_has_more(more);
     render_log_feed(ui, loaded, pending);
@@ -2971,55 +2948,29 @@ fn clear_session_in_progress_snapshot() {
     }
 }
 
-/// Ordered (rowid, name) list of all labels — index 0 in the
-/// filter dropdown is the synthetic "All labels" entry, so the
-/// returned Vec maps 1:1 onto dropdown indices 1..=N. Mirrors
-/// GTK's `refresh_filter_labels` model build at
-/// `meditate-gtk/src/log/imp.rs:305`.
-fn all_labels_ordered() -> Vec<(i64, String)> {
-    let Some(db) = lock_db() else { return Vec::new(); };
-    meditate_core::db::list_labels_from_db(&db)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|l| (l.id, l.name))
-        .collect()
+thread_local! {
+    /// The label ids the filter sheet lists after "All labels", so a
+    /// pick names the label its row showed.
+    static FILTER_LABEL_IDS: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Rebuild the Log-filter label dropdown: a synthetic "All
-/// labels" row followed by every label. Also re-syncs
-/// `filter-label-index` so the dropdown shows the currently
-/// active filter when the sheet reopens.
+/// Rebuild the Log-filter label dropdown: "All labels", then every
+/// label, with the active filter selected. A failed read leaves the
+/// list as it was.
 fn refresh_filter_label_items(ui: &MainWindow) {
-    let labels = all_labels_ordered();
-    let active_id = ui.get_filter_label_id() as i64;
-    let mut items: Vec<MenuItem> = Vec::with_capacity(labels.len() + 1);
-    items.push(MenuItem {
-        text: ui.global::<Tr>().invoke_all_labels(),
-        enabled: true,
-        ..Default::default()
+    let read = lock_db().and_then(|db| {
+        meditate_core::db::list_labels_from_db(&db).map_err(|e| meditate_core::log("log.labels", &format!("{e:?}"))).ok()
     });
-    let mut active_index = 0;
-    for (i, (id, name)) in labels.iter().enumerate() {
-        if *id == active_id {
-            active_index = (i + 1) as i32;
-        }
-        items.push(MenuItem {
-            text: name.clone().into(),
-            enabled: true,
-            ..Default::default()
-        });
-    }
-    ui.set_filter_label_items(
-        std::rc::Rc::new(slint::VecModel::from(items)).into(),
-    );
-    ui.set_filter_label_index(active_index);
-    // The filtered label is gone (deleted here or by a sync): fall
-    // back to "All labels" instead of filtering on nothing. The
-    // caller reloads the feed.
-    if active_id > 0 && active_index == 0 {
-        ui.set_filter_label_id(0);
-        sync_filter_has_active(ui);
-    }
+    let Some(labels) = read else { return; };
+    let ids: Vec<i64> = labels.iter().map(|l| l.id).collect();
+    let row = log_filter(ui).row(&ids);
+    let items: Vec<MenuItem> = std::iter::once(ui.global::<Tr>().invoke_all_labels())
+        .chain(labels.into_iter().map(|l| l.name.into()))
+        .map(|text| MenuItem { text, enabled: true, ..Default::default() })
+        .collect();
+    ui.set_filter_label_items(std::rc::Rc::new(slint::VecModel::from(items)).into());
+    ui.set_filter_label_index(row as i32);
+    FILTER_LABEL_IDS.with(|shown| *shown.borrow_mut() = ids);
 }
 
 /// Look up a label's current name by rowid — used to pre-fill
@@ -7650,28 +7601,20 @@ fn build_ui() -> MainWindow {
         });
     }
 
-    // Filter funnel tap on the Log AppBar — open the filter
-    // sheet. L-5a only flips the surface; L-5b/c will refresh
-    // the label list and seed the switch state from the
-    // current filter values before showing.
+    // Filter funnel tap on the Log AppBar: open the filter sheet
+    // with the current labels.
     {
         let weak = ui.as_weak();
         ui.on_log_filter_tap(move || {
-            {
-                let Some(ui) = weak.upgrade() else { return; };
-                refresh_filter_label_items(&ui);
-                ui.set_filter_sheet_open(true);
-            }
-            let _ = weak.clone();
+            let Some(ui) = weak.upgrade() else { return; };
+            refresh_filter_label_items(&ui);
+            ui.set_filter_sheet_open(true);
         });
     }
 
-    // Has-Notes filter toggle (L-5b). Instant apply: update
-    // `filter-has-active`, reload the feed from page 0 with the
-    // new filter, then close the sheet — mirrors GTK's
-    // `filter_notes_row` notify handler at
-    // `meditate-gtk/src/window/imp.rs:783` (set filter →
-    // refresh → popdown). The paginator reads the live
+    // Has-Notes filter toggle (L-5b). Instant apply: reload the
+    // feed from page 0 with the new filter, then close the sheet,
+    // as GTK's `filter_notes_row` handler. The paginator reads the live
     // `filter-notes-only` property, so just calling
     // `reset_log_feed` after the toggle picks up the new value.
     {
@@ -7679,40 +7622,27 @@ fn build_ui() -> MainWindow {
         let loaded_log_sessions = loaded_log_sessions.clone();
         let pending_deletes = pending_deletes.clone();
         ui.on_filter_notes_toggled(move |_on| {
-            {
-                let Some(ui) = weak.upgrade() else { return; };
-                sync_filter_has_active(&ui);
-                reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);
-                ui.set_filter_sheet_open(false);
-            }
+            let Some(ui) = weak.upgrade() else { return; };
+            reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);
+            ui.set_filter_sheet_open(false);
         });
     }
 
-    // Label filter pick (L-5c). Index 0 is the synthetic "All
-    // labels" row → clear the filter; index N → the Nth label
-    // in `all_labels_ordered`. Instant-apply + sheet close,
-    // mirroring GTK's `filter_label_row` notify handler at
-    // `meditate-gtk/src/window/imp.rs:799`.
+    // Label filter pick (L-5c): the row maps through the ids the
+    // sheet shows; a new filter reloads the feed, and the sheet
+    // closes, as GTK's `filter_label_row` handler.
     {
         let weak = ui.as_weak();
         let loaded_log_sessions = loaded_log_sessions.clone();
         let pending_deletes = pending_deletes.clone();
         ui.on_filter_label_selected(move |idx| {
-            {
-                let Some(ui) = weak.upgrade() else { return; };
-                let resolved = if idx <= 0 {
-                    0
-                } else {
-                    all_labels_ordered()
-                        .get((idx - 1) as usize)
-                        .map(|(id, _)| *id as i32)
-                        .unwrap_or(0)
-                };
-                ui.set_filter_label_id(resolved);
-                sync_filter_has_active(&ui);
+            let Some(ui) = weak.upgrade() else { return; };
+            let mut filter = log_filter(&ui);
+            if FILTER_LABEL_IDS.with(|shown| filter.pick(idx.max(0) as u32, &shown.borrow())) {
+                ui.set_filter_label_id(filter.label_id.unwrap_or(0) as i32);
                 reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);
-                ui.set_filter_sheet_open(false);
             }
+            ui.set_filter_sheet_open(false);
         });
     }
 

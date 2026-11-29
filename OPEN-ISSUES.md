@@ -121,7 +121,7 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 - Fix: show the error on the page.
 
 ### #545 A failed Log read says nothing
-- Where: GTK `log/imp.rs` `read_sessions` and Android `ui.rs` `load_log_page` log a failed read and show an empty page with Load more hidden, but no message ("No sessions yet"). Found in log-writes' review (2026-11-29).
+- Where: GTK `log/imp.rs` `read_sessions` and Android `ui.rs` `load_log_page` log a failed read and show an empty page with Load more hidden, but no message ("No sessions yet"). Found in log-writes' review (2026-11-29). The label read behind the Log filter (`reload_labels`, `refresh_filter_label_items`) keeps the last labels and the filter, and only logs too (log-filter, 2026-11-29).
 - Scenario: the database is locked when the Log opens: the empty state, as if every session were gone.
 - Fix: the failure message on the Log page in both apps. Same class: #365, #527.
 

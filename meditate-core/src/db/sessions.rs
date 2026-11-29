@@ -156,6 +156,45 @@ pub struct SessionFilter {
     pub offset: Option<u32>,
 }
 
+/// The Log's filter. Its label dropdown lists "All labels", then the
+/// labels whose ids the app shows, in that order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LogFilter {
+    pub notes_only: bool,
+    pub label_id: Option<i64>,
+}
+
+impl LogFilter {
+    pub fn has_active(self) -> bool {
+        self.notes_only || self.label_id.is_some()
+    }
+
+    /// The dropdown row of the filtered label, 0 for "All labels" or a
+    /// label not in `ids`.
+    pub fn row(self, ids: &[i64]) -> u32 {
+        self.label_id.and_then(|id| ids.iter().position(|&i| i == id)).map_or(0, |i| i as u32 + 1)
+    }
+
+    /// Clear a label not in `ids` (deleted here or by a sync).
+    pub fn reconcile(&mut self, ids: &[i64]) {
+        if self.row(ids) == 0 {
+            self.label_id = None;
+        }
+    }
+
+    /// Filter by the label at dropdown row `index` (0 or past the end:
+    /// every label); true when the filter changed.
+    pub fn pick(&mut self, index: u32, ids: &[i64]) -> bool {
+        let id = index.checked_sub(1).and_then(|i| ids.get(i as usize).copied());
+        std::mem::replace(&mut self.label_id, id) != id
+    }
+
+    /// The Log read from `offset`.
+    pub fn page(self, offset: u32) -> SessionFilter {
+        SessionFilter { label_id: self.label_id, only_with_notes: self.notes_only, limit: None, offset: Some(offset) }
+    }
+}
+
 /// A note of only whitespace is no note. Every local write of a
 /// session note goes through this, so Save, the Log and import agree.
 pub(super) fn note_or_none(notes: &Option<String>) -> Option<&str> {
@@ -1585,6 +1624,36 @@ mod tests {
         assert!(db.delete_sessions(&[more[1], more[0]]).is_err());
         assert_eq!(crate::db::count_sessions_from_db(&db).unwrap(), 3);
         assert_eq!(db.all_events().unwrap().len(), events);
+    }
+
+    #[test]
+    fn the_log_filter_maps_dropdown_rows_to_labels() {
+        let ids = [7, 3, 9];
+        let mut f = LogFilter::default();
+        assert!(!f.has_active());
+        assert_eq!(f.row(&ids), 0, "All labels");
+        assert!(f.pick(2, &ids), "row 2 is the second label");
+        assert_eq!(f.label_id, Some(3));
+        assert!(f.has_active());
+        assert!(!f.pick(2, &ids), "the same row again changes nothing");
+        assert_eq!(f.row(&ids), 2);
+        f.reconcile(&ids);
+        assert_eq!(f.label_id, Some(3), "a label still there stays");
+        assert!(f.pick(0, &ids));
+        assert_eq!(f.label_id, None);
+        f.pick(1, &ids);
+        assert!(f.pick(4, &ids), "past the end: every label");
+        assert_eq!(f.label_id, None);
+
+        let mut gone = LogFilter { notes_only: true, label_id: Some(4) };
+        assert_eq!(gone.row(&ids), 0, "a deleted label");
+        assert_eq!(gone.label_id, Some(4), "row only reads");
+        gone.reconcile(&ids);
+        assert_eq!(gone, LogFilter { notes_only: true, label_id: None });
+        assert!(gone.has_active(), "notes only");
+
+        let page = LogFilter { notes_only: true, label_id: Some(9) }.page(15);
+        assert_eq!((page.label_id, page.only_with_notes, page.limit, page.offset), (Some(9), true, None, Some(15)));
     }
 
     #[test]

@@ -761,12 +761,11 @@ impl MeditateWindow {
             Some("timer") if refresh.setup => self.timer_view.refresh_streak(),
             Some("timer") if refresh.stats => self.timer_view.refresh_streak_label(),
             Some("log") => {
-                // First: a filter on a deleted label clears itself here,
-                // so the Log below re-reads once.
-                if refresh.labels {
+                self.log_view.refresh();
+                // An open popover shows the labels this refresh read.
+                if refresh.labels && self.log_filter_btn.is_active() {
                     self.log_view.refresh_filter_labels(&self.filter_label_row);
                 }
-                self.log_view.refresh();
             }
             Some("stats") => self.stats_view.refresh(),
             _ => {}
@@ -978,18 +977,13 @@ impl MeditateWindow {
             move |_| obj.imp().log_view.show_add_dialog()
         ));
 
-        // Filter: apply instantly, but only while the popover is open.
-        // Guards against set_model() firing notify::selected during
-        // programmatic initialization, which would cause a BorrowMutError.
+        // Filter: apply instantly and close the popover.
         self.filter_notes_row.connect_notify_local(
             Some("active"),
             clone!(
                 #[weak] obj,
                 move |row, _| {
                     let imp = obj.imp();
-                    if !imp.log_filter_btn.is_active() {
-                        return;
-                    }
                     imp.log_view.set_filter_notes_only(row.is_active());
                     if let Some(p) = imp.log_filter_btn.popover() { p.popdown(); }
                 }
@@ -1013,24 +1007,9 @@ impl MeditateWindow {
                 #[weak] obj,
                 move |row, _| {
                     let imp = obj.imp();
-                    if !imp.log_filter_btn.is_active() {
-                        return;
+                    if imp.log_view.pick_filter_label(row.selected()) {
+                        if let Some(p) = imp.log_filter_btn.popover() { p.popdown(); }
                     }
-                    let log = imp.log_view.imp();
-                    if log.building_filter.get() {
-                        return;
-                    }
-                    let selected = row.selected() as usize;
-                    let label_id = if selected == 0 {
-                        None
-                    } else {
-                        log.filter_label_ids.borrow().get(selected - 1).copied()
-                    };
-                    if label_id == log.filter_label_id.get() {
-                        return;
-                    }
-                    imp.log_view.set_filter_label_id(label_id);
-                    if let Some(p) = imp.log_filter_btn.popover() { p.popdown(); }
                 }
             ),
         );
