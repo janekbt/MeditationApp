@@ -86,7 +86,7 @@ pub fn build_grid(
             let is_future = date > today;
             let is_today = date == today;
             let secs = totals.get(&date).copied().unwrap_or(0);
-            let mins = if is_future { 0 } else { (secs + 30) / 60 };
+            let mins = if is_future { 0 } else { crate::format::round_mins(secs) };
             let level = if is_future {
                 0
             } else {

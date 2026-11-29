@@ -650,7 +650,7 @@ fn preset_subtitle(
     label_names: &std::collections::HashMap<String, String>,
 ) -> String {
     use meditate_core::format::{
-        BellsCountKey, BoxBreathAfter, TimingKey,
+        BoxBreathAfter, TimingKey,
     };
     let Some(parts) = meditate_core::format::preset_subtitle_parts(config_json)
     else {
@@ -687,14 +687,8 @@ fn preset_subtitle(
             out.push(name.clone());
         }
     }
-    match parts.bells {
-        Some(BellsCountKey::One) => {
-            out.push(tr.invoke_n_bells(1).to_string())
-        }
-        Some(BellsCountKey::Many(n)) => {
-            out.push(tr.invoke_n_bells(n as i32).to_string())
-        }
-        None => {}
+    if parts.bells > 0 {
+        out.push(tr.invoke_n_bells(parts.bells as i32).to_string());
     }
     out.join(" · ")
 }
@@ -1835,9 +1829,7 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
         },
     );
     ui.set_stat_total(
-        render_hm(ui, meditate_core::format::hm_compact_key(
-            std::time::Duration::from_secs(total.max(0) as u64),
-        ))
+        render_hm(ui, meditate_core::format::hm_compact_key(total))
         .into(),
     );
     ui.set_stat_sessions(
@@ -1846,14 +1838,9 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
 
     // Daily-goal hero. Mirrors GTK's `reload_goal_ring`.
     let g = page.goal;
-    let mins_dur =
-        |m: i64| std::time::Duration::from_secs((m.max(0) as u64) * 60);
-    let today_str = render_hm(ui, meditate_core::format::hm_mins_key(
-        mins_dur(g.today_mins),
-    ));
-    let goal_str = render_hm(ui, meditate_core::format::hm_mins_key(
-        mins_dur(g.goal_mins),
-    ));
+    let mins = |m| render_hm(ui, meditate_core::format::hm_mins_key(m));
+    let today_str = mins(g.today_mins);
+    let goal_str = mins(g.goal_mins);
 
     ui.set_stat_goal_pct(g.arc_pct as f32);
     ui.set_stat_goal_pct_label(format!("{}%", g.display_pct).into());
@@ -1868,9 +1855,7 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
             .invoke_goal_reached(today_str.clone().into())
             .to_string(),
         meditate_core::goal::GoalStatus::InProgress => {
-            let remaining = render_hm(ui, meditate_core::format::hm_mins_key(
-                mins_dur(g.remaining_mins),
-            ));
+            let remaining = mins(g.remaining_mins);
             ui.global::<Tr>()
                 .invoke_goal_to_go(remaining.into())
                 .to_string()
@@ -1881,8 +1866,7 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
     // The Timer screen's streak line, like GTK's streak chip.
     ui.set_streak_text(match meditate_core::format::streak_key(page.input.current_streak) {
         meditate_core::format::StreakKey::Zero => ui.global::<Tr>().invoke_streak_zero(),
-        meditate_core::format::StreakKey::One => ui.global::<Tr>().invoke_streak_days(1),
-        meditate_core::format::StreakKey::Many(n) => ui.global::<Tr>().invoke_streak_days(n as i32),
+        meditate_core::format::StreakKey::Days(n) => ui.global::<Tr>().invoke_streak_days(n as i32),
     });
     let rows: Vec<InsightRow> = page.insights
         .into_iter()
@@ -1907,9 +1891,7 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
         page.label_totals
             .into_iter()
             .map(|(name, secs, n)| {
-                let dur = render_hm(ui, meditate_core::format::hm_secs_key(
-                    std::time::Duration::from_secs(secs.max(0) as u64),
-                ));
+                let dur = render_hm(ui, meditate_core::format::hm_secs_key(secs));
                 let subtitle = ui.global::<Tr>().invoke_day_caption(n as i32, dur.into());
                 LabelTotalRow {
                     name: name.into(),
@@ -2075,9 +2057,7 @@ fn render_chart(ui: &MainWindow, data: &[(chrono::NaiveDate, i64)], shown: i32) 
     };
 
     let hm = |secs: i64| {
-        render_hm(ui, meditate_core::format::hm_secs_key(
-            std::time::Duration::from_secs(secs.max(0) as u64),
-        ))
+        render_hm(ui, meditate_core::format::hm_secs_key(secs))
     };
     // Axis caption tracks the aggregation tier (the
     // decision lives in core; the render goes through Tr).
@@ -2134,9 +2114,7 @@ fn render_insight(
     use meditate_core::insights::{HourBucket, InsightKey};
     let tr = ui.global::<Tr>();
     let hm = |secs: i64| {
-        render_hm(ui, meditate_core::format::hm_secs_key(
-            std::time::Duration::from_secs(secs.max(0) as u64),
-        ))
+        render_hm(ui, meditate_core::format::hm_secs_key(secs))
     };
     match key {
         InsightKey::CurrentStreak { days, is_record, best } => {
@@ -2789,9 +2767,7 @@ fn push_log_sections_to_ui(
                 date_display: day_header_text(ui, app::day_header(sec.start_unix, now_unix)),
                 caption: ui.global::<Tr>().invoke_day_caption(
                     sec.count as i32,
-                    render_hm(ui, meditate_core::format::hm_compact_key(Duration::from_secs(
-                        sec.total_secs.max(0) as u64,
-                    )))
+                    render_hm(ui, meditate_core::format::hm_compact_key(sec.total_secs))
                     .into(),
                 ),
                 items: std::rc::Rc::new(slint::VecModel::from(cards)).into(),
@@ -3563,10 +3539,7 @@ fn interval_bells_summary(
         IntervalsCountKey::None => {
             ui.global::<Tr>().invoke_none_enabled().into()
         }
-        IntervalsCountKey::One => {
-            ui.global::<Tr>().invoke_n_enabled(1).into()
-        }
-        IntervalsCountKey::Many(n) => {
+        IntervalsCountKey::Enabled(n) => {
             ui.global::<Tr>().invoke_n_enabled(n as i32).into()
         }
     }
@@ -8665,7 +8638,7 @@ fn build_ui() -> MainWindow {
     if let Some(slot) = RECOVERED_SESSION.get() {
         let rescued = slot.lock().ok().and_then(|mut g| g.take());
         if let Some((uuid, secs)) = rescued {
-            let minutes = secs / 60;
+            let minutes = meditate_core::format::log_card_minutes(secs.into());
             show_notice(
                 &ui,
                 ui.global::<Tr>().invoke_recovered_min(minutes as i32),

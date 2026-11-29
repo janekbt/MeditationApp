@@ -2178,12 +2178,10 @@ impl TimerView {
 
     fn set_streak_text(&self, streak: u32) {
         // .streak-chip applies text-transform: uppercase, so we keep the
-        // source text sentence-case here. Core picks the variant; the
-        // gtk shell maps each to a gettext-translated phrase.
+        // source text sentence-case here.
         let text = match meditate_core::format::streak_key(streak) {
             StreakKey::Zero => gettext("Start your streak today"),
-            StreakKey::One => ngettext("1 day streak", "{n} day streak", 1).replace("{n}", "1"),
-            StreakKey::Many(n) =>
+            StreakKey::Days(n) =>
                 ngettext("1 day streak", "{n} day streak", n)
                     .replace("{n}", &n.to_string()),
         };
@@ -3206,8 +3204,7 @@ fn intervals_count_subtitle(enabled_count: usize) -> String {
     use meditate_core::format::IntervalsCountKey;
     match meditate_core::format::intervals_count_key(enabled_count) {
         IntervalsCountKey::None => gettext("None enabled"),
-        IntervalsCountKey::One => ngettext("1 enabled", "{n} enabled", 1).replace("{n}", "1"),
-        IntervalsCountKey::Many(n) => ngettext("1 enabled", "{n} enabled", n as u32)
+        IntervalsCountKey::Enabled(n) => ngettext("1 enabled", "{n} enabled", n as u32)
             .replace("{n}", &n.to_string()),
     }
 }

@@ -8,7 +8,7 @@
 //!     below are the i18n-clean route for anything that has
 //!     translatable copy.
 //!   - **Typed translatable keys** (`HmKey`, `StreakKey`,
-//!     `SyncedAgoKey`, `BellTitleKey`, `BellsCountKey`, `TimingKey`,
+//!     `SyncedAgoKey`, `BellTitleKey`, `TimingKey`,
 //!     `DateGroupKey`, …) — every helper that produces user-visible
 //!     text returns a typed enum capturing every choice the shell
 //!     needs to render; the shell maps each variant to its
@@ -94,77 +94,45 @@ pub fn minutes_to_level(mins: i64, goal_mins: i64) -> u8 {
     }
 }
 
-/// Decomposed `Duration` for an "h/m" display, with the rendering
-/// (unit suffixes, separators, the em-dash for zero) deferred to
-/// the shell. Three pickers below — `hm_compact_key`,
-/// `hm_mins_key`, `hm_secs_key` — apply per-use-site policies
-/// (whether zero displays as a dash vs `"0m"`, whether large
-/// durations truncate to hours-only) and emit this typed key;
-/// the shell maps each variant to gettext / ngettext templates so
-/// translators can localize `"h"` / `"m"` (or use full words like
-/// `"hours"` / `"minutes"`) without core knowing about i18n.
+/// Seconds as whole minutes, rounded half up; negatives count as 0.
+/// The one minute rule of the Log, Stats, the goal and the bells.
+pub fn round_mins(secs: i64) -> i64 {
+    secs.max(0).saturating_add(30) / 60
+}
+
+/// An "h/m" display, rendered by the shell (unit words, the dash).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HmKey {
-    /// Render as the typographic "no data" marker (em-dash).
-    /// `hm_compact_key` and `hm_secs_key` emit this for a zero
-    /// input; `hm_mins_key` does NOT — there, zero is rendered
-    /// as `"0m"` (see `MinsOnly(0)`).
+    /// No practice at all: the dash.
     Empty,
-    /// `"{n}m"` — sub-1-hour duration. May be `MinsOnly(0)` from
-    /// `hm_mins_key` (the "0m" baseline).
     MinsOnly(u64),
-    /// `"{n}h"` — whole-hour duration (or `hm_compact_key`'s
-    /// `≥ 100h` truncation, where the minute component is dropped
-    /// to keep the label short).
     HoursOnly(u64),
-    /// `"{h}h {m}m"` — both components nonzero, below 100h.
     HoursMins(u64, u64),
 }
 
-/// "h/m" picker for the stats mini-tiles and Y-axis ticks.
-/// Zero → `Empty` (em-dash). Durations at or above 100 hours
-/// truncate to `HoursOnly(h)` to keep the label compact.
-pub fn hm_compact_key(d: Duration) -> HmKey {
-    let total_mins = (d.as_secs() + 30) / 60;
-    if total_mins == 0 { return HmKey::Empty; }
-    let h = total_mins / 60;
-    let m = total_mins % 60;
-    if h >= 100 { return HmKey::HoursOnly(h); }
-    match (h, m) {
+/// Minutes where 0 is data (the goal): 0 reads "0m".
+pub fn hm_mins_key(mins: i64) -> HmKey {
+    let mins = mins.max(0) as u64;
+    match (mins / 60, mins % 60) {
         (0, m) => HmKey::MinsOnly(m),
         (h, 0) => HmKey::HoursOnly(h),
         (h, m) => HmKey::HoursMins(h, m),
     }
 }
 
-/// "h/m" picker for the weekly-goal subtitle / progress ring,
-/// where `0m` is meaningful data (not "no data"). Zero →
-/// `MinsOnly(0)`, no `≥ 100h` truncation.
-pub fn hm_mins_key(d: Duration) -> HmKey {
-    let total_mins = (d.as_secs() + 30) / 60;
-    let h = total_mins / 60;
-    let m = total_mins % 60;
-    match (h, m) {
-        (0, m) => HmKey::MinsOnly(m),
-        (h, 0) => HmKey::HoursOnly(h),
-        (h, m) => HmKey::HoursMins(h, m),
+/// A Stats time: rounded like the Log; only 0 s is the dash.
+pub fn hm_secs_key(secs: i64) -> HmKey {
+    if secs <= 0 {
+        return HmKey::Empty;
     }
+    hm_mins_key(round_mins(secs))
 }
 
-/// "h/m" picker from a seconds-precision input, rounded to the
-/// nearest minute like the Log. Zero → `Empty` (em-dash). Used by Stats
-/// insights / longest-session / weekly-comparison renderers
-/// where seconds are noise. Use `format_time` for live session
-/// display where seconds matter.
-pub fn hm_secs_key(d: Duration) -> HmKey {
-    let total = d.as_secs();
-    if total == 0 { return HmKey::Empty; }
-    let total_mins = (total + 30) / 60;
-    let (h, m) = (total_mins / 60, total_mins % 60);
-    match (h, m) {
-        (0, m) => HmKey::MinsOnly(m),
-        (h, 0) => HmKey::HoursOnly(h),
-        (h, m) => HmKey::HoursMins(h, m),
+/// `hm_secs_key` for the tiles and the axis: 100 h and more drop the minutes.
+pub fn hm_compact_key(secs: i64) -> HmKey {
+    match hm_secs_key(secs) {
+        HmKey::HoursMins(h, _) if h >= 100 => HmKey::HoursOnly(h),
+        k => k,
     }
 }
 
@@ -260,21 +228,17 @@ pub fn format_hhmm(secs: u32) -> String {
 // decision; the shell maps each variant to a localized string via its
 // own i18n stack. See `feedback_meditate_i18n_typed_keys` memory.
 
-/// Decision key for the "interval-bells: how many enabled?" subtitle.
-/// The shell renders each variant via its translator (e.g.
-/// `gettext("None enabled")`, `gettext("{n} enabled").replace(...)`).
+/// The interval-bells subtitle: "None enabled" or a count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntervalsCountKey {
     None,
-    One,
-    Many(usize),
+    Enabled(usize),
 }
 
 pub fn intervals_count_key(enabled_count: usize) -> IntervalsCountKey {
     match enabled_count {
         0 => IntervalsCountKey::None,
-        1 => IntervalsCountKey::One,
-        n => IntervalsCountKey::Many(n),
+        n => IntervalsCountKey::Enabled(n),
     }
 }
 
@@ -324,46 +288,17 @@ pub fn session_save_failure_log_message(
     }
 }
 
-/// Decision key for the Setup-view streak chip. The shell translates
-/// each variant — "Start your streak today" / "1 day streak" / "{n}
-/// days streak" in the gtk shell today; Android picks its own
-/// phrasing for the same three cases.
+/// The Setup streak chip: an invitation at 0, else the days.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreakKey {
-    /// User has no current streak — invitation copy.
     Zero,
-    /// Exactly one day, singular phrasing.
-    One,
-    /// Two or more days, plural phrasing with the count carried.
-    Many(u32),
+    Days(u32),
 }
 
 pub fn streak_key(streak: u32) -> StreakKey {
     match streak {
         0 => StreakKey::Zero,
-        1 => StreakKey::One,
-        n => StreakKey::Many(n),
-    }
-}
-
-/// Decision key for any "N session(s)" copy — the log's section
-/// caption, the delete-toast title, the "Imported / exported {n}
-/// sessions" data toasts in preferences. The shell picks its own
-/// singular vs. plural phrasing per call site; this key just owns
-/// the partition rule so every shell agrees.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionCountKey {
-    /// Exactly one session — singular phrasing.
-    One,
-    /// Zero or two or more sessions — plural phrasing with the count
-    /// carried (zero is part of the plural arm by convention).
-    Many(usize),
-}
-
-pub fn session_count_key(n: usize) -> SessionCountKey {
-    match n {
-        1 => SessionCountKey::One,
-        n => SessionCountKey::Many(n),
+        n => StreakKey::Days(n),
     }
 }
 
@@ -373,8 +308,7 @@ pub fn session_count_key(n: usize) -> SessionCountKey {
 /// (A 0-minute session lands on the Log because save still ran;
 /// "0" would look broken, so we surface as "1 min" instead.)
 pub fn log_card_minutes(duration_secs: i64) -> u64 {
-    let mins = (duration_secs.max(0) as u64 + 30) / 60;
-    mins.max(1)
+    round_mins(duration_secs).max(1) as u64
 }
 
 /// A card's rounded minutes in seconds: a day caption sums these, so
@@ -459,16 +393,6 @@ pub fn synced_ago_key(secs_ago: i64) -> SyncedAgoKey {
     }
 }
 
-/// Decision key for the bell-count chip in the preset-row subtitle.
-/// Variants match `IntervalsCountKey` minus the `None` arm — the
-/// caller of `preset_subtitle_parts` only sees this when at least
-/// one bell is configured AND interval-bells are enabled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BellsCountKey {
-    One,
-    Many(usize),
-}
-
 /// What the box-breath running session ends on after one cycle wrap:
 /// keep going as a stopwatch, or stop when a target duration is hit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -508,7 +432,8 @@ pub struct PresetSubtitleParts {
     /// table, e.g. label was deleted) collapse to no label part in
     /// the rendered subtitle.
     pub label_uuid: Option<crate::db::LabelUuid>,
-    pub bells: Option<BellsCountKey>,
+    /// Bells that ring; 0 shows no chip.
+    pub bells: usize,
 }
 
 /// Decompose the preset's `config_json` blob into the structural
@@ -551,7 +476,7 @@ pub fn preset_subtitle_parts(config_json: &str) -> Option<PresetSubtitleParts> {
     };
 
     // Only bells that ring count; Box Breath rings no interval bells.
-    let n = match cfg.timing {
+    let bells = match cfg.timing {
         PresetTiming::Timer { stopwatch, duration_secs } if cfg.interval_bells.enabled => {
             let limits = crate::bells::RingLimits {
                 end: (!stopwatch).then_some(u64::from(duration_secs)),
@@ -564,11 +489,6 @@ pub fn preset_subtitle_parts(config_json: &str) -> Option<PresetSubtitleParts> {
                 .count()
         }
         _ => 0,
-    };
-    let bells = match n {
-        0 => None,
-        1 => Some(BellsCountKey::One),
-        n => Some(BellsCountKey::Many(n)),
     };
 
     Some(PresetSubtitleParts {
@@ -813,19 +733,10 @@ mod tests {
     }
 
     #[test]
-    fn streak_key_partitions_into_zero_one_many() {
+    fn streak_key_partitions_into_zero_and_days() {
         assert_eq!(streak_key(0), StreakKey::Zero);
-        assert_eq!(streak_key(1), StreakKey::One);
-        assert_eq!(streak_key(2), StreakKey::Many(2));
-        assert_eq!(streak_key(365), StreakKey::Many(365));
-    }
-
-    #[test]
-    fn session_count_key_one_vs_many() {
-        assert_eq!(session_count_key(0), SessionCountKey::Many(0));
-        assert_eq!(session_count_key(1), SessionCountKey::One);
-        assert_eq!(session_count_key(2), SessionCountKey::Many(2));
-        assert_eq!(session_count_key(42), SessionCountKey::Many(42));
+        assert_eq!(streak_key(1), StreakKey::Days(1));
+        assert_eq!(streak_key(365), StreakKey::Days(365));
     }
 
     #[test]
@@ -868,6 +779,7 @@ mod tests {
         assert_eq!(log_card_minutes(60), 1);
         assert_eq!(log_card_minutes(89), 1, "89s rounds to 1.48 → 1 min");
         assert_eq!(log_card_minutes(90), 2);
+        assert_eq!(log_card_minutes(4 * 60 + 45), 5, "a recovered 4:45 reads 5 min, as its card");
         assert_eq!(log_card_minutes(60 * 15), 15);
         assert_eq!(log_card_minutes(-100), 1, "negative clamps to 0 then floors");
     }
@@ -898,14 +810,9 @@ mod tests {
     }
 
     #[test]
-    fn intervals_count_key_one_is_one() {
-        assert_eq!(intervals_count_key(1), IntervalsCountKey::One);
-    }
-
-    #[test]
-    fn intervals_count_key_many_carries_count() {
-        assert_eq!(intervals_count_key(5), IntervalsCountKey::Many(5));
-        assert_eq!(intervals_count_key(99), IntervalsCountKey::Many(99));
+    fn intervals_count_key_carries_count() {
+        assert_eq!(intervals_count_key(1), IntervalsCountKey::Enabled(1));
+        assert_eq!(intervals_count_key(99), IntervalsCountKey::Enabled(99));
     }
 
     // ── db_open_failure_key ─────────────────────────────────────────
@@ -1030,7 +937,7 @@ mod tests {
         let parts = preset_subtitle_parts(&json).unwrap();
         assert_eq!(parts.timing, TimingKey::Stopwatch);
         assert_eq!(parts.label_uuid, None);
-        assert_eq!(parts.bells, None);
+        assert_eq!(parts.bells, 0);
     }
 
     #[test]
@@ -1118,11 +1025,11 @@ mod tests {
             enabled: true,
             bells: vec![fixed(5, crate::bells::SignalMode::Both), fixed(15, crate::bells::SignalMode::Both), fixed(20, crate::bells::SignalMode::Both), fixed(6, crate::bells::SignalMode::Sound)],
         };
-        assert_eq!(preset_subtitle_parts(&cfg_to_json(&cfg)).unwrap().bells, Some(BellsCountKey::One));
+        assert_eq!(preset_subtitle_parts(&cfg_to_json(&cfg)).unwrap().bells, 1);
     }
 
     #[test]
-    fn preset_subtitle_parts_bells_uses_one_or_many() {
+    fn preset_subtitle_parts_counts_the_bells_that_ring() {
         let one_bell = PresetIntervalBell {
             kind: crate::db::IntervalBellKind::Interval,
             time: crate::bells::BellTime::new(5, crate::bells::TimeUnit::Min),
@@ -1137,34 +1044,26 @@ mod tests {
         };
 
         let mut cfg = timer_cfg(false, 600);
-        // Disabled → None.
+        // Disabled → no chip.
         cfg.interval_bells = PresetIntervalBells { enabled: false, bells: vec![one_bell.clone()] };
         let json = cfg_to_json(&cfg);
-        assert_eq!(preset_subtitle_parts(&json).unwrap().bells, None);
+        assert_eq!(preset_subtitle_parts(&json).unwrap().bells, 0);
 
-        // Enabled but empty → None.
+        // Enabled but empty → no chip.
         cfg.interval_bells = PresetIntervalBells { enabled: true, bells: vec![] };
         let json = cfg_to_json(&cfg);
-        assert_eq!(preset_subtitle_parts(&json).unwrap().bells, None);
+        assert_eq!(preset_subtitle_parts(&json).unwrap().bells, 0);
 
-        // Enabled with one → BellsCountKey::One.
         cfg.interval_bells = PresetIntervalBells { enabled: true, bells: vec![one_bell.clone()] };
         let json = cfg_to_json(&cfg);
-        assert_eq!(
-            preset_subtitle_parts(&json).unwrap().bells,
-            Some(BellsCountKey::One)
-        );
+        assert_eq!(preset_subtitle_parts(&json).unwrap().bells, 1);
 
-        // Enabled with three → BellsCountKey::Many(3).
         cfg.interval_bells = PresetIntervalBells {
             enabled: true,
             bells: vec![one_bell.clone(), one_bell.clone(), one_bell.clone()],
         };
         let json = cfg_to_json(&cfg);
-        assert_eq!(
-            preset_subtitle_parts(&json).unwrap().bells,
-            Some(BellsCountKey::Many(3))
-        );
+        assert_eq!(preset_subtitle_parts(&json).unwrap().bells, 3);
 
         // Only bells that ring count: not a switched-off one, not a
         // "before end" one under the stopwatch, none in Box Breath.
@@ -1175,13 +1074,13 @@ mod tests {
             bells: vec![one_bell.clone(), one_bell.clone(), off, before_end],
         };
         let count = |cfg: &PresetConfig| preset_subtitle_parts(&cfg_to_json(cfg)).unwrap().bells;
-        assert_eq!(count(&cfg), Some(BellsCountKey::Many(3)));
+        assert_eq!(count(&cfg), 3);
         cfg.timing = PresetTiming::Timer { stopwatch: true, duration_secs: 600 };
-        assert_eq!(count(&cfg), Some(BellsCountKey::Many(2)));
+        assert_eq!(count(&cfg), 2);
         cfg.timing = PresetTiming::BoxBreath {
             stopwatch: false, inhale_secs: 4, hold_full_secs: 4, exhale_secs: 4, hold_empty_secs: 4, duration_secs: 600,
         };
-        assert_eq!(count(&cfg), None);
+        assert_eq!(count(&cfg), 0);
     }
 
     #[test]
@@ -1252,55 +1151,42 @@ mod tests {
 
     #[test]
     fn stats_totals_round_to_the_nearest_minute() {
-        // Like the Log's minutes (#55); each key keeps its own zero rule.
-        let s = Duration::from_secs;
-        for key in [hm_compact_key, hm_secs_key, hm_mins_key] {
-            assert_eq!(key(s(40)), HmKey::MinsOnly(1));
-            assert_eq!(key(s(3570)), HmKey::HoursOnly(1));
+        // Like the Log's minutes (#55); under 30 s is 0m, only 0 s the dash.
+        for key in [hm_compact_key, hm_secs_key] {
+            assert_eq!(key(40), HmKey::MinsOnly(1));
+            assert_eq!(key(29), HmKey::MinsOnly(0));
+            assert_eq!(key(3570), HmKey::HoursOnly(1));
+            assert_eq!(key(3665), HmKey::HoursMins(1, 1));
+            assert_eq!(key(0), HmKey::Empty);
         }
-        assert_eq!(hm_compact_key(s(29)), HmKey::Empty);
-        assert_eq!(hm_secs_key(s(29)), HmKey::MinsOnly(0));
-        assert_eq!(hm_mins_key(s(29)), HmKey::MinsOnly(0));
-    }
-
-    #[test]
-    fn hm_secs_key_emits_empty_only_for_zero() {
-        // Stats display: seconds are noise; emit Empty (shell renders "–").
-        assert_eq!(hm_secs_key(Duration::ZERO), HmKey::Empty);
-        assert_eq!(hm_secs_key(Duration::from_secs(20)), HmKey::MinsOnly(0));
-        assert_eq!(hm_secs_key(Duration::from_secs(80)), HmKey::MinsOnly(1));
-        assert_eq!(hm_secs_key(Duration::from_secs(3600)), HmKey::HoursOnly(1));
-        assert_eq!(hm_secs_key(Duration::from_secs(3665)), HmKey::HoursMins(1, 1));
+        assert_eq!(round_mins(29), 0);
+        assert_eq!(round_mins(30), 1);
+        assert_eq!(round_mins(-90), 0);
     }
 
     #[test]
     fn hm_mins_key_emits_mins_only_zero_at_zero() {
         // Goal-progress display: 0m is meaningful, not "no data".
-        assert_eq!(hm_mins_key(Duration::ZERO), HmKey::MinsOnly(0));
-        assert_eq!(hm_mins_key(Duration::from_secs(20)), HmKey::MinsOnly(0));
-        assert_eq!(hm_mins_key(Duration::from_secs(80)), HmKey::MinsOnly(1));
-        assert_eq!(hm_mins_key(Duration::from_secs(3600)), HmKey::HoursOnly(1));
-        assert_eq!(hm_mins_key(Duration::from_secs(3661)), HmKey::HoursMins(1, 1));
-    }
-
-    #[test]
-    fn hm_compact_key_emits_empty_for_zero() {
-        // Heatmap cells with no data render via Empty (the shell's "–").
-        assert_eq!(hm_compact_key(Duration::ZERO), HmKey::Empty);
+        assert_eq!(hm_mins_key(0), HmKey::MinsOnly(0));
+        assert_eq!(hm_mins_key(-5), HmKey::MinsOnly(0));
+        assert_eq!(hm_mins_key(1), HmKey::MinsOnly(1));
+        assert_eq!(hm_mins_key(60), HmKey::HoursOnly(1));
+        assert_eq!(hm_mins_key(61), HmKey::HoursMins(1, 1));
+        assert_eq!(hm_mins_key(100 * 60 + 1), HmKey::HoursMins(100, 1));
     }
 
     #[test]
     fn hm_compact_key_truncates_at_100h() {
-        assert_eq!(hm_compact_key(Duration::from_secs(80)), HmKey::MinsOnly(1));
-        assert_eq!(hm_compact_key(Duration::from_secs(3600)), HmKey::HoursOnly(1));
-        assert_eq!(hm_compact_key(Duration::from_secs(3661)), HmKey::HoursMins(1, 1));
+        assert_eq!(hm_compact_key(80), HmKey::MinsOnly(1));
+        assert_eq!(hm_compact_key(3600), HmKey::HoursOnly(1));
+        assert_eq!(hm_compact_key(3661), HmKey::HoursMins(1, 1));
         // h >= 100 drops the minute component — keeps the heatmap-cell label narrow.
         assert_eq!(
-            hm_compact_key(Duration::from_secs(100 * 3600)),
+            hm_compact_key(100 * 3600),
             HmKey::HoursOnly(100),
         );
         assert_eq!(
-            hm_compact_key(Duration::from_secs(100 * 3600 + 60)),
+            hm_compact_key(100 * 3600 + 60),
             HmKey::HoursOnly(100),
         );
     }

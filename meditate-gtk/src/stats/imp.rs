@@ -260,19 +260,7 @@ impl StatsView {
             // and empty cells announce nothing useful.
             let readable = crate::time::glib_date(c.date)
                 .map_or_else(|| c.date.to_string(), |d| crate::format::heatmap_date(&d));
-            let name = if c.is_goal_exceeded() {
-                gettext("{date}: goal exceeded, {mins} minutes")
-                    .replace("{date}", &readable)
-                    .replace("{mins}", &c.mins.to_string())
-            } else if c.mins > 0 {
-                gettext("{date}: {mins} minutes")
-                    .replace("{date}", &readable)
-                    .replace("{mins}", &c.mins.to_string())
-            } else {
-                gettext("{date}: no sessions")
-                    .replace("{date}", &readable)
-            };
-            cell.update_property(&[gtk::accessible::Property::Label(&name)]);
+            cell.update_property(&[gtk::accessible::Property::Label(&heatmap_cell_name(c, &readable))]);
         }
 
         // Date-range caption: "<oldest month> – <current month>". %b
@@ -687,12 +675,37 @@ fn x_label_text(label: meditate_core::date_math::XLabel) -> String {
     }
 }
 
+/// A past heatmap day for screen readers: its minutes, 0 included, since
+/// a day under 30 s rounds to 0 but had practice.
+fn heatmap_cell_name(c: &meditate_core::contrib::ContribCell, date: &str) -> String {
+    let template = if c.is_goal_exceeded() {
+        gettext("{date}: goal exceeded, {mins} minutes")
+    } else {
+        gettext("{date}: {mins} minutes")
+    };
+    template.replace("{date}", date).replace("{mins}", &c.mins.to_string())
+}
+
 // HmKey-rendering shims live in `crate::format`; this view imports them.
 use crate::format::{format_hm_compact, format_hm_mins, format_hm_secs};
 use meditate_core::goal::GoalStatus;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_heatmap_day_reads_its_minutes_even_at_zero() {
+        let cell = |mins, level| meditate_core::contrib::ContribCell {
+            date: chrono::NaiveDate::from_ymd_opt(2026, 11, 28).unwrap(),
+            is_future: false,
+            is_today: false,
+            mins,
+            level,
+        };
+        assert_eq!(super::heatmap_cell_name(&cell(0, 0), "Nov 28"), "Nov 28: 0 minutes");
+        assert_eq!(super::heatmap_cell_name(&cell(12, 1), "Nov 28"), "Nov 28: 12 minutes");
+        assert_eq!(super::heatmap_cell_name(&cell(30, 4), "Nov 28"), "Nov 28: goal exceeded, 30 minutes");
+    }
+
     /// #308: a failed read says so and overwrites nothing; the next
     /// visit reads again. A source check: the view only runs in a window.
     #[test]

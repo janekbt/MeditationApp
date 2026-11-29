@@ -43,7 +43,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
 | [x] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); guided-choice (#480, #372's guided delete, #531, batch II); local-folder-job (#371, #481, #439, #532, batch JJ, bug #391) | JJ |
 | [x] | P8. Sync core | done: sync-redesign, sync-files, sync-requests (#254, #255, #258, #261, bugs #263 and #268, batch Q) | W, Q |
-| [ ] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part); open: #295, #296, #329, #330, #334, #335, #398 (Log half), #456, #457, #236, #496 (the rest) | T |
+| [ ] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part), count-and-minutes (#295, #296); open: #329, #330, #334, #335, #398 (Log half), #456, #457, #236, #496 (the rest) | T |
 | [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
 | [ ] | P11. Startup | #228, #336, #419, #483 | bugs #246, #490, #351 |
 | [ ] | P12. Android screens (Slint) | #453, #454, #458, #459, #460, #461, #464, #467, #469, #471, #404, #417 | GG, T, LL |
@@ -77,6 +77,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - stats-reads (2026-11-29): phone, 360 px, German and Chinese: Stats shows the 4-week, 3-month and year charts with every date label in full under its bars, none cut or ending in "…"; a total over 100 h, a 2 h 30 min goal and a long label name wrap in their tile or row, the three tiles equally tall.
 - stats-reads (2026-11-29): Linux and Librem 5: the chart's date labels line up with the bars in all four periods (each spans to the next label); Bars/Line switches without a flicker of other data; the tile values wrap on the Librem 5.
 - stats-reads (2026-11-29): both apps, Stats with sessions today, yesterday and a week ago: the ring, today's heatmap cell, today's bar, the streaks and the tiles show the same as before this change.
+- count-and-minutes (2026-11-29): both apps, a log with only a 20 s session today: the Stats total tile reads 0m, not the dash; the Setup streak, the interval-bells subtitle and a preset row with one bell read as before (German and Russian too).
+- count-and-minutes (2026-11-29): Linux with Orca: a past heatmap day without practice reads "<date>: 0 minutes"; kill the app during a 4 min 45 s session and restart: the notice says 5 min, like the Log card (also on the phone).
 - sync-redesign (2026-11-29): phone after the app starts with Wi-Fi still asleep: the status shows synced, not the network error (core retries after 5 s and 10 s); same on the laptop with the network off for a few seconds.
 - sync-redesign (2026-11-29): both apps, Preferences, Test with a wrong password, then a wrong address path (404): the toasts read "Authentication failed" and "Not a WebDAV folder", in full at phone width (German and Russian).
 - sync-redesign (2026-11-29): both apps, updated over 26.11.1 with a file listed as not uploaded: the status still lists it; Sync Now on that list sends it again.
@@ -229,15 +231,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
 
-#### #295 One minute-rounding rule, one hours-and-minutes split
-- Where: `(secs + 30) / 60` at `format.rs:128, 144, 162, 390`, `contrib.rs:91`, `goal.rs:100`, `bells.rs:457`, and as `>= 30` in `date_math.rs:110`; `log_card_total_secs` (`format.rs:396`) exists only to keep the day caption in step with the rounded cards. `hm_compact_key`, `hm_mins_key`, `hm_secs_key` (127-169) each repeat the split and the three-arm match; they already disagree under 30 s (`Empty` vs "0m"). Tests at 1274-1291 repeat the same way.
-- Fix: one `round_mins(secs)` used everywhere; one private `hm(total_mins) -> HmKey` with each picker adding only its zero or 100 h rule.
-
-#### #296 Count keys copy the plural rule
-- Where: `format.rs:281` (`IntervalsCountKey`), 346 (`StreakKey`), 369 (`SessionCountKey`), 481 and 583-587 (`BellsCountKey`, a copy of the first without `None`).
-- Problem: every `One` arm in both apps calls the same plural function as `Many` (gtk `timer/imp.rs:3340, 4507`, `log/imp.rs:684`, `preset_subtitle.rs:57`; android `invoke_streak_days(1)`, `invoke_n_enabled(1)`, `invoke_n_bells(1)`). The One/Many split is the English rule; ngettext already picks the form per language.
-- Fix: keep only the real decisions (`StreakKey { Zero, Days(n) }`, `IntervalsCountKey { None, Enabled(n) }`, a plain count for sessions and bells).
-
 #### #299 Settings readers that bypass `read_*`
 - Related: #399 (Android's bell rows read keys by hand).
 - Where: `labels.rs:24-27` (`label_active_from_db` is `read_bool(db, key, mode == Guided)` by hand); `goal.rs:35-40` (also never clamps to `DAILY_GOAL_MAX`); `format.rs:633-646` (`prep_plan_from_db`/`parse_prep_secs`, repeated by gtk `timer/imp.rs:3249-3254` and android `ui.rs:3765-3769`); `settings_keys.rs:19-131`, ten per-mode key functions with the same three-arm match, and seven distinctness tests (391-570) where one test over all keys would also catch cross-family collisions; `set_last_mode` (302-307) and `guided::remember_guided` (47-54) share "write `sync_state` only if changed".
@@ -364,7 +357,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Stats: `cells_built` (47) is `contrib_cells.is_empty()`; the heatmap formats five class names per cell per reload; a `while first_child` loop on `chart_container` where `remove_all()` exists; the progress clamped twice; the best-streak dash by hand (also Android, see #301). (The month list, `max_snap`, `chart_h` and the insight and label loops went in stats-reads.)
 - "Sync Now" (`window/imp.rs:726-729`, Android `ui.rs:9734`) clears refused uploads then syncs in both apps: one core `retry_now()` returning `Result`.
 - The Stats icon is set in code (80-82) and in `window.blp:144`; `switcher_bar` is an unread template child; `imp::add_toast` vs `toast_overlay` directly (1052, `mod.rs:27`); `ObjectSubclassIsExt` imported inside 17 methods; `gdk::Display::default()` twice (`application.rs:209, 217`).
-- Pass-throughs to core: `log/imp.rs:650, 677`, `stats/imp.rs:582`, `db/mod.rs:377`. `SessionCountKey`'s two arms (`log/imp.rs:683-688`): see #296.
+- Pass-throughs to core: `log/imp.rs:650, 677`, `stats/imp.rs:582`, `db/mod.rs:377`.
 - Docs on the wrong item: `log/mod.rs:26-32`, `window/imp.rs:905-911`; stale: `window/imp.rs:1158` ("E.5"), `window.blp:50-56`.
 
 #### #339 Tests
@@ -396,7 +389,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `bells.rs`: `let _ = populating;` and its wrong comment (935-940, also in #61), and the signal handler's check can't fire (878-880); the doc of `push_edit_page` split around `write_back_bell` (529-559); `type Rebuilder = crate::Rebuilder` carrying `rebuild_list`'s doc (95-99); "once B.3.3.B lands" (22); `lookup_bell` lists all bells to find one (945-951); two copies of the chevron suffix (663-667, 681-685) and of the sound/pattern row handlers with double clones (809-864).
 - `if let Some(rb) = rebuilder.borrow().as_ref() { rb(); }` 35 times: one `crate::rebuild(&r)`.
 - `sounds.rs`: `SelectionContext` is pub but local, the module doc describes a mode that doesn't exist (9-10, 203-211); orphan comment (377-381); `std::cell::RefCell` by full path (80-84).
-- `preset_subtitle.rs:56-67`: the `One` arm (see #296); "Stopwatch" twice (33, 46).
+- `preset_subtitle.rs`: "Stopwatch" twice (33, 46).
 - `volume_row.rs:146-150` re-implements `sound::app()`.
 
 #### #361 Tests
@@ -678,7 +671,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 #### #482 Composed texts as typed parts
 - Where: core hands typed keys, and each app rebuilds the same composition around them. Preset subtitle: gtk `preset_subtitle.rs:22-69` and android `ui.rs:725-778` line for line (order, the `in-hold-out-hold` text, the label lookup, the bell count, the " · " join). Interval bell title: gtk `bells.rs:383-421` and android `ui.rs:3989-4020`, the jitter and step suffix glued as `" ±"`, `", +"`, so translators can't reorder it. Import question: gtk `preferences.rs:751-774`, android `ui.rs:10149-10168`. Stats insights: the streak choice (record, best was, keep going) and up or down from `pct >= 0` in gtk `stats/imp.rs:298-337` and android `ui.rs:2398-2440`, a third time for the icon (2370-2385); the "keep going" arm relies on `is_record` meaning one day. The streak tile's dash by hand (gtk `stats/imp.rs:517-522`, android `ui.rs:2052-2057`) next to `mini_stat_or_dash`. The sync tone: `OkNoTs` is neutral in GTK (`window/imp.rs:812-848`) and a primary check on Android (`ui.rs:1950-1964`); both compute `now - ts` before `synced_ago_key`.
-- Fix: core returns ordered parts (the pattern `session_summary` already uses), `StreakNote` and `Trend` in `InsightKey`, a streak `MiniStatValue`, `SyncIndicatorState::tone()`; each app maps leaves to text, one translatable template per sentence. About 150 lines written twice. Related: #405 (its slice 18 note), #296, #301.
+- Fix: core returns ordered parts (the pattern `session_summary` already uses), `StreakNote` and `Trend` in `InsightKey`, a streak `MiniStatValue`, `SyncIndicatorState::tone()`; each app maps leaves to text, one translatable template per sentence. About 150 lines written twice. Related: #405 (its slice 18 note), #301.
 
 #### #483 Startup in core
 - Where: open, seed non-audio rows, seed the bundled bells, `finalize_session_in_progress` with its Undo toast, `remove_orphan_files` and the log lines are written in gtk `application.rs:137-197` with `db/mod.rs:405-420` and android `ui.rs:10479-10584`. They drift: a failed seed fails the whole open on Linux and is only logged on Android (#490); the seed order differs.
@@ -784,7 +777,7 @@ So these aren't proposed again:
 - Number fields that commit on every keystroke: intermediate values go stale or clamp mid-typing. (Since one-dialog-frame, 2026-11-11, the time dialogs' VerticalSpinBox does take the typed number at once, so Set can turn off at 0:00; the text is never rewritten while typing.)
 - #470, Prep Time and Daily Goal as inline steppers in the page like GTK: the maintainer keeps setting a time in a dialog (2026-11-11); the dialogs became − / + number fields instead (one-dialog-frame).
 - Removing the picker's `transient.<ext>` copies: one per extension, overwritten by the next pick, and the guided play-now selection plays the copy in place, so cleanup needs three separate paths for a few MB.
-- R13, small duplicates (`hm_mins_key` into `hm_secs_key`, one `session_payload()`): too little gain for touching the sync payload.
+- R13, one `session_payload()`: too little gain for touching the sync payload. (Its `hm_mins_key` half went in count-and-minutes.)
 - R7(b), a session record instead of loose session state: about -30 lines for about 54 rewritten test chains.
 - R15(c), one `SlidePage` frame for 13 pages: every page reaches into its own Flickable, so each needs rework and a retest, for a repeated frame and no bug. #460 found a reason: each page lets go of focus its own way.
 - R15(d), merging `VerticalSpinBox` and `StepperRow`: about -40 lines in the focus and keyboard code the cursor bugs came from. Note (#461): VerticalSpinBox lacks `release()`.

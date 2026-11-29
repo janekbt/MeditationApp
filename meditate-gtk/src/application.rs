@@ -388,7 +388,7 @@ mod imp {
 
             // Log and Stats start stale; the map handler re-reads them.
 
-            let minutes = finalized.duration_secs / 60;
+            let minutes = meditate_core::format::log_card_minutes(finalized.duration_secs.into()) as u32;
             let title = ngettext("Recovered 1 min session", "Recovered {n} min session", minutes)
                 .replace("{n}", &minutes.to_string());
             let app_for_undo = app.clone();

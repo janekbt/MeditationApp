@@ -86,7 +86,7 @@ pub struct GoalProgress {
 /// shell's goal setting can't actually reach that state (it falls
 /// back to a positive default), but the math is total either way.
 pub fn compute(today_secs: i64, goal_mins: i64) -> GoalProgress {
-    let today_mins = (today_secs.max(0) + 30) / 60;
+    let today_mins = crate::format::round_mins(today_secs);
     if goal_mins <= 0 {
         return GoalProgress {
             today_mins,

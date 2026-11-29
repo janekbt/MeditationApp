@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use meditate_core::db::Preset;
 use meditate_core::format::{
-    preset_subtitle_parts, BellsCountKey, BoxBreathAfter, TimingKey,
+    preset_subtitle_parts, BoxBreathAfter, TimingKey,
 };
 
 use crate::i18n::{gettext, ngettext};
@@ -53,17 +53,8 @@ pub fn preset_subtitle(p: &Preset, label_names: &HashMap<String, String>) -> Str
             out.push(name.clone());
         }
     }
-    match parts.bells {
-        Some(BellsCountKey::One) => {
-            out.push(ngettext("1 bell", "{n} bells", 1).replace("{n}", "1"))
-        }
-        Some(BellsCountKey::Many(n)) => {
-            out.push(
-                ngettext("1 bell", "{n} bells", n as u32)
-                    .replace("{n}", &n.to_string()),
-            )
-        }
-        None => {}
+    if parts.bells > 0 {
+        out.push(ngettext("1 bell", "{n} bells", parts.bells as u32).replace("{n}", &parts.bells.to_string()));
     }
     out.join(" · ")
 }

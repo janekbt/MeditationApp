@@ -36,9 +36,10 @@ lets `.po` files go out of sync when wording changes. Typed keys make
 the decision the thing refactors hold on to; the wording moves freely.
 
 **How to apply:**
-- Small decisions: an enum like `IntervalsCountKey { None, One,
-  Many(usize) }`; variants carry the data the app puts into its
-  translated template.
+- Small decisions: an enum like `IntervalsCountKey { None,
+  Enabled(usize) }`; variants carry the data the app puts into its
+  translated template. Singular and plural are not a decision: the
+  app's plural call picks the form per language.
 - Larger helpers: a struct of typed-enum fields, one per
   sub-decision. `PresetSubtitleParts` is the example.
 - Core tests assert on the typed value, never on rendered text:

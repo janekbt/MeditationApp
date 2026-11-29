@@ -457,7 +457,7 @@ fn interval_gap_secs(base_secs: u32, step_secs: u32, gaps: u32) -> u64 {
 /// The whole minutes a version before seconds reads for `time`:
 /// rounded half up, at least 1.
 pub fn legacy_minutes(time: BellTime) -> u32 {
-    ((time.secs + 30) / 60).max(1)
+    crate::format::round_mins(i64::from(time.secs)).max(1) as u32
 }
 
 /// The percent jitter a version before seconds reads: rounded half

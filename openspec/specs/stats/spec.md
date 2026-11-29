@@ -51,9 +51,14 @@ Every Stats figure that turns seconds into minutes SHALL round to the nearest mi
 - **TEST** `meditate-core/src/contrib.rs::a_40_second_day_colours_its_heatmap_cell`
 
 #### Scenario: Short totals in tiles, rows and on the chart axis
-- **WHEN** a total of 40 s, 29 s or 59 min 30 s is shown
-- **THEN** 40 s reads 1m, 29 s reads as the dash in a tile and as 0m in a row or on the axis, and 59 min 30 s reads 1h
+- **WHEN** a total of 40 s, 29 s, 0 s or 59 min 30 s is shown
+- **THEN** 40 s reads 1m, 29 s reads 0m in a tile, a row and on the axis alike, 0 s reads as the dash, and 59 min 30 s reads 1h
 - **TEST** `meditate-core/src/format.rs::stats_totals_round_to_the_nearest_minute`
+
+#### Scenario: A screen reader on a heatmap day
+- **WHEN** a screen reader reads a past heatmap day on the laptop, with no practice, 12 min, or past the goal
+- **THEN** it reads the date and the day's minutes ("0 minutes", "12 minutes", "goal exceeded, 30 minutes"), never "no sessions"
+- **TEST** `meditate-gtk/src/stats/imp.rs::a_heatmap_day_reads_its_minutes_even_at_zero`
 
 ### Requirement: The week card compares like with like
 The week card SHALL compare the same days of both weeks and count today only once today has practice.

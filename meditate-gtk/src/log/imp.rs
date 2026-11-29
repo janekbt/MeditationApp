@@ -610,13 +610,7 @@ fn format_time_of_day(unix_secs: i64) -> String {
 }
 
 fn section_caption_text(count: u32, total_secs: i64) -> String {
-    use meditate_core::format::SessionCountKey;
-    let base = match meditate_core::format::session_count_key(count as usize) {
-        SessionCountKey::One => ngettext("1 session", "{n} sessions", 1).replace("{n}", "1"),
-        SessionCountKey::Many(n) =>
-            ngettext("1 session", "{n} sessions", n as u32)
-                .replace("{n}", &n.to_string()),
-    };
+    let base = ngettext("1 session", "{n} sessions", count).replace("{n}", &count.to_string());
     format!("{base} · {}", crate::format::format_hm_compact(total_secs))
 }
 

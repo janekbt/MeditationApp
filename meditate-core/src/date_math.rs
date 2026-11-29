@@ -104,7 +104,7 @@ pub fn week_over_week(
     let today = now.date_naive();
     // Today joins once it has a minute of practice (#59); before that a
     // full day last week would face an empty morning.
-    let today_counts = map.get(&today).copied().unwrap_or(0) >= 30;
+    let today_counts = crate::format::round_mins(map.get(&today).copied().unwrap_or(0)) >= 1;
     let first = if today_counts { 0 } else { -1 };
     let days = days_since_week_start(today_dow, week_start_dow) + 1 + first;
     let sum_range = |start_offset: i32| -> i64 {

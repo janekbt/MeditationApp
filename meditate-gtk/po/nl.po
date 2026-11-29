@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 11:56+0100\n"
+"POT-Creation-Date: 2026-11-29 13:20+0100\n"
 "PO-Revision-Date: 2026-04-20 18:26+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: Dutch\n"
@@ -89,10 +89,10 @@ msgstr "Deze bel klinkt niet meer tijdens sessies."
 #. without the underscore rendering literally. Return and Esc
 #. still cover the common activations.
 #: src/bells.rs:314 src/guided.rs:183 src/guided.rs:740 src/labels.rs:303
-#: src/name_dialog.rs:154 src/preferences.rs:646 src/preferences.rs:719
+#: src/name_dialog.rs:154 src/preferences.rs:647 src/preferences.rs:720
 #: src/presets.rs:480 src/presets.rs:529 src/recovery_dialog.rs:42
 #: src/recovery_dialog.rs:99 src/sounds.rs:429 src/sounds.rs:753
-#: src/timer/imp.rs:1880 src/timer/imp.rs:3520 src/vibration_editor.rs:139
+#: src/timer/imp.rs:1880 src/timer/imp.rs:3518 src/vibration_editor.rs:139
 #: src/vibrations.rs:411
 msgid "Cancel"
 msgstr "Annuleren"
@@ -184,7 +184,7 @@ msgstr "Seconden"
 msgid "min"
 msgstr "min"
 
-#: src/bells.rs:460 src/log/imp.rs:803 src/timer/imp.rs:3494
+#: src/bells.rs:460 src/log/imp.rs:797 src/timer/imp.rs:3492
 msgid "Minutes"
 msgstr "Minuten"
 
@@ -252,7 +252,7 @@ msgstr "Bestandsfout"
 msgid "Database error"
 msgstr "Databasefout"
 
-#: src/data_io.rs:28 src/preferences.rs:467
+#: src/data_io.rs:28 src/preferences.rs:468
 msgid "Database unavailable"
 msgstr "Database niet beschikbaar"
 
@@ -262,7 +262,7 @@ msgid "«{name}» is already taken"
 msgstr "«{name}» is al in gebruik"
 
 #: src/db/mod.rs:52 src/guided.rs:811 src/labels.rs:367 src/local_folder.rs:86
-#: src/name_dialog.rs:19 src/preferences.rs:463 src/recovery_dialog.rs:78
+#: src/name_dialog.rs:19 src/preferences.rs:464 src/recovery_dialog.rs:78
 #: src/recovery_dialog.rs:126
 msgid "Save failed"
 msgstr "Opslaan mislukt"
@@ -312,19 +312,19 @@ msgstr[0] "{n} d"
 msgstr[1] "{n} d"
 
 #. Date with year, as a GLib date format: %b short month, %-d day without padding, %Y year. Put them in your language's order.
-#: src/format.rs:144
+#: src/format.rs:142
 msgid "%b %-d, %Y"
 msgstr "%-d %b %Y"
 
 #. Date without year, as a GLib date format: %b short month, %-d day without padding. Put them in your language's order.
-#: src/format.rs:147
+#: src/format.rs:145
 msgid "%b %-d"
 msgstr "%-d %b"
 
 #. / The date a screen reader speaks for a heatmap cell
 #. / ("Thursday, October 9").
 #. Date a screen reader speaks, as a GLib date format: %A weekday, %B month, %-d day without padding (%-m month number). Put them in your language's order.
-#: src/format.rs:156
+#: src/format.rs:154
 msgid "%A, %B %-d"
 msgstr "%A %-d %B"
 
@@ -341,7 +341,7 @@ msgstr "Fout bij bestandskiezer: {error}"
 msgid "Picked file has no local path"
 msgstr "Gekozen bestand heeft geen lokaal pad"
 
-#: src/guided.rs:149 src/name_dialog.rs:92 src/preferences.rs:193
+#: src/guided.rs:149 src/name_dialog.rs:92 src/preferences.rs:194
 #: src/sounds.rs:393
 msgid "Import"
 msgstr "Importeren"
@@ -373,7 +373,7 @@ msgstr "Importen beheren"
 msgid "Create new guided file…"
 msgstr "Nieuw begeleid bestand aanmaken…"
 
-#: src/guided.rs:511 src/timer/imp.rs:1424 src/timer/imp.rs:2614
+#: src/guided.rs:511 src/timer/imp.rs:1424 src/timer/imp.rs:2613
 msgid "Reading length"
 msgstr "Lengte wordt gelezen"
 
@@ -514,8 +514,8 @@ msgstr[1] "{n} bestanden konden niet worden gelezen"
 
 #. / "File not found in the local folder" with Refresh, which walks the
 #. / folder as the page's refresh button does.
-#: src/local_folder.rs:102 src/local_folder.rs:271 src/timer/imp.rs:2575
-#: src/timer/imp.rs:2597
+#: src/local_folder.rs:102 src/local_folder.rs:271 src/timer/imp.rs:2574
+#: src/timer/imp.rs:2596
 msgid "File not found in the local folder"
 msgstr "Bestand niet gevonden in de lokale map"
 
@@ -553,7 +553,7 @@ msgstr[1] "{n} bestanden"
 msgid "{n}%"
 msgstr "{n}%"
 
-#: src/local_folder.rs:234 src/timer/imp.rs:2584
+#: src/local_folder.rs:234 src/timer/imp.rs:2583
 msgid "Unstar"
 msgstr "Ster verwijderen"
 
@@ -646,96 +646,96 @@ msgstr "Vandaag"
 msgid "Yesterday"
 msgstr "Gisteren"
 
-#: src/log/imp.rs:615 src/log/imp.rs:617
+#: src/log/imp.rs:613
 #, rust-format
 msgid "1 session"
 msgid_plural "{n} sessions"
 msgstr[0] "{n} sessie"
 msgstr[1] "{n} sessies"
 
-#: src/log/imp.rs:640
+#: src/log/imp.rs:634
 #, rust-format
 msgid "Session deleted"
 msgid_plural "{n} sessions deleted"
 msgstr[0] "Sessie verwijderd"
 msgstr[1] "{n} sessies verwijderd"
 
-#: src/log/imp.rs:790 src/timer/imp.rs:3487
+#: src/log/imp.rs:784 src/timer/imp.rs:3485
 msgid "Hours"
 msgstr "Uren"
 
-#: src/log/imp.rs:823
+#: src/log/imp.rs:817
 msgid "Date"
 msgstr "Datum"
 
-#: src/log/imp.rs:840
+#: src/log/imp.rs:834
 msgid "Pick a Date"
 msgstr "Datum kiezen"
 
-#: src/log/imp.rs:865
+#: src/log/imp.rs:859
 msgid "Hour"
 msgstr "Uur"
 
-#: src/log/imp.rs:870
+#: src/log/imp.rs:864
 msgid "Minute"
 msgstr "Minuut"
 
-#: src/log/imp.rs:884 data/ui/timer_view.blp:409
+#: src/log/imp.rs:878 data/ui/timer_view.blp:409
 msgid "Selected"
 msgstr "Geselecteerd"
 
-#: src/log/imp.rs:899 data/ui/timer_view.blp:403 data/ui/window.blp:107
+#: src/log/imp.rs:893 data/ui/timer_view.blp:403 data/ui/window.blp:107
 msgid "Label"
 msgstr "Label"
 
-#: src/log/imp.rs:900 data/ui/timer_view.blp:404
+#: src/log/imp.rs:894 data/ui/timer_view.blp:404
 msgid "Tag this session"
 msgstr "Label deze sessie"
 
-#: src/log/imp.rs:958 src/window/imp.rs:523
+#: src/log/imp.rs:952 src/window/imp.rs:523
 msgid "Note (optional)"
 msgstr "Notitie (optioneel)"
 
-#: src/log/imp.rs:978 src/timer/imp.rs:3433 src/vibration_editor.rs:192
+#: src/log/imp.rs:972 src/timer/imp.rs:3431 src/vibration_editor.rs:192
 #: data/ui/timer_view.blp:42 data/ui/timer_view.blp:385
 #: data/ui/timer_view.blp:544
 msgid "Duration"
 msgstr "Duur"
 
-#: src/log/imp.rs:984
+#: src/log/imp.rs:978
 msgid "Start time"
 msgstr "Starttijd"
 
-#: src/log/imp.rs:1013
+#: src/log/imp.rs:1007
 msgid "_Cancel"
 msgstr "_Annuleren"
 
-#: src/log/imp.rs:1017 src/preferences.rs:372
+#: src/log/imp.rs:1011 src/preferences.rs:373
 msgid "_Save"
 msgstr "Op_slaan"
 
-#: src/log/imp.rs:1017
+#: src/log/imp.rs:1011
 msgid "_Add"
 msgstr "_Toevoegen"
 
-#: src/log/imp.rs:1061 src/log/imp.rs:1068
+#: src/log/imp.rs:1055 src/log/imp.rs:1062
 msgid "Edit Session"
 msgstr "Sessie bewerken"
 
-#: src/log/imp.rs:1061 src/log/imp.rs:1068 data/ui/log_view.blp:18
+#: src/log/imp.rs:1055 src/log/imp.rs:1062 data/ui/log_view.blp:18
 #: data/ui/window.blp:117
 msgid "Add Session"
 msgstr "Sessie toevoegen"
 
-#: src/log/imp.rs:1089 src/timer/imp.rs:2946
+#: src/log/imp.rs:1083 src/timer/imp.rs:2945
 msgid "(none, pick one)"
 msgstr "(geen, kies er een)"
 
-#: src/log/imp.rs:1188 src/timer/imp.rs:1819
+#: src/log/imp.rs:1182 src/timer/imp.rs:1819
 msgid "Couldn't save session: storage error"
 msgstr "Kan sessie niet opslaan: opslagfout"
 
-#: src/log/imp.rs:1193 src/timer/imp.rs:1830
+#: src/log/imp.rs:1187 src/timer/imp.rs:1830
 msgid "Couldn't save session: storage unavailable"
 msgstr "Kan sessie niet opslaan: opslag niet beschikbaar"
 
@@ -776,19 +776,19 @@ msgstr "Voorkeuren"
 msgid "Statistics"
 msgstr "Statistieken"
 
-#: src/preferences.rs:66 data/ui/stats_view.blp:51
+#: src/preferences.rs:67 data/ui/stats_view.blp:51
 msgid "Daily goal"
 msgstr "Dagdoel"
 
-#: src/preferences.rs:67
+#: src/preferences.rs:68
 msgid "Minutes per day, shown as the ring on the Stats tab"
 msgstr "Minuten per dag, getoond als de ring op het tabblad Statistieken"
 
-#: src/preferences.rs:100
+#: src/preferences.rs:101
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
-#: src/preferences.rs:101
+#: src/preferences.rs:102
 msgid ""
 "Bluetooth devices fall asleep after 30 to 60 seconds of silence. Waking up, "
 "they swallow the start of a bell, short bells even entirely. The lead-in "
@@ -807,91 +807,91 @@ msgstr ""
 "Geruis, dan bel: lengte verlagen.\n"
 "Alleen de bel: klopt."
 
-#: src/preferences.rs:114
+#: src/preferences.rs:115
 msgid "Wake-up Lead-in for Bluetooth"
 msgstr "Wekaanloop voor Bluetooth"
 
-#: src/preferences.rs:128
+#: src/preferences.rs:129
 msgid "Length (Seconds)"
 msgstr "Lengte (seconden)"
 
-#: src/preferences.rs:150 src/preferences.rs:172
+#: src/preferences.rs:151 src/preferences.rs:173
 msgid "Play"
 msgstr "Afspelen"
 
-#: src/preferences.rs:165
+#: src/preferences.rs:166
 msgid "Stop"
 msgstr "Stoppen"
 
-#: src/preferences.rs:179
+#: src/preferences.rs:180
 msgid "Test"
 msgstr "Test"
 
-#: src/preferences.rs:188
+#: src/preferences.rs:189
 msgid "Backup"
 msgstr "Back-up"
 
-#: src/preferences.rs:189
+#: src/preferences.rs:190
 msgid "Export your session log to a CSV file, or restore from one."
 msgstr "Exporteer je sessielogboek naar een CSV-bestand, of herstel het."
 
-#: src/preferences.rs:192
+#: src/preferences.rs:193
 msgid "Export session log"
 msgstr "Sessielogboek exporteren"
 
-#: src/preferences.rs:192
+#: src/preferences.rs:193
 msgid "Save every session to a CSV file"
 msgstr "Bewaar alle sessies in een CSV-bestand"
 
-#: src/preferences.rs:192
+#: src/preferences.rs:193
 msgid "Export"
 msgstr "Exporteren"
 
-#: src/preferences.rs:193
+#: src/preferences.rs:194
 msgid "Import from Meditate CSV"
 msgstr "Importeren uit Meditate-CSV"
 
-#: src/preferences.rs:193
+#: src/preferences.rs:194
 msgid "Restore sessions from a file exported above"
 msgstr "Herstel sessies uit een hierboven geëxporteerd bestand"
 
-#: src/preferences.rs:198
+#: src/preferences.rs:199
 msgid "Migrate"
 msgstr "Migreren"
 
-#: src/preferences.rs:199
+#: src/preferences.rs:200
 msgid "Import sessions from another meditation app."
 msgstr "Importeer sessies uit een andere meditatie-app."
 
-#: src/preferences.rs:202 src/preferences.rs:623
+#: src/preferences.rs:203 src/preferences.rs:624
 msgid "Import from Insight Timer"
 msgstr "Importeren uit Insight Timer"
 
-#: src/preferences.rs:202
+#: src/preferences.rs:203
 msgid "Upload an Insight Timer CSV export"
 msgstr "Upload een Insight Timer CSV-export"
 
-#: src/preferences.rs:202
+#: src/preferences.rs:203
 msgid "Import Insight Timer CSV"
 msgstr "Insight Timer-CSV importeren"
 
-#: src/preferences.rs:203 src/preferences.rs:631
+#: src/preferences.rs:204 src/preferences.rs:632
 msgid "Import from Meditation Assistant"
 msgstr "Importeren uit Meditation Assistant"
 
-#: src/preferences.rs:203
+#: src/preferences.rs:204
 msgid "Upload a Meditation Assistant CSV export"
 msgstr "Upload een CSV-export uit Meditation Assistant"
 
-#: src/preferences.rs:203
+#: src/preferences.rs:204
 msgid "Import Meditation Assistant CSV"
 msgstr "Meditation Assistant-CSV importeren"
 
-#: src/preferences.rs:216
+#: src/preferences.rs:217
 msgid "Nextcloud Sync"
 msgstr "Nextcloud-synchronisatie"
 
-#: src/preferences.rs:219
+#: src/preferences.rs:220
 msgid ""
 "Sync sessions, labels, and preferences between your devices via your own "
 "Nextcloud server."
@@ -899,7 +899,7 @@ msgstr ""
 "Synchroniseer sessies, labels en voorkeuren tussen je apparaten via je eigen "
 "Nextcloud-server."
 
-#: src/preferences.rs:220
+#: src/preferences.rs:221
 msgid ""
 "Use the WebDAV address from Files → Files settings, and an app password from "
 "Personal settings → Security."
@@ -907,121 +907,121 @@ msgstr ""
 "Gebruik het WebDAV-adres uit Bestanden → Instellingen voor bestanden en een "
 "app-wachtwoord uit Persoonlijke instellingen → Beveiliging."
 
-#: src/preferences.rs:225
+#: src/preferences.rs:226
 msgid "WebDAV URL"
 msgstr "WebDAV URL"
 
-#: src/preferences.rs:229
+#: src/preferences.rs:230
 msgid "Username"
 msgstr "Gebruikersnaam"
 
-#: src/preferences.rs:232
+#: src/preferences.rs:233
 msgid "App password"
 msgstr "App-wachtwoord"
 
-#: src/preferences.rs:261
+#: src/preferences.rs:262
 msgid "Test connection"
 msgstr "Verbinding testen"
 
-#: src/preferences.rs:262
+#: src/preferences.rs:263
 msgid "Verify the URL and credentials reach your Nextcloud."
 msgstr "Controleer of de URL en inloggegevens je Nextcloud bereiken."
 
-#: src/preferences.rs:266
+#: src/preferences.rs:267
 msgid "_Test"
 msgstr "_Testen"
 
-#: src/preferences.rs:311 src/preferences.rs:407
+#: src/preferences.rs:312 src/preferences.rs:408
 msgid "Enter URL and username"
 msgstr "Voer URL en gebruikersnaam in"
 
-#: src/preferences.rs:315 src/preferences.rs:415
+#: src/preferences.rs:316 src/preferences.rs:416
 msgid "Enter a password"
 msgstr "Voer een wachtwoord in"
 
-#: src/preferences.rs:319 src/preferences.rs:419
+#: src/preferences.rs:320 src/preferences.rs:420
 msgid "Keyring read failed"
 msgstr "Lezen uit sleutelbos mislukt"
 
-#: src/preferences.rs:325 src/preferences.rs:411
+#: src/preferences.rs:326 src/preferences.rs:412
 msgid "URL must start with https://"
 msgstr "De URL moet beginnen met https://"
 
-#: src/preferences.rs:352
+#: src/preferences.rs:353
 msgid "Connection OK"
 msgstr "Verbinding in orde"
 
-#: src/preferences.rs:356
+#: src/preferences.rs:357
 msgid "Test failed"
 msgstr "Test mislukt"
 
-#: src/preferences.rs:367
+#: src/preferences.rs:368
 msgid "Save sync settings"
 msgstr "Synchronisatie-instellingen opslaan"
 
-#: src/preferences.rs:368
+#: src/preferences.rs:369
 msgid "Stores URL and username locally; password goes to your keyring."
 msgstr ""
 "Slaat URL en gebruikersnaam lokaal op; het wachtwoord gaat naar je "
 "sleutelbos."
 
-#: src/preferences.rs:445
+#: src/preferences.rs:446
 msgid "Keyring write failed"
 msgstr "Schrijven naar sleutelbos mislukt"
 
-#: src/preferences.rs:472
+#: src/preferences.rs:473
 msgid "Sync settings saved"
 msgstr "Synchronisatie-instellingen opgeslagen"
 
-#: src/preferences.rs:481
+#: src/preferences.rs:482
 msgid "Danger Zone"
 msgstr "Gevarenzone"
 
-#: src/preferences.rs:482
+#: src/preferences.rs:483
 msgid "These actions cannot be undone."
 msgstr "Deze acties kunnen niet ongedaan worden gemaakt."
 
-#: src/preferences.rs:486
+#: src/preferences.rs:487
 msgid "Delete all sessions"
 msgstr "Alle sessies verwijderen"
 
-#: src/preferences.rs:487
+#: src/preferences.rs:488
 msgid "Permanently remove every logged session"
 msgstr "Verwijder elke opgeslagen sessie definitief"
 
-#: src/preferences.rs:491
+#: src/preferences.rs:492
 msgid "_Delete All"
 msgstr "_Alles verwijderen"
 
-#: src/preferences.rs:576
+#: src/preferences.rs:577
 msgid "Export Session Log"
 msgstr "Sessielogboek exporteren"
 
-#: src/preferences.rs:580 src/preferences.rs:688
+#: src/preferences.rs:581 src/preferences.rs:689
 msgid "CSV files"
 msgstr "CSV-bestanden"
 
-#: src/preferences.rs:596
+#: src/preferences.rs:597
 #, rust-format
 msgid "Exported 1 session"
 msgid_plural "Exported {n} sessions"
 msgstr[0] "1 sessie geëxporteerd"
 msgstr[1] "{n} sessies geëxporteerd"
 
-#: src/preferences.rs:600
+#: src/preferences.rs:601
 #, rust-format
 msgid "Export failed: {error}"
 msgstr "Export mislukt: {error}"
 
-#: src/preferences.rs:614
+#: src/preferences.rs:615
 msgid "Import Session Log"
 msgstr "Sessielogboek importeren"
 
-#: src/preferences.rs:641
+#: src/preferences.rs:642
 msgid "Delete Every Session?"
 msgstr "Alle sessies verwijderen?"
 
-#: src/preferences.rs:642
+#: src/preferences.rs:643
 msgid ""
 "This permanently removes every session in your log. Export a backup first if "
 "you want to keep any history."
@@ -1029,57 +1029,57 @@ msgstr ""
 "Dit verwijdert elke sessie in je logboek definitief. Exporteer eerst een "
 "back-up als je iets wilt bewaren."
 
-#: src/preferences.rs:647
+#: src/preferences.rs:648
 msgid "Delete All"
 msgstr "Alles verwijderen"
 
-#: src/preferences.rs:658
+#: src/preferences.rs:659
 #, rust-format
 msgid "Deleted 1 session"
 msgid_plural "Deleted {n} sessions"
 msgstr[0] "1 sessie verwijderd"
 msgstr[1] "{n} sessies verwijderd"
 
-#: src/preferences.rs:664
+#: src/preferences.rs:665
 #, rust-format
 msgid "Delete failed: {error}"
 msgstr "Verwijderen mislukt: {error}"
 
-#: src/preferences.rs:704 src/preferences.rs:765
+#: src/preferences.rs:705 src/preferences.rs:766
 #, rust-format
 msgid "Import failed: {error}"
 msgstr "Import mislukt: {error}"
 
-#: src/preferences.rs:714
+#: src/preferences.rs:715
 msgid "Some Lines Can't Be Read"
 msgstr "Sommige regels zijn niet leesbaar"
 
-#: src/preferences.rs:720
+#: src/preferences.rs:721
 msgid "Import the Rest"
 msgstr "De rest importeren"
 
-#: src/preferences.rs:733
+#: src/preferences.rs:734
 #, rust-format
 msgid "Line {line}: the start time can't be read."
 msgstr "Regel {line}: de begintijd is niet leesbaar."
 
-#: src/preferences.rs:734
+#: src/preferences.rs:735
 #, rust-format
 msgid "Line {line}: the duration can't be read."
 msgstr "Regel {line}: de duur is niet leesbaar."
 
-#: src/preferences.rs:741
+#: src/preferences.rs:742
 #, rust-format
 msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
 msgstr[0] "Nog {n} regel is ook niet leesbaar."
 msgstr[1] "Nog {n} regels zijn ook niet leesbaar."
 
-#: src/preferences.rs:750
+#: src/preferences.rs:751
 msgid "Nothing in this file can be imported."
 msgstr "Niets uit dit bestand kan worden geïmporteerd."
 
-#: src/preferences.rs:759
+#: src/preferences.rs:760
 #, rust-format
 msgid "Imported 1 session"
 msgid_plural "Imported {n} sessions"
@@ -1093,11 +1093,11 @@ msgid_plural "{n} min"
 msgstr[0] "1 min"
 msgstr[1] "{n} min"
 
-#: src/preset_subtitle.rs:33 src/preset_subtitle.rs:46 src/timer/imp.rs:3182
+#: src/preset_subtitle.rs:33 src/preset_subtitle.rs:46 src/timer/imp.rs:3181
 msgid "Stopwatch"
 msgstr "Stopwatch"
 
-#: src/preset_subtitle.rs:58 src/preset_subtitle.rs:62
+#: src/preset_subtitle.rs:57
 #, rust-format
 msgid "1 bell"
 msgid_plural "{n} bells"
@@ -1305,174 +1305,169 @@ msgstr "Geluid verwijderen?"
 msgid "Bells that reference this sound will lose their audio."
 msgstr "Bellen die dit geluid gebruiken, verliezen hun audio."
 
-#: src/stats/imp.rs:184
+#: src/stats/imp.rs:200
 msgid "Stats can't be read"
 msgstr "De statistieken zijn niet leesbaar"
 
-#: src/stats/imp.rs:205
+#: src/stats/imp.rs:222
 #, rust-format
 msgid "Goal reached ✓ · {duration} today"
 msgstr "Doel bereikt ✓ · {duration} vandaag"
 
-#: src/stats/imp.rs:207
+#: src/stats/imp.rs:224
 #, rust-format
 msgid "{duration} to go today"
 msgstr "Vandaag nog {duration} te gaan"
 
 #. Accessible name for the Cairo-drawn ring — no intrinsic text for
 #. screen readers to fall back on.
-#: src/stats/imp.rs:214
+#: src/stats/imp.rs:231
 #, rust-format
 msgid "Daily goal: {pct}%, {done} of {goal}"
 msgstr "Dagdoel: {pct}%, {done} van {goal}"
 
-#: src/stats/imp.rs:247
-#, rust-format
-msgid "{date}: goal exceeded, {mins} minutes"
-msgstr "{date}: doel overschreden, {mins} minuten"
-
-#: src/stats/imp.rs:251
-#, rust-format
-msgid "{date}: {mins} minutes"
-msgstr "{date}: {mins} minuten"
-
-#: src/stats/imp.rs:255
-#, rust-format
-msgid "{date}: no sessions"
-msgstr "{date}: geen sessies"
-
-#: src/stats/imp.rs:294
+#: src/stats/imp.rs:295
 #, rust-format
 msgid "1 day, new record"
 msgid_plural "{n} days, new record"
 msgstr[0] "1 dag, nieuw record"
 msgstr[1] "{n} dagen, nieuw record"
 
-#: src/stats/imp.rs:298
+#: src/stats/imp.rs:299
 #, rust-format
 msgid "1 day · best was {best}"
 msgid_plural "{n} days · best was {best}"
 msgstr[0] "1 dag · record was {best}"
 msgstr[1] "{n} dagen · record was {best}"
 
-#: src/stats/imp.rs:305
+#: src/stats/imp.rs:306
 msgid "1 day · keep going"
 msgstr "1 dag · ga zo door"
 
-#: src/stats/imp.rs:307
+#: src/stats/imp.rs:308
 msgid "Current streak"
 msgstr "Huidige reeks"
 
-#: src/stats/imp.rs:311
+#: src/stats/imp.rs:312
 #, rust-format
 msgid "{pct}% up vs last week ({this} vs {last})"
 msgstr "{pct} % meer dan vorige week ({this} t.o.v. {last})"
 
-#: src/stats/imp.rs:313
+#: src/stats/imp.rs:314
 #, rust-format
 msgid "{pct}% down vs last week ({this} vs {last})"
 msgstr "{pct} % minder dan vorige week ({this} t.o.v. {last})"
 
-#: src/stats/imp.rs:319
+#: src/stats/imp.rs:320
 msgid "This week's practice"
 msgstr "Praktijk deze week"
 
-#: src/stats/imp.rs:323
+#: src/stats/imp.rs:324
 msgid "Practising more"
 msgstr "Meer oefening"
 
-#: src/stats/imp.rs:325
+#: src/stats/imp.rs:326
 msgid "Practising less"
 msgstr "Minder oefening"
 
-#: src/stats/imp.rs:327
+#: src/stats/imp.rs:328
 #, rust-format
 msgid "{pct}% vs the 30 days before ({this} vs {last})"
 msgstr "{pct} % t.o.v. de 30 dagen ervoor ({this} t.o.v. {last})"
 
-#: src/stats/imp.rs:335
+#: src/stats/imp.rs:336
 #, rust-format
 msgid "{pct}% of sessions are in the morning"
 msgstr "{pct} % van de sessies is in de ochtend"
 
-#: src/stats/imp.rs:336
+#: src/stats/imp.rs:337
 #, rust-format
 msgid "{pct}% of sessions are in the afternoon"
 msgstr "{pct} % van de sessies is in de middag"
 
-#: src/stats/imp.rs:337
+#: src/stats/imp.rs:338
 #, rust-format
 msgid "{pct}% of sessions are in the evening"
 msgstr "{pct} % van de sessies is in de avond"
 
-#: src/stats/imp.rs:339
+#: src/stats/imp.rs:340
 msgid "Preferred time"
 msgstr "Voorkeurstijd"
 
-#: src/stats/imp.rs:342
+#: src/stats/imp.rs:343
 #, rust-format
 msgid "About {duration}"
 msgstr "Ongeveer {duration}"
 
-#: src/stats/imp.rs:344
+#: src/stats/imp.rs:345
 msgid "Typical session"
 msgstr "Typische sessie"
 
-#: src/stats/imp.rs:350
+#: src/stats/imp.rs:351
 #, rust-format
 msgid "{duration} on {date}"
 msgstr "{duration} op {date}"
 
-#: src/stats/imp.rs:355
+#: src/stats/imp.rs:356
 msgid "Longest session"
 msgstr "Langste sessie"
 
-#: src/stats/imp.rs:359
+#: src/stats/imp.rs:360
 #, rust-format
 msgid "1 session to your {target}th"
 msgid_plural "{n} sessions to your {target}th"
 msgstr[0] "Nog 1 sessie tot je {target}e"
 msgstr[1] "Nog {n} sessies tot je {target}e"
 
-#: src/stats/imp.rs:365
+#: src/stats/imp.rs:366
 msgid "Next milestone"
 msgstr "Volgende mijlpaal"
 
-#: src/stats/imp.rs:368
+#: src/stats/imp.rs:369
 #, rust-format
 msgid "{duration} average over last 7 days"
 msgstr "{duration} gemiddeld over de laatste 7 dagen"
 
-#: src/stats/imp.rs:370
+#: src/stats/imp.rs:371
 msgid "Daily rhythm"
 msgstr "Dagelijks ritme"
 
-#: src/stats/imp.rs:373
+#: src/stats/imp.rs:374
 msgid "No sessions yet"
 msgstr "Nog geen sessies"
 
-#: src/stats/imp.rs:374
+#: src/stats/imp.rs:375
 msgid "Complete a meditation to start seeing insights here"
 msgstr "Voltooi een meditatie om hier inzichten te zien"
 
-#: src/stats/imp.rs:414 data/ui/stats_view.blp:182
+#: src/stats/imp.rs:415 data/ui/stats_view.blp:182
 msgid "Minutes / Day"
 msgstr "Minuten / dag"
 
-#: src/stats/imp.rs:415
+#: src/stats/imp.rs:416
 msgid "Minutes / Week"
 msgstr "Minuten / week"
 
-#: src/stats/imp.rs:416
+#: src/stats/imp.rs:417
 msgid "Minutes / Month"
 msgstr "Minuten / maand"
 
-#: src/stats/imp.rs:508
+#: src/stats/imp.rs:506
 #, rust-format
 msgid "{duration} · 1 session"
 msgid_plural "{duration} · {n} sessions"
 msgstr[0] "{duration} · 1 sessie"
 msgstr[1] "{duration} · {n} sessies"
+
+#: src/stats/imp.rs:682
+#, rust-format
+msgid "{date}: goal exceeded, {mins} minutes"
+msgstr "{date}: doel overschreden, {mins} minuten"
+
+#: src/stats/imp.rs:684
+#, rust-format
+msgid "{date}: {mins} minutes"
+msgstr "{date}: {mins} minuten"
 
 #: src/timer/imp.rs:885
 msgid "Meditation session running"
@@ -1552,65 +1547,65 @@ msgstr "Verwijderen"
 msgid "Start your streak today"
 msgstr "Begin vandaag je reeks"
 
-#: src/timer/imp.rs:2185 src/timer/imp.rs:2187
+#: src/timer/imp.rs:2186
 #, rust-format
 msgid "1 day streak"
 msgid_plural "{n} day streak"
 msgstr[0] "Reeks van {n} dag"
 msgstr[1] "Reeks van {n} dagen"
 
-#: src/timer/imp.rs:2370
+#: src/timer/imp.rs:2369
 msgid "Tap Save Settings to create your first preset"
 msgstr "Tik op Opslaan om je eerste voorinstelling te maken"
 
-#: src/timer/imp.rs:2457
+#: src/timer/imp.rs:2456
 msgid "No starred files"
 msgstr "Geen favoriete bestanden"
 
-#: src/timer/imp.rs:2459
+#: src/timer/imp.rs:2458
 msgid "Tap Open File then Import File, or star a file in Manage Imports"
 msgstr ""
 "Tik op Bestand openen en dan Bestand importeren, of geef een bestand een "
 "ster in Importen beheren"
 
-#: src/timer/imp.rs:2559
+#: src/timer/imp.rs:2558
 msgid "not found"
 msgstr "niet gevonden"
 
-#: src/timer/imp.rs:2563
+#: src/timer/imp.rs:2562
 msgid "Local file"
 msgstr "Lokaal bestand"
 
-#: src/timer/imp.rs:2619 src/timer/imp.rs:2620
+#: src/timer/imp.rs:2618 src/timer/imp.rs:2619
 msgid "Local folder"
 msgstr "Lokale map"
 
-#: src/timer/imp.rs:2633 data/ui/timer_view.blp:246
+#: src/timer/imp.rs:2632 data/ui/timer_view.blp:246
 msgid "No file selected"
 msgstr "Geen bestand geselecteerd"
 
-#: src/timer/imp.rs:2635 data/ui/timer_view.blp:247
+#: src/timer/imp.rs:2634 data/ui/timer_view.blp:247
 msgid "Tap Open File or pick from list below"
 msgstr "Tik op Bestand openen of kies uit de lijst"
 
-#: src/timer/imp.rs:2643
+#: src/timer/imp.rs:2642
 msgid "Open New File"
 msgstr "Nieuw bestand openen"
 
-#: src/timer/imp.rs:2645 data/ui/timer_view.blp:263
+#: src/timer/imp.rs:2644 data/ui/timer_view.blp:263
 msgid "Open File"
 msgstr "Bestand openen"
 
-#: src/timer/imp.rs:2805
+#: src/timer/imp.rs:2804
 msgid "This preset can't be read"
 msgstr "Deze voorinstelling is niet leesbaar"
 
-#: src/timer/imp.rs:2834
+#: src/timer/imp.rs:2833
 #, rust-format
 msgid "'{name}' applied"
 msgstr "'{name}' toegepast"
 
-#: src/timer/imp.rs:2948
+#: src/timer/imp.rs:2947
 msgid "Off"
 msgstr "Uit"
 
@@ -1619,82 +1614,82 @@ msgstr "Uit"
 #. / position it anywhere in the localised string. Core returns the
 #. / formatted MM:SS via `format_time`; the shell owns word order via
 #. / this gettext template.
-#: src/timer/imp.rs:3174
+#: src/timer/imp.rs:3173
 #, rust-format
 msgid "+ {time} and Save"
 msgstr "+ {time} en opslaan"
 
-#: src/timer/imp.rs:3184 data/ui/timer_view.blp:431
+#: src/timer/imp.rs:3183 data/ui/timer_view.blp:431
 msgid "Auto-Finish"
 msgstr "Automatisch afronden"
 
-#: src/timer/imp.rs:3191
+#: src/timer/imp.rs:3190
 msgid "No bells"
 msgstr "Geen bellen"
 
-#: src/timer/imp.rs:3194 data/ui/timer_view.blp:532
+#: src/timer/imp.rs:3193 data/ui/timer_view.blp:532
 msgid "Starting Bell"
 msgstr "Startbel"
 
-#: src/timer/imp.rs:3195
+#: src/timer/imp.rs:3194
 #, rust-format
 msgid "1 interval bell"
 msgid_plural "{n} interval bells"
 msgstr[0] "{n} intervalbel"
 msgstr[1] "{n} intervalbellen"
 
-#: src/timer/imp.rs:3197 data/ui/timer_view.blp:577
+#: src/timer/imp.rs:3196 data/ui/timer_view.blp:577
 msgid "End Bell"
 msgstr "Eindbel"
 
-#: src/timer/imp.rs:3198 data/ui/timer_view.blp:607
+#: src/timer/imp.rs:3197 data/ui/timer_view.blp:607
 msgid "Cues during phases"
 msgstr "Signalen tijdens fasen"
 
-#: src/timer/imp.rs:3208
+#: src/timer/imp.rs:3207
 msgid "None enabled"
 msgstr "Geen actief"
 
-#: src/timer/imp.rs:3209 src/timer/imp.rs:3210
+#: src/timer/imp.rs:3208
 #, rust-format
 msgid "1 enabled"
 msgid_plural "{n} enabled"
 msgstr[0] "{n} actief"
 msgstr[1] "{n} actief"
 
-#: src/timer/imp.rs:3233 data/ui/timer_view.blp:613
+#: src/timer/imp.rs:3231 data/ui/timer_view.blp:613
 msgid "Inhale"
 msgstr "Inademen"
 
-#: src/timer/imp.rs:3234
+#: src/timer/imp.rs:3232
 msgid "Hold (full)"
 msgstr "Vasthouden (vol)"
 
-#: src/timer/imp.rs:3235 data/ui/timer_view.blp:625
+#: src/timer/imp.rs:3233 data/ui/timer_view.blp:625
 msgid "Exhale"
 msgstr "Uitademen"
 
-#: src/timer/imp.rs:3236
+#: src/timer/imp.rs:3234
 msgid "Hold (empty)"
 msgstr "Vasthouden (leeg)"
 
-#: src/timer/imp.rs:3298
+#: src/timer/imp.rs:3296
 msgid "Decrease"
 msgstr "Verlagen"
 
-#: src/timer/imp.rs:3309
+#: src/timer/imp.rs:3307
 msgid "Increase"
 msgstr "Verhogen"
 
-#: src/timer/imp.rs:3514
+#: src/timer/imp.rs:3512
 msgid "Custom Time"
 msgstr "Aangepaste tijd"
 
-#: src/timer/imp.rs:3515
+#: src/timer/imp.rs:3513
 msgid "Hours : Minutes"
 msgstr "Uren : Minuten"
 
-#: src/timer/imp.rs:3521
+#: src/timer/imp.rs:3519
 msgid "Set"
 msgstr "Instellen"
 
@@ -3001,6 +2996,10 @@ msgstr ""
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:280
 msgid "Initial release."
 msgstr "Eerste uitgave."
+
+#, rust-format
+#~ msgid "{date}: no sessions"
+#~ msgstr "{date}: geen sessies"
 
 #~ msgid "length not read yet"
 #~ msgstr "lengte nog niet gelezen"
