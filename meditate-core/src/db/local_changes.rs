@@ -159,7 +159,7 @@ mod tests {
             db.update_session(id, &s).unwrap();
         });
         check("import", &|db| { db.insert_imported(&[], &[(session("2026-10-02T07:00:00"), None)]).unwrap(); });
-        check("delete session", &|db| db.delete_session(id).unwrap());
+        check("delete session", &|db| db.delete_sessions(&[id]).unwrap());
         check("delete all sessions", &|db| { db.delete_all_sessions().unwrap(); });
 
         check("insert label", &|db| { db.insert_label("A").unwrap(); });

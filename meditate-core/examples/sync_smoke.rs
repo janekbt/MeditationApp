@@ -152,7 +152,7 @@ fn main() {
         .find(|(_, s)| s.start_iso == "2026-04-30T20:00:00")
         .map(|(id, _)| *id)
         .expect("phone should have the Evening session");
-    phone.delete_session(evening_session_id).unwrap();
+    phone.delete_sessions(&[evening_session_id]).unwrap();
     println!("Phone deleted the Evening session");
 
     let phone_delete_batch = drain(&phone);

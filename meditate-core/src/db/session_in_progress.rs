@@ -19,7 +19,7 @@ use super::{Database, DbError, Result, Session, SessionMode};
 /// committed a session. The shell uses `duration_secs` for the
 /// "Saved your previous session of MM min — Undo?" toast title
 /// and `session_uuid` to wire the toast's Undo button (which calls
-/// `delete_session(&session_uuid)`).
+/// `delete_session_by_uuid(&session_uuid)`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalizedSession {
     pub session_uuid: String,

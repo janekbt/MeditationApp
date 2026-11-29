@@ -137,6 +137,9 @@ impl SessionMode {
     }
 }
 
+/// Sessions per Log page, in both apps.
+pub const LOG_PAGE_SIZE: u32 = 15;
+
 /// Pagination + filter for `query_sessions`. Default-constructed value
 /// matches every session with no pagination.
 #[derive(Debug, Clone, Default)]
@@ -363,6 +366,15 @@ pub fn label_totals_seconds_from_db(db: &Database) -> Result<Vec<(String, i64, i
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
+/// One Log read: up to `limit` rows (`filter.limit` is ignored) and
+/// whether older ones follow, for Load more.
+pub fn log_page_from_db(db: &Database, filter: &SessionFilter, limit: u32) -> Result<(Vec<(i64, Session)>, bool)> {
+    let mut rows = query_sessions_from_db(db, &SessionFilter { limit: Some(limit.saturating_add(1)), ..filter.clone() })?;
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    Ok((rows, more))
+}
+
 /// Rich-filter session query for the log feed: pagination, label
 /// filter, notes-only. Rows are ordered `start_iso DESC` so the
 /// caller's first page is the newest sessions.
@@ -512,11 +524,16 @@ impl Database {
         Ok(written)
     }
 
-    /// Remove the row with `id`. Unknown ids are silently no-ops AND
-    /// emit no event — otherwise peers would see a tombstone for a
-    /// session they never knew existed.
-    pub fn delete_session(&self, id: i64) -> Result<()> {
-        self.uuid_by_id("sessions", id)?.map_or(Ok(()), |uuid| self.delete_session_by_uuid(&uuid))
+    /// Delete the sessions `ids` in one write, all or none, with one
+    /// tombstone per row that was there; an unknown id is skipped.
+    pub fn delete_sessions(&self, ids: &[i64]) -> Result<()> {
+        let tx = self.tx()?;
+        for &id in ids {
+            if let Some(uuid) = self.uuid_by_id("sessions", id)? {
+                self.delete_session_by_uuid(&uuid)?;
+            }
+        }
+        tx.commit()
     }
 
     /// Delete a session by its uuid (the crash-recovery Undo has no
@@ -1365,7 +1382,7 @@ mod tests {
     }
 
 
-    // ── A3.2: update_session and delete_session emit events ──────────────────
+    // ── A3.2: update_session and delete_sessions emit events ──────────────────
 
     #[test]
     fn update_session_appends_a_session_update_event() {
@@ -1533,7 +1550,7 @@ mod tests {
         let row_uuid = list_sessions_from_db(&db).unwrap()[0].1.uuid.clone();
         drain_events(&db);
 
-        db.delete_session(id).unwrap();
+        db.delete_sessions(&[id]).unwrap();
         let events = db.pending_events().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].1.kind, "session_delete");
@@ -1545,10 +1562,53 @@ mod tests {
     }
 
     #[test]
+    fn pending_log_deletes_land_in_one_write() {
+        let db = Database::open_in_memory().unwrap();
+        let ids: Vec<i64> = [600, 700, 800].iter().map(|&d| db.insert_session(&sit(1_700_000_000 + d, d)).unwrap()).collect();
+        let events = db.all_events().unwrap().len();
+        db.delete_sessions(&[ids[0], 9999, ids[1]]).unwrap();
+        let left: Vec<i64> = list_sessions_from_db(&db).unwrap().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(left, [ids[2]]);
+        let all = db.all_events().unwrap();
+        assert_eq!(all.len(), events + 2);
+        assert!(all[events..].iter().all(|e| e.kind == "session_delete"));
+
+        // The second of two fails: neither goes, no tombstone.
+        let more: Vec<i64> = [13, 900].iter().map(|&d| db.insert_session(&sit(1_700_010_000 + d, d)).unwrap()).collect();
+        db.conn
+            .execute_batch(
+                "CREATE TRIGGER boom BEFORE DELETE ON sessions WHEN OLD.duration_secs = 13
+                 BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            )
+            .unwrap();
+        let events = db.all_events().unwrap().len();
+        assert!(db.delete_sessions(&[more[1], more[0]]).is_err());
+        assert_eq!(crate::db::count_sessions_from_db(&db).unwrap(), 3);
+        assert_eq!(db.all_events().unwrap().len(), events);
+    }
+
+    #[test]
+    fn load_more_shows_only_while_older_sessions_remain() {
+        let db = Database::open_in_memory().unwrap();
+        for i in 0..16 {
+            db.insert_session(&sit(1_700_000_000 + i * 3600, 600)).unwrap();
+        }
+        let page = |offset, limit| {
+            let (rows, more) = log_page_from_db(&db, &SessionFilter { offset: Some(offset), ..Default::default() }, limit).unwrap();
+            (rows.len(), more)
+        };
+        assert_eq!(page(0, 15), (15, true));
+        assert_eq!(page(15, 15), (1, false));
+        // All 16 loaded, a save re-reads them: nothing older is left.
+        assert_eq!(page(0, 16), (16, false));
+        assert_eq!(page(0, 20), (16, false));
+    }
+
+    #[test]
     fn delete_session_unknown_id_emits_no_event() {
         let db = Database::open_in_memory().unwrap();
         drain_events(&db);
-        db.delete_session(9999).unwrap();
+        db.delete_sessions(&[9999]).unwrap();
         assert!(db.pending_events().unwrap().is_empty(),
             "no-match delete must produce no event");
     }
@@ -2781,7 +2841,7 @@ mod tests {
         let id2 = db.insert_session(&make("2026-04-27T11:00:00Z")).unwrap();
         let id3 = db.insert_session(&make("2026-04-27T12:00:00Z")).unwrap();
 
-        db.delete_session(id2).unwrap();
+        db.delete_sessions(&[id2]).unwrap();
 
         let surviving_ids: Vec<i64> =
             list_sessions_from_db(&db).unwrap().into_iter().map(|(i, _)| i).collect();
@@ -2803,7 +2863,7 @@ mod tests {
             guided_file_uuid: None,
             guided_file_name: None,
         }).unwrap();
-        db.delete_session(id + 999).unwrap();
+        db.delete_sessions(&[id + 999]).unwrap();
         // Original row still there.
         assert_eq!(count_sessions_from_db(&db).unwrap(), 1);
     }
@@ -2826,7 +2886,7 @@ mod tests {
             guided_file_name: None,
         }).unwrap();
 
-        db.delete_session(id).unwrap();
+        db.delete_sessions(&[id]).unwrap();
 
         // Label outlives the session.
         let names: Vec<String> =

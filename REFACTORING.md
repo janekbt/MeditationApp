@@ -43,7 +43,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
 | [x] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); guided-choice (#480, #372's guided delete, #531, batch II); local-folder-job (#371, #481, #439, #532, batch JJ, bug #391) | JJ |
 | [x] | P8. Sync core | done: sync-redesign, sync-files, sync-requests (#254, #255, #258, #261, bugs #263 and #268, batch Q) | W, Q |
-| [ ] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part), count-and-minutes (#295, #296), log-sections (#329, #236, #496, the grouping half of #433); open: #330, #334, #335, #398 (Log half), #456, #457 | T |
+| [ ] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part), count-and-minutes (#295, #296), log-sections (#329, #236, #496, the grouping half of #433), log-writes (#334, #335); open: #330, #398 (Log half), #456, #457 | T |
 | [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
 | [ ] | P11. Startup | #228, #336, #419, #483 | bugs #246, #490, #351 |
 | [ ] | P12. Android screens (Slint) | #453, #454, #458, #459, #460, #461, #464, #467, #469, #471, #404, #417 | GG, T, LL |
@@ -82,6 +82,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - log-sections (2026-11-29): both apps, a day with a 10 min and a 5 min session and a day with one session: delete the 10 min one and the lone one: at once the first day reads "1 session · 5m" and the other day's header is gone; Undo brings both back; let the toast end: the same, once. Delete every card of the first page with older sessions left: the list keeps Load more (no "No sessions"), during the toast and after it.
 - log-sections (2026-11-29): both apps, a guided session whose library file was renamed and deleted: its Log card still names the file's last name.
 - log-sections (2026-11-29): Librem 5, the Log with ten pages loaded and scrolled down: delete a card, Undo, let a delete go through, press Load more: no visible stall, and the scroll position stays.
+- log-writes (2026-11-29): both apps, load two more pages, scroll down, edit a note and save: the pages stay, the card shows the note, and the list stays near where it was; with every session loaded, Load more stays hidden after the save. Laptop: rename a label in the dialog's chooser, then save: every card shows the new name.
+- log-writes (2026-11-29): both apps, delete three sessions one after another and let the toast end: all three are gone, in the Log and in Stats, and the other device gets all three deletes after a sync.
 - sync-redesign (2026-11-29): phone after the app starts with Wi-Fi still asleep: the status shows synced, not the network error (core retries after 5 s and 10 s); same on the laptop with the network off for a few seconds.
 - sync-redesign (2026-11-29): both apps, Preferences, Test with a wrong password, then a wrong address path (404): the toasts read "Authentication failed" and "Not a WebDAV folder", in full at phone width (German and Russian).
 - sync-redesign (2026-11-29): both apps, updated over 26.11.1 with a file listed as not uploaded: the status still lists it; Sync Now on that list sends it again.
@@ -324,14 +326,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 #### #333 The sync indicator polls every 2 s
 - Where: `window/imp.rs:760-777, 795-862`: 4-6 `sync_state` reads per tick (with a refused upload, all bell sounds and guided files too), and every widget property re-applied, CSS classes removed and re-added. The new-day check rides on this poll, pinned by a source grep (1218-1230).
 - Fix: keep the last `SyncIndicatorState` (it is `PartialEq`) and return early; refresh from the sync worker's main-loop hop and when a sync starts; a separate day watch. (`state_from_db` reads the sync state in one query since sync-requests.)
-
-#### #334 Editing a session rebuilds the Log
-- Where: `log/imp.rs:1262-1285`: Save calls `refresh()` (labels, places, guided names, page 1, every card), losing "Load more" pages and the scroll, though `cards_by_id` (54-56) exists for in-place edits; its failure path posts its own `show_toast`s instead of `db::write_ok`; the dialog title is built twice (1145, 1152) and 912 re-parses `init_dt`.
-- Fix: replace the one card in place; `write_ok(.., Failed::Save)`. A save now reloads the Log from page 1 (sync-after-real-writes, maintainer accepted 2026-11-10).
-
-#### #335 Pending Log deletes: one transaction per row
-- Where: `log/imp.rs:776-786`: N deletes are N transactions and N `trigger_sync` calls on the main thread.
-- Fix: one core batch delete in one transaction, one sync: loop `delete_synced_row_in` (`db/mod.rs`) inside one transaction.
 
 #### #336 Startup work
 - Where: `application.rs:137-231`: database open, recovery finalise, orphan sweep and the haptic D-Bus probe (up to 500 ms) run one after another before the first window; `window/imp.rs:91-134` pre-warms Stats and Log on every map, not only the first; the ShortcutsWindow is parsed at build (1060-1074).

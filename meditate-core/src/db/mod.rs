@@ -96,7 +96,7 @@ pub use sessions::{
     active_days_in_month_from_db, active_months_from_db,
     get_daily_totals_from_db, get_daily_totals_since_from_db,
     get_longest_session_from_db, get_median_duration_secs_from_db, get_streak_from_db,
-    hour_buckets_from_db, label_totals_seconds_from_db, list_sessions_for_label_from_db,
+    hour_buckets_from_db, label_totals_seconds_from_db, list_sessions_for_label_from_db, log_page_from_db, LOG_PAGE_SIZE,
     list_sessions_from_db, query_sessions_from_db, session_count_and_total_from_db, Session, SessionFilter, SessionMode,
 };
 pub(crate) use sessions::{best_streak, current_streak};

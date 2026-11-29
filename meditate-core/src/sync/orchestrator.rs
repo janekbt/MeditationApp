@@ -1319,7 +1319,7 @@ mod tests {
         no_dirs(&b_db, &fs).sync().unwrap();
         assert_eq!(crate::db::list_sessions_from_db(&b_db).unwrap().len(), 1);
 
-        a_db.delete_session(session_id).unwrap();
+        a_db.delete_sessions(&[session_id]).unwrap();
         no_dirs(&a_db, &fs).sync().unwrap();
         assert!(crate::db::list_sessions_from_db(&a_db).unwrap().is_empty());
 

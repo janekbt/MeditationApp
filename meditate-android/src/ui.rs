@@ -2376,29 +2376,25 @@ fn write_label_uuid_for_mode(ui: &MainWindow, mode: meditate_core::SessionMode, 
     setting_saved(ui, "settings.label_uuid", lock_db().map(|db| meditate_core::labels::persist_uuid_for_mode(&db, mode, uuid)));
 }
 
-/// Page size for the Log feed. Mirrors GTK's
-/// `meditate-gtk/src/log/imp.rs::load_page::PAGE_SIZE`.
-const LOG_PAGE_SIZE: u32 = 15;
-
-/// Fetch one page of sessions from the DB. Returns `(rows,
-/// returned_full_page)`; the caller uses the boolean to decide
-/// whether to show "Load more".
+/// Fetch `limit` sessions from `offset` and whether older ones
+/// follow (Load more); a failed read is an empty page (#545).
 fn load_log_page(
     offset: u32,
+    limit: u32,
     notes_only: bool,
     label_id: Option<i64>,
 ) -> (Vec<(i64, meditate_core::db::Session)>, bool) {
-    let Some(db) = lock_db() else { return (Vec::new(), false); };
     let filter = meditate_core::db::SessionFilter {
-        limit: Some(LOG_PAGE_SIZE),
+        limit: None,
         offset: Some(offset),
         only_with_notes: notes_only,
         label_id,
     };
-    let rows = meditate_core::db::query_sessions_from_db(&db, &filter)
-        .unwrap_or_default();
-    let full = rows.len() == LOG_PAGE_SIZE as usize;
-    (rows, full)
+    match lock_db().map(|db| meditate_core::db::log_page_from_db(&db, &filter, limit)) {
+        Some(Ok(page)) => page,
+        Some(Err(err)) => { meditate_core::log("log.read", &format!("failed: {err:?}")); (Vec::new(), false) }
+        None => { meditate_core::log("log.read", "failed: no database"); (Vec::new(), false) }
+    }
 }
 
 /// Load the label name lookup once per refresh. Cheap (a few
@@ -2496,21 +2492,31 @@ fn day_header_text(ui: &MainWindow, header: app::DayHeader) -> slint::SharedStri
     }
 }
 
-/// Reload the Log feed from scratch: clears the shadow list,
-/// fetches the first page, groups + pushes to UI. Called on
-/// app launch, on every Save, and on nav-changed-into-Log.
+/// Reload the Log feed from its first page: every rebuild but the
+/// Log dialog's save, which keeps the loaded rows (#457).
 fn reset_log_feed(
     ui: &MainWindow,
     loaded: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
     pending: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
 ) {
-    let (rows, full) = load_log_page(
+    reload_log_feed(ui, loaded, pending, meditate_core::db::LOG_PAGE_SIZE);
+}
+
+/// Re-read the Log's first `rows` sessions and render them.
+fn reload_log_feed(
+    ui: &MainWindow,
+    loaded: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
+    pending: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
+    rows: u32,
+) {
+    let (rows, more) = load_log_page(
         0,
+        rows,
         ui.get_filter_notes_only(),
         filter_label_id(ui),
     );
     *loaded.borrow_mut() = rows;
-    ui.set_log_has_more(full);
+    ui.set_log_has_more(more);
     render_log_feed(ui, loaded, pending);
 }
 
@@ -2642,29 +2648,21 @@ fn extend_log_feed(
     pending: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
 ) {
     let offset = loaded.borrow().len() as u32;
-    let (rows, full) = load_log_page(
+    let (rows, more) = load_log_page(
         offset,
+        meditate_core::db::LOG_PAGE_SIZE,
         ui.get_filter_notes_only(),
         filter_label_id(ui),
     );
-    if rows.is_empty() {
-        // Defensive: button pressed but no more rows. Hide it.
-        ui.set_log_has_more(false);
-        return;
-    }
     loaded.borrow_mut().extend(rows);
-    ui.set_log_has_more(full);
+    ui.set_log_has_more(more);
     render_log_feed(ui, loaded, pending);
 }
 
-/// Drain `pending_deletes`, delete each row from the DB,
-/// remove the matching rows from `loaded_log_sessions`, hide
-/// the snackbar, and re-render. Mirrors GTK's
-/// `commit_all_pending` at
-/// `meditate-gtk/src/log/imp.rs:690`. Called when the delete
-/// notice goes without Undo (`commit_undo`). No-ops gracefully if
-/// the DB lock can't be acquired — the rows stay queued and a
-/// later trash-tap can re-arm the timer.
+/// Drain `pending_deletes`, delete their rows in one write, drop
+/// them from `loaded_log_sessions`, hide the snackbar and re-render,
+/// as GTK's `commit_all_pending`. Called when the delete notice goes
+/// without Undo (`commit_undo`).
 fn commit_pending_deletes(
     ui: &MainWindow,
     loaded: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
@@ -2676,28 +2674,24 @@ fn commit_pending_deletes(
     }
     let drained: Vec<(i64, meditate_core::db::Session)> =
         std::mem::take(&mut *pending.borrow_mut());
-    // Only the rows whose delete landed leave the Log; a failed one
-    // (or no database at all) comes back, with "Delete failed".
-    let deleted: std::collections::HashSet<i64> = match lock_db() {
-        Some(db) => drained
-            .iter()
-            .filter(|(id, _)| match db.delete_session(*id) {
-                Ok(()) => true,
-                Err(err) => {
-                    meditate_core::log("log.delete.commit.failed", &format!("rowid {id}: {err:?}"));
-                    false
-                }
-            })
-            .map(|(id, _)| *id)
-            .collect(),
+    // All in one write: a failure (or no database at all) keeps every
+    // row, with "Delete failed".
+    let ids: Vec<i64> = drained.iter().map(|(id, _)| *id).collect();
+    let deleted = match lock_db().map(|db| db.delete_sessions(&ids)) {
+        Some(Ok(())) => true,
+        Some(Err(err)) => {
+            meditate_core::log("log.delete.commit.failed", &format!("{err:?}"));
+            false
+        }
         None => {
             meditate_core::log("log.delete.commit.failed", "database unavailable");
-            std::collections::HashSet::new()
+            false
         }
     };
-    // Keeps pagination offsets right for the next "Load more".
-    loaded.borrow_mut().retain(|(id, _)| !deleted.contains(id));
-    if deleted.len() < drained.len() {
+    if deleted {
+        // Keeps pagination offsets right for the next "Load more".
+        loaded.borrow_mut().retain(|(id, _)| !ids.contains(id));
+    } else {
         show_notice_when_free(ui.as_weak(), ui.global::<Tr>().invoke_delete_failed(), Duration::ZERO, |_| true);
     }
     ui.set_snackbar_visible(false);
@@ -2714,9 +2708,8 @@ fn commit_pending_deletes(
 /// (in-flight undo window) — they're filtered out during
 /// grouping so the cards visually disappear immediately on
 /// delete-tap and reappear on Undo. `log-has-more` is left
-/// untouched here; the page-fetching helpers (`reset_log_feed`
-/// / `extend_log_feed`) own it because they're the only paths
-/// that know whether the most recent page came back full.
+/// untouched here; the readers (`reload_log_feed`,
+/// `extend_log_feed`) set it from core's `log_page_from_db`.
 fn render_log_feed(
     ui: &MainWindow,
     loaded: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
@@ -2738,8 +2731,7 @@ fn render_log_feed(
 
 /// Push the cumulative loaded session list (already grouped)
 /// into the Slint `log-sections` property. `log-has-more` is
-/// set by the caller — see `reset_log_feed` / `extend_log_feed`,
-/// which own the page-fetch full/non-full signal. Pure render
+/// set by the readers (`reload_log_feed`, `extend_log_feed`). Pure render
 /// — does not touch the DB.
 fn push_log_sections_to_ui(
     ui: &MainWindow,
@@ -7597,7 +7589,9 @@ fn build_ui() -> MainWindow {
                 }
                 *editing_session.borrow_mut() = None;
                 ui.set_edit_session_page(false);
-                reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);
+                // The loaded pages stay (#334).
+                let loaded = loaded_log_sessions.borrow().len();
+                reload_log_feed(&ui, &loaded_log_sessions, &pending_deletes, (loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE));
                 refresh_stats(&ui);
             }
             let _ = weak.clone();

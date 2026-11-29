@@ -2843,9 +2843,8 @@ export component MainWindow inherits Window {
     // and pushes a `[LogDaySection]`; Slint iterates sections +
     // their items. Empty array → Log empty state.
     in property <[LogDaySection]> log-sections: [];
-    // True when the last page returned a full PAGE_SIZE rows
-    // (more might still exist). Drives the "Load more" button's
-    // visibility, as GTK's `load_page` does.
+    // True while older sessions remain (core's `log_page_from_db`).
+    // Drives the "Load more" button's visibility, as on GTK.
     in property <bool> log-has-more: false;
     // Older sessions keep the list (and its Load more) even with every loaded card deleted.
     property <bool> log-shows-list: root.log-sections.length > 0 || root.log-has-more;

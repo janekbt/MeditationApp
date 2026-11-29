@@ -119,15 +119,16 @@ impl LogView {
         self.reload_label_places(&app);
         self.reload_guided_names(&app);
 
-        self.sessions.borrow_mut().clear();
+        // Every card again: a label's name or place may have changed.
         self.cards_by_id.borrow_mut().clear();
-        self.load_page(&app);
+        self.read_sessions(&app, 0, meditate_core::db::LOG_PAGE_SIZE);
     }
 
     /// Append the next page to the feed.
     pub fn load_more(&self) {
         let Some(app) = self.get_app() else { return; };
-        self.load_page(&app);
+        let loaded = self.sessions.borrow().len();
+        self.read_sessions(&app, loaded, meditate_core::db::LOG_PAGE_SIZE);
     }
 
     fn reload_label_places(&self, app: &crate::application::MeditateApplication) {
@@ -146,33 +147,48 @@ impl LogView {
         *self.guided_names.borrow_mut() = names;
     }
 
-    /// Query the next page of sessions and append them, grouping by date;
-    /// Load more shows while the last page came back full.
-    fn load_page(&self, app: &crate::application::MeditateApplication) {
-        const PAGE_SIZE: u32 = 15;
-
+    /// Read `limit` sessions from `offset`: from the top they replace the
+    /// loaded ones, keeping the card of each session that did not change;
+    /// otherwise they are the next page. False when the read failed
+    /// (an empty page, #545).
+    fn read_sessions(&self, app: &crate::application::MeditateApplication, offset: usize, limit: u32) -> bool {
         let filter = SessionFilter {
             label_id:        self.filter_label_id.get(),
             only_with_notes: self.filter_notes_only.get(),
-            limit:           Some(PAGE_SIZE),
-            offset:          Some(self.sessions.borrow().len() as u32),
+            limit:           None,
+            offset:          Some(offset as u32),
         };
-        let page = app
-            .with_db(|db| crate::db::list_sessions(db, &filter))
-            .and_then(std::result::Result::ok)
-            .unwrap_or_default();
+        let (page, more, read) = match app.with_db(|db| crate::db::list_sessions(db, &filter, limit)) {
+            Some(Ok((page, more))) => (page, more, true),
+            Some(Err(err)) => { meditate_core::log("log.read", &format!("failed: {err:?}")); (Vec::new(), false, false) }
+            None => { meditate_core::log("log.read", "failed: no database"); (Vec::new(), false, false) }
+        };
 
         let labels = self.labels.borrow();
         let label_map: std::collections::HashMap<i64, &str> =
             labels.iter().map(|l| (l.id, l.name.as_str())).collect();
         let mut cards = self.cards_by_id.borrow_mut();
+        let mut sessions = self.sessions.borrow_mut();
+        if offset == 0 {
+            // A card stays only for a session that came back unchanged.
+            let new: std::collections::HashMap<i64, &Session> = page.iter().map(|s| (s.id, s)).collect();
+            for old in sessions.drain(..) {
+                if new.get(&old.id) != Some(&&old) {
+                    cards.remove(&old.id);
+                }
+            }
+        }
         for session in &page {
-            cards.insert(session.id, build_card(session, &label_map, &self.label_places.borrow(), &self.guided_names.borrow()));
+            cards.entry(session.id).or_insert_with(|| {
+                build_card(session, &label_map, &self.label_places.borrow(), &self.guided_names.borrow())
+            });
         }
         drop((cards, labels));
-        self.load_more_btn.set_visible(page.len() == PAGE_SIZE as usize);
-        self.sessions.borrow_mut().extend(page);
+        self.load_more_btn.set_visible(more);
+        sessions.extend(page);
+        drop(sessions);
         self.layout();
+        read
     }
 
     /// Lay the loaded cards out under core's days: a card waiting for
@@ -583,7 +599,7 @@ impl LogView {
         crate::db::post_toast(&*self.obj(), Some("log.delete"), new_toast);
     }
 
-    /// Drain `pending_deletes`, delete each row from the DB, and tear down
+    /// Drain `pending_deletes`, delete their rows in one write, and tear down
     /// the corresponding cards. One `data_changed` at the end rather
     /// than per-row. Called from the toast's dismissed handler when the
     /// timer naturally expires.
@@ -593,26 +609,22 @@ impl LogView {
         *self.active_delete_toast.borrow_mut() = None;
         if pending.is_empty() { return; }
 
-        let was_stale = app.log_dirty();
-        let mut failed = false;
         // A toast's end runs this, whatever the user looks at now:
         // the window means the page in view.
         let anchor: gtk::Widget = self.obj().root().map_or_else(|| self.obj().clone().upcast(), |r| r.upcast());
-        for id in &pending {
-            let deleted = app.with_db(|db| db.delete_session(*id));
-            if write_ok(&anchor, "log.delete", deleted, Failed::Delete) {
-                self.cards_by_id.borrow_mut().remove(id);
-                self.sessions.borrow_mut().retain(|s| s.id != *id);
-            } else {
-                // Its row stays: so does its card, laid out again.
-                failed = true;
+        // All in one write: a failure keeps every card, laid out again.
+        let deleted = write_ok(&anchor, "log.delete", app.with_db_in_log(|db| db.delete_sessions(&pending)), Failed::Delete);
+        if deleted {
+            let mut cards = self.cards_by_id.borrow_mut();
+            for id in &pending {
+                cards.remove(id);
             }
+            self.sessions.borrow_mut().retain(|s| !pending.contains(&s.id));
         }
         self.layout();
         // The cards came off in place: keep the Log's pages (#342),
         // unless a sync marked it before. A failed delete reloads.
-        if !was_stale { app.take_log_dirty(); }
-        app.data_changed(Refresh { stats: true, log: failed, ..Refresh::NONE });
+        app.data_changed(Refresh { stats: true, log: !deleted, ..Refresh::NONE });
     }
 }
 
@@ -993,7 +1005,7 @@ impl LogView {
             #[weak] calendar,
             #[weak] label_expander,
             #[weak] note_buffer,
-            #[weak] toast_overlay,
+            #[weak] toolbar_view,
             move |_| {
                 let imp = obj.imp();
                 let Some(duration) = meditate_core::format::log_edit_duration_secs(
@@ -1037,22 +1049,19 @@ impl LogView {
 
                 if let Some(app) = imp.get_app() {
                     let saved = if let Some(id) = session_id {
-                        app.with_db(|db| crate::db::update_session(db, id, &data))
+                        app.with_db_in_log(|db| crate::db::update_session(db, id, &data))
                     } else {
-                        app.with_db(|db| crate::db::create_session(db, &data).map(|_| ()))
+                        app.with_db_in_log(|db| crate::db::create_session(db, &data).map(|_| ()))
                     };
-                    match saved {
-                        Some(Ok(())) => {}
-                        Some(Err(e)) => {
-                            meditate_core::log("log.edit.save.failed", &e.to_string());
-                            crate::db::show_toast(&toast_overlay, gettext("Couldn't save session: storage error"));
-                            return;
-                        }
-                        None => {
-                            meditate_core::log("log.edit.save.failed", "database unavailable");
-                            crate::db::show_toast(&toast_overlay, gettext("Couldn't save session: storage unavailable"));
-                            return;
-                        }
+                    if !write_ok(&toolbar_view, "log.edit.save", saved, Failed::Save) {
+                        return;
+                    }
+                    // The loaded rows again, so Load more's pages stay
+                    // (#334). A rename in the chooser marked the Log, and
+                    // a failed read marks it: the close reads again.
+                    let loaded = imp.sessions.borrow().len();
+                    if !imp.read_sessions(&app, 0, (loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE)) {
+                        app.mark_stale(Refresh::LOG);
                     }
                 }
 

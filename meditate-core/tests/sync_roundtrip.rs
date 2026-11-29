@@ -765,7 +765,7 @@ fn session_delete_on_a_propagates_to_b() {
     );
 
     // A deletes, A pushes, B pulls. Session must be gone on B too.
-    a.delete_session(session_rowid).expect("A delete");
+    a.delete_sessions(&[session_rowid]).expect("A delete");
     sync_for(&a, &remote, &tempdir, "device_a").push().expect("A push delete");
     sync_for(&b, &remote, &tempdir, "device_b").pull().expect("B pull delete");
 

@@ -212,7 +212,7 @@ fn resource_path(file: &str) -> String {
 
 pub use meditate_core::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, BUNDLED_WOODBLOCK_UUID};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub id: i64,
     /// Cross-device id; Undo of a save deletes by it.
@@ -308,9 +308,10 @@ pub fn save_ended_session(db: &Database, data: &SessionData, local_file_id: Opti
     Ok(session_from_core(id, &stored))
 }
 
-pub fn list_sessions(db: &Database, filter: &SessionFilter) -> Result<Vec<Session>> {
-    let rows = meditate_core::db::query_sessions_from_db(db, filter)?;
-    Ok(rows.into_iter().map(|(id, c)| session_from_core(id, &c)).collect())
+/// One Log read and whether older sessions follow (core's `log_page_from_db`).
+pub fn list_sessions(db: &Database, filter: &SessionFilter, limit: u32) -> Result<(Vec<Session>, bool)> {
+    let (rows, more) = meditate_core::db::log_page_from_db(db, filter, limit)?;
+    Ok((rows.into_iter().map(|(id, c)| session_from_core(id, &c)).collect(), more))
 }
 
 pub fn update_session(db: &Database, id: i64, data: &SessionData) -> Result<()> {

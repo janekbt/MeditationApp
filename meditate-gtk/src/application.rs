@@ -478,6 +478,17 @@ impl MeditateApplication {
         Some(r)
     }
 
+    /// `with_db` for a write the Log shows by itself: it leaves the
+    /// Log's mark as it was, so one set before (a sync, a rename) stays.
+    #[must_use]
+    pub fn with_db_in_log<F: FnOnce(&crate::db::Database) -> R, R>(&self, f: F) -> Option<R> {
+        use glib::subclass::prelude::ObjectSubclassIsExt;
+        let marked = self.imp().log_dirty.get();
+        let r = self.with_db(f);
+        self.imp().log_dirty.set(marked);
+        r
+    }
+
     /// `with_db` on the GIO blocking pool, for fsync-heavy writes, so
     /// the main thread keeps drawing while it waits.
     #[must_use]
@@ -557,11 +568,6 @@ impl MeditateApplication {
         self.imp().log_dirty.replace(false)
     }
 
-    /// Whether the Log will re-read when it shows.
-    pub fn log_dirty(&self) -> bool {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
-        self.imp().log_dirty.get()
-    }
 
     /// True while a sync attempt is in flight on a worker thread. Used
     /// by the headerbar status indicator so it can show a spinner /
@@ -696,8 +702,7 @@ mod tests {
     fn log_edit_keeps_failed_saves_and_long_sessions() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let log = std::fs::read_to_string(root.join("src/log/imp.rs")).unwrap();
-        assert!(log.contains("show_toast(&toast_overlay, gettext(\"Couldn't save session: storage error\"));"));
-        assert!(log.contains("show_toast(&toast_overlay, gettext(\"Couldn't save session: storage unavailable\"));"));
+        assert!(log.contains("if !write_ok(&toolbar_view, \"log.edit.save\", saved, Failed::Save) {\n                        return;"), "the dialog stays open");
         assert!(!log.contains("app.with_db(|db| crate::db::update_session(db, id, &data));"));
         assert!(!log.contains("Adjustment::new(0.0, 0.0, 23.0, 1.0, 5.0, 0.0)"));
     }

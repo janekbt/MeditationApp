@@ -160,7 +160,7 @@ mod tests {
         assert!(r[..gone].contains("if let (Some(labels), Some(id)) = (&read, self.filter_label_id.get())"),
             "a failed read is no deleted label");
         let cleared = r.find("self.filter_label_id.set(None)").unwrap();
-        assert!(gone < cleared && cleared < r.find("self.load_page(&app)").unwrap());
+        assert!(gone < cleared && cleared < r.find("self.read_sessions(&app, 0,").unwrap());
     }
 
     #[test]
@@ -184,6 +184,36 @@ mod tests {
         assert!(!start.contains("0.0"), "no longer built at second 0");
     }
 
+    /// A save re-reads the rows already loaded and rebuilds only the
+    /// changed cards (#334); a rename in the chooser still reloads on close.
+    #[test]
+    fn a_save_keeps_the_loaded_log() {
+        let imp = production("log/imp.rs");
+        assert_eq!(imp.matches("fn read_sessions(").count(), 1, "one reader for refresh, Load more and Save");
+        let read = body(&imp, "fn read_sessions(");
+        assert!(read.contains("if offset == 0"), "from the top it replaces the loaded sessions");
+        assert!(read.contains("if new.get(&old.id) != Some(&&old) {\n                    cards.remove(&old.id);"), "an unchanged session keeps its card");
+        assert!(body(&imp, "pub fn refresh(&self)").contains("self.cards_by_id.borrow_mut().clear();"), "a refresh rebuilds every card");
+        let dialog = body(&imp, "fn show_session_dialog(");
+        let save = &dialog[dialog.find("save_btn.connect_clicked(").unwrap()..];
+        // The write leaves the Log unmarked, so a mark set before (a
+        // chooser rename, a sync) survives; a failed re-read marks it.
+        let write = save.find("app.with_db_in_log(|db| crate::db::update_session(").expect("the edit, read back here");
+        assert!(save.contains("app.with_db_in_log(|db| crate::db::create_session("));
+        let reread = save.find("if !imp.read_sessions(&app, 0, (loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE)) {").expect("the loaded rows again");
+        assert!(write < reread);
+        assert!(save[reread..].contains("app.mark_stale(Refresh::LOG);"), "the close reads again");
+        let app_rs = production("application.rs");
+        let in_log = body(&app_rs, "pub fn with_db_in_log<");
+        assert!(in_log.contains("let marked = self.imp().log_dirty.get();") && in_log.contains("self.imp().log_dirty.set(marked);"));
+        // Load more as core says (one row past the limit); a failed read
+        // is an empty page that says so.
+        assert!(read.contains("self.load_more_btn.set_visible(more);"));
+        assert!(read.contains("(Vec::new(), false, false)") && read.contains("self.layout();\n        read\n"));
+        assert!(read.contains("        if offset == 0 {\n            // A card stays"), "a failed read replaces the rows too: none of another filter stay");
+        assert!(dialog.contains("dialog.connect_closed(move |_| obj.refresh());"), "the dirty-checked refresh on close");
+    }
+
     /// The sections are core's days, which leave out a session waiting
     /// for Undo (#35, #329); every change to the cards lays them out again.
     #[test]
@@ -192,16 +222,16 @@ mod tests {
         let l = body(&imp, "fn layout(");
         assert!(l.contains("meditate_core::format::log_days(") && l.contains("pending.contains(&s.id)"));
         assert!(l.contains("self.load_more_btn.is_visible()") && l.contains("\"filtered-empty\""), "nothing left showing and no Load more: the empty state, as on the phone");
-        for sig in ["fn load_page(", "pub(super) fn commit_all_pending("] {
+        for sig in ["fn read_sessions(", "pub(super) fn commit_all_pending("] {
             assert!(body(&imp, sig).contains("self.layout();"), "{sig}");
         }
         assert_eq!(body(&imp, "pub fn on_delete_clicked(").matches("layout();").count(), 2, "delete and Undo");
         // Load more continues after the loaded rows, a committed delete drops its row.
-        let page = body(&imp, "fn load_page(");
+        let page = body(&imp, "fn read_sessions(");
         assert!(!page.contains("return"), "every page, an empty one too, is laid out");
-        assert!(page.contains("offset:          Some(self.sessions.borrow().len() as u32),"));
+        assert!(body(&imp, "pub fn load_more(").contains("let loaded = self.sessions.borrow().len();"));
         assert!(page.find("self.load_more_btn.set_visible(").unwrap() < page.find("self.layout();").unwrap(), "the empty state sees this page's Load more");
-        assert!(body(&imp, "pub(super) fn commit_all_pending(").contains("self.sessions.borrow_mut().retain(|s| s.id != *id);"));
+        assert!(body(&imp, "pub(super) fn commit_all_pending(").contains("self.sessions.borrow_mut().retain(|s| !pending.contains(&s.id));"));
     }
 
     #[test]
@@ -210,10 +240,13 @@ mod tests {
         // reloads the Log, instead of removing a card whose row stays.
         let imp = production("log/imp.rs");
         let b = body(&imp, "fn commit_all_pending(");
-        let ok = b.find("if write_ok(").expect("the delete result decides");
-        let gone = b.find("self.cards_by_id.borrow_mut().remove(id);").expect("the card is removed");
-        assert!(ok < gone, "the card goes only after a successful delete");
+        assert_eq!(b.matches("delete_sessions(&pending)").count(), 1, "all in one write (#335)");
+        assert!(!b.contains("delete_sessions(&["), "no delete per row");
+        let ok = b.find("if deleted {").expect("the delete result decides");
+        let gone = b.find("cards.remove(id);").expect("the cards are removed");
+        assert!(ok < gone, "the cards go only after a successful delete");
         assert!(b.contains("Failed::Delete"));
-        assert!(b.contains("log: failed"), "a failure reloads the Log");
+        assert!(b.contains("log: !deleted"), "a failure reloads the Log");
+        assert!(b.contains("app.with_db_in_log(|db| db.delete_sessions(&pending))") && !b.contains("log_dirty"), "the cards come off here (#342); a mark set before stays");
     }
 }

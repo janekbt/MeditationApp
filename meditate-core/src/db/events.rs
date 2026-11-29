@@ -1575,7 +1575,7 @@ mod tests {
         }).unwrap();
         let row_uuid = crate::db::list_sessions_from_db(&db).unwrap()[0].1.uuid.clone();
         drain_events(&db);
-        db.delete_session(id).unwrap();
+        db.delete_sessions(&[id]).unwrap();
         let events = db.pending_events().unwrap();
         assert_eq!(events[0].1.target_id, row_uuid);
     }

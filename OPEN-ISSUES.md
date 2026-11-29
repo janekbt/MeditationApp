@@ -120,6 +120,11 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 - Scenario: a locked database shows "No interval bells configured" or an empty chooser; the user may recreate what exists. Same class as #291 and #308. (Its "Missing" half, a failed sound-library read naming working sounds "Missing", was fixed in one-bell-address, 2026-11-13.)
 - Fix: show the error on the page.
 
+### #545 A failed Log read says nothing
+- Where: GTK `log/imp.rs` `read_sessions` and Android `ui.rs` `load_log_page` log a failed read and show an empty page with Load more hidden, but no message ("No sessions yet"). Found in log-writes' review (2026-11-29).
+- Scenario: the database is locked when the Log opens: the empty state, as if every session were gone.
+- Fix: the failure message on the Log page in both apps. Same class: #365, #527.
+
 ## Bugs that wait for a refactor
 
 Each is fixed in the REFACTORING package that rewrites its code, not before (2026-11-11). Under each package, the refactor item that covers it.

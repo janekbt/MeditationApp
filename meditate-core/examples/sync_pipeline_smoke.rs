@@ -88,7 +88,7 @@ fn round_3_tombstone_propagation() {
     Sync::new(&laptop, &nc, "Meditate", smoke_sounds_dir(), smoke_sounds_dir()).sync().unwrap();
     assert_eq!(meditate_core::db::list_sessions_from_db(&laptop).unwrap().len(), 1);
 
-    phone.delete_session(phone_session_id).unwrap();
+    phone.delete_sessions(&[phone_session_id]).unwrap();
     Sync::new(&phone, &nc, "Meditate", smoke_sounds_dir(), smoke_sounds_dir()).sync().unwrap();
     println!("Phone synced after delete; remote has the tombstone event");
 

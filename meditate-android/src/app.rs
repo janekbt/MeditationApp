@@ -1178,8 +1178,17 @@ mod log_feed_tests {
         assert!(slint.contains("if root.log-shows-list : Flickable {"));
         // A delete's commit leaves Load more alone, as on the laptop.
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        let at = lib.find("fn commit_pending_deletes(").unwrap();
-        assert!(!lib[at..at + lib[at..].find("\n}\n").unwrap()].contains("set_log_has_more"));
+        let fn_body = |sig: &str| { let at = lib.find(sig).unwrap(); &lib[at..at + lib[at..].find("\n}\n").unwrap()] };
+        assert!(!fn_body("fn commit_pending_deletes(").contains("set_log_has_more"));
+        // Load more as core says, also after a save's re-read of every
+        // loaded row.
+        assert!(fn_body("fn load_log_page(").contains("meditate_core::db::log_page_from_db(&db, &filter, limit)"));
+        for sig in ["fn reload_log_feed(", "fn extend_log_feed("] {
+            assert!(fn_body(sig).contains("let (rows, more) = load_log_page("), "{sig}");
+            assert!(fn_body(sig).contains("ui.set_log_has_more(more);"), "{sig}");
+        }
+        // A failed read is an empty page: no rows of another filter stay.
+        assert!(fn_body("fn reload_log_feed(").contains("    );\n    *loaded.borrow_mut() = rows;"));
     }
 
     #[test]
@@ -5940,7 +5949,9 @@ mod tests {
         let at = code.find("fn commit_pending_deletes(").unwrap();
         let commit = &code[at..at + code[at..].find("\n}\n").unwrap()];
         assert!(!commit.contains("batch stays queued"), "no database counts as a failure");
-        assert!(commit.contains("deleted.contains(id)"), "only deleted rows leave the Log");
+        assert_eq!(commit.matches("delete_sessions(&ids)").count(), 1, "all in one write (#335)");
+        assert!(!commit.contains("delete_sessions(&["), "no delete per row");
+        assert!(commit.contains("if deleted {"), "only deleted rows leave the Log");
         assert!(commit.contains("show_notice_when_free(") && commit.contains("invoke_delete_failed()"));
         let at = code.find("fn show_notice_when_free(").expect("a deferred notice");
         let when_free = &code[at..at + code[at..].find("\n}\n").unwrap()];
@@ -5952,16 +5963,18 @@ mod tests {
         // #78: the Timer page's streak line (set by refresh_stats)
         // follows a saved, edited or undone session at once.
         let code = ui_code();
-        let reset = "reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);";
-        let follows = |part: &str, what: &str| {
+        let follows = |part: &str, reset: &str, what: &str| {
             let at = part.find(reset).unwrap_or_else(|| panic!("{what}: no Log reset"));
             assert!(part[at + reset.len()..].trim_start().starts_with("refresh_stats(&ui);"), "{what}");
         };
-        follows(handler(&code, "save_tap"), "Save");
-        follows(handler(&code, "edit_save_tap"), "Edit");
+        let reset = "reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);";
+        follows(handler(&code, "save_tap"), reset, "Save");
+        // The Log's own dialog keeps the loaded pages (#334).
+        let reread = "reload_log_feed(&ui, &loaded_log_sessions, &pending_deletes, (loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE));";
+        follows(handler(&code, "edit_save_tap"), reread, "Edit");
         let undo = handler(&code, "snackbar_action_tap");
         let recovery = &undo[undo.find("U::Recovery(").unwrap()..];
-        follows(&recovery[..recovery[1..].find("U::").unwrap()], "Recovery Undo");
+        follows(&recovery[..recovery[1..].find("U::").unwrap()], reset, "Recovery Undo");
     }
 
     #[test]
