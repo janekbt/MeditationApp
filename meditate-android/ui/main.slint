@@ -118,17 +118,20 @@ export global Tr {
     // Sync indicator tooltips
     public pure function syncing() -> string { return @tr("Syncing with Nextcloud…"); }
     public pure function sync-failed() -> string { return @tr("Last sync failed"); }
-    public pure function not-uploaded() -> string { return @tr("Some files weren't uploaded"); }
+    public pure function not-synced() -> string { return @tr("Some files weren't synced"); }
     public pure function reason-server(status: int) -> string { return @tr("Server error ({})", status); }
     public pure function reason-redirected() -> string { return @tr("The server redirected the address"); }
     public pure function reason-unreadable() -> string { return @tr("The server's reply can't be read"); }
     public pure function reason-database() -> string { return @tr("Local database error"); }
     public pure function reason-local-file() -> string { return @tr("A file couldn't be saved on this device"); }
     public pure function reason-keyring() -> string { return @tr("The password couldn't be read"); }
-    public pure function upload-too-large-to-sync(name: string) -> string { return @tr("{}: too large to sync", name); }
-    public pure function upload-too-large-for-server(name: string) -> string { return @tr("{}: too large for the server", name); }
-    public pure function upload-server-full(name: string) -> string { return @tr("{}: the server is full", name); }
-    public pure function upload-refused(name: string, status: int) -> string { return @tr("{0}: refused by the server ({1})", name, status); }
+    public pure function file-too-large-to-sync(name: string) -> string { return @tr("{}: too large to sync", name); }
+    public pure function file-too-large-for-server(name: string) -> string { return @tr("{}: too large for the server", name); }
+    public pure function file-server-full(name: string) -> string { return @tr("{}: the server is full", name); }
+    public pure function file-too-large-to-download(name: string) -> string { return @tr("{}: too large to download", name); }
+    public pure function file-unreadable(name: string) -> string { return @tr("{}: can't be read on this device", name); }
+    public pure function file-not-saved(name: string) -> string { return @tr("{}: couldn't be saved on this device", name); }
+    public pure function file-refused(name: string, status: int) -> string { return @tr("{0}: refused by the server ({1})", name, status); }
     public pure function sync-waiting-first() -> string { return @tr("Sync configured (waiting for first run)"); }
     public pure function sync-needs-password() -> string { return @tr("No password saved"); }
     public pure function synced-just-now() -> string { return @tr("Synced just now"); }

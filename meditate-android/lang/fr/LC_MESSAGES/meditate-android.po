@@ -1019,6 +1019,15 @@ msgstr "{} : trop volumineux pour le serveur"
 msgid "{}: the server is full"
 msgstr "{} : le serveur est plein"
 
+msgid "{}: too large to download"
+msgstr "{} : trop volumineux pour le téléchargement"
+
+msgid "{}: can't be read on this device"
+msgstr "{} : illisible sur cet appareil"
+
+msgid "{}: couldn't be saved on this device"
+msgstr "{} : impossible d'enregistrer sur cet appareil"
+
 msgid "{0}: refused by the server ({1})"
 msgstr "{0} : refusé par le serveur ({1})"
 
@@ -1207,8 +1216,8 @@ msgstr "Enregistrée comme nouvelle cloche, vos préréglages gardent l'ancienne
 msgid "Last sync failed"
 msgstr "La dernière synchronisation a échoué"
 
-msgid "Some files weren't uploaded"
-msgstr "Certains fichiers n'ont pas été envoyés"
+msgid "Some files weren't synced"
+msgstr "Certains fichiers n'ont pas été synchronisés"
 
 msgid "No password saved"
 msgstr "Aucun mot de passe enregistré"

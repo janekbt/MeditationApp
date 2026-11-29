@@ -814,10 +814,10 @@ impl MeditateWindow {
                 self.show_idle_icon("dialog-warning-symbolic", "warning");
                 (gettext("Last sync failed"), reason.map(failure_reason_text).unwrap_or_default())
             }
-            SyncIndicatorState::NotUploaded(files) => {
+            SyncIndicatorState::NotSynced(files) => {
                 self.show_idle_icon("dialog-warning-symbolic", "warning");
-                let lines: Vec<String> = files.iter().map(not_uploaded_line).collect();
-                (gettext("Some files weren't uploaded"), lines.join("\n"))
+                let lines: Vec<String> = files.iter().map(not_synced_line).collect();
+                (gettext("Some files weren't synced"), lines.join("\n"))
             }
             SyncIndicatorState::NeedsPassword => {
                 self.show_idle_icon("dialog-warning-symbolic", "warning");
@@ -894,14 +894,17 @@ fn sync_indicator_state_now(
 /// localise the count words; gettext takes care of that via the
 /// surrounding translatable templates. The bucket decision lives in
 /// `meditate_core::format::synced_ago_key`.
-/// One refused upload, as the status lists it.
-fn not_uploaded_line(file: &meditate_core::sync::indicator::NotUploaded) -> String {
-    use meditate_core::sync::uploads::UploadRefusal;
+/// One file that wasn't synced, as the status lists it.
+fn not_synced_line(file: &meditate_core::sync::indicator::NotSynced) -> String {
+    use meditate_core::sync::uploads::SyncRefusal;
     match file.reason {
-        UploadRefusal::TooLargeToSync => gettext("{name}: too large to sync"),
-        UploadRefusal::TooLargeForServer => gettext("{name}: too large for the server"),
-        UploadRefusal::ServerFull => gettext("{name}: the server is full"),
-        UploadRefusal::Refused(status) => {
+        SyncRefusal::TooLargeToSync => gettext("{name}: too large to sync"),
+        SyncRefusal::TooLargeForServer => gettext("{name}: too large for the server"),
+        SyncRefusal::ServerFull => gettext("{name}: the server is full"),
+        SyncRefusal::TooLargeToDownload => gettext("{name}: too large to download"),
+        SyncRefusal::Unreadable => gettext("{name}: can't be read on this device"),
+        SyncRefusal::NotSaved => gettext("{name}: couldn't be saved on this device"),
+        SyncRefusal::Refused(status) => {
             gettext("{name}: refused by the server ({status})").replace("{status}", &status.to_string())
         }
     }

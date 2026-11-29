@@ -48,6 +48,15 @@ impl Database {
         Ok(())
     }
 
+    /// Drop audio file `uuid` from both audio trackers.
+    pub(crate) fn forget_known_remote(&self, uuid: &str) -> Result<()> {
+        for known in [Known::Sounds, Known::GuidedFiles] {
+            let (table, column) = known.table_and_column();
+            self.conn.execute(&format!("DELETE FROM {table} WHERE {column} = ?1"), params![uuid])?;
+        }
+        Ok(())
+    }
+
     /// Clear tracker `known`: on an account swap (the old uuids belong
     /// to another store) and before pushing local data again after
     /// "remote data lost".

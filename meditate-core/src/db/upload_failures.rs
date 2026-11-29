@@ -1,7 +1,8 @@
-//! `upload_failures`: one row per audio file whose upload failed. Only
+//! `upload_failures`: one row per audio file whose upload (or download) failed. Only
 //! `sync::uploads` calls these outside tests; it owns what a row means.
 //! A row of a file the trackers know as uploaded doesn't count (26.11.1,
-//! which ignores the table, may have uploaded it meanwhile).
+//! which ignores the table, may have uploaded it meanwhile); recording a
+//! failure (`uploads::fail`) drops the file from the trackers.
 
 use rusqlite::params;
 

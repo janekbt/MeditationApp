@@ -163,7 +163,8 @@ fn timestamp() -> String {
 
 /// Rewrite `path` to contain only its last `max_lines` lines. No-op if
 /// the file doesn't exist yet or is already small enough. Writes via a
-/// `.tmp` sibling + rename so a kill mid-trim doesn't corrupt the log.
+/// `.tmp` sibling + rename so a kill mid-trim doesn't corrupt the log,
+/// keeping the log's 0600.
 fn trim_to_tail(path: &Path, max_lines: usize) {
     let Ok(file) = File::open(path) else { return; };
     let lines: Vec<String> = BufReader::new(file)
@@ -174,14 +175,12 @@ fn trim_to_tail(path: &Path, max_lines: usize) {
         return;
     }
     let keep_from = lines.len() - max_lines;
-    let tmp = path.with_extension("log.tmp");
-    let Ok(mut out) = File::create(&tmp) else { return; };
-    for line in &lines[keep_from..] {
-        if writeln!(out, "{line}").is_err() {
-            return;
-        }
-    }
-    let _ = std::fs::rename(&tmp, path);
+    let _ = crate::data_io::write_atomically(path, ".tmp", |out| {
+        // Before any line: a log an older trim left at 0644 gets private again.
+        #[cfg(unix)]
+        let _ = out.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
+        lines[keep_from..].iter().try_for_each(|line| writeln!(out, "{line}"))
+    });
 }
 
 fn install_panic_hook() {
@@ -253,6 +252,21 @@ mod tests {
         assert_eq!(kept_lines.len(), 10);
         assert_eq!(kept_lines[0], "line 40");
         assert_eq!(kept_lines[9], "line 49");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn trimming_keeps_the_log_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.log");
+        std::fs::write(&path, "line\n".repeat(20)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        // As an older release left a log it trimmed.
+        trim_to_tail(&path, 10);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "line\n".repeat(10));
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no temporary file left");
     }
 
     #[test]

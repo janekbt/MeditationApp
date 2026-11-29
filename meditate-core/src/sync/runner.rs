@@ -526,7 +526,7 @@ mod tests {
         sync_once(&db, dir.path(), &server).unwrap();
         assert!(matches!(
             state_from_db(&db, false),
-            SyncIndicatorState::NotUploaded(files) if files.len() == 1 && files[0].name == "Gong"
+            SyncIndicatorState::NotSynced(files) if files.len() == 1 && files[0].name == "Gong"
         ));
         sync_once(&db, dir.path(), &server).unwrap();
         assert_eq!(sound_puts.get(), 2, "later syncs don't send it");

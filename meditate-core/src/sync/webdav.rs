@@ -151,11 +151,29 @@ pub trait WebDav {
     /// exceeding the cap surfaces `ResponseTooLarge { limit }`
     /// without buffering the rest. `NotFound` for missing paths.
     /// Each caller picks its own cap from the kind of body it
-    /// expects (event-bundle JSON vs custom-sound audio).
-    fn get(&self, path: &str, max_bytes: u64) -> WebDavResult<Vec<u8>>;
+    /// expects (event-bundle JSON, the manifest); audio goes through
+    /// `get_to`.
+    fn get(&self, path: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> {
+        let mut body = Vec::new();
+        self.get_to(path, max_bytes, &mut body)?.map_err(network)?;
+        Ok(body)
+    }
+
+    /// `get`, written into `out` as it arrives (audio files). The inner
+    /// result is `out`'s: a write error is the caller's, not the network's.
+    fn get_to(&self, path: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>>;
 
     /// Upload `body` to `path`, creating or overwriting.
     fn put(&self, path: &str, body: &[u8]) -> WebDavResult<()>;
+
+    /// Upload the whole of `file`, from its start. Doubles read it and
+    /// `put` it; the real client streams it.
+    fn put_file(&self, path: &str, file: &std::fs::File) -> WebDavResult<()> {
+        use std::io::{Read, Seek};
+        let (mut file, mut body) = (file, Vec::new());
+        file.rewind().and_then(|()| file.read_to_end(&mut body)).map_err(network)?;
+        self.put(path, &body)
+    }
 
     /// Create a new collection (directory). Servers answer 405 (some
     /// 409) when it exists; the caller reads that.
@@ -237,18 +255,18 @@ impl HttpWebDav {
     /// Send one request with Basic auth and turn every answer that isn't
     /// a 2xx into its `WebDavError`. A 429 is waited out here, for every
     /// verb but DELETE: a delete is always a best-effort cleanup, and
-    /// compaction's fifty would each wait.
-    fn send(
+    /// compaction's fifty would each wait. `body` builds each try's body.
+    fn send<B: ureq::AsSendBody>(
         &self,
         method: &str,
         path: &str,
         headers: &[(&str, &str)],
-        body: impl ureq::AsSendBody + Copy,
+        body: impl Fn() -> std::io::Result<B>,
     ) -> WebDavResult<Response> {
         let mut tries = 0;
         loop {
             tries += 1;
-            match self.send_once(method, path, headers, body) {
+            match self.send_once(method, path, headers, body().map_err(network)?) {
                 Err(WebDavError::RateLimited { retry_after }) if method != "DELETE" => {
                     let Some(wait) = rate_limit_wait(tries, retry_after) else {
                         crate::diag::log("sync.rate_limit", &format!("gave up {method} after {tries} tries, retry_after={retry_after:?}"));
@@ -296,33 +314,51 @@ impl HttpWebDav {
 }
 
 impl WebDav for HttpWebDav {
-    fn get(&self, path: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> {
-        let resp = self.send("GET", path, &[], ())?;
-        // `take(max_bytes + 1)` lets us detect overflow: a body
-        // at-or-under the cap fits in `max_bytes` bytes; a body OVER the
-        // cap reads exactly `max_bytes + 1`. Bailing here keeps the
-        // in-memory allocation bounded even when a malicious server
-        // claims a small Content-Length and then streams gigabytes.
-        let cap = max_bytes.saturating_add(1);
-        let mut body = Vec::new();
-        resp.into_body().into_reader()
-            .take(cap)
-            .read_to_end(&mut body)
-            .map_err(network)?;
-        if body.len() as u64 > max_bytes {
+    fn get_to(&self, path: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> {
+        let resp = self.send("GET", path, &[], || Ok(()))?;
+        let body = resp.into_body();
+        // Announced too big: refuse before a byte of it is read.
+        if body.content_length().is_some_and(|n| n > max_bytes) {
             return Err(WebDavError::ResponseTooLarge { limit: max_bytes });
         }
-        Ok(body)
+        // Counted as it arrives: a server that announces less (or
+        // nothing) and streams gigabytes is cut off past the cap, and
+        // nothing past the cap reaches `out`.
+        let (mut reader, mut buf, mut copied) = (body.into_reader(), vec![0; 64 * 1024], 0u64);
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) => return Ok(Ok(())),
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(network(e)),
+            };
+            copied += n as u64;
+            if copied > max_bytes {
+                return Err(WebDavError::ResponseTooLarge { limit: max_bytes });
+            }
+            if let Err(e) = out.write_all(&buf[..n]) {
+                return Ok(Err(e));
+            }
+        }
     }
 
     fn put(&self, path: &str, body: &[u8]) -> WebDavResult<()> {
-        self.send("PUT", path, &[], body).map(drain_response_body)
+        self.send("PUT", path, &[], || Ok(body)).map(drain_response_body)
+    }
+
+    fn put_file(&self, path: &str, file: &std::fs::File) -> WebDavResult<()> {
+        // Streamed, from its start on every try: a 429 may come after part of it was sent.
+        self.send("PUT", path, &[], || {
+            let mut file = file;
+            std::io::Seek::rewind(&mut file).map(|()| file)
+        })
+        .map(drain_response_body)
     }
 
     fn mkcol(&self, path: &str) -> WebDavResult<()> {
         // A folder path: nginx answers 409 to one without the slash.
         let path = format!("{}/", path.trim_end_matches('/'));
-        self.send("MKCOL", &path, &[], ()).map(drain_response_body)
+        self.send("MKCOL", &path, &[], || Ok(())).map(drain_response_body)
     }
 
     fn move_to(&self, from: &str, to: &str) -> WebDavResult<()> {
@@ -333,11 +369,11 @@ impl WebDav for HttpWebDav {
         // as the success case. The header takes the percent-encoded
         // form: header bytes outside ASCII are refused ("Übungen").
         let destination = self.url(to);
-        self.send("MOVE", from, &[("Destination", &destination)], ()).map(drain_response_body)
+        self.send("MOVE", from, &[("Destination", &destination)], || Ok(())).map(drain_response_body)
     }
 
     fn delete(&self, path: &str) -> WebDavResult<()> {
-        self.send("DELETE", path, &[], ()).map(drain_response_body)
+        self.send("DELETE", path, &[], || Ok(())).map(drain_response_body)
     }
 
     fn list_collection(&self, path: &str) -> WebDavResult<Vec<String>> {
@@ -350,7 +386,7 @@ impl WebDav for HttpWebDav {
             "PROPFIND",
             path,
             &[("Depth", "1"), ("Content-Type", "application/xml")],
-            BODY,
+            || Ok(BODY),
         )?;
         // 10 MB, lossy UTF-8.
         let body = resp.body_mut().read_to_string().map_err(network)?;
@@ -839,6 +875,91 @@ mod tests {
         let client = HttpWebDav::new(&server.url(), "u", "p");
         assert_eq!(client.get("/big.ogg", u64::MAX).unwrap().len(), size);
         mock.assert();
+    }
+
+    #[test]
+    fn get_to_writes_a_body_over_ten_megabytes() {
+        let size = 11 * 1024 * 1024;
+        let mut server = mockito::Server::new();
+        let mock = server.mock("GET", "/big.ogg").with_status(200).with_body(vec![7u8; size]).create();
+        let client = HttpWebDav::new(&server.url(), "u", "p");
+        let mut file = tempfile::tempfile().unwrap();
+        client.get_to("/big.ogg", u64::MAX, &mut file).unwrap().unwrap();
+        assert_eq!(file.metadata().unwrap().len(), size as u64);
+        mock.assert();
+    }
+
+    /// The silent server announces 10 bytes and sends none: reading
+    /// them would wait for the read timeout.
+    #[test]
+    fn a_body_announced_over_the_cap_is_not_read() {
+        let (url, _) = silent_after_headers_server(0);
+        let client = HttpWebDav::with_read_timeout(&url, "u", "p", Duration::from_secs(5));
+        let started = std::time::Instant::now();
+        let err = client.get_to("/a.ogg", 9, &mut Vec::new()).unwrap_err();
+        assert_matches!(err, WebDavError::ResponseTooLarge { limit: 9 });
+        assert!(started.elapsed() < Duration::from_secs(2), "waited {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_chunked_body_over_the_cap_is_cut_off() {
+        let mut server = mockito::Server::new();
+        let mock = server.mock("GET", "/a.ogg")
+            .with_status(200)
+            .with_chunked_body(|w| std::io::Write::write_all(w, &[7u8; 20]))
+            .create();
+        let client = HttpWebDav::new(&server.url(), "u", "p");
+        let mut out = Vec::new();
+        let err = client.get_to("/a.ogg", 9, &mut out).unwrap_err();
+        assert_matches!(err, WebDavError::ResponseTooLarge { limit: 9 });
+        assert!(out.len() <= 9, "nothing past the cap is written: {}", out.len());
+        mock.assert();
+    }
+
+    /// A full disk is this device's problem, not the network's.
+    #[test]
+    fn a_write_error_is_the_callers() {
+        struct Full;
+        impl std::io::Write for Full {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> { Err(std::io::ErrorKind::StorageFull.into()) }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let mut server = mockito::Server::new();
+        let mock = server.mock("GET", "/a.ogg").with_status(200).with_body("AUDIO").create();
+        let client = HttpWebDav::new(&server.url(), "u", "p");
+        let written = client.get_to("/a.ogg", 100, &mut Full).expect("the server's part went fine");
+        assert_eq!(written.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        mock.assert();
+    }
+
+    fn file_with(bytes: &[u8]) -> std::fs::File {
+        use std::io::{Seek, Write};
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(bytes).unwrap();
+        file.rewind().unwrap();
+        file
+    }
+
+    #[test]
+    fn put_file_sends_the_file() {
+        let mut server = mockito::Server::new();
+        let mock = server.mock("PUT", "/a.ogg")
+            .match_header("content-length", "5").match_body("AUDIO").with_status(201).create();
+        let client = HttpWebDav::new(&server.url(), "u", "p");
+        client.put_file("/a.ogg", &file_with(b"AUDIO")).unwrap();
+        mock.assert();
+    }
+
+    #[test]
+    fn a_rate_limited_file_upload_is_sent_again_whole() {
+        let mut server = mockito::Server::new();
+        let limited = server.mock("PUT", "/a.ogg")
+            .with_status(429).with_header("retry-after", "0").expect(1).create();
+        let taken = server.mock("PUT", "/a.ogg").match_body("AUDIO").with_status(201).expect(1).create();
+        let client = HttpWebDav::new(&server.url(), "u", "p");
+        client.put_file("/a.ogg", &file_with(b"AUDIO")).unwrap();
+        limited.assert();
+        taken.assert();
     }
 
     // ── Server text stays out of the sync status (#173) ──────────────────

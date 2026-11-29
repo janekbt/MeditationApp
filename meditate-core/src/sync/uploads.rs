@@ -14,10 +14,17 @@ const KEY_REFUSED_UPLOADS: &str = "refused_uploads";
 
 /// The status of an upload over the size sync carries.
 pub(crate) const TOO_LARGE_TO_SYNC: u16 = 0;
+/// A download over the size sync carries.
+pub(crate) const TOO_LARGE_TO_DOWNLOAD: u16 = 1;
+/// An upload of a file this device can't open.
+pub(crate) const UNREADABLE: u16 = 2;
+/// A download this device couldn't save (a full disk).
+pub(crate) const NOT_SAVED: u16 = 3;
 
-/// Why an audio file wasn't uploaded. Deserialized from 26.11's list.
+/// Why an audio file wasn't synced. Deserialized from 26.11's list of
+/// refused uploads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-pub enum UploadRefusal {
+pub enum SyncRefusal {
     /// Over the size sync carries (a guided file imported before the
     /// import refused such files).
     TooLargeToSync,
@@ -25,14 +32,23 @@ pub enum UploadRefusal {
     TooLargeForServer,
     /// 507: the account's storage is full.
     ServerFull,
+    /// A file on the server over the size sync carries.
+    TooLargeToDownload,
+    /// This device can't open its own file.
+    Unreadable,
+    /// This device couldn't save the downloaded file.
+    NotSaved,
     /// Any other status the server answered the upload with.
     Refused(u16),
 }
 
-impl UploadRefusal {
+impl SyncRefusal {
     fn from_status(status: u16) -> Self {
         match status {
             TOO_LARGE_TO_SYNC => Self::TooLargeToSync,
+            TOO_LARGE_TO_DOWNLOAD => Self::TooLargeToDownload,
+            UNREADABLE => Self::Unreadable,
+            NOT_SAVED => Self::NotSaved,
             413 => Self::TooLargeForServer,
             507 => Self::ServerFull,
             other => Self::Refused(other),
@@ -42,6 +58,9 @@ impl UploadRefusal {
     fn status(self) -> u16 {
         match self {
             Self::TooLargeToSync => TOO_LARGE_TO_SYNC,
+            Self::TooLargeToDownload => TOO_LARGE_TO_DOWNLOAD,
+            Self::Unreadable => UNREADABLE,
+            Self::NotSaved => NOT_SAVED,
             Self::TooLargeForServer => 413,
             Self::ServerFull => 507,
             Self::Refused(status) => status,
@@ -51,7 +70,7 @@ impl UploadRefusal {
 
 /// Whether an answer refuses the file for good, so it is parked at once.
 fn lasting(status: u16) -> bool {
-    matches!(status, TOO_LARGE_TO_SYNC | 507) || (400..500).contains(&status) && !matches!(status, 400 | 404 | 408 | 409 | 423 | 429)
+    matches!(status, TOO_LARGE_TO_SYNC | TOO_LARGE_TO_DOWNLOAD | UNREADABLE | 507) || (400..500).contains(&status) && !matches!(status, 400 | 404 | 408 | 409 | 423 | 429)
 }
 
 fn parked(status: u16, syncs: i64) -> bool {
@@ -64,7 +83,7 @@ pub(crate) fn adopt_old_list(db: &Database) -> Result<()> {
     #[derive(serde::Deserialize)]
     struct Refused {
         uuid: String,
-        reason: UploadRefusal,
+        reason: SyncRefusal,
     }
     if db.get_sync_state(KEY_REFUSED_UPLOADS, "")?.is_empty() {
         return Ok(());
@@ -89,13 +108,22 @@ pub(crate) fn current_sync(db: &Database) -> Result<i64> {
     Ok(db.get_sync_state(KEY_SYNC_NO, "0")?.parse().unwrap_or(0))
 }
 
-/// Why the push doesn't send a file now.
+/// Why a sync doesn't send or fetch a file now.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Skip {
     Parked,
-    /// It failed in this sync already, with this status: not sent
-    /// again, not counted again, but the sync still fails with it.
+    /// It failed in this sync already, with this status: not tried
+    /// again, not counted again, but the sync still fails with it
+    /// (`error`).
     FailedThisSync(u16),
+}
+
+/// The error a failure recorded earlier in this sync stands for.
+pub(crate) fn error(status: u16) -> crate::sync::SyncError {
+    match status {
+        NOT_SAVED => crate::sync::SyncError::LocalFile("a file couldn't be saved earlier in this sync".into()),
+        status => crate::sync::webdav::WebDavError::from_status(status, None, "").into(),
+    }
 }
 
 pub(crate) fn skip(db: &Database, uuid: &str, sync_no: i64) -> Result<Option<Skip>> {
@@ -108,9 +136,14 @@ pub(crate) fn skip(db: &Database, uuid: &str, sync_no: i64) -> Result<Option<Ski
     }))
 }
 
-/// Count a failed upload; true when the file is parked now.
+/// Count a failed upload or download; true when the file is parked
+/// now. The file stops counting as known: this device can't vouch for
+/// the server's copy, and a known row would hide the failure.
 pub(crate) fn fail(db: &Database, uuid: &str, status: u16, sync_no: i64) -> Result<bool> {
+    let tx = db.tx()?;
+    db.forget_known_remote(uuid)?;
     let syncs = db.record_upload_failure(uuid, status, sync_no)?;
+    tx.commit()?;
     Ok(parked(status, syncs))
 }
 
@@ -124,11 +157,11 @@ pub(crate) fn succeeded(db: &Database, known: Known, uuid: &str) -> Result<()> {
 
 /// The parked files whose file is still here, as `(uuid, name, why)`:
 /// what the status lists and what Sync Now releases.
-pub(crate) fn listed(db: &Database) -> Result<Vec<(String, String, UploadRefusal)>> {
+pub(crate) fn listed(db: &Database) -> Result<Vec<(String, String, SyncRefusal)>> {
     Ok(db.upload_failures()?
         .into_iter()
         .filter(|(_, status, syncs, _)| parked(*status, *syncs))
-        .filter_map(|(uuid, status, _, name)| Some((uuid, name?, UploadRefusal::from_status(status))))
+        .filter_map(|(uuid, status, _, name)| Some((uuid, name?, SyncRefusal::from_status(status))))
         .collect())
 }
 
@@ -144,11 +177,11 @@ pub(crate) fn forget_all(db: &Database) -> Result<()> {
 
 /// Every parked file, listed or not, by uuid.
 #[cfg(test)]
-pub(crate) fn parked_files(db: &Database) -> Result<Vec<(String, UploadRefusal)>> {
+pub(crate) fn parked_files(db: &Database) -> Result<Vec<(String, SyncRefusal)>> {
     let mut parked_files: Vec<_> = db.upload_failures()?
         .into_iter()
         .filter(|(_, status, syncs, _)| parked(*status, *syncs))
-        .map(|(uuid, status, ..)| (uuid, UploadRefusal::from_status(status)))
+        .map(|(uuid, status, ..)| (uuid, SyncRefusal::from_status(status)))
         .collect();
     parked_files.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(parked_files)
@@ -177,7 +210,7 @@ mod tests {
         assert_eq!(skip(&db, "s", 2).unwrap(), None);
         assert!(fail(&db, "s", 504, 2).unwrap());
         assert_eq!(skip(&db, "s", 3).unwrap(), Some(Skip::Parked));
-        assert_eq!(parked_files(&db).unwrap(), [("s".to_string(), UploadRefusal::Refused(504))]);
+        assert_eq!(parked_files(&db).unwrap(), [("s".to_string(), SyncRefusal::Refused(504))]);
     }
 
     #[test]
@@ -193,17 +226,17 @@ mod tests {
         assert_eq!(
             parked_files(&db).unwrap(),
             [
-                ("g1".to_string(), UploadRefusal::TooLargeForServer),
-                ("s1".to_string(), UploadRefusal::Refused(503)),
-                ("s2".to_string(), UploadRefusal::TooLargeToSync),
+                ("g1".to_string(), SyncRefusal::TooLargeForServer),
+                ("s1".to_string(), SyncRefusal::Refused(503)),
+                ("s2".to_string(), SyncRefusal::TooLargeToSync),
             ],
         );
         assert_eq!(skip(&db, "s1", current_sync(&db).unwrap() + 1).unwrap(), Some(Skip::Parked));
         assert_eq!(db.get_sync_state("refused_uploads", "").unwrap(), "", "moved once");
-        use crate::sync::indicator::{state_from_db, sync_now, NotUploaded, SyncIndicatorState};
+        use crate::sync::indicator::{state_from_db, sync_now, NotSynced, SyncIndicatorState};
         assert_eq!(
             state_from_db(&db, false),
-            SyncIndicatorState::NotUploaded(vec![NotUploaded { name: "Retreat talk".into(), reason: UploadRefusal::TooLargeForServer }]),
+            SyncIndicatorState::NotSynced(vec![NotSynced { name: "Retreat talk".into(), reason: SyncRefusal::TooLargeForServer }]),
             "the status lists it",
         );
         sync_now(&db).unwrap();
@@ -224,5 +257,15 @@ mod tests {
         }
         let db = Database::open(&path).unwrap();
         assert_eq!(parked_files(&db).unwrap(), []);
+    }
+
+    /// This device uploaded it once; the server's copy was replaced by
+    /// one over the cap since.
+    #[test]
+    fn a_download_too_large_shows_for_a_file_uploaded_from_here() {
+        let db = Database::open_in_memory().unwrap();
+        db.record_known_remote(Known::GuidedFiles, "g").unwrap();
+        fail(&db, "g", TOO_LARGE_TO_DOWNLOAD, 1).unwrap();
+        assert_eq!(parked_files(&db).unwrap(), [("g".to_string(), SyncRefusal::TooLargeToDownload)]);
     }
 }

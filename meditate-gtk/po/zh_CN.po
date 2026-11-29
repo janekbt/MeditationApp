@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 21:48+0100\n"
+"POT-Creation-Date: 2026-11-29 09:51+0100\n"
 "PO-Revision-Date: 2026-04-20 18:32+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: Simplified Chinese\n"
@@ -1748,8 +1748,8 @@ msgid "Last sync failed"
 msgstr "上次同步失败"
 
 #: src/window/imp.rs:820
-msgid "Some files weren't uploaded"
-msgstr "部分文件未上传"
+msgid "Some files weren't synced"
+msgstr "部分文件未同步"
 
 #: src/window/imp.rs:824
 msgid "No password saved"
@@ -1815,34 +1815,49 @@ msgstr "{name}：对服务器来说太大"
 msgid "{name}: the server is full"
 msgstr "{name}：服务器空间已满"
 
+#: src/window/imp.rs:904
+#, rust-format
+msgid "{name}: too large to download"
+msgstr "{name}：太大，无法下载"
+
 #: src/window/imp.rs:905
+#, rust-format
+msgid "{name}: can't be read on this device"
+msgstr "{name}：无法在此设备上读取"
+
+#: src/window/imp.rs:906
+#, rust-format
+msgid "{name}: couldn't be saved on this device"
+msgstr "{name}：无法保存到此设备"
+
+#: src/window/imp.rs:908
 #, rust-format
 msgid "{name}: refused by the server ({status})"
 msgstr "{name}：被服务器拒绝（{status}）"
 
-#: src/window/imp.rs:916
+#: src/window/imp.rs:919
 msgid "Synced just now"
 msgstr "刚刚同步"
 
-#: src/window/imp.rs:918
+#: src/window/imp.rs:921
 #, rust-format
 msgid "Synced 1 minute ago"
 msgid_plural "Synced {n} minutes ago"
 msgstr[0] "{n} 分钟前已同步"
 
-#: src/window/imp.rs:921
+#: src/window/imp.rs:924
 #, rust-format
 msgid "Synced 1 hour ago"
 msgid_plural "Synced {n} hours ago"
 msgstr[0] "{n} 小时前已同步"
 
-#: src/window/imp.rs:924
+#: src/window/imp.rs:927
 #, rust-format
 msgid "Synced 1 day ago"
 msgid_plural "Synced {n} days ago"
 msgstr[0] "{n} 天前已同步"
 
-#: src/window/imp.rs:1253
+#: src/window/imp.rs:1256
 #, rust-format
 msgid "{rung} of {total}"
 msgstr "{rung}/{total}"

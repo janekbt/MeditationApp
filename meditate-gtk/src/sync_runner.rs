@@ -46,7 +46,7 @@ mod tests {
     #[test]
     fn refused_uploads_show_by_name_and_retry_sends_them_again() {
         let src = read("src/window/imp.rs");
-        assert!(src.contains("SyncIndicatorState::NotUploaded(files) => {"));
+        assert!(src.contains("SyncIndicatorState::NotSynced(files) => {"));
         assert!(src.contains(
             "StatusButton::SyncNow => {\n                            \
              let cleared = app.with_db(meditate_core::sync::indicator::sync_now);\n                            \

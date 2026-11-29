@@ -32,18 +32,19 @@ pub enum SyncIndicatorState {
     /// neutral foreground to avoid a blank period between
     /// "save credentials" and "first sync".
     OkNoTs,
-    /// Sync works, but these audio files weren't uploaded; automatic
-    /// syncs skip them until the user taps Retry.
-    NotUploaded(Vec<NotUploaded>),
+    /// Sync works, but these audio files weren't synced (not uploaded,
+    /// or too large to download); automatic syncs skip them until the
+    /// user taps Sync Now.
+    NotSynced(Vec<NotSynced>),
     /// No password is stored for the account, so no sync can start.
     NeedsPassword,
 }
 
-/// An audio file that wasn't uploaded, by its current name.
+/// An audio file that wasn't synced, by its current name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotUploaded {
+pub struct NotSynced {
     pub name: String,
-    pub reason: crate::sync::uploads::UploadRefusal,
+    pub reason: crate::sync::uploads::SyncRefusal,
 }
 
 /// Why the last sync failed, as the status names it. Each app
@@ -164,23 +165,23 @@ pub fn state_from_db(
         return SyncIndicatorState::Error { reason, data_lost };
     }
     if matches!(state, SyncIndicatorState::OkWithTs(_) | SyncIndicatorState::OkNoTs) {
-        let not_uploaded = not_uploaded(db);
-        if !not_uploaded.is_empty() {
-            return SyncIndicatorState::NotUploaded(not_uploaded);
+        let files = not_synced(db);
+        if !files.is_empty() {
+            return SyncIndicatorState::NotSynced(files);
         }
     }
     state
 }
 
-/// The parked uploads whose file is still here, by their name now.
-fn not_uploaded(db: &crate::db::Database) -> Vec<NotUploaded> {
+/// The parked files whose row is still here, by their name now.
+fn not_synced(db: &crate::db::Database) -> Vec<NotSynced> {
     crate::sync::uploads::listed(db)
         .unwrap_or_else(|e| {
-            crate::diag::log("sync.status", &format!("parked uploads unreadable: {e:?}"));
+            crate::diag::log("sync.status", &format!("parked files unreadable: {e:?}"));
             Vec::new()
         })
         .into_iter()
-        .map(|(_, name, reason)| NotUploaded { name, reason })
+        .map(|(_, name, reason)| NotSynced { name, reason })
         .collect()
 }
 
@@ -215,7 +216,7 @@ pub fn status_buttons(state: &SyncIndicatorState) -> &'static [StatusButton] {
         SyncIndicatorState::Syncing => &[Preferences],
         SyncIndicatorState::NeedsPassword => &[EnterPassword],
         SyncIndicatorState::Error { .. }
-        | SyncIndicatorState::NotUploaded(_)
+        | SyncIndicatorState::NotSynced(_)
         | SyncIndicatorState::OkWithTs(_)
         | SyncIndicatorState::OkNoTs => &[Preferences, SyncNow],
     }
@@ -229,7 +230,7 @@ mod tests {
     fn refused_uploads_show_by_name_until_retried() {
         // Skipping a refused file kept the status green while the file
         // was missing on every other device.
-        use crate::sync::{settings, uploads::{self, UploadRefusal}};
+        use crate::sync::{settings, uploads::{self, SyncRefusal}};
         let db = crate::db::Database::open_in_memory().unwrap();
         settings::set_nextcloud_account(&db, "https://cloud.example", "me").unwrap();
         let guide = "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a";
@@ -240,7 +241,7 @@ mod tests {
         let state = state_from_db(&db, false);
         assert_eq!(
             state,
-            SyncIndicatorState::NotUploaded(vec![NotUploaded { name: "Body scan".into(), reason: UploadRefusal::ServerFull }]),
+            SyncIndicatorState::NotSynced(vec![NotSynced { name: "Body scan".into(), reason: SyncRefusal::ServerFull }]),
         );
         assert_eq!(action_for(&state), SyncIndicatorAction::ShowStatus);
         assert_eq!(status_buttons(&state), [StatusButton::Preferences, StatusButton::SyncNow]);
@@ -266,7 +267,7 @@ mod tests {
         sync_now(&db).unwrap();
         assert_eq!(
             uploads::parked_files(&db).unwrap(),
-            [("deleted".to_string(), uploads::UploadRefusal::TooLargeForServer)],
+            [("deleted".to_string(), uploads::SyncRefusal::TooLargeForServer)],
             "the listed file goes up again, the unlisted one stays",
         );
     }

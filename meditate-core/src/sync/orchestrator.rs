@@ -50,19 +50,7 @@ struct CompactionManifest {
     swallowed: std::collections::BTreeSet<String>,
 }
 
-/// Per-GET in-memory cap for custom-sound pulls. 1 MB of headroom
-/// over the user-facing `MAX_CUSTOM_BELL_BYTES` (10 MB) so a
-/// precisely-sized file still passes the network cap and lands in
-/// the post-read size check below — which is the right place for
-/// the user-facing "this file is too big" toast, separate from the
-/// "the server tried to OOM us" security cap.
-const MAX_SOUND_GET_BYTES: u64 = 11 * 1024 * 1024;
-
 use crate::sound::MAX_CUSTOM_GUIDED_BYTES;
-
-/// Per-GET in-memory cap for guided-file pulls. Same +1 MB
-/// headroom-over-user-cap pattern as `MAX_SOUND_GET_BYTES`.
-const MAX_GUIDED_GET_BYTES: u64 = MAX_CUSTOM_GUIDED_BYTES + 1024 * 1024;
 
 #[derive(Debug)]
 pub enum SyncError {
@@ -109,15 +97,23 @@ impl From<DbError> for SyncError {
     fn from(e: DbError) -> Self { Self::Db(e) }
 }
 
+impl From<std::io::Error> for SyncError {
+    fn from(e: std::io::Error) -> Self { Self::LocalFile(e.to_string()) }
+}
+
 pub type SyncResult<T> = Result<T, SyncError>;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone)]
 pub struct PullStats {
     /// Number of NEW events fetched and applied this pull. Excludes
     /// remote files we already had locally.
     pub new_events: usize,
     /// Custom sound and guided audio files downloaded this pull.
     pub files_pulled: usize,
+    /// The first audio download that failed without parking its file
+    /// (a server error, a lost connection); the sync fails with it once
+    /// this device's changes went up.
+    pub failed_download: Option<WebDavError>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -220,7 +216,9 @@ impl<'a, W: WebDav> Sync<'a, W> {
     /// **Errors.**
     /// - `WebDavError::*` — transport failures (`Network`,
     ///   `Unauthorized`, `RateLimited`, ...). Recoverable: a later
-    ///   pull retries.
+    ///   pull retries. An audio download that fails without parking
+    ///   its file is not an error here: it is in
+    ///   `PullStats::failed_download`, for `sync_with_progress`.
     /// - `SyncError::RemoteDataLost` — we've previously synced
     ///   (known_remote_files non-empty) but the current listing
     ///   contains zero of those batch_uuids, meaning the user / a
@@ -341,22 +339,12 @@ impl<'a, W: WebDav> Sync<'a, W> {
         // referenced by newly-known rows: bell-sound bytes + guided-
         // meditation OGGs ride their own per-uuid transports gated
         // by separate known_remote_* dedup trackers.
-        let sounds_pulled = self.pull_custom_sound_files()?;
-        let guided_pulled = self.pull_custom_guided_files()?;
+        let (files_pulled, failed_download) = self.pull_files()?;
 
-        if count > 0 || sounds_pulled > 0 || guided_pulled > 0 {
-            crate::diag::log(
-                "sync.pull",
-                &format!(
-                    "ok events={count} sounds={sounds_pulled} \
-                     guided={guided_pulled}"
-                ),
-            );
+        if count > 0 || files_pulled > 0 {
+            crate::diag::log("sync.pull", &format!("ok events={count} files={files_pulled}"));
         }
-        Ok(PullStats {
-            new_events: count,
-            files_pulled: sounds_pulled + guided_pulled,
-        })
+        Ok(PullStats { new_events: count, files_pulled, failed_download })
     }
 
     /// Push the local pending event log to the remote as a single
@@ -412,7 +400,10 @@ impl<'a, W: WebDav> Sync<'a, W> {
         if pending.is_empty() {
             // No events, but custom audio binaries may still need to
             // ride up — try the file pushes and return zero events.
-            self.push_files()?;
+            let files = self.push_files()?;
+            if files > 0 {
+                crate::diag::log("sync.push", &format!("ok events=0 files={files}"));
+            }
             return Ok(PushStats::default());
         }
 
@@ -434,7 +425,7 @@ impl<'a, W: WebDav> Sync<'a, W> {
         // TCP RST mid-body therefore can't leave a half-written
         // batch file that the next pull would treat as a complete-
         // but-corrupt JSON.
-        put_atomic(self.webdav, &path, &body)?;
+        put_atomic(self.webdav, &path, |tmp| self.webdav.put(tmp, &body))?;
 
         // Atomically: mark every event in the batch synced, AND
         // record the batch_uuid as known so a future pull doesn't
@@ -450,17 +441,8 @@ impl<'a, W: WebDav> Sync<'a, W> {
 
         // Custom audio binaries ride up alongside the events batch;
         // each upload is recorded in its known_remote_* table at once.
-        let (sounds_pushed, guided_pushed) = self.push_files()?;
-
-        if pushed > 0 || sounds_pushed > 0 || guided_pushed > 0 {
-            crate::diag::log(
-                "sync.push",
-                &format!(
-                    "ok events={pushed} sounds={sounds_pushed} \
-                     guided={guided_pushed}"
-                ),
-            );
-        }
+        let files = self.push_files()?;
+        crate::diag::log("sync.push", &format!("ok events={pushed} files={files}"));
         Ok(PushStats { pushed })
     }
 
@@ -504,7 +486,14 @@ impl<'a, W: WebDav> Sync<'a, W> {
                 crate::diag::log("sync.compact", &format!("skipped: {e}"));
             }
         }
+        // A failed push wins: it keeps this device's changes off the server.
+        if let (Err(_), Some(failed)) = (&push, &pull_stats.failed_download) {
+            crate::diag::log("sync.pull", &format!("a download failed too: {failed}"));
+        }
         let push_stats = push?;
+        if let Some(failed) = pull_stats.failed_download {
+            return Err(failed.into());
+        }
         Ok(SyncStats {
             pulled: pull_stats.new_events,
             pushed: push_stats.pushed,
@@ -586,11 +575,7 @@ impl<'a, W: WebDav> Sync<'a, W> {
                 events.len(),
             ))
         })?;
-        put_atomic(
-            self.webdav,
-            &self.batch_path(min_lamport, &batch_uuid),
-            &body,
-        )?;
+        put_atomic(self.webdav, &self.batch_path(min_lamport, &batch_uuid), |tmp| self.webdav.put(tmp, &body))?;
         // Known immediately, so our own next pull neither re-GETs the
         // consolidated file nor trips the zero-match fail-safe.
         self.db.record_known_remote(Known::Files, &batch_uuid)?;
@@ -608,11 +593,7 @@ impl<'a, W: WebDav> Sync<'a, W> {
                     "can't serialise compaction manifest: {e}"
                 ))
             })?;
-        put_atomic(
-            self.webdav,
-            &manifest_path,
-            &manifest_body,
-        )?;
+        put_atomic(self.webdav, &manifest_path, |tmp| self.webdav.put(tmp, &manifest_body))?;
 
         let merged = self.delete_batches(&batches).0;
         crate::diag::log(
@@ -677,30 +658,45 @@ impl<'a, W: WebDav> Sync<'a, W> {
         }
     }
 
-    fn sounds_dir_remote(&self) -> String {
-        format!("{}/sounds", self.base_path)
+    /// Every custom audio file of a row here: bundled sounds live in
+    /// each device's binary, guided files are all custom. A row whose
+    /// id can't be a file name has none and is listed as unreadable.
+    fn audio_files(&self, sync_no: i64) -> SyncResult<Vec<AudioFile>> {
+        let sounds = self.db.list_bell_sounds()?.into_iter().filter(|b| !b.is_bundled).map(|b| {
+            let (uuid, ext) = (b.uuid.as_str(), b.extension());
+            AudioFile {
+                known: Known::Sounds,
+                cap: MAX_CUSTOM_BELL_BYTES,
+                refresh: crate::db::Refresh::SETUP,
+                local: crate::audio_files::custom_sound_path(&self.sounds_dir, uuid, ext),
+                remote: format!("{}/sounds/{uuid}.{ext}", self.base_path),
+                uuid: uuid.to_string(),
+            }
+        });
+        let guided = crate::db::list_guided_files_from_db(self.db)?.into_iter().map(|f| {
+            let uuid = f.uuid.as_str();
+            AudioFile {
+                known: Known::GuidedFiles,
+                cap: MAX_CUSTOM_GUIDED_BYTES,
+                refresh: crate::db::Refresh::GUIDED_FILE,
+                local: crate::audio_files::guided_file_path(&self.guided_dir, uuid),
+                remote: format!("{}/guided/{uuid}.ogg", self.base_path),
+                uuid: uuid.to_string(),
+            }
+        });
+        let mut files = Vec::new();
+        for file in sounds.chain(guided) {
+            // `<id>.<ext>.part` must fit every file system (app ids are
+            // UUIDs): a hand-made peer's longer id is listed instead.
+            if file.uuid.len() <= 128 {
+                files.push(file);
+            } else if uploads::skip(self.db, &file.uuid, sync_no)?.is_none() {
+                uploads::fail(self.db, &file.uuid, uploads::UNREADABLE, sync_no)?;
+            }
+        }
+        Ok(files)
     }
 
-    fn sound_remote_path(&self, uuid: &str, ext: &str) -> String {
-        format!("{}/{}.{}", self.sounds_dir_remote(), uuid, ext)
-    }
-
-    fn sound_local_path(&self, uuid: &str, ext: &str) -> std::path::PathBuf {
-        crate::audio_files::custom_sound_path(&self.sounds_dir, uuid, ext)
-    }
-
-    /// Pull every custom bell-sound audio file referenced by a
-    /// replayed `bell_sound_insert` event whose binary isn't on this
-    /// device yet. GETs from `<base>/sounds/<uuid>.<ext>`, refuses
-    /// anything bigger than the 10 MB cap (the import side enforces
-    /// the same number outbound), and writes the bytes to
-    /// `<sounds_dir>/<uuid>.<ext>`.
-    ///
-    /// Bundled rows are skipped — their audio lives in each device's
-    /// binary via GResource. Files already on disk are skipped.
-    /// NotFound on GET is treated as transient
-    /// (peer probably pushed the event but their file PUT slipped
-    /// past) and skipped; the next pull will retry.
     /// A delete pulled from a peer takes this device's copy of the
     /// audio too, once the row is really gone (a newer insert can win).
     /// Only pulled events: a local guided delete keeps its file for Undo.
@@ -719,7 +715,7 @@ impl<'a, W: WebDav> Sync<'a, W> {
                 "guided_file_delete"
                     if crate::db::find_guided_file_by_uuid_from_db(self.db, &e.target_id)?.is_none() =>
                 {
-                    let _ = std::fs::remove_file(self.guided_local_path(&e.target_id));
+                    let _ = std::fs::remove_file(crate::audio_files::guided_file_path(&self.guided_dir, &e.target_id));
                 }
                 _ => {}
             }
@@ -727,246 +723,169 @@ impl<'a, W: WebDav> Sync<'a, W> {
         Ok(())
     }
 
-    fn pull_custom_sound_files(&self) -> SyncResult<usize> {
-        // Not filtered by the known set: a file deleted locally comes
-        // back when a peer restores its row; `local.exists()` below
-        // keeps this from downloading anything twice.
-        let bells = self.db.list_bell_sounds()?;
-        let pending: Vec<crate::db::BellSound> = bells
-            .into_iter()
-            .filter(|b| !b.is_bundled)
-            .collect();
-        if pending.is_empty() {
-            return Ok(0);
-        }
-        // Make sure the local target dir exists once before iterating.
-        if let Err(e) = std::fs::create_dir_all(&self.sounds_dir) {
-            return Err(SyncError::LocalFile(
-                format!("can't create local sounds dir: {e}")));
-        }
-        let mut pulled = 0;
-        for bell in pending {
-            let ext = bell.extension();
-            let local = self.sound_local_path(bell.uuid.as_str(), ext);
-            if local.exists() {
-                // We already have the audio. Skip the GET — but
-                // DON'T mark it known. The known set means "this
-                // device has confirmed the file is on the remote",
-                // and we haven't confirmed that here. The push side
-                // marks it after a successful PUT. Marking it here
-                // would let push skip its own upload, leaving the
-                // file local-only forever.
-                continue;
-            }
-            let remote = self.sound_remote_path(bell.uuid.as_str(), ext);
-            let bytes = match self.webdav.get(&remote, MAX_SOUND_GET_BYTES) {
-                Ok(b) => b,
-                Err(WebDavError::NotFound) => continue,
-                Err(WebDavError::ResponseTooLarge { .. }) => continue,
-                Err(e) => return Err(e.into()),
-            };
-            // 10 MB cap mirrors the import side. Drop oversized
-            // payloads silently — don't mark them known so a future
-            // sync (after the user shrinks / replaces the file)
-            // can retry.
-            if bytes.len() as u64 > MAX_CUSTOM_BELL_BYTES {
-                continue;
-            }
-            write_whole_file(&local, &bytes)?;
-            self.mark(crate::db::Refresh::SETUP);
-            self.db.record_known_remote(Known::Sounds, bell.uuid.as_str())?;
-            pulled += 1;
-        }
-        Ok(pulled)
-    }
-
-    /// Push the audio files, sounds then guided. A server error that
-    /// doesn't park the file lets the others go up and fails the push
-    /// at the end with it; any other error stops the push at once.
-    fn push_files(&self) -> SyncResult<(usize, usize)> {
+    /// Download every audio file whose row is here but whose file
+    /// isn't. Not filtered by the known set: a file deleted locally
+    /// comes back when a peer restores its row. Returns the count and
+    /// the status of the first download the server refused: the other
+    /// files still come down, and the push still runs.
+    fn pull_files(&self) -> SyncResult<(usize, Option<WebDavError>)> {
         let sync_no = uploads::current_sync(self.db)?;
-        let mut failed = None;
-        let sounds = self.push_custom_sound_files(sync_no, &mut failed)?;
-        let guided = self.push_custom_guided_files(sync_no, &mut failed)?;
-        match failed {
-            Some(status) => Err(WebDavError::from_status(status, None, "").into()),
-            None => Ok((sounds, guided)),
+        let (mut pulled, mut failed) = (0, None);
+        for file in self.audio_files(sync_no)? {
+            // Already here: not marked known, only a confirmed PUT says
+            // the server has it (else push would skip its own upload).
+            if file.local.exists() {
+                continue;
+            }
+            let fetched = match uploads::skip(self.db, &file.uuid, sync_no)? {
+                Some(Skip::Parked) => continue,
+                // Failed earlier in this sync: the same outcome, no request.
+                // A 404 is asked again, it may have arrived since.
+                Some(Skip::FailedThisSync(status)) if status != 404 => Err(uploads::error(status)),
+                _ => {
+                    // A folder that can't be made fails every file alike: not counted.
+                    if let Some(dir) = file.local.parent() {
+                        std::fs::create_dir_all(dir).map_err(|e| SyncError::LocalFile(format!("can't create {dir:?}: {e}")))?;
+                    }
+                    self.fetch(&file)
+                }
+            };
+            // Counting again in the same sync changes nothing (`uploads::fail`).
+            match fetched {
+                Ok(()) => {
+                    self.mark(file.refresh);
+                    uploads::succeeded(self.db, file.known, &file.uuid)?;
+                    pulled += 1;
+                }
+                // Quiet at first: the peer's event may have come before its
+                // file. A second sync without it parks and lists it.
+                Err(SyncError::WebDav(WebDavError::NotFound)) => {
+                    uploads::fail(self.db, &file.uuid, 404, sync_no)?;
+                }
+                Err(SyncError::WebDav(WebDavError::ResponseTooLarge { .. })) => {
+                    crate::diag::log("sync.pull.too_large", &format!("uuid={}", file.uuid));
+                    uploads::fail(self.db, &file.uuid, uploads::TOO_LARGE_TO_DOWNLOAD, sync_no)?;
+                }
+                // Counted against the file as on uploads.
+                Err(SyncError::WebDav(e @ WebDavError::Server { status, .. })) => {
+                    crate::diag::log("sync.pull.refused", &format!("uuid={} status={status}", file.uuid));
+                    if !uploads::fail(self.db, &file.uuid, status, sync_no)? {
+                        failed.get_or_insert(e);
+                    }
+                }
+                // The rest would fail too; the push may still get through.
+                // It wins over a server error: the runner retries it soon.
+                Err(SyncError::WebDav(e @ (WebDavError::Network(_) | WebDavError::RateLimited { .. }))) => {
+                    failed = Some(e);
+                    break;
+                }
+                // A full disk: named at once (the push still runs); at the
+                // second sync it is parked, and smaller files may still fit.
+                Err(e @ SyncError::LocalFile(_)) => {
+                    if !uploads::fail(self.db, &file.uuid, uploads::NOT_SAVED, sync_no)? {
+                        return Err(e);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
         }
+        Ok((pulled, failed))
     }
 
-    /// Upload one audio file unless `uploads` skips it, it is too big,
-    /// or it isn't on this device yet. True when it went up.
-    fn push_file(
-        &self,
-        known: Known,
-        uuid: &str,
-        local: &std::path::Path,
-        remote: &str,
-        sync_no: i64,
-        failed: &mut Option<u16>,
-    ) -> SyncResult<bool> {
+    /// Stream one file into `<local>.part`, renamed once whole: a full
+    /// disk, a kill or a cut-off body leave at most the `.part`, never
+    /// a short file the next push would upload over the server's copy.
+    fn fetch(&self, file: &AudioFile) -> SyncResult<()> {
+        // The outer error is the server's, the inner one this device's.
+        let saved = crate::data_io::write_atomically(&file.local, ".part", |part| Ok(self.webdav.get_to(&file.remote, file.cap, part)??));
+        saved.map_err(|e| match e {
+            SyncError::LocalFile(e) => SyncError::LocalFile(format!("can't write {:?}: {e}", file.local)),
+            e => e,
+        })
+    }
+
+    /// Push the audio files the server doesn't have yet. A server error
+    /// that doesn't park the file lets the others go up and fails the
+    /// push at the end with it; any other error stops the push at once.
+    /// Each upload is recorded at once, so an interrupted push resumes.
+    fn push_files(&self) -> SyncResult<usize> {
+        let sync_no = uploads::current_sync(self.db)?;
+        // Uuids are unique across both kinds.
+        let mut known = self.db.known_remote(Known::Sounds)?;
+        known.extend(self.db.known_remote(Known::GuidedFiles)?);
+        let (mut pushed, mut failed, mut made) = (0, None, None);
+        // A file not here yet came by sync; the puller fetches it (a failed
+        // download's row is the pull's to report).
+        for file in self.audio_files(sync_no)?.iter().filter(|f| !known.contains(&f.uuid) && f.local.exists()) {
+            // Each folder before its first file: sounds go up before the guided folder is made.
+            if made != Some(file.known) {
+                self.ensure_dir(file.remote.rsplit_once('/').map_or("", |(dir, _)| dir))?;
+                made = Some(file.known);
+            }
+            pushed += usize::from(self.push_file(file, sync_no, &mut failed)?);
+        }
+        failed.map_or(Ok(pushed), Err)
+    }
+
+    /// Upload one audio file of this device unless `uploads` skips it or
+    /// it is too big. True when it went up.
+    fn push_file(&self, file: &AudioFile, sync_no: i64, failed: &mut Option<SyncError>) -> SyncResult<bool> {
+        let uuid = file.uuid.as_str();
         match uploads::skip(self.db, uuid, sync_no)? {
             Some(Skip::Parked) => return Ok(false),
             Some(Skip::FailedThisSync(status)) => {
-                failed.get_or_insert(status);
+                failed.get_or_insert(uploads::error(status));
                 return Ok(false);
             }
             None => {}
         }
-        // No file yet: the row came by sync and the puller will fetch it.
-        let Ok(meta) = std::fs::metadata(local) else { return Ok(false) };
-        // Same caps as the pull side, which drops bigger files.
-        let cap = if known == Known::Sounds { MAX_CUSTOM_BELL_BYTES } else { MAX_CUSTOM_GUIDED_BYTES };
-        if meta.len() > cap {
+        let (len, local) = match std::fs::File::open(&file.local).and_then(|f| Ok((f.metadata()?.len(), f))) {
+            Ok(opened) => opened,
+            Err(e) => {
+                crate::diag::log("sync.push.unreadable", &format!("uuid={uuid} {e}"));
+                uploads::fail(self.db, uuid, uploads::UNREADABLE, sync_no)?;
+                return Ok(false);
+            }
+        };
+        // Same caps as the pull side, which lists bigger files.
+        if len > file.cap {
             uploads::fail(self.db, uuid, uploads::TOO_LARGE_TO_SYNC, sync_no)?;
             return Ok(false);
         }
-        let Ok(bytes) = std::fs::read(local) else { return Ok(false) };
         // Atomic upload: PUT to .tmp + MOVE, so a half-uploaded audio
         // file can't show up at the canonical name and crash pull-side
         // gstreamer decoders.
-        let status = match put_atomic(self.webdav, remote, &bytes) {
+        let refused = match put_atomic(self.webdav, &file.remote, |tmp| self.webdav.put_file(tmp, &local)) {
             Ok(()) => {
-                uploads::succeeded(self.db, known, uuid)?;
+                uploads::succeeded(self.db, file.known, uuid)?;
                 return Ok(true);
             }
             // The server's answer counts against the file; a lost
             // connection, a rate limit, a refused login or a redirect
             // stop the sync.
-            Err(e @ (WebDavError::Server { .. } | WebDavError::NotFound)) => e.status().expect("an answer has a status"),
+            Err(e @ (WebDavError::Server { .. } | WebDavError::NotFound)) => e,
             Err(e) => return Err(e.into()),
         };
+        let status = refused.status().expect("an answer has a status");
         // The page itself is already in the log (`sync.http`).
         crate::diag::log("sync.push.refused", &format!("uuid={uuid} status={status}"));
         if !uploads::fail(self.db, uuid, status, sync_no)? {
-            failed.get_or_insert(status);
+            failed.get_or_insert(refused.into());
         }
         Ok(false)
     }
+}
 
-    /// Push every local custom bell-sound audio file that isn't yet
-    /// in `known_remote_sounds`. Reads the file from `sounds_dir`,
-    /// PUTs to `<base>/sounds/<uuid>.<ext>`, marks the uuid as
-    /// known. Bundled rows are skipped (baked into each device's
-    /// binary, not synced as files).
-    ///
-    /// Per-file commit: each successful PUT is recorded immediately
-    /// so a mid-batch interrupt leaves a coherent state — already-
-    /// uploaded files are marked, the rest get retried next sync.
-    fn push_custom_sound_files(&self, sync_no: i64, failed: &mut Option<u16>) -> SyncResult<usize> {
-        let known = self.db.known_remote(Known::Sounds)?;
-        let bells = self.db.list_bell_sounds()?;
-        let pending: Vec<crate::db::BellSound> = bells
-            .into_iter()
-            .filter(|b| !b.is_bundled && !known.contains(b.uuid.as_str()))
-            .collect();
-        if pending.is_empty() {
-            return Ok(0);
-        }
-        self.ensure_dir(&self.sounds_dir_remote())?;
-        let mut pushed = 0;
-        for bell in pending {
-            let ext = bell.extension();
-            let uuid = bell.uuid.as_str();
-            let local = self.sound_local_path(uuid, ext);
-            let remote = self.sound_remote_path(uuid, ext);
-            if self.push_file(Known::Sounds, uuid, &local, &remote, sync_no, failed)? {
-                pushed += 1;
-            }
-        }
-        Ok(pushed)
-    }
-
-    // ── Custom guided-file audio sync ────────────────────────────────
-    //
-    // Mirrors the bell-sound transport above: guided_files rows
-    // sync via the event log; the underlying .ogg bytes ride their
-    // own per-uuid PUT/GET cycle gated by the
-    // known_remote_guided_files dedup tracker. Unlike bell sounds,
-    // every guided file is custom (no `is_bundled` flag).
-
-    fn guided_dir_remote(&self) -> String {
-        format!("{}/guided", self.base_path)
-    }
-
-    fn guided_remote_path(&self, uuid: &str) -> String {
-        format!("{}/{}.ogg", self.guided_dir_remote(), uuid)
-    }
-
-    fn guided_local_path(&self, uuid: &str) -> std::path::PathBuf {
-        crate::audio_files::guided_file_path(&self.guided_dir, uuid)
-    }
-
-    /// Pull every guided-file audio binary referenced by a
-    /// replayed `guided_file_insert` event whose .ogg isn't on this
-    /// device yet. GETs from `<base>/guided/<uuid>.ogg`, refuses
-    /// anything bigger than `MAX_CUSTOM_GUIDED_BYTES`, writes the
-    /// bytes to `<guided_dir>/<uuid>.ogg`.
-    ///
-    /// Files already on disk are skipped. NotFound on GET is transient — peer probably pushed the event but their
-    /// file PUT slipped past; the next pull retries.
-    fn pull_custom_guided_files(&self) -> SyncResult<usize> {
-        // Not filtered by the known set, as for sounds.
-        let pending = crate::db::list_guided_files_from_db(self.db)?;
-        if pending.is_empty() {
-            return Ok(0);
-        }
-        if let Err(e) = std::fs::create_dir_all(&self.guided_dir) {
-            return Err(SyncError::LocalFile(
-                format!("can't create local guided dir: {e}")));
-        }
-        let mut pulled = 0;
-        for file in pending {
-            let local = self.guided_local_path(file.uuid.as_str());
-            if local.exists() {
-                // Already on disk locally. Don't mark known here —
-                // the push side records known after a confirmed PUT.
-                continue;
-            }
-            let remote = self.guided_remote_path(file.uuid.as_str());
-            let bytes = match self.webdav.get(&remote, MAX_GUIDED_GET_BYTES) {
-                Ok(b) => b,
-                Err(WebDavError::NotFound) => continue,
-                Err(WebDavError::ResponseTooLarge { .. }) => continue,
-                Err(e) => return Err(e.into()),
-            };
-            if bytes.len() as u64 > MAX_CUSTOM_GUIDED_BYTES {
-                continue;
-            }
-            write_whole_file(&local, &bytes)?;
-            self.mark(crate::db::Refresh::GUIDED_FILE);
-            self.db.record_known_remote(Known::GuidedFiles, file.uuid.as_str())?;
-            pulled += 1;
-        }
-        Ok(pulled)
-    }
-
-    /// Push every local guided-file .ogg that isn't yet in
-    /// `known_remote_guided_files`. Reads from `<guided_dir>/<uuid>.ogg`,
-    /// PUTs to `<base>/guided/<uuid>.ogg` atomically, marks the uuid
-    /// as known.
-    fn push_custom_guided_files(&self, sync_no: i64, failed: &mut Option<u16>) -> SyncResult<usize> {
-        let known = self.db.known_remote(Known::GuidedFiles)?;
-        let files = crate::db::list_guided_files_from_db(self.db)?;
-        let pending: Vec<crate::db::GuidedFile> = files
-            .into_iter()
-            .filter(|f| !known.contains(f.uuid.as_str()))
-            .collect();
-        if pending.is_empty() {
-            return Ok(0);
-        }
-        self.ensure_dir(&self.guided_dir_remote())?;
-        let mut pushed = 0;
-        for file in pending {
-            let uuid = file.uuid.as_str();
-            let local = self.guided_local_path(uuid);
-            let remote = self.guided_remote_path(uuid);
-            if self.push_file(Known::GuidedFiles, uuid, &local, &remote, sync_no, failed)? {
-                pushed += 1;
-            }
-        }
-        Ok(pushed)
-    }
+/// One custom audio file of a row: where it lives here and on the server.
+struct AudioFile {
+    known: Known,
+    /// The size sync carries for this kind.
+    cap: u64,
+    /// What a download of it changes on screen.
+    refresh: crate::db::Refresh,
+    uuid: String,
+    local: std::path::PathBuf,
+    remote: String,
 }
 
 /// An upload goes to `<name>.tmp` first and is renamed when complete.
@@ -983,10 +902,10 @@ const UPLOAD_SUFFIX: &str = ".tmp";
 fn put_atomic<W: WebDav>(
     webdav: &W,
     path: &str,
-    body: &[u8],
+    upload: impl FnOnce(&str) -> Result<(), WebDavError>,
 ) -> Result<(), WebDavError> {
     let tmp_path = format!("{path}{UPLOAD_SUFFIX}");
-    if let Err(e) = webdav.put(&tmp_path, body) {
+    if let Err(e) = upload(&tmp_path) {
         // It may have landed even so (a timeout after the last byte),
         // and the next push picks a new name: don't leave it behind.
         let _ = webdav.delete(&tmp_path);
@@ -1026,28 +945,6 @@ fn parse_batch_uuid_from_filename(name: &str) -> Option<String> {
     let parts: Vec<&str> = stem.split("__").collect();
     if parts.len() != 2 { return None; }
     Some(parts[1].to_string())
-}
-
-/// Write a pulled audio file under its real name only once all its
-/// bytes are on disk: write `<name>.part`, fsync, rename. A full disk,
-/// a kill or a power cut then leaves at most a `.part`, never a cut-off
-/// file that the next push would upload over the good server copy.
-/// Errors surface as LocalFile; the pull retries next sync.
-fn write_whole_file(local: &std::path::Path, bytes: &[u8]) -> SyncResult<()> {
-    use std::io::Write;
-    let mut part = local.as_os_str().to_owned();
-    part.push(".part");
-    let part = std::path::PathBuf::from(part);
-    let result = (|| {
-        let mut file = std::fs::File::create(&part)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&part, local)
-    })();
-    result.map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        SyncError::LocalFile(format!("can't write {local:?}: {e}"))
-    })
 }
 
 #[cfg(test)]
@@ -1314,9 +1211,9 @@ mod tests {
             fn list_collection(&self, p: &str) -> WebDavResult<Vec<String>> {
                 self.inner.list_collection(p)
             }
-            fn get(&self, p: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> {
+            fn get_to(&self, p: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> {
                 self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                self.inner.get(p, max_bytes)
+                self.inner.get_to(p, max_bytes, out)
             }
             fn put(&self, p: &str, b: &[u8]) -> WebDavResult<()> {
                 self.inner.put(p, b)
@@ -1825,7 +1722,7 @@ mod tests {
         sync_in(&db, &server, &dirs).sync().unwrap();
         assert_eq!(
             crate::sync::uploads::parked_files(&db).unwrap(),
-            [(GUIDE.to_string(), crate::sync::uploads::UploadRefusal::Refused(415))],
+            [(GUIDE.to_string(), crate::sync::uploads::SyncRefusal::Refused(415))],
         );
     }
 
@@ -1874,7 +1771,7 @@ mod tests {
         sync_in(&db, &server, &dirs).sync().unwrap();
         assert_eq!(
             crate::sync::uploads::parked_files(&db).unwrap(),
-            [(GUIDE.to_string(), crate::sync::uploads::UploadRefusal::Refused(415))],
+            [(GUIDE.to_string(), crate::sync::uploads::SyncRefusal::Refused(415))],
             "the sound is released, the guided file parked",
         );
     }
@@ -1906,7 +1803,7 @@ mod tests {
             }
             self.inner.list_collection(p)
         }
-        fn get(&self, p: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> { self.inner.get(p, max_bytes) }
+        fn get_to(&self, p: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> { self.inner.get_to(p, max_bytes, out) }
         fn put(&self, p: &str, body: &[u8]) -> WebDavResult<()> {
             if !self.parent_exists(p) {
                 return Err(WebDavError::from_status(409, None, ""));
@@ -1986,14 +1883,14 @@ mod tests {
     fn a_file_the_server_refuses_waits_for_retry_and_the_rest_syncs() {
         // One 413 or 507 failed every sync: later files never went up,
         // the status stayed red, and each sync sent the body again.
-        use crate::sync::uploads::{self, UploadRefusal};
+        use crate::sync::uploads::{self, SyncRefusal};
         let (db, _) = setup();
         let dirs = a_sound_and_a_guide(&db);
         let server = Scripted::refusing("/guided/", 413);
         let sync = sync_in(&db, &server, &dirs);
         sync.sync().expect("the rest of the sync completes");
         assert!(server.inner.paths().iter().any(|p| p.contains(BELL)), "the bell still went up");
-        assert_eq!(uploads::parked_files(&db).unwrap(), [(GUIDE.to_string(), UploadRefusal::TooLargeForServer)]);
+        assert_eq!(uploads::parked_files(&db).unwrap(), [(GUIDE.to_string(), SyncRefusal::TooLargeForServer)]);
         let attempts = server.refused();
         sync.sync().unwrap();
         assert_eq!(server.refused(), attempts, "not sent again");
@@ -2004,7 +1901,7 @@ mod tests {
 
     #[test]
     fn a_full_server_and_a_file_over_the_cap_are_named_too() {
-        use crate::sync::uploads::{self, UploadRefusal};
+        use crate::sync::uploads::{self, SyncRefusal};
         let (db, _) = setup();
         let (sounds, guided) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         db.insert_guided_file_with_uuid(GUIDE, "Body scan", "/x/b.ogg", 600, false).unwrap();
@@ -2019,7 +1916,7 @@ mod tests {
         Sync::new(&db, &server, "Meditate", sounds.path().into(), guided.path().into()).sync().unwrap();
         assert_eq!(
             uploads::parked_files(&db).unwrap(),
-            [(big.to_string(), UploadRefusal::TooLargeToSync), (GUIDE.to_string(), UploadRefusal::ServerFull)],
+            [(big.to_string(), SyncRefusal::TooLargeToSync), (GUIDE.to_string(), SyncRefusal::ServerFull)],
         );
         assert_eq!(server.refused(), 1, "the big one was never read or sent");
     }
@@ -2031,7 +1928,7 @@ mod tests {
         struct LandsThenTimesOut(FakeWebDav);
         impl WebDav for LandsThenTimesOut {
             fn list_collection(&self, p: &str) -> WebDavResult<Vec<String>> { self.0.list_collection(p) }
-            fn get(&self, p: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> { self.0.get(p, max_bytes) }
+            fn get_to(&self, p: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> { self.0.get_to(p, max_bytes, out) }
             fn put(&self, p: &str, b: &[u8]) -> WebDavResult<()> {
                 self.0.put(p, b)?;
                 Err(WebDavError::Network("timed out".into()))
@@ -2059,7 +1956,7 @@ mod tests {
                 names.push("00000000000001__ghost.json".into());
                 Ok(names)
             }
-            fn get(&self, p: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> { self.0.get(p, max_bytes) }
+            fn get_to(&self, p: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> { self.0.get_to(p, max_bytes, out) }
             fn put(&self, p: &str, b: &[u8]) -> WebDavResult<()> { self.0.put(p, b) }
             fn mkcol(&self, p: &str) -> WebDavResult<()> { self.0.mkcol(p) }
             fn delete(&self, p: &str) -> WebDavResult<()> { self.0.delete(p) }
@@ -2444,73 +2341,238 @@ mod tests {
         );
     }
 
-    /// Counts the downloads refused for being over the caller's limit.
-    struct CountsTooLarge {
-        inner: FakeWebDav,
-        refused: std::sync::atomic::AtomicUsize,
+    /// A device with the rows of BELL ("Gong") and GUIDE ("Body scan")
+    /// but not their files, which the server holds.
+    fn a_device_missing_its_audio(sound: &[u8], guide: &[u8]) -> (Database, FakeWebDav, (tempfile::TempDir, tempfile::TempDir)) {
+        let db = Database::open_in_memory().unwrap();
+        let dirs = a_sound_and_a_guide(&db);
+        std::fs::remove_file(dirs.0.path().join(format!("{BELL}.wav"))).unwrap();
+        std::fs::remove_file(dirs.1.path().join(format!("{GUIDE}.ogg"))).unwrap();
+        let fs = FakeWebDav::new();
+        fs.put(&format!("/Meditate/sounds/{BELL}.wav"), sound).unwrap();
+        fs.put(&format!("/Meditate/guided/{GUIDE}.ogg"), guide).unwrap();
+        (db, fs, dirs)
     }
-    impl WebDav for CountsTooLarge {
-        fn list_collection(&self, p: &str) -> WebDavResult<Vec<String>> { self.inner.list_collection(p) }
-        fn get(&self, p: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> {
-            let got = self.inner.get(p, max_bytes);
-            if matches!(got, Err(WebDavError::ResponseTooLarge { .. })) {
-                self.refused.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            }
-            got
+
+    fn listed(db: &Database) -> Vec<(String, crate::sync::uploads::SyncRefusal)> {
+        crate::sync::uploads::listed(db).unwrap().into_iter().map(|(_, name, why)| (name, why)).collect()
+    }
+
+    #[test]
+    fn a_sound_over_the_limit_is_listed_and_not_requested_again() {
+        use crate::sync::uploads::SyncRefusal;
+        let (db, fs, dirs) = a_device_missing_its_audio(&vec![0u8; MAX_CUSTOM_BELL_BYTES as usize + 1], b"OggS");
+        let server = Scripted::gets(|_| None).on(&fs);
+        sync_in(&db, &server, &dirs).sync().expect("the sync succeeds without the file");
+        assert!(!dirs.0.path().join(format!("{BELL}.wav")).exists(), "10 MB + 1 byte must not be saved");
+        assert_eq!(listed(&db), [("Gong".to_string(), SyncRefusal::TooLargeToDownload)]);
+        let gets = server.audio_gets();
+        sync_in(&db, &server, &dirs).sync().unwrap();
+        assert_eq!(server.audio_gets(), gets, "the next sync doesn't request it");
+    }
+
+    #[test]
+    fn sync_now_fetches_a_file_that_is_small_enough_now() {
+        let (db, fs, dirs) = a_device_missing_its_audio(&vec![0u8; MAX_CUSTOM_BELL_BYTES as usize + 1], b"OggS");
+        sync_in(&db, &fs, &dirs).sync().unwrap();
+        fs.put(&format!("/Meditate/sounds/{BELL}.wav"), b"SMALL").unwrap();
+        crate::sync::indicator::sync_now(&db).unwrap();
+        sync_in(&db, &fs, &dirs).sync().unwrap();
+        assert_eq!(std::fs::read(dirs.0.path().join(format!("{BELL}.wav"))).unwrap(), b"SMALL");
+        assert!(listed(&db).is_empty());
+    }
+
+    #[test]
+    fn a_guided_file_over_the_limit_is_cut_off_and_listed() {
+        use crate::sync::uploads::SyncRefusal;
+        let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", &vec![0u8; MAX_CUSTOM_GUIDED_BYTES as usize + 1]);
+        sync_in(&db, &fs, &dirs).sync().expect("the sync succeeds without the file");
+        assert_eq!(std::fs::read_dir(dirs.1.path()).unwrap().count(), 0, "no guided file and no part of it");
+        assert_eq!(listed(&db), [("Body scan".to_string(), SyncRefusal::TooLargeToDownload)]);
+    }
+
+    #[test]
+    fn a_server_error_on_one_download_lets_the_rest_sync() {
+        let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+        insert_session(&db, "2026-11-29T08:00:00", 600);
+        let failing = Scripted::failing_gets("/sounds/", WebDavError::from_status(500, None, "")).on(&fs);
+        crate::sync::uploads::start_sync(&db).unwrap();
+        let err = sync_in(&db, &failing, &dirs).sync().unwrap_err();
+        assert_matches!(err, SyncError::WebDav(WebDavError::Server { status: 500, .. }));
+        assert_eq!(std::fs::read(dirs.1.path().join(format!("{GUIDE}.ogg"))).unwrap(), b"OggS", "the guided file behind it");
+        assert!(db.pending_events().unwrap().is_empty(), "the session went up");
+        crate::sync::uploads::start_sync(&db).unwrap();
+        sync_in(&db, &fs, &dirs).sync().unwrap();
+        assert_eq!(std::fs::read(dirs.0.path().join(format!("{BELL}.wav"))).unwrap(), b"RIFF", "the next sync downloads it");
+    }
+
+    #[test]
+    fn a_server_error_on_a_download_in_two_syncs_parks_the_file() {
+        use crate::sync::uploads::SyncRefusal;
+        let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+        let failing = Scripted::failing_gets("/sounds/", WebDavError::from_status(500, None, "")).on(&fs);
+        crate::sync::uploads::start_sync(&db).unwrap();
+        sync_in(&db, &failing, &dirs).sync().unwrap_err();
+        crate::sync::uploads::start_sync(&db).unwrap();
+        sync_in(&db, &failing, &dirs).sync().expect("the second failure parks it");
+        assert_eq!(listed(&db), [("Gong".to_string(), SyncRefusal::Refused(500))]);
+        let gets = failing.audio_gets();
+        crate::sync::uploads::start_sync(&db).unwrap();
+        sync_in(&db, &failing, &dirs).sync().unwrap();
+        assert_eq!(failing.audio_gets(), gets, "not requested until Sync Now");
+        crate::sync::indicator::sync_now(&db).unwrap();
+        crate::sync::uploads::start_sync(&db).unwrap();
+        sync_in(&db, &fs, &dirs).sync().unwrap();
+        assert_eq!(std::fs::read(dirs.0.path().join(format!("{BELL}.wav"))).unwrap(), b"RIFF", "Sync Now requests it again");
+    }
+
+    #[test]
+    fn a_refused_download_of_a_file_known_here_is_listed() {
+        use crate::sync::uploads::SyncRefusal;
+        let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+        sync_in(&db, &fs, &dirs).sync().unwrap();
+        std::fs::remove_file(dirs.0.path().join(format!("{BELL}.wav"))).unwrap();
+        let refusing = Scripted::failing_gets("/sounds/", WebDavError::from_status(403, None, "")).on(&fs);
+        sync_in(&db, &refusing, &dirs).sync().unwrap();
+        assert_eq!(listed(&db), [("Gong".to_string(), SyncRefusal::Refused(403))]);
+        let gets = refusing.audio_gets();
+        crate::sync::uploads::start_sync(&db).unwrap();
+        sync_in(&db, &refusing, &dirs).sync().unwrap();
+        assert_eq!(refusing.audio_gets(), gets, "not requested until Sync Now");
+        crate::sync::indicator::sync_now(&db).unwrap();
+        sync_in(&db, &fs, &dirs).sync().unwrap();
+        assert_eq!(std::fs::read(dirs.0.path().join(format!("{BELL}.wav"))).unwrap(), b"RIFF", "Sync Now requests it again");
+    }
+
+    #[test]
+    fn a_download_missing_on_the_server_in_two_syncs_is_listed() {
+        use crate::sync::uploads::SyncRefusal;
+        let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+        fs.delete(&format!("/Meditate/sounds/{BELL}.wav")).unwrap();
+        let server = Scripted::gets(|_| None).on(&fs);
+        crate::sync::uploads::start_sync(&db).unwrap();
+        sync_in(&db, &server, &dirs).sync().expect("a first 404 is quiet");
+        assert!(listed(&db).is_empty());
+        crate::sync::uploads::start_sync(&db).unwrap();
+        sync_in(&db, &server, &dirs).sync().unwrap();
+        assert_eq!(listed(&db), [("Gong".to_string(), SyncRefusal::Refused(404))]);
+        let gets = server.audio_gets();
+        crate::sync::uploads::start_sync(&db).unwrap();
+        sync_in(&db, &server, &dirs).sync().unwrap();
+        assert_eq!(server.audio_gets(), gets, "not requested until Sync Now");
+    }
+
+    #[test]
+    fn a_file_that_cant_be_saved_in_two_syncs_is_listed() {
+        use crate::sync::uploads::SyncRefusal;
+        let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+        // A folder where the download's part file goes: it can't be written.
+        std::fs::create_dir(dirs.0.path().join(format!("{BELL}.wav.part"))).unwrap();
+        let server = Scripted::gets(|_| None).on(&fs);
+        crate::sync::uploads::start_sync(&db).unwrap();
+        // The first pass, then a follow-up pass of the same sync.
+        for _ in 0..2 {
+            let err = sync_in(&db, &server, &dirs).sync().unwrap_err();
+            assert_matches!(err, SyncError::LocalFile(_));
         }
-        fn put(&self, p: &str, body: &[u8]) -> WebDavResult<()> { self.inner.put(p, body) }
-        fn mkcol(&self, p: &str) -> WebDavResult<()> { self.inner.mkcol(p) }
-        fn delete(&self, p: &str) -> WebDavResult<()> { self.inner.delete(p) }
-        fn move_to(&self, from: &str, to: &str) -> WebDavResult<()> { self.inner.move_to(from, to) }
-    }
-
-    /// Push a small custom sound, then replace its file on the server
-    /// with `size` bytes (put there outside the app) and sync a fresh
-    /// peer. Returns the server, the peer's db and sounds dir, the uuid.
-    fn sync_sound_resized_on_server(size: usize) -> (CountsTooLarge, Database, tempfile::TempDir, String) {
-        let db_src = Database::open_in_memory().unwrap();
-        let server = CountsTooLarge { inner: FakeWebDav::new(), refused: Default::default() };
-        let tmp_src = tempfile::tempdir().unwrap();
-        let uuid = seed_custom_bell_sound(&db_src, tmp_src.path(), "Big", b"AUDIO", "wav");
-        Sync::new(&db_src, &server, "Meditate", tmp_src.path().to_path_buf(), tmp_src.path().to_path_buf())
-            .push().unwrap();
-        server.put(&format!("/Meditate/sounds/{uuid}.wav"), &vec![0u8; size]).unwrap();
-
-        let db_peer = Database::open_in_memory().unwrap();
-        let tmp_peer = tempfile::tempdir().unwrap();
-        Sync::new(&db_peer, &server, "Meditate", tmp_peer.path().to_path_buf(), tmp_peer.path().to_path_buf())
-            .sync()
-            .expect("the sync succeeds without the file");
-        (server, db_peer, tmp_peer, uuid)
+        assert_eq!(server.audio_gets(), 0, "nothing comes down while the sound can't be saved");
+        crate::sync::uploads::start_sync(&db).unwrap();
+        sync_in(&db, &fs, &dirs).sync().expect("the second failure parks it");
+        assert_eq!(std::fs::read(dirs.1.path().join(format!("{GUIDE}.ogg"))).unwrap(), b"OggS", "the guided file behind it");
+        assert_eq!(listed(&db), [("Gong".to_string(), SyncRefusal::NotSaved)]);
     }
 
     #[test]
-    fn pull_drops_a_sound_just_over_the_cap() {
-        // Under the download limit, so the bytes arrive; the 10 MB cap
-        // must still keep them off the disk and out of the known set,
-        // so a later sync retries once the file is replaced.
-        let (server, db_peer, tmp_peer, uuid) = sync_sound_resized_on_server(10 * 1024 * 1024 + 1);
-        assert_eq!(server.refused.load(std::sync::atomic::Ordering::SeqCst), 0, "the bytes were read");
-        assert!(!db_peer.list_bell_sounds().unwrap().is_empty(), "the row still replicates");
-        let local = tmp_peer.path().join(format!("{uuid}.wav"));
-        assert!(!local.exists(), "10 MB + 1 byte must be dropped");
-        assert!(!db_peer.known_remote(Known::Sounds).unwrap().contains(&uuid));
-
-        server.put(&format!("/Meditate/sounds/{uuid}.wav"), b"SMALL").unwrap();
-        Sync::new(&db_peer, &server, "Meditate", tmp_peer.path().to_path_buf(), tmp_peer.path().to_path_buf())
-            .sync()
-            .unwrap();
-        assert_eq!(std::fs::read(&local).unwrap(), b"SMALL", "a later sync tries again");
+    fn a_lasting_refusal_parks_the_download() {
+        use crate::sync::uploads::SyncRefusal;
+        let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+        let refusing = Scripted::failing_gets("/sounds/", WebDavError::from_status(403, None, "")).on(&fs);
+        sync_in(&db, &refusing, &dirs).sync().expect("a lasting refusal parks the file");
+        assert_eq!(listed(&db), [("Gong".to_string(), SyncRefusal::Refused(403))]);
     }
 
     #[test]
-    fn pull_skips_a_sound_too_large_to_download() {
-        // Over the 11 MB download limit: the GET stops reading, and the
-        // sync goes on without the file.
-        let (server, db_peer, tmp_peer, uuid) = sync_sound_resized_on_server(12 * 1024 * 1024);
-        assert_eq!(server.refused.load(std::sync::atomic::Ordering::SeqCst), 1, "the download was cut off");
-        assert!(!tmp_peer.path().join(format!("{uuid}.wav")).exists());
-        assert!(!db_peer.known_remote(Known::Sounds).unwrap().contains(&uuid));
+    fn a_lost_connection_on_a_download_still_uploads() {
+        for gone in [WebDavError::Network("reset".into()), WebDavError::RateLimited { retry_after: None }] {
+            let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+            insert_session(&db, "2026-11-29T08:00:00", 600);
+            let dropping = Scripted::failing_gets("/sounds/", gone.clone()).on(&fs);
+            let err = sync_in(&db, &dropping, &dirs).sync().unwrap_err();
+            assert_eq!(err.to_string(), SyncError::from(gone).to_string());
+            assert_eq!(dropping.audio_gets(), 1, "the guided file behind it is not requested");
+            assert!(db.pending_events().unwrap().is_empty(), "the session went up");
+            assert!(listed(&db).is_empty() && db.upload_failure(BELL).unwrap().is_none(), "not counted against the sound");
+        }
+        // After a server error on the sound, the guided file loses the connection.
+        let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+        insert_session(&db, "2026-11-29T08:00:00", 600);
+        let server = Scripted::gets(|p| {
+            if p.contains("/guided/") {
+                Some(WebDavError::Network("reset".into()))
+            } else {
+                p.contains("/sounds/").then(|| WebDavError::from_status(500, None, ""))
+            }
+        })
+        .on(&fs);
+        let err = sync_in(&db, &server, &dirs).sync().unwrap_err();
+        assert_matches!(err, SyncError::WebDav(WebDavError::Network(_))); // the runner retries it soon
+        assert!(db.pending_events().unwrap().is_empty(), "the session went up");
+    }
+
+    #[test]
+    fn a_failed_upload_wins_over_a_failed_download() {
+        for put in [WebDavError::from_status(507, None, ""), WebDavError::Network("reset".into())] {
+            let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+            insert_session(&db, "2026-11-29T08:00:00", 600);
+            let server = Scripted::failing_gets("/sounds/", WebDavError::from_status(500, None, "")).failing_puts(put.clone()).on(&fs);
+            let err = sync_in(&db, &server, &dirs).sync().unwrap_err();
+            assert_eq!(err.to_string(), SyncError::from(put).to_string());
+        }
+    }
+
+    #[test]
+    fn a_row_with_an_id_too_long_for_a_file_name_is_skipped() {
+        let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+        let long = "s".repeat(300);
+        db.insert_bell_sound_with_uuid(&long, "Long", "/x/l.wav", false, "audio/wav", BellSoundCategory::General).unwrap();
+        fs.put(&format!("/Meditate/sounds/{long}.wav"), b"RIFF").unwrap();
+        db.record_known_remote(Known::Sounds, &long).unwrap(); // an older build uploaded it
+        sync_in(&db, &fs, &dirs).sync().unwrap();
+        assert_eq!(std::fs::read(dirs.1.path().join(format!("{GUIDE}.ogg"))).unwrap(), b"OggS");
+        assert_eq!(listed(&db), [("Long".to_string(), crate::sync::uploads::SyncRefusal::Unreadable)]);
+    }
+
+    #[test]
+    fn a_refused_login_on_a_download_stops_the_sync() {
+        let (db, fs, dirs) = a_device_missing_its_audio(b"RIFF", b"OggS");
+        let refusing = Scripted::failing_gets("/sounds/", WebDavError::Unauthorized).on(&fs);
+        let err = sync_in(&db, &refusing, &dirs).sync().unwrap_err();
+        assert_matches!(err, SyncError::WebDav(WebDavError::Unauthorized));
+        assert_eq!(refusing.audio_gets(), 1, "no later file is requested");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_is_listed_and_the_rest_syncs() {
+        use crate::sync::uploads::SyncRefusal;
+        use std::os::unix::fs::PermissionsExt;
+        let db = Database::open_in_memory().unwrap();
+        let dirs = a_sound_and_a_guide(&db);
+        let sound = dirs.0.path().join(format!("{BELL}.wav"));
+        std::fs::set_permissions(&sound, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&sound).is_ok() {
+            return; // root reads it anyway
+        }
+        let fs = FakeWebDav::new();
+        sync_in(&db, &fs, &dirs).sync().unwrap();
+        assert_eq!(fs.get(&format!("/Meditate/guided/{GUIDE}.ogg"), u64::MAX).unwrap(), b"OggS");
+        assert_eq!(listed(&db), [("Gong".to_string(), SyncRefusal::Unreadable)]);
+        std::fs::set_permissions(&sound, std::fs::Permissions::from_mode(0o644)).unwrap();
+        sync_in(&db, &fs, &dirs).sync().unwrap();
+        assert!(fs.get(&format!("/Meditate/sounds/{BELL}.wav"), u64::MAX).is_err(), "parked until Sync Now");
+        crate::sync::indicator::sync_now(&db).unwrap();
+        sync_in(&db, &fs, &dirs).sync().unwrap();
+        assert_eq!(fs.get(&format!("/Meditate/sounds/{BELL}.wav"), u64::MAX).unwrap(), b"RIFF");
     }
 
     #[test]
@@ -2774,7 +2836,7 @@ mod tests {
     }
     impl WebDav for RefusesDeletes {
         fn list_collection(&self, p: &str) -> WebDavResult<Vec<String>> { self.inner.list_collection(p) }
-        fn get(&self, p: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> { self.inner.get(p, max_bytes) }
+        fn get_to(&self, p: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> { self.inner.get_to(p, max_bytes, out) }
         fn put(&self, p: &str, b: &[u8]) -> WebDavResult<()> { self.inner.put(p, b) }
         fn mkcol(&self, p: &str) -> WebDavResult<()> { self.inner.mkcol(p) }
         fn delete(&self, p: &str) -> WebDavResult<()> {
@@ -3038,11 +3100,11 @@ mod tests {
         struct ManifestGetFails<'a>(&'a FakeWebDav);
         impl WebDav for ManifestGetFails<'_> {
             fn list_collection(&self, p: &str) -> WebDavResult<Vec<String>> { self.0.list_collection(p) }
-            fn get(&self, p: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> {
+            fn get_to(&self, p: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> {
                 if p.ends_with("compacted.json") {
                     return Err(WebDavError::Network("timed out".into()));
                 }
-                self.0.get(p, max_bytes)
+                self.0.get_to(p, max_bytes, out)
             }
             fn put(&self, p: &str, b: &[u8]) -> WebDavResult<()> { self.0.put(p, b) }
             fn mkcol(&self, p: &str) -> WebDavResult<()> { self.0.mkcol(p) }
@@ -3123,6 +3185,7 @@ mod tests {
             .sync().unwrap_err();
         assert_matches!(err, SyncError::LocalFile(_));
         assert!(db.pending_events().unwrap().is_empty(), "this device's session still uploads");
+        assert!(db.upload_failures().unwrap().is_empty(), "a folder that can't be made counts against no file");
     }
 
     #[test]

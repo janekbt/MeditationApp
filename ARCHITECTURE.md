@@ -117,7 +117,11 @@ not multi-user.
   file here (`SyncError::Db`, `InvalidEvent` or `LocalFile`), the
   pass still pushes and returns the pull's error, the push's only
   going to the log, so local sessions keep uploading
-  (`sync/orchestrator.rs`, `sync_with_progress`).
+  (`sync/orchestrator.rs`, `sync_with_progress`). An audio download
+  that fails without parking its file (a server error, a lost
+  connection) doesn't stop the pull either: it rides out in
+  `PullStats::failed_download`, the push runs, and the sync fails
+  with it unless the push failed (that error wins).
 - **Event batches.** Each push writes one file
   `events/<min_lamport:014>__<batch_uuid>.json` holding a JSON array
   of events. Pull lists `events/`, skips batches recorded in
@@ -127,11 +131,17 @@ not multi-user.
 - **Audio files.** Custom bell sounds go to `sounds/<uuid>.<ext>`
   and guided files to `guided/<uuid>.ogg`, each its own file,
   tracked in `known_remote_sounds` and `known_remote_guided_files`.
-  The rows themselves travel as events. A file whose upload failed
-  has one row in `upload_failures` (local), owned by
-  `sync/uploads.rs`: a lasting refusal parks it at once, any other
-  server answer when it fails in a second sync; the status lists the
-  parked files and Sync Now releases them.
+  The rows themselves travel as events. Both ways stream: an upload
+  is sent from the open file (`WebDav::put_file`), a download is
+  written into `<name>.part` as it arrives (`WebDav::get_to`, cut off
+  past the cap of its kind) and renamed once whole
+  (`data_io::write_atomically`, which the CSV export and the log trim
+  use too). A file whose upload or download failed has one row in
+  `upload_failures` (local), owned by `sync/uploads.rs`: a lasting
+  refusal, a file over the cap or one this device can't open parks it
+  at once, any other server answer when it fails in a second sync;
+  recording a failure drops the file from its known tracker. The
+  status lists the parked files and Sync Now releases them.
 - **Errors and retries.** `WebDavError::from_status` is the one map
   from an HTTP answer to an error (test doubles use it too), and
   `SyncFailureKey::from(&WebDavError)` the one map to the reason the

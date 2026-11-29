@@ -94,13 +94,24 @@ fn csv_unguard(s: &str) -> &str {
     }
 }
 
-/// Write `path` through `<path>.tmp` and a rename, so a failed write
-/// leaves the old file whole.
-fn replace_file<T>(path: &Path, write: impl FnOnce(&mut File) -> Result<T, DataIoError>) -> Result<T, DataIoError> {
+/// Write `path` through `<path><suffix>` and a rename, so a failed
+/// write leaves the old file whole and no temporary file behind. The
+/// new file keeps the old one's permissions where it can.
+pub(crate) fn write_atomically<T, E: From<std::io::Error>>(
+    path: &Path,
+    suffix: &str,
+    write: impl FnOnce(&mut File) -> Result<T, E>,
+) -> Result<T, E> {
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
+    tmp.push(suffix);
     let tmp = std::path::PathBuf::from(tmp);
-    let result = File::create(&tmp).map_err(DataIoError::from).and_then(|mut file| {
+    // A killed write's leftover may carry a read-only mode copied below.
+    let _ = std::fs::remove_file(&tmp);
+    let result = File::create(&tmp).map_err(E::from).and_then(|mut file| {
+        // A courtesy: some file systems refuse it.
+        if let Ok(old) = std::fs::metadata(path) {
+            let _ = file.set_permissions(old.permissions());
+        }
         let value = write(&mut file)?;
         file.sync_all()?;
         std::fs::rename(&tmp, path)?;
@@ -122,7 +133,7 @@ pub fn export_csv(db: &Database, path: &Path) -> Result<usize, DataIoError> {
             .map(|l| (l.id, (l.name, l.uuid.to_string())))
             .collect();
 
-    replace_file(path, |file| write_sessions_csv(db, &labels, file))
+    write_atomically(path, ".tmp", |file| write_sessions_csv(db, &labels, file))
 }
 
 fn write_sessions_csv(
@@ -163,7 +174,7 @@ fn write_sessions_csv(
         ])?;
         n += 1;
     }
-    // `replace_file` fsyncs after this, before the rename.
+    // `write_atomically` fsyncs after this, before the rename.
     wtr.flush()?;
     Ok(n)
 }
@@ -414,9 +425,28 @@ fn meditation_assistant_secs(s: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use crate::time::unix_to_local_iso;
     use std::io::Write;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_leftover_does_not_block_the_next_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup.csv");
+        let leftover = dir.path().join("backup.csv.tmp");
+        std::fs::write(&leftover, "half").unwrap();
+        std::fs::set_permissions(&leftover, std::fs::Permissions::from_mode(0o444)).unwrap();
+        if std::fs::OpenOptions::new().write(true).open(&leftover).is_ok() {
+            return; // root writes it anyway
+        }
+        let r: Result<(), DataIoError> = write_atomically(&path, ".tmp", |f| Ok(f.write_all(b"new")?));
+        r.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert!(!leftover.exists());
+    }
 
     fn write_csv(contents: &str) -> tempfile::NamedTempFile {
         write_bytes(contents.as_bytes())
@@ -891,7 +921,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("backup.csv");
         std::fs::write(&path, "old").unwrap();
-        let r: Result<(), DataIoError> = replace_file(&path, |f| {
+        let r: Result<(), DataIoError> = write_atomically(&path, ".tmp", |f| {
             f.write_all(b"half")?;
             Err(std::io::Error::other("disk full").into())
         });

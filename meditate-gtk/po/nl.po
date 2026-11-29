@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 21:48+0100\n"
+"POT-Creation-Date: 2026-11-29 09:51+0100\n"
 "PO-Revision-Date: 2026-04-20 18:26+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: Dutch\n"
@@ -1803,8 +1803,8 @@ msgid "Last sync failed"
 msgstr "Laatste synchronisatie mislukt"
 
 #: src/window/imp.rs:820
-msgid "Some files weren't uploaded"
-msgstr "Sommige bestanden zijn niet geüpload"
+msgid "Some files weren't synced"
+msgstr "Sommige bestanden zijn niet gesynchroniseerd"
 
 #: src/window/imp.rs:824
 msgid "No password saved"
@@ -1870,37 +1870,52 @@ msgstr "{name}: te groot voor de server"
 msgid "{name}: the server is full"
 msgstr "{name}: de server is vol"
 
+#: src/window/imp.rs:904
+#, rust-format
+msgid "{name}: too large to download"
+msgstr "{name}: te groot om te downloaden"
+
 #: src/window/imp.rs:905
+#, rust-format
+msgid "{name}: can't be read on this device"
+msgstr "{name}: niet leesbaar op dit apparaat"
+
+#: src/window/imp.rs:906
+#, rust-format
+msgid "{name}: couldn't be saved on this device"
+msgstr "{name}: kon niet op dit apparaat worden opgeslagen"
+
+#: src/window/imp.rs:908
 #, rust-format
 msgid "{name}: refused by the server ({status})"
 msgstr "{name}: geweigerd door de server ({status})"
 
-#: src/window/imp.rs:916
+#: src/window/imp.rs:919
 msgid "Synced just now"
 msgstr "Zojuist gesynchroniseerd"
 
-#: src/window/imp.rs:918
+#: src/window/imp.rs:921
 #, rust-format
 msgid "Synced 1 minute ago"
 msgid_plural "Synced {n} minutes ago"
 msgstr[0] "1 minuut geleden gesynchroniseerd"
 msgstr[1] "{n} minuten geleden gesynchroniseerd"
 
-#: src/window/imp.rs:921
+#: src/window/imp.rs:924
 #, rust-format
 msgid "Synced 1 hour ago"
 msgid_plural "Synced {n} hours ago"
 msgstr[0] "1 uur geleden gesynchroniseerd"
 msgstr[1] "{n} uur geleden gesynchroniseerd"
 
-#: src/window/imp.rs:924
+#: src/window/imp.rs:927
 #, rust-format
 msgid "Synced 1 day ago"
 msgid_plural "Synced {n} days ago"
 msgstr[0] "1 dag geleden gesynchroniseerd"
 msgstr[1] "{n} dagen geleden gesynchroniseerd"
 
-#: src/window/imp.rs:1253
+#: src/window/imp.rs:1256
 #, rust-format
 msgid "{rung} of {total}"
 msgstr "{rung} van {total}"

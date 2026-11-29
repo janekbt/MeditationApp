@@ -2312,10 +2312,21 @@ mod tests {
     /// A full disk showed as an unreadable server reply (#266).
     #[test]
     fn the_local_file_reason_is_translated() {
+        assert_translated("A file couldn't be saved on this device");
+    }
+
+    #[test]
+    fn the_file_lines_are_translated() {
+        for text in ["Some files weren't synced", "{}: too large to download", "{}: can't be read on this device", "{}: couldn't be saved on this device"] {
+            assert_translated(text);
+        }
+    }
+
+    /// `text` is a `@tr` in the layout and has all nine translations.
+    fn assert_translated(text: &str) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let text = "A file couldn't be saved on this device";
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        assert!(slint.contains(&format!("@tr(\"{text}\")")));
+        assert!(slint.contains(&format!("@tr(\"{text}\"")), "{text} in main.slint");
         let id = format!("msgid \"{text}\"\nmsgstr \"");
         for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
             let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
@@ -2330,7 +2341,7 @@ mod tests {
         // names it, Sync Now in the status dialog tries it again.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        assert!(lib.contains("SyncIndicatorState::NotUploaded(files) => {"));
+        assert!(lib.contains("SyncIndicatorState::NotSynced(files) => {"));
         let tap = &lib[lib.find("ui.on_sync_status_sync_tap(").unwrap()..];
         let tap = &tap[..tap.find("trigger_sync(\"status dialog (sync now)\");").expect("Sync Now still syncs")];
         assert!(tap.contains("meditate_core::sync::indicator::sync_now(&db)"), "core decides what Sync Now releases");

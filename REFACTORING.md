@@ -42,16 +42,16 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P5. Session engine | done: one-session-end (#270, #271, #273, #275, #313, the end half of #430), one-android-session (#429, #394, #395, #272, the rest of #430), bells-that-ring (#269, and OPEN-ISSUES #279, #280, #293), ring-steps (#274, measured on the Librem 5 first, and #289's `rings_before` half) | HH |
 | [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
 | [x] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); guided-choice (#480, #372's guided delete, #531, batch II); local-folder-job (#371, #481, #439, #532, batch JJ, bug #391) | JJ |
-| [ ] | P8. Sync core | #253, #254, #255, #258, #259, #261 | W, Q |
+| [ ] | P8. Sync core | #254, #255, #258, #261 | W, Q |
 | [ ] | P9. Stats and Log | #294, #295, #296, #297, #329, #330, #332, #334, #335, #398, #456, #457, #220, #236, #496 | T; bug #308 (the Stats page) |
 | [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
 | [ ] | P11. Startup | #228, #336, #419, #483 | bugs #246, #490, #351 |
 | [ ] | P12. Android screens (Slint) | #453, #454, #458, #459, #460, #461, #464, #467, #469, #471, #404, #417 | GG, T, LL |
 | [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #438, #441, #442 | FF, KK |
-| [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302, #298 | MM, II; bugs #307, #382, #323, #340 |
+| [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323, #340 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308 (the other reads), the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
-| [ ] | P17. Cleanup from the old list | #58, #61, #85, #87, #157, #167, #171, #175, #197, R12 |  |
+| [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
 
 ## Hardware tests after the refactoring
 
@@ -78,6 +78,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - sync-redesign (2026-11-29): both apps, Preferences, Test with a wrong password, then a wrong address path (404): the toasts read "Authentication failed" and "Not a WebDAV folder", in full at phone width (German and Russian).
 - sync-redesign (2026-11-29): both apps, updated over 26.11.1 with a file listed as not uploaded: the status still lists it; Sync Now on that list sends it again.
 - sync-redesign (2026-11-29): phone, storage full during a sync that downloads a guided file: the status says "A file couldn't be saved on this device" in full (German and Russian); the phone's new sessions still reach the laptop.
+- sync-files (2026-11-29): phone, a guided file of about 90 MB: import it and sync (upload); then let a device without it sync (download, the laptop or the phone after "Wipe Local"): both work, the phone app is not closed for memory, and the file plays.
+- sync-files (2026-11-29): both apps, German and Russian: a sound listed as too large to download, as unreadable, or as couldn't be saved (a full phone), under "Some files weren't synced": the lines show in full at phone width, and Sync Now on the list tries them again.
 
 ## Findings
 
@@ -188,14 +190,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
 
-#### #253 One pull helper, one cap, for bells and guided files
-- Where: pull loops `orchestrator.rs:716-766` and `885-918`; push `824-848` and `924-946` (push half-shared through `push_file` 782); paths and dirs `659-676`, `858-875`; caps `67` (`MAX_SOUND_GET_BYTES = 11 MB`, hard-coded) and `73`, and the second size check after the read (`758`, `910`).
-- Problem: every pull rule is written twice (create dir, skip if present, NotFound and TooLarge mean skip, cap check, write, record known). Two caps for one limit; the bell one won't follow `sound::MAX_CUSTOM_BELL_BYTES` if that changes.
-- Fix: `pull_file(local, remote, cap)` mirroring `push_file`, or a small per-kind descriptor (dirs, paths, cap, known-set) so each loop exists once; `get(&remote, MAX_CUSTOM_*_BYTES)` and drop the second check. Do together with #265.
-
 #### #254 The sync failure state
 - Related: #333 (the GTK indicator polls it every 2 s).
-- Where: `settings.rs:22-30, 114-189` (one key, `KEY_LAST_SYNC_ERROR_KIND`, holds `""`, two bare strings, or JSON; five writers of the same key pair; three readers of the same key), `indicator.rs:94-153` (`derive` builds a state that `state_from_db` then patches: reason, NeedsPassword, NotUploaded; `derive` is used only by tests), `indicator.rs:133-134` repeats `sync::should_attempt` (`mod.rs:38-41`), `runner.rs:120-131`.
+- Where: `settings.rs:22-30, 114-189` (one key, `KEY_LAST_SYNC_ERROR_KIND`, holds `""`, two bare strings, or JSON; five writers of the same key pair; three readers of the same key), `indicator.rs:94-153` (`derive` builds a state that `state_from_db` then patches: reason, NeedsPassword, NotSynced; `derive` is used only by tests), `indicator.rs:133-134` repeats `sync::should_attempt` (`mod.rs:38-41`), `runner.rs:120-131`.
 - Problem: GTK polls `state_from_db` every 2 s (`window/imp.rs:761`): 5 to 8 SELECTs per tick, the kind key up to three times, and with a refused upload a full read of `bell_sounds` and `guided_files`.
 - Fix: one stored reason enum with `RemoteDataLost` and `PasswordMissing` variants, written by one `set_error`, read once (still accepting the two old bare strings, so no migration); one `state_from_db` that reads the needed keys in one `WHERE key IN (...)`; call `should_attempt`.
 
@@ -222,17 +219,10 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
   - One transaction for the batch records and for mark-synced plus record-known.
   - The init part goes with #100.
 
-#### #259 Audio goes through memory whole
-- Where: push `orchestrator.rs:794-799` (`std::fs::read` up to 100 MB), pull `300, 748, 904` with `write_whole_file`.
-- Problem: about 100 MB peak memory per guided file on a phone.
-- Fix: stream: ureq takes a `File` as body; pull can `io::copy` the capped reader into the `.part` file. Needs reader-based `put`/`get` on the `WebDav` trait.
-
 #### #261 Smaller ones
-- `write_whole_file` (`orchestrator.rs:1066-1081`) re-implements `data_io::replace_file` (`data_io.rs:126-141`); one helper with the suffix as parameter (keep `.part`, the orphan sweep needs it). Superseded by #298 (one helper for all three copies).
 - `fake` can be `#[cfg(test)]` (the doc at `mod.rs:9-10` already says crate-private).
 - `orchestrator.rs`:
   - The events listing (244-254, 525-529), the manifest read (550-564, 635-642) and the batch upload (422-447, 565-581) are each written twice: one helper each.
-  - `if pushed > 0 || ...` (459) is always true.
   - `parse_batch_uuid_from_filename` allocates and runs up to three times per name.
 - The progress callback (`push_with_progress`/`sync_with_progress`, `runner.rs:93-101`) fires once, as `(pushed, pushed)`, and its log line repeats `sync.done`. `push()` and `sync()` are only called by tests; keep one non-generic pair.
 - `coordinator.rs:73, 81, 103`: `start_pass`, `should_run_again_after_pass` and `release` are `pub`, but only `drain` uses them and both apps forbid them by source-text tests; make them private. `release` can be two lines.
@@ -300,10 +290,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: `insights.rs:51-80` (`input_from_db`, eight queries, plus a ninth for the running average that `totals` already holds), `goal.rs:89-96` (`today_from_db`, another day-totals read), the apps' mini stats re-read best streak and session count (gtk `stats/imp.rs:507-509`, android `ui.rs:2048-2050`), and the heatmap reads the whole history (gtk 196, android 2172).
 - Fix: read the day totals once from the oldest window needed and derive streaks, the goal, the 30/60-day sums, the 7-day average, the heatmap and the chart from that list. Related: #220 (the query half: do together), #58 (the heatmap's `daily_totals`).
 
-#### #298 One atomic-file-write helper
-- Where: `data_io.rs:126-141` (`replace_file`), `sync/orchestrator.rs:1066-1081` (`write_whole_file`), `diag.rs:167-185` (`trim_to_tail`, which has drifted: no `sync_all`, leaves a `.log.tmp` behind on failure, and loses the 0600 mode, #87).
-- Fix: one `write_atomically(path, suffix, write)` in core for all three. Supersedes the `write_whole_file` bullet of #261. Related: #87, #302.
-
 #### #299 Settings readers that bypass `read_*`
 - Related: #399 (Android's bell rows read keys by hand).
 - Where: `labels.rs:24-27` (`label_active_from_db` is `read_bool(db, key, mode == Guided)` by hand); `goal.rs:35-40` (also never clamps to `DAILY_GOAL_MAX`); `format.rs:633-646` (`prep_plan_from_db`/`parse_prep_secs`, repeated by gtk `timer/imp.rs:3249-3254` and android `ui.rs:3765-3769`); `settings_keys.rs:19-131`, ten per-mode key functions with the same three-arm match, and seven distinctness tests (391-570) where one test over all keys would also catch cross-family collisions; `set_last_mode` (302-307) and `guided::remember_guided` (47-54) share "write `sync_state` only if changed".
@@ -317,7 +303,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 #### #302 The diagnostics log
 - Where: `diag.rs:168-187` reads the whole log into one `String` per line on every start, even when no trim is needed, and writes 2000 lines unbuffered when it trims; `log` (100-109) makes five or six write calls per line.
-- Fix: `read_to_string`, find the start of the last 2000 lines, one `write_all` (fixes #307); `format!` the line and one `write_all`. Related: #298, #87.
+- Fix: `read_to_string`, find the start of the last 2000 lines, one `write_all` (fixes #307); `format!` the line and one `write_all`.
 
 #### #303 Smaller ones
 - Related: #487 (lead-in noise built per bell on Android).
@@ -793,11 +779,6 @@ Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base su
 - Android: `read_signal_mode_for_mode` (`ui.rs:542-550`) repeats core `bells::signal_mode_override_from_db`.
 - Test: `bell_rng_state_advances_deterministically_from_seed` (`mod.rs:1553-1584`) uses `jitter_secs: 0` (helper at 1090), so the RNG never moves a ring time; set a jitter and assert a different seed differs, or delete it.
 - Android: `validate_label_name` (2485) is `validate_rename_label_name(n, 0)` (3043); `bell_name_taken` (1535) is `bell_sound_name_taken(n, "")` (3933); `read_global_setting` (3402-3406) is core `read_str` and its four `== "true"` callers (3541, 3594, 3619, 3719) are `read_bool`; the label-name map is built three times (609, 716, 763; a helper must take `&db`, a second `lock_db()` deadlocks); 4256-4259 repeats `push_session_length_to_ui` (2435-2438); 2644-2649 repeats `refresh_setup_label_name` (1795-1802).
-
-### #87 Trimming the diagnostics log drops its 0600 permission
-Related: #298 (one atomic-write helper keeps the mode) and #307.
-- Where: `meditate-core/src/diag.rs:178` (`File::create(&tmp)` in `trim_to_tail`, renamed over the log at 184) vs `init` 76-82. `init` trims first, so the log stays 0644 for good.
-- Fix: open the temp copy with `OpenOptions` write/create/truncate and `.mode(0o600)`, as `init` does.
 
 ### #157 Wrong or misplaced docs and comments
 - `orchestrator.rs:373` says the batch file is `<batch_uuid>.json`; it is `<min_lamport:014>__<batch_uuid>.json` (as the header at 7 says).

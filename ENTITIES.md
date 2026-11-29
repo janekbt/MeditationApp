@@ -199,7 +199,8 @@ If a `Foo` is referenced from a saved preset's `config_json`:
 ## 10. File sync (if Foo has audio files)
 
 Add pull and push of the files in `meditate-core/src/sync/orchestrator.rs`
-(like `pull_custom_sound_files` / `push_custom_sound_files`), a
+(one more kind in `Sync::audio_files`, which both `pull_files` and
+`push_files` walk), a
 `known_remote_*` table, and a case in
 `remove_files_of_pulled_deletes`.
 

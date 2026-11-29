@@ -1019,6 +1019,15 @@ msgstr "{}: te groot voor de server"
 msgid "{}: the server is full"
 msgstr "{}: de server is vol"
 
+msgid "{}: too large to download"
+msgstr "{}: te groot om te downloaden"
+
+msgid "{}: can't be read on this device"
+msgstr "{}: niet leesbaar op dit apparaat"
+
+msgid "{}: couldn't be saved on this device"
+msgstr "{}: kon niet op dit apparaat worden opgeslagen"
+
 msgid "{0}: refused by the server ({1})"
 msgstr "{0}: geweigerd door de server ({1})"
 
@@ -1207,8 +1216,8 @@ msgstr "Opgeslagen als nieuwe bel, je voorinstellingen houden de oude"
 msgid "Last sync failed"
 msgstr "Laatste synchronisatie mislukt"
 
-msgid "Some files weren't uploaded"
-msgstr "Sommige bestanden zijn niet geüpload"
+msgid "Some files weren't synced"
+msgstr "Sommige bestanden zijn niet gesynchroniseerd"
 
 msgid "No password saved"
 msgstr "Geen wachtwoord opgeslagen"

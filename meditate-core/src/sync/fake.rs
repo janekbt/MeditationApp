@@ -59,16 +59,13 @@ impl WebDav for FakeWebDav {
         Ok(names)
     }
 
-    fn get(&self, path: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> {
-        let key = norm(path);
-        let body = self.files.lock().unwrap()
-            .get(&key)
-            .cloned()
-            .ok_or(WebDavError::NotFound)?;
+    fn get_to(&self, path: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> {
+        let files = self.files.lock().unwrap();
+        let body = files.get(&norm(path)).ok_or(WebDavError::NotFound)?;
         if body.len() as u64 > max_bytes {
             return Err(WebDavError::ResponseTooLarge { limit: max_bytes });
         }
-        Ok(body)
+        Ok(out.write_all(body))
     }
 
     fn put(&self, path: &str, body: &[u8]) -> WebDavResult<()> {
@@ -115,39 +112,59 @@ impl WebDav for AlwaysErrs {
     fn list_collection(&self, _: &str) -> WebDavResult<Vec<String>> {
         Err(self.0.clone())
     }
-    fn get(&self, _: &str, _: u64) -> WebDavResult<Vec<u8>> { unreachable!() }
+    fn get_to(&self, _: &str, _: u64, _: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> { unreachable!() }
     fn put(&self, _: &str, _: &[u8]) -> WebDavResult<()> { unreachable!() }
     fn mkcol(&self, _: &str) -> WebDavResult<()> { unreachable!() }
     fn delete(&self, _: &str) -> WebDavResult<()> { unreachable!() }
     fn move_to(&self, _: &str, _: &str) -> WebDavResult<()> { unreachable!() }
 }
 
-/// A server whose listing and uploads answer a scripted error where
-/// the script gives one, and `inner`'s answer otherwise; `refused`
-/// counts the uploads the script answered.
 #[cfg(test)]
-type PutScript<'a> = std::rc::Rc<dyn Fn(&str) -> Option<WebDavError> + 'a>;
+type PathScript<'a> = std::rc::Rc<dyn Fn(&str) -> Option<WebDavError> + 'a>;
 
+/// A server whose listing, uploads and downloads answer a scripted
+/// error where the script gives one, and `inner`'s answer otherwise;
+/// `refused` counts the uploads the script answered.
 #[cfg(test)]
 #[derive(Clone)]
 pub(crate) struct Scripted<'a> {
     pub(crate) inner: FakeWebDav,
     list: std::rc::Rc<dyn Fn() -> Option<WebDavError> + 'a>,
-    put: PutScript<'a>,
+    put: PathScript<'a>,
+    get: PathScript<'a>,
     refused: std::rc::Rc<std::cell::Cell<usize>>,
+    audio_gets: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
 #[cfg(test)]
 impl<'a> Scripted<'a> {
     pub(crate) fn puts(put: impl Fn(&str) -> Option<WebDavError> + 'a) -> Self {
-        Self { inner: FakeWebDav::new(), list: std::rc::Rc::new(|| None), put: std::rc::Rc::new(put), refused: Default::default() }
+        Self {
+            inner: FakeWebDav::new(),
+            list: std::rc::Rc::new(|| None),
+            put: std::rc::Rc::new(put),
+            get: std::rc::Rc::new(|_| None),
+            refused: Default::default(),
+            audio_gets: Default::default(),
+        }
     }
     pub(crate) fn lists(list: impl Fn() -> Option<WebDavError> + 'a) -> Self {
         Self { list: std::rc::Rc::new(list), ..Self::puts(|_| None) }
     }
+    pub(crate) fn gets(get: impl Fn(&str) -> Option<WebDavError> + 'a) -> Self {
+        Self { get: std::rc::Rc::new(get), ..Self::puts(|_| None) }
+    }
     /// Uploads into `dir` ("/guided/" or "/sounds/") answer `status`.
     pub(crate) fn refusing(dir: &'static str, status: u16) -> Self {
         Self::puts(move |p| p.contains(dir).then(|| WebDavError::from_status(status, None, "")))
+    }
+    /// Downloads from `dir` answer `e`.
+    pub(crate) fn failing_gets(dir: &'static str, e: WebDavError) -> Self {
+        Self::gets(move |p| p.contains(dir).then(|| e.clone()))
+    }
+    /// Every upload answers `e` too.
+    pub(crate) fn failing_puts(self, e: WebDavError) -> Self {
+        Self { put: std::rc::Rc::new(move |_| Some(e.clone())), ..self }
     }
     /// The same script against `inner`'s files.
     pub(crate) fn on(self, inner: &FakeWebDav) -> Self {
@@ -156,6 +173,10 @@ impl<'a> Scripted<'a> {
     pub(crate) fn refused(&self) -> usize {
         self.refused.get()
     }
+    /// Downloads of audio files asked for so far.
+    pub(crate) fn audio_gets(&self) -> usize {
+        self.audio_gets.get()
+    }
 }
 
 #[cfg(test)]
@@ -163,7 +184,12 @@ impl WebDav for Scripted<'_> {
     fn list_collection(&self, p: &str) -> WebDavResult<Vec<String>> {
         (self.list)().map_or_else(|| self.inner.list_collection(p), Err)
     }
-    fn get(&self, p: &str, max_bytes: u64) -> WebDavResult<Vec<u8>> { self.inner.get(p, max_bytes) }
+    fn get_to(&self, p: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> {
+        if p.contains("/sounds/") || p.contains("/guided/") {
+            self.audio_gets.set(self.audio_gets.get() + 1);
+        }
+        (self.get)(p).map_or_else(|| self.inner.get_to(p, max_bytes, out), Err)
+    }
     fn put(&self, p: &str, body: &[u8]) -> WebDavResult<()> {
         let Some(e) = (self.put)(p) else { return self.inner.put(p, body) };
         self.refused.set(self.refused.get() + 1);

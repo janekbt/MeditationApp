@@ -1019,6 +1019,15 @@ msgstr "{}: troppo grande per il server"
 msgid "{}: the server is full"
 msgstr "{}: il server è pieno"
 
+msgid "{}: too large to download"
+msgstr "{}: troppo grande per il download"
+
+msgid "{}: can't be read on this device"
+msgstr "{}: non leggibile su questo dispositivo"
+
+msgid "{}: couldn't be saved on this device"
+msgstr "{}: impossibile salvare su questo dispositivo"
+
 msgid "{0}: refused by the server ({1})"
 msgstr "{0}: rifiutato dal server ({1})"
 
@@ -1207,8 +1216,8 @@ msgstr "Salvata come nuova campana, i tuoi preset mantengono quella vecchia"
 msgid "Last sync failed"
 msgstr "L'ultima sincronizzazione non è riuscita"
 
-msgid "Some files weren't uploaded"
-msgstr "Alcuni file non sono stati caricati"
+msgid "Some files weren't synced"
+msgstr "Alcuni file non sono stati sincronizzati"
 
 msgid "No password saved"
 msgstr "Nessuna password salvata"

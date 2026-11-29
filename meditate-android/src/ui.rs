@@ -1724,9 +1724,9 @@ fn refresh_sync_indicator(ui: &MainWindow) {
             tr.invoke_sync_failed().to_string(),
             reason.map(|r| failure_reason_text(ui, r)).unwrap_or_default(),
         ),
-        SyncIndicatorState::NotUploaded(files) => {
-            let lines: Vec<String> = files.iter().map(|f| not_uploaded_line(ui, f)).collect();
-            (2, tr.invoke_not_uploaded().to_string(), lines.join("\n"))
+        SyncIndicatorState::NotSynced(files) => {
+            let lines: Vec<String> = files.iter().map(|f| not_synced_line(ui, f)).collect();
+            (2, tr.invoke_not_synced().to_string(), lines.join("\n"))
         }
         SyncIndicatorState::NeedsPassword => (2, tr.invoke_sync_needs_password().to_string(), String::new()),
         SyncIndicatorState::OkWithTs(ts) => (3, sync_ago_text(ui, *ts), String::new()),
@@ -1762,16 +1762,19 @@ fn failure_reason_text(ui: &MainWindow, key: meditate_core::sync::indicator::Syn
     .to_string()
 }
 
-/// One refused upload, as the status lists it. Like GTK's.
-fn not_uploaded_line(ui: &MainWindow, file: &meditate_core::sync::indicator::NotUploaded) -> String {
-    use meditate_core::sync::uploads::UploadRefusal;
+/// One file that wasn't synced, as the status lists it. Like GTK's.
+fn not_synced_line(ui: &MainWindow, file: &meditate_core::sync::indicator::NotSynced) -> String {
+    use meditate_core::sync::uploads::SyncRefusal;
     let tr = ui.global::<Tr>();
     let name = slint::SharedString::from(file.name.as_str());
     match file.reason {
-        UploadRefusal::TooLargeToSync => tr.invoke_upload_too_large_to_sync(name),
-        UploadRefusal::TooLargeForServer => tr.invoke_upload_too_large_for_server(name),
-        UploadRefusal::ServerFull => tr.invoke_upload_server_full(name),
-        UploadRefusal::Refused(status) => tr.invoke_upload_refused(name, i32::from(status)),
+        SyncRefusal::TooLargeToSync => tr.invoke_file_too_large_to_sync(name),
+        SyncRefusal::TooLargeForServer => tr.invoke_file_too_large_for_server(name),
+        SyncRefusal::ServerFull => tr.invoke_file_server_full(name),
+        SyncRefusal::TooLargeToDownload => tr.invoke_file_too_large_to_download(name),
+        SyncRefusal::Unreadable => tr.invoke_file_unreadable(name),
+        SyncRefusal::NotSaved => tr.invoke_file_not_saved(name),
+        SyncRefusal::Refused(status) => tr.invoke_file_refused(name, i32::from(status)),
     }
     .to_string()
 }

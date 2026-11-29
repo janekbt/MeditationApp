@@ -1019,6 +1019,15 @@ msgstr "{}: demasiado grande para el servidor"
 msgid "{}: the server is full"
 msgstr "{}: el servidor está lleno"
 
+msgid "{}: too large to download"
+msgstr "{}: demasiado grande para descargar"
+
+msgid "{}: can't be read on this device"
+msgstr "{}: no se puede leer en este dispositivo"
+
+msgid "{}: couldn't be saved on this device"
+msgstr "{}: no se pudo guardar en este dispositivo"
+
 msgid "{0}: refused by the server ({1})"
 msgstr "{0}: rechazado por el servidor ({1})"
 
@@ -1207,8 +1216,8 @@ msgstr "Guardada como campana nueva, tus preajustes conservan la anterior"
 msgid "Last sync failed"
 msgstr "La última sincronización falló"
 
-msgid "Some files weren't uploaded"
-msgstr "Algunos archivos no se subieron"
+msgid "Some files weren't synced"
+msgstr "Algunos archivos no se sincronizaron"
 
 msgid "No password saved"
 msgstr "No hay ninguna contraseña guardada"

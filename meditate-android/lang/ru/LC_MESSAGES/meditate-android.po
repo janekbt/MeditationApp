@@ -1042,6 +1042,15 @@ msgstr "{}: слишком большой для сервера"
 msgid "{}: the server is full"
 msgstr "{}: на сервере нет места"
 
+msgid "{}: too large to download"
+msgstr "{}: слишком большой для скачивания"
+
+msgid "{}: can't be read on this device"
+msgstr "{}: не удаётся прочитать на этом устройстве"
+
+msgid "{}: couldn't be saved on this device"
+msgstr "{}: не удалось сохранить на этом устройстве"
+
 msgid "{0}: refused by the server ({1})"
 msgstr "{0}: сервер отклонил файл ({1})"
 
@@ -1237,8 +1246,8 @@ msgstr "Сохранено как новый колокол, ваши пресе
 msgid "Last sync failed"
 msgstr "Последняя синхронизация не удалась"
 
-msgid "Some files weren't uploaded"
-msgstr "Некоторые файлы не загружены"
+msgid "Some files weren't synced"
+msgstr "Некоторые файлы не синхронизированы"
 
 msgid "No password saved"
 msgstr "Пароль не сохранён"

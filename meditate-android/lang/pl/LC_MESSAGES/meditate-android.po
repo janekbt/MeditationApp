@@ -1042,6 +1042,15 @@ msgstr "{}: za duży dla serwera"
 msgid "{}: the server is full"
 msgstr "{}: serwer jest pełny"
 
+msgid "{}: too large to download"
+msgstr "{}: za duży do pobrania"
+
+msgid "{}: can't be read on this device"
+msgstr "{}: nie można odczytać na tym urządzeniu"
+
+msgid "{}: couldn't be saved on this device"
+msgstr "{}: nie udało się zapisać na tym urządzeniu"
+
 msgid "{0}: refused by the server ({1})"
 msgstr "{0}: odrzucony przez serwer ({1})"
 
@@ -1237,8 +1246,8 @@ msgstr "Zapisano jako nowy dzwonek, Twoje szablony zachowują stary"
 msgid "Last sync failed"
 msgstr "Ostatnia synchronizacja nie powiodła się"
 
-msgid "Some files weren't uploaded"
-msgstr "Niektóre pliki nie zostały wysłane"
+msgid "Some files weren't synced"
+msgstr "Niektóre pliki nie zostały zsynchronizowane"
 
 msgid "No password saved"
 msgstr "Nie zapisano hasła"
