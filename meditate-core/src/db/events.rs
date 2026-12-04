@@ -22,89 +22,58 @@ use super::{
 /// (e.g. an event kind a future build understands but this one
 /// doesn't) return `None` and propagate to apply_event_record_only's
 /// forward-compat path: record the event, skip dispatch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EventKind {
-    SessionInsert,
-    SessionUpdate,
-    SessionDelete,
-    LabelInsert,
-    LabelRename,
-    LabelDelete,
-    IntervalBellInsert,
-    IntervalBellUpdate,
-    IntervalBellDelete,
-    BellSoundInsert,
-    BellSoundUpdate,
-    BellSoundDelete,
-    PresetInsert,
-    PresetUpdate,
-    PresetDelete,
-    GuidedFileInsert,
-    GuidedFileUpdate,
-    GuidedFileDelete,
-    VibrationPatternInsert,
-    VibrationPatternUpdate,
-    VibrationPatternDelete,
-    BoxBreathPhaseUpdate,
-    SettingChanged,
+///
+/// Declares the kinds once: the enum, `ALL` and `as_db_str` come from
+/// this one list, so a new kind is one line.
+macro_rules! event_kinds {
+    ($($kind:ident => $wire:literal,)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum EventKind {
+            $($kind,)*
+        }
+
+        impl EventKind {
+            /// Every kind once; `from_db_str` looks strings up here.
+            pub(crate) const ALL: &'static [Self] = &[$(Self::$kind,)*];
+
+            pub(crate) fn as_db_str(self) -> &'static str {
+                match self {
+                    $(Self::$kind => $wire,)*
+                }
+            }
+        }
+    };
+}
+
+event_kinds! {
+    SessionInsert => "session_insert",
+    SessionUpdate => "session_update",
+    SessionDelete => "session_delete",
+    LabelInsert => "label_insert",
+    LabelRename => "label_rename",
+    LabelDelete => "label_delete",
+    IntervalBellInsert => "interval_bell_insert",
+    IntervalBellUpdate => "interval_bell_update",
+    IntervalBellDelete => "interval_bell_delete",
+    BellSoundInsert => "bell_sound_insert",
+    BellSoundUpdate => "bell_sound_update",
+    BellSoundDelete => "bell_sound_delete",
+    PresetInsert => "preset_insert",
+    PresetUpdate => "preset_update",
+    PresetDelete => "preset_delete",
+    GuidedFileInsert => "guided_file_insert",
+    GuidedFileUpdate => "guided_file_update",
+    GuidedFileDelete => "guided_file_delete",
+    VibrationPatternInsert => "vibration_pattern_insert",
+    VibrationPatternUpdate => "vibration_pattern_update",
+    VibrationPatternDelete => "vibration_pattern_delete",
+    BoxBreathPhaseUpdate => "box_breath_phase_update",
+    SettingChanged => "setting_changed",
 }
 
 impl EventKind {
-    pub(crate) fn as_db_str(self) -> &'static str {
-        match self {
-            EventKind::SessionInsert => "session_insert",
-            EventKind::SessionUpdate => "session_update",
-            EventKind::SessionDelete => "session_delete",
-            EventKind::LabelInsert => "label_insert",
-            EventKind::LabelRename => "label_rename",
-            EventKind::LabelDelete => "label_delete",
-            EventKind::IntervalBellInsert => "interval_bell_insert",
-            EventKind::IntervalBellUpdate => "interval_bell_update",
-            EventKind::IntervalBellDelete => "interval_bell_delete",
-            EventKind::BellSoundInsert => "bell_sound_insert",
-            EventKind::BellSoundUpdate => "bell_sound_update",
-            EventKind::BellSoundDelete => "bell_sound_delete",
-            EventKind::PresetInsert => "preset_insert",
-            EventKind::PresetUpdate => "preset_update",
-            EventKind::PresetDelete => "preset_delete",
-            EventKind::GuidedFileInsert => "guided_file_insert",
-            EventKind::GuidedFileUpdate => "guided_file_update",
-            EventKind::GuidedFileDelete => "guided_file_delete",
-            EventKind::VibrationPatternInsert => "vibration_pattern_insert",
-            EventKind::VibrationPatternUpdate => "vibration_pattern_update",
-            EventKind::VibrationPatternDelete => "vibration_pattern_delete",
-            EventKind::BoxBreathPhaseUpdate => "box_breath_phase_update",
-            EventKind::SettingChanged => "setting_changed",
-        }
-    }
-
     pub(crate) fn from_db_str(s: &str) -> Option<Self> {
-        match s {
-            "session_insert" => Some(EventKind::SessionInsert),
-            "session_update" => Some(EventKind::SessionUpdate),
-            "session_delete" => Some(EventKind::SessionDelete),
-            "label_insert" => Some(EventKind::LabelInsert),
-            "label_rename" => Some(EventKind::LabelRename),
-            "label_delete" => Some(EventKind::LabelDelete),
-            "interval_bell_insert" => Some(EventKind::IntervalBellInsert),
-            "interval_bell_update" => Some(EventKind::IntervalBellUpdate),
-            "interval_bell_delete" => Some(EventKind::IntervalBellDelete),
-            "bell_sound_insert" => Some(EventKind::BellSoundInsert),
-            "bell_sound_update" => Some(EventKind::BellSoundUpdate),
-            "bell_sound_delete" => Some(EventKind::BellSoundDelete),
-            "preset_insert" => Some(EventKind::PresetInsert),
-            "preset_update" => Some(EventKind::PresetUpdate),
-            "preset_delete" => Some(EventKind::PresetDelete),
-            "guided_file_insert" => Some(EventKind::GuidedFileInsert),
-            "guided_file_update" => Some(EventKind::GuidedFileUpdate),
-            "guided_file_delete" => Some(EventKind::GuidedFileDelete),
-            "vibration_pattern_insert" => Some(EventKind::VibrationPatternInsert),
-            "vibration_pattern_update" => Some(EventKind::VibrationPatternUpdate),
-            "vibration_pattern_delete" => Some(EventKind::VibrationPatternDelete),
-            "box_breath_phase_update" => Some(EventKind::BoxBreathPhaseUpdate),
-            "setting_changed" => Some(EventKind::SettingChanged),
-            _ => None,
-        }
+        Self::ALL.iter().copied().find(|kind| kind.as_db_str() == s)
     }
 
     /// Which materialised cache table this event kind mutates. Used by
@@ -975,38 +944,36 @@ mod tests {
     // to prevent.
 
     #[test]
-    fn event_kind_round_trips_through_db_strings() {
-        let all = [
-            EventKind::SessionInsert,
-            EventKind::SessionUpdate,
-            EventKind::SessionDelete,
-            EventKind::LabelInsert,
-            EventKind::LabelRename,
-            EventKind::LabelDelete,
-            EventKind::IntervalBellInsert,
-            EventKind::IntervalBellUpdate,
-            EventKind::IntervalBellDelete,
-            EventKind::BellSoundInsert,
-            EventKind::BellSoundUpdate,
-            EventKind::BellSoundDelete,
-            EventKind::PresetInsert,
-            EventKind::PresetUpdate,
-            EventKind::PresetDelete,
-            EventKind::GuidedFileInsert,
-            EventKind::GuidedFileUpdate,
-            EventKind::GuidedFileDelete,
-            EventKind::VibrationPatternInsert,
-            EventKind::VibrationPatternUpdate,
-            EventKind::VibrationPatternDelete,
-            EventKind::BoxBreathPhaseUpdate,
-            EventKind::SettingChanged,
+    fn event_kinds_keep_their_wire_strings() {
+        let wire = [
+            (EventKind::SessionInsert, "session_insert"),
+            (EventKind::SessionUpdate, "session_update"),
+            (EventKind::SessionDelete, "session_delete"),
+            (EventKind::LabelInsert, "label_insert"),
+            (EventKind::LabelRename, "label_rename"),
+            (EventKind::LabelDelete, "label_delete"),
+            (EventKind::IntervalBellInsert, "interval_bell_insert"),
+            (EventKind::IntervalBellUpdate, "interval_bell_update"),
+            (EventKind::IntervalBellDelete, "interval_bell_delete"),
+            (EventKind::BellSoundInsert, "bell_sound_insert"),
+            (EventKind::BellSoundUpdate, "bell_sound_update"),
+            (EventKind::BellSoundDelete, "bell_sound_delete"),
+            (EventKind::PresetInsert, "preset_insert"),
+            (EventKind::PresetUpdate, "preset_update"),
+            (EventKind::PresetDelete, "preset_delete"),
+            (EventKind::GuidedFileInsert, "guided_file_insert"),
+            (EventKind::GuidedFileUpdate, "guided_file_update"),
+            (EventKind::GuidedFileDelete, "guided_file_delete"),
+            (EventKind::VibrationPatternInsert, "vibration_pattern_insert"),
+            (EventKind::VibrationPatternUpdate, "vibration_pattern_update"),
+            (EventKind::VibrationPatternDelete, "vibration_pattern_delete"),
+            (EventKind::BoxBreathPhaseUpdate, "box_breath_phase_update"),
+            (EventKind::SettingChanged, "setting_changed"),
         ];
-        for kind in all {
-            assert_eq!(
-                EventKind::from_db_str(kind.as_db_str()),
-                Some(kind),
-                "round trip failed for {kind:?}",
-            );
+        assert_eq!(EventKind::ALL.to_vec(), wire.map(|(kind, _)| kind).to_vec());
+        for (kind, text) in wire {
+            assert_eq!(kind.as_db_str(), text);
+            assert_eq!(EventKind::from_db_str(text), Some(kind), "{text}");
         }
     }
 

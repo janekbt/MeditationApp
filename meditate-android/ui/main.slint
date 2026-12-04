@@ -36,6 +36,12 @@ import { Date } from "../material-1.0/ui/components/date_picker.slint";
 import { Icons } from "../material-1.0/ui/icons/icons.slint";
 export { MaterialWindowAdapter, DatePickerAdapter, MaterialPalette, MaterialSchemes, MaterialScheme } from "@material";
 
+// A running-page button (app.rs `RunButton`): core's row, and Discard under it.
+export enum EndKind { pause, resume, save, add, discard }
+
+// A volume row's bell, and which row's preview rings (`none`: no row).
+export enum VolumeSlot { none, start, end, interval, inhale, hold-in, exhale, hold-out, lead-in-test }
+
 // ── Tr — Rust-side message catalogue (P8 i18n slice 2) ─────────
 // Every user-visible string COMPOSED IN RUST routes through one
 // of these functions so it rides the same bundled-translation
@@ -179,9 +185,9 @@ export global Tr {
     public pure function importing(name: string, dur: string) -> string { return @tr("Importing: {} ({})", name, dur); }
     // Running-screen primary action (AppState::primary_action)
     public pure function start-session() -> string { return @tr("Start Session"); }
-    // A running-page button's label by its code (EndButtonView, the media control).
-    public pure function end-button(kind: int, add-label: string) -> string {
-        return kind == 0 ? @tr("Pause") : kind == 1 ? @tr("Resume") : kind == 2 ? @tr("Save") : kind == 3 ? add-label : @tr("Discard");
+    // A running-page button's label (EndButtonView, the media control).
+    public pure function end-button(kind: EndKind, add-label: string) -> string {
+        return kind == EndKind.pause ? @tr("Pause") : kind == EndKind.resume ? @tr("Resume") : kind == EndKind.save ? @tr("Save") : kind == EndKind.add ? add-label : @tr("Discard");
     }
     public pure function add-overtime(t: string) -> string { return @tr("+ {} and Save", t); }
     // The media control's line in whole minutes (send_media_buttons,
@@ -330,8 +336,8 @@ export struct LabelItem {
 }
 
 // One Box Breath phase on Setup: its tile and its cue row, in cycle
-// order (In, HoldIn, Out, HoldOut). Rust fills the four rows; `tag`
-// is the phase's stored word, the volume rows' slot name.
+// order (In, HoldIn, Out, HoldOut). Rust fills the four rows; `slot`
+// is the phase's volume row.
 export struct BbPhaseRow {
     seconds: int,
     min-seconds: int,
@@ -340,7 +346,7 @@ export struct BbPhaseRow {
     sound-name: string,
     pattern-name: string,
     volume: float,
-    tag: string,
+    slot: VolumeSlot,
 }
 
 // One row in the bell-sound chooser (B-5a). `uuid` is the
@@ -701,17 +707,16 @@ component BellRingView inherits Rectangle {
     }
 }
 
-// One running-page button by core's code: 0 Pause, 1 Resume,
-// 2 Save, 3 Add, 4 Discard. Discard is the red one.
+// One running-page button; Discard is the red one.
 component EndButtonView inherits HorizontalLayout {
-    in property <int> kind;
+    in property <EndKind> kind;
     in property <string> add-label;
-    callback tapped(int);
+    callback tapped(EndKind);
     WrapButton {
         text: Tr.end-button(root.kind, root.add-label);
         base-height: 56px;
         dark: true;
-        destructive: root.kind == 4;
+        destructive: root.kind == EndKind.discard;
         clicked => { root.tapped(root.kind); }
     }
 }
@@ -2530,11 +2535,9 @@ export component MainWindow inherits Window {
     in property <string> duration-text: "00:10";
     in property <bool> running-page: false;
     // The running page's buttons, from core's `EndButtons`: the row's
-    // one or two (0 Pause, 1 Resume, 2 Save, 3 Add; -1 for no second),
-    // and the note field. Tapping one sends its code back; Discard is
-    // always under the row and calls `discard-tap` itself.
-    in property <int> end-left: 0;
-    in property <int> end-right: -1;
+    // one or two, and the note field. Tapping one sends it back;
+    // Discard is always under the row and calls `discard-tap` itself.
+    in property <[EndKind]> end-row;
     in property <bool> end-note: false;
     in property <string> overtime-add-label: Tr.add-overtime("00:00");
     // Streak chip above the hero, GTK's `streak_label` in
@@ -2687,9 +2690,8 @@ export component MainWindow inherits Window {
     // Bell volumes (issue #1): every bell has its own Volume row
     // under its Sound row. Range and steps come from core
     // (meditate_core::bell_volume) via Rust; the values are seeded
-    // with the bell rows. Slot names: "start", "end" (current mode),
-    // "interval" (the bell editor), "in" / "holdin" / "out" /
-    // "holdout" (Box Breath cues). Dragging changes the ringing
+    // with the bell rows. `end` is the current mode's end bell,
+    // `interval` the bell editor's. Dragging changes the ringing
     // preview at once; releasing saves the level and plays the bell.
     in property <float> bell-volume-min: 0;
     in property <float> bell-volume-max: 100;
@@ -2697,11 +2699,11 @@ export component MainWindow inherits Window {
     in-out property <float> starting-bell-volume: 50;
     in-out property <float> end-bell-volume: 50;
     in-out property <float> ie-volume: 50;
-    callback bell-volume-changed(string, float);
-    callback bell-volume-released(string, float);
-    // The slot whose preview is ringing ("" = none): its row shows a
+    callback bell-volume-changed(VolumeSlot, float);
+    callback bell-volume-released(VolumeSlot, float);
+    // The slot whose preview is ringing (none: no row): its row shows a
     // Stop pill, so a long bell doesn't have to play out.
-    in-out property <string> volume-previewing: "";
+    in-out property <VolumeSlot> volume-previewing;
     callback bell-volume-stop-tap();
     // Free-typed minutes; Set gates on parseable + the goal
     // bounds. Bounds are seeded from Rust (core
@@ -2896,7 +2898,7 @@ export component MainWindow inherits Window {
     // A notification tap lets go of the note like the page's buttons.
     public function release-note() { running-note.release(); }
     callback action-tap();
-    callback end-button-tap(int);
+    callback end-button-tap(EndKind);
     callback stop-tap();
     callback save-end-tap();
     callback add-tap();
@@ -5631,9 +5633,9 @@ export component MainWindow inherits Window {
                         volume-min: root.bell-volume-min;
                         volume-max: root.bell-volume-max;
                         volume-step: root.bell-volume-step;
-                        previewing: root.volume-previewing == "start";
-                        volume-changed(v) => { root.bell-volume-changed("start", v); }
-                        volume-released(v) => { root.bell-volume-released("start", v); }
+                        previewing: root.volume-previewing == VolumeSlot.start;
+                        volume-changed(v) => { root.bell-volume-changed(VolumeSlot.start, v); }
+                        volume-released(v) => { root.bell-volume-released(VolumeSlot.start, v); }
                         volume-stop-tap => { root.bell-volume-stop-tap(); }
                     }
 
@@ -5702,9 +5704,9 @@ export component MainWindow inherits Window {
                         volume-min: root.bell-volume-min;
                         volume-max: root.bell-volume-max;
                         volume-step: root.bell-volume-step;
-                        previewing: root.volume-previewing == "end";
-                        volume-changed(v) => { root.bell-volume-changed("end", v); }
-                        volume-released(v) => { root.bell-volume-released("end", v); }
+                        previewing: root.volume-previewing == VolumeSlot.end;
+                        volume-changed(v) => { root.bell-volume-changed(VolumeSlot.end, v); }
+                        volume-released(v) => { root.bell-volume-released(VolumeSlot.end, v); }
                         volume-stop-tap => { root.bell-volume-stop-tap(); }
                     }
                 }
@@ -5759,9 +5761,9 @@ export component MainWindow inherits Window {
                                     volume-min: root.bell-volume-min;
                                     volume-max: root.bell-volume-max;
                                     volume-step: root.bell-volume-step;
-                                    previewing: root.volume-previewing == phase.tag;
-                                    volume-changed(v) => { root.bell-volume-changed(phase.tag, v); }
-                                    volume-released(v) => { root.bell-volume-released(phase.tag, v); }
+                                    previewing: root.volume-previewing == phase.slot;
+                                    volume-changed(v) => { root.bell-volume-changed(phase.slot, v); }
+                                    volume-released(v) => { root.bell-volume-released(phase.slot, v); }
                                     volume-stop-tap => { root.bell-volume-stop-tap(); }
                                 }
                             }
@@ -6201,13 +6203,8 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         spacing: 12px;
                         alignment: center;
-                        EndButtonView {
-                            kind: root.end-left;
-                            add-label: root.overtime-add-label;
-                            tapped(kind) => { running-note.release(); root.end-button-tap(kind); }
-                        }
-                        if root.end-right >= 0 : EndButtonView {
-                            kind: root.end-right;
+                        for kind in root.end-row : EndButtonView {
+                            kind: kind;
                             add-label: root.overtime-add-label;
                             tapped(kind) => { running-note.release(); root.end-button-tap(kind); }
                         }
@@ -6215,7 +6212,7 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         alignment: center;
                         EndButtonView {
-                            kind: 4;
+                            kind: EndKind.discard;
                             tapped => { running-note.release(); root.discard-tap(); }
                         }
                     }
@@ -6615,9 +6612,9 @@ export component MainWindow inherits Window {
                     volume-min: root.bell-volume-min;
                     volume-max: root.bell-volume-max;
                     volume-step: root.bell-volume-step;
-                    previewing: root.volume-previewing == "interval";
-                    volume-changed(v) => { root.bell-volume-changed("interval", v); }
-                    volume-released(v) => { root.bell-volume-released("interval", v); }
+                    previewing: root.volume-previewing == VolumeSlot.interval;
+                    volume-changed(v) => { root.bell-volume-changed(VolumeSlot.interval, v); }
+                    volume-released(v) => { root.bell-volume-released(VolumeSlot.interval, v); }
                     volume-stop-tap => { root.bell-volume-stop-tap(); }
                 }
             }
@@ -8216,7 +8213,7 @@ export component MainWindow inherits Window {
                         VerticalLayout {
                             alignment: center;
                             PreviewPill {
-                                playing: root.volume-previewing == "lead-in-test";
+                                playing: root.volume-previewing == VolumeSlot.lead-in-test;
                                 clicked => { root.lead-in-test(); }
                             }
                         }

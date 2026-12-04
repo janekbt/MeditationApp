@@ -12,56 +12,6 @@ use meditate_core::session::{Effect, RingKey, Session, SessionSettings, UiState}
 use std::cell::Cell;
 use std::time::Duration;
 
-/// User-visible mode chip group at the top of the Setup view —
-/// mirrors `meditate-gtk/src/timer/imp.rs::TimerMode` so per-mode
-/// helpers in `meditate_core::settings_keys` (which expect the core
-/// `SessionMode` enum) map across the two shells identically.
-///
-/// Naming follows GTK exactly (`Breathing` is the shell name for
-/// what core calls `BoxBreath`); the From impl bridges the gap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TimerMode {
-    #[default]
-    Timer,
-    Breathing,
-    /// Guided meditation — user picks an audio file and the session
-    /// length is the file's natural duration. Surface placeholder
-    /// until phase 5's audio engine arrives.
-    Guided,
-}
-
-impl From<TimerMode> for meditate_core::SessionMode {
-    fn from(m: TimerMode) -> Self {
-        match m {
-            TimerMode::Timer => meditate_core::SessionMode::Timer,
-            TimerMode::Breathing => meditate_core::SessionMode::BoxBreath,
-            TimerMode::Guided => meditate_core::SessionMode::Guided,
-        }
-    }
-}
-
-impl From<meditate_core::SessionMode> for TimerMode {
-    fn from(m: meditate_core::SessionMode) -> Self {
-        match m {
-            meditate_core::SessionMode::Timer => TimerMode::Timer,
-            meditate_core::SessionMode::BoxBreath => TimerMode::Breathing,
-            meditate_core::SessionMode::Guided => TimerMode::Guided,
-        }
-    }
-}
-
-#[cfg(test)]
-mod timer_mode_tests {
-    use super::*;
-
-    #[test]
-    fn every_mode_maps_back_from_core() {
-        for m in [TimerMode::Timer, TimerMode::Guided, TimerMode::Breathing] {
-            assert_eq!(TimerMode::from(meditate_core::SessionMode::from(m)), m);
-        }
-    }
-}
-
 /// Typed seconds ("1,25" or "1.25") in hundredths, for the lead-in
 /// stepper; `None` when it isn't a number.
 pub fn parse_hundredths(text: &str) -> Option<i32> {
@@ -69,89 +19,102 @@ pub fn parse_hundredths(text: &str) -> Option<i32> {
     secs.is_finite().then(|| (secs * 100.0).round() as i32)
 }
 
-/// Slint's code for a running-page button (`EndButtonView.kind`).
-pub fn end_button_code(button: meditate_core::session::EndButton) -> i32 {
-    use meditate_core::session::EndButton as B;
-    match button {
-        B::Pause => 0,
-        B::Resume => 1,
-        B::Save => 2,
-        B::Add => 3,
+/// A running-page button: core's row, and Discard under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunButton {
+    Pause,
+    Resume,
+    Save,
+    Add,
+    Discard,
+}
+
+impl RunButton {
+    /// The code the media control's line carries to Kotlin.
+    pub fn code(self) -> i32 {
+        chip_index(&TAPS, SessionTap::Button(self))
     }
 }
 
-/// `None` for a code that is no button: nothing happens.
-pub fn end_button_from_code(code: i32) -> Option<meditate_core::session::EndButton> {
-    use meditate_core::session::EndButton as B;
-    match code {
-        0 => Some(B::Pause),
-        1 => Some(B::Resume),
-        2 => Some(B::Save),
-        3 => Some(B::Add),
-        _ => None,
+impl From<meditate_core::session::EndButton> for RunButton {
+    fn from(button: meditate_core::session::EndButton) -> Self {
+        use meditate_core::session::EndButton as B;
+        match button {
+            B::Pause => Self::Pause,
+            B::Resume => Self::Resume,
+            B::Save => Self::Save,
+            B::Add => Self::Add,
+        }
     }
 }
 
-/// The media control's Discard; the other codes are `end_button_code`.
-pub const MEDIA_DISCARD: i32 = 4;
-/// The headphones' play/pause button.
-pub const MEDIA_HEADPHONES: i32 = 5;
+/// What the session service writes in its `tap` file: a media-control
+/// button, the headphones' play/pause, or a Void-Controls gesture (#17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionTap {
+    Button(RunButton),
+    Headphones,
+    FaceDown,
+    FaceUp,
+    Shake,
+}
 
-/// The media control's buttons as codes: the running page's row, then
-/// Discard while no note is written. None without a live session.
-pub fn media_buttons(state: &AppState, note_empty: bool) -> Vec<i32> {
+/// The taps in the order of their codes (`MeditateSessionService.kt`,
+/// `MEDIA_*` and `VOID_*`).
+const TAPS: [SessionTap; 9] = [
+    SessionTap::Button(RunButton::Pause),
+    SessionTap::Button(RunButton::Resume),
+    SessionTap::Button(RunButton::Save),
+    SessionTap::Button(RunButton::Add),
+    SessionTap::Button(RunButton::Discard),
+    SessionTap::Headphones,
+    SessionTap::FaceDown,
+    SessionTap::FaceUp,
+    SessionTap::Shake,
+];
+
+impl SessionTap {
+    /// The tap Kotlin's code stands for; `None` for an unknown code.
+    pub fn from_code(code: i32) -> Option<Self> {
+        chip(&TAPS, code)
+    }
+}
+
+/// The media control's buttons: the running page's row, then Discard
+/// while no note is written. None without a live session.
+pub fn media_buttons(state: &AppState, note_empty: bool) -> Vec<RunButton> {
     if !state.is_active() {
         return vec![];
     }
-    let row = state.end_buttons().row().into_iter().flatten().map(end_button_code);
-    row.chain(note_empty.then_some(MEDIA_DISCARD)).collect()
-}
-
-/// The running page's button a media-control tap stands for, or
-/// `None` when the control doesn't offer it now (a stale tap).
-fn media_tap(state: &AppState, note_empty: bool, code: i32) -> Option<i32> {
-    use meditate_core::session::{EndButton, ToggleAction};
-    if code == MEDIA_HEADPHONES {
-        return match state.toggle_action() {
-            ToggleAction::Pause => Some(end_button_code(EndButton::Pause)),
-            ToggleAction::Resume => Some(end_button_code(EndButton::Resume)),
-            ToggleAction::Start | ToggleAction::NoOp => None,
-        };
-    }
-    media_buttons(state, note_empty).contains(&code).then_some(code)
-}
-
-/// Void-Controls (#17): the phone turned face down, turned face up,
-/// shaken. Written by MeditateSessionService like a media tap.
-pub const VOID_FACE_DOWN: i32 = 6;
-pub const VOID_FACE_UP: i32 = 7;
-pub const VOID_SHAKE: i32 = 8;
-
-/// The running page's button a Void-Controls gesture stands for, or
-/// `None` when the session doesn't offer it now. A shake saves; in
-/// overtime of more than a minute it saves with the overtime (Add).
-fn void_tap(state: &AppState, note_empty: bool, now: Duration, code: i32) -> Option<i32> {
-    use meditate_core::session::{EndButton as B, MediaLine};
-    let over_a_minute = state.media_status(now).is_some_and(|m| matches!(m.line, MediaLine::Overtime(s) if s > 60));
-    let wanted: &[B] = match code {
-        VOID_FACE_DOWN => &[B::Pause],
-        VOID_FACE_UP => &[B::Resume],
-        VOID_SHAKE if over_a_minute => &[B::Add, B::Save],
-        VOID_SHAKE => &[B::Save],
-        _ => &[],
-    };
-    let offered = media_buttons(state, note_empty);
-    wanted.iter().map(|&b| end_button_code(b)).find(|c| offered.contains(c))
+    let row = state.end_buttons().row().into_iter().flatten().map(RunButton::from);
+    row.chain(note_empty.then_some(RunButton::Discard)).collect()
 }
 
 /// A tap from the service's file: the running page's button it stands
-/// for, and whether it is a gesture to confirm with a pulse.
-pub fn session_tap(state: &AppState, note_empty: bool, now: Duration, code: i32) -> Option<(i32, bool)> {
-    if (VOID_FACE_DOWN..=VOID_SHAKE).contains(&code) {
-        void_tap(state, note_empty, now, code).map(|c| (c, true))
-    } else {
-        media_tap(state, note_empty, code).map(|c| (c, false))
-    }
+/// for, and whether it is a gesture to confirm with a pulse. `None` when
+/// the session doesn't offer that button now (a stale tap). The
+/// headphones toggle the pause; a shake saves, in overtime of more than
+/// a minute with the overtime (Add).
+pub fn session_tap(state: &AppState, note_empty: bool, now: Duration, tap: SessionTap) -> Option<(RunButton, bool)> {
+    use meditate_core::session::{MediaLine, ToggleAction};
+    use RunButton as B;
+    let over_a_minute = || state.media_status(now).is_some_and(|m| matches!(m.line, MediaLine::Overtime(s) if s > 60));
+    let (wanted, pulse): (&[B], bool) = match tap {
+        SessionTap::Headphones => {
+            return match state.toggle_action() {
+                ToggleAction::Pause => Some((B::Pause, false)),
+                ToggleAction::Resume => Some((B::Resume, false)),
+                ToggleAction::Start | ToggleAction::NoOp => None,
+            };
+        }
+        SessionTap::Button(ref button) => (std::slice::from_ref(button), false),
+        SessionTap::FaceDown => (&[B::Pause], true),
+        SessionTap::FaceUp => (&[B::Resume], true),
+        SessionTap::Shake if over_a_minute() => (&[B::Add, B::Save], true),
+        SessionTap::Shake => (&[B::Save], true),
+    };
+    let offered = media_buttons(state, note_empty);
+    wanted.iter().copied().find(|b| offered.contains(b)).map(|b| (b, pulse))
 }
 
 /// The phone's media line in whole minutes, so the line (which Android
@@ -268,27 +231,6 @@ pub fn bell_channel_slot(channel: meditate_core::session::FireChannel) -> i32 {
     }
 }
 
-/// Helpers for the per-mode Cues SegmentedButton — bridge the
-/// Slint `current-index: int` to core's `SignalMode`. Index order
-/// matches GTK's `cues_signal_toggle` and `bell_rows.blp` toggles (Sound /
-/// Vibration / Both); changing the order here breaks the index
-/// encoding shared with the .blp.
-pub fn signal_mode_from_chip_index(idx: i32) -> meditate_core::SignalMode {
-    match idx {
-        0 => meditate_core::SignalMode::Sound,
-        1 => meditate_core::SignalMode::Vibration,
-        _ => meditate_core::SignalMode::Both,
-    }
-}
-
-pub fn signal_mode_to_chip_index(m: meditate_core::SignalMode) -> i32 {
-    match m {
-        meditate_core::SignalMode::Sound => 0,
-        meditate_core::SignalMode::Vibration => 1,
-        meditate_core::SignalMode::Both => 2,
-    }
-}
-
 /// What a picked audio file is imported as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportKind {
@@ -342,30 +284,31 @@ impl Default for ChooserTarget {
     }
 }
 
-impl TimerMode {
-    /// Map the Slint chip group's `current-index` (Timer=0,
-    /// Guided=1, Breathing=2 — mirroring the .blp `Adw.Toggle`
-    /// order) onto a TimerMode. Out-of-range falls back to the
-    /// default (Timer) rather than panicking.
-    pub fn from_chip_index(idx: i32) -> Self {
-        match idx {
-            0 => Self::Timer,
-            1 => Self::Guided,
-            2 => Self::Breathing,
-            _ => Self::default(),
-        }
-    }
+/// The Setup mode chips' order, as GTK's toggles.
+pub const MODE_CHIPS: [meditate_core::SessionMode; 3] =
+    [meditate_core::SessionMode::Timer, meditate_core::SessionMode::Guided, meditate_core::SessionMode::BoxBreath];
+/// The cue chips' order, as GTK's toggles.
+pub const SIGNAL_CHIPS: [meditate_core::SignalMode; 3] =
+    [meditate_core::SignalMode::Sound, meditate_core::SignalMode::Vibration, meditate_core::SignalMode::Both];
 
-    /// Inverse of `from_chip_index` — used by the Rust side to
-    /// echo the model state back to Slint when the user picks a
-    /// mode out-of-band (e.g., default at startup).
-    pub fn to_chip_index(self) -> i32 {
-        match self {
-            Self::Timer => 0,
-            Self::Guided => 1,
-            Self::Breathing => 2,
-        }
-    }
+/// The Setup mode chip at `idx`; Timer out of range.
+pub fn mode_chip(idx: i32) -> meditate_core::SessionMode {
+    chip(&MODE_CHIPS, idx).unwrap_or(meditate_core::SessionMode::Timer)
+}
+
+/// The cue chip at `idx`; Both (every channel on) out of range.
+pub fn signal_chip(idx: i32) -> meditate_core::SignalMode {
+    chip(&SIGNAL_CHIPS, idx).unwrap_or(meditate_core::SignalMode::Both)
+}
+
+/// The chip at `idx` in a chip group's order; `None` out of range.
+pub fn chip<T: Copy>(order: &[T], idx: i32) -> Option<T> {
+    usize::try_from(idx).ok().and_then(|i| order.get(i).copied())
+}
+
+/// A value's index in its chip group's order.
+pub fn chip_index<T: PartialEq>(order: &[T], value: T) -> i32 {
+    order.iter().position(|v| *v == value).map_or(0, |i| i as i32)
 }
 
 /// System clock convention for rendering times of day — parsed
@@ -640,23 +583,6 @@ impl AppState {
     }
 }
 
-/// The Setup bell a row's controls edit, by its slot name in
-/// `main.slint`: "start", "end", or a Box Breath phase's stored word.
-/// `mode` is the Setup view's mode, whose end bell "end" means.
-/// `None` for "interval": the bell editor stages that volume and saves
-/// it with the bell.
-pub fn bell_slot(
-    name: &str,
-    mode: meditate_core::SessionMode,
-) -> Option<meditate_core::bell_volume::BellSlot> {
-    use meditate_core::bell_volume::BellSlot;
-    Some(match name {
-        "start" => BellSlot::Starting,
-        "end" => BellSlot::End(mode),
-        _ => BellSlot::BoxBreathCue(meditate_core::db::Phase::from_db_str(name)?),
-    })
-}
-
 /// Read a landed CSV pick with the reader its kind names.
 pub fn read_picked_csv(
     path: &std::path::Path,
@@ -731,7 +657,7 @@ pub enum Event {
     Ended(u64),
     Failed(u64),
     FocusLoss(u64),
-    SessionTap(i32),
+    SessionTap(SessionTap),
     ImportResult(String, String),
     Scan(String),
     Length(i64, Option<u32>),
@@ -757,7 +683,7 @@ pub fn parse_events(raw: &str) -> Vec<Event> {
                 "ended" => Event::Ended(num()?),
                 "failed" => Event::Failed(num()?),
                 "focus" => Event::FocusLoss(num()?),
-                "tap" => Event::SessionTap(data.trim().parse().ok()?),
+                "tap" => Event::SessionTap(SessionTap::from_code(data.trim().parse().ok()?)?),
                 "import" => {
                     let (uuid, result) = data.split_once('\t')?;
                     Event::ImportResult(uuid.into(), result.into())
@@ -1422,7 +1348,7 @@ mod guided_event_tests {
             vec![
                 Event::Ended(3),
                 Event::FocusLoss(3),
-                Event::SessionTap(2),
+                Event::SessionTap(SessionTap::Button(RunButton::Save)),
                 Event::ImportResult("u1".into(), "err:no-audio-track".into()),
                 Event::Scan("ok\na.ogg\t1\t2\n".into()),
                 Event::Length(7, None),
@@ -1607,6 +1533,8 @@ pub fn translation_candidates(tag: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::RunButton as R;
+
     #[test]
     fn picking_a_year_keeps_the_day_and_month_and_every_year_is_reachable() {
         // Slint can't run on the host. Material's picker jumped to 1 January
@@ -1791,7 +1719,7 @@ mod tests {
         assert!(group.contains("hundredths: true;"));
         assert!(group.contains("edited => { root.lead-in-length-changed(root.prefs-lead-in-hundredths); }"));
         assert!(group.contains("text: @tr(\"Test\");"));
-        assert!(group.contains("playing: root.volume-previewing == \"lead-in-test\";"));
+        assert!(group.contains("playing: root.volume-previewing == VolumeSlot.lead-in-test;"));
         assert!(group.contains("clicked => { root.lead-in-test(); }"));
         // The stepper shows and takes "1,00" (the catalogue's decimal sign).
         assert!(slint.contains("input-type: root.hundredths ? InputType.decimal : InputType.number;"));
@@ -1806,7 +1734,7 @@ mod tests {
         assert!(reload[..reload.find("\n}\n").unwrap()].contains("load_lead_in(ui);"));
         assert!(lib.contains("meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_KEY,"));
         assert!(lib.contains("&meditate_core::settings_keys::lead_in_ms(f64::from(hundredths) / 100.0).to_string(),"));
-        assert!(lib.contains("play_volume_preview(&ui, \"lead-in-test\", meditate_core::seeds::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default());"));
+        assert!(lib.contains("play_volume_preview(&ui, VolumeSlot::LeadInTest, meditate_core::seeds::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default());"));
         assert!(lib.contains("ui.global::<Hundredths>().on_parse(|text| super::app::parse_hundredths(&text).unwrap_or(-1));"));
     }
 
@@ -2181,7 +2109,7 @@ mod tests {
         let starred = &lib[lib.find("fn list_starred_presets_for_mode(").unwrap()..];
         assert!(starred[..starred.find("\n}\n").unwrap()].contains("meditate_core::preset_config::active_presets(&db, mode, &starred)"));
         let watch = lib.find("if local_watch.as_mut().is_some_and(|w| w.take_new()) {").unwrap();
-        assert!(lib[watch..watch + 300].contains("refresh_preset_list(&ui, current_mode.get().into());"));
+        assert!(lib[watch..watch + 300].contains("refresh_preset_list(&ui, current_mode.get());"));
     }
 
     /// Units and sentences come from the translations: Rust wrote
@@ -2776,48 +2704,20 @@ mod tests {
     // ── Volume rows ─────────────────────────────────────────────
 
     #[test]
-    fn every_volume_row_edits_its_own_bell() {
-        use meditate_core::bell_volume::BellSlot;
-        use meditate_core::db::Phase as P;
-        use meditate_core::SessionMode;
-        assert_eq!(bell_slot("start", SessionMode::Timer), Some(BellSlot::Starting));
-        for mode in [SessionMode::Timer, SessionMode::Guided, SessionMode::BoxBreath] {
-            assert_eq!(bell_slot("end", mode), Some(BellSlot::End(mode)));
+    fn volume_rows_are_typed_in_slint() {
+        let slint = slint_code();
+        assert!(slint.contains("export enum VolumeSlot { none, start, end, interval, inhale, hold-in, exhale, hold-out, lead-in-test }"));
+        assert!(slint.contains("callback bell-volume-changed(VolumeSlot, float);"));
+        assert!(slint.contains("callback bell-volume-released(VolumeSlot, float);"));
+        assert!(slint.contains("in-out property <VolumeSlot> volume-previewing;"));
+        let row = &slint[slint.find("export struct BbPhaseRow {").unwrap()..];
+        assert!(row[..row.find('}').unwrap()].contains("    slot: VolumeSlot,"));
+        for gone in ["bell-volume-changed(\"", "bell-volume-released(\"", "volume-previewing == \"", "phase.tag"] {
+            assert!(!slint.contains(gone), "{gone}");
         }
-        assert_eq!(bell_slot("in", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::In)));
-        assert_eq!(bell_slot("holdin", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::HoldIn)));
-        assert_eq!(bell_slot("out", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::Out)));
-        assert_eq!(bell_slot("holdout", SessionMode::BoxBreath), Some(BellSlot::BoxBreathCue(P::HoldOut)));
-        assert_eq!(bell_slot("interval", SessionMode::Timer), None);
-        assert_eq!(bell_slot("", SessionMode::Timer), None);
-    }
-
-    /// Every Volume row in the UI uses a slot name the mapping knows.
-    #[test]
-    fn the_ui_uses_only_known_volume_slots() {
-        let slint = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/main.slint"),
-        )
-        .unwrap();
-        let mut names: Vec<&str> = slint
-            .match_indices("root.bell-volume-released(\"")
-            .map(|(at, m)| {
-                let rest = &slint[at + m.len()..];
-                &rest[..rest.find('"').unwrap()]
-            })
-            .collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names, ["end", "interval", "start"]);
-        // The phase rows name their slot by the row's stored word.
-        assert!(slint.contains("root.bell-volume-released(phase.tag, v)"));
-        names.extend(meditate_core::db::Phase::all().iter().map(|p| p.as_db_str()));
-        for name in names {
-            assert!(
-                name == "interval" || bell_slot(name, meditate_core::SessionMode::Timer).is_some(),
-                "{name}",
-            );
-        }
+        let ui = ui_code();
+        assert!(ui.contains("slot: phase_slot(phase),"), "each phase row names its own slot");
+        assert!(!ui.contains("\"lead-in-test\""));
     }
 
     /// Which bells may ring in which mode is decided in
@@ -3165,7 +3065,7 @@ mod tests {
         for setter in [
             "set_stopwatch_on(read_stopwatch_for_mode",
             "set_keep_awake_on(read_keep_awake_for_mode",
-            "set_cues_mode(signal_mode_to_chip_index(read_signal_mode_for_mode",
+            "set_cues_mode(chip_index(&SIGNAL_CHIPS, read_signal_mode_for_mode",
             "let (pattern, breathing_secs) = read_breathing();",
             "timer_session_secs.set(read_timer_session_secs())",
         ] {
@@ -4179,7 +4079,7 @@ mod tests {
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let at = lib.find("U::Override(u, prior) => {").unwrap();
         let branch = &lib[at..at + lib[at..].find("\n                }").unwrap()];
-        assert!(branch.contains("presets_changed(&ui, core_mode);"));
+        assert!(branch.contains("presets_changed(&ui, mode);"));
     }
 
     #[test]
@@ -4658,73 +4558,23 @@ mod tests {
         assert!(!then[..then.find("render_log_feed").unwrap()].contains("reset_log_feed"));
     }
 
-    // ── TimerMode chip mapping ──────────────────────────────────
-
     #[test]
-    fn chip_index_round_trips_for_every_mode() {
-        for mode in [TimerMode::Timer, TimerMode::Breathing, TimerMode::Guided] {
-            assert_eq!(TimerMode::from_chip_index(mode.to_chip_index()), mode);
+    fn chips_map_by_their_order() {
+        use meditate_core::{SessionMode, SignalMode};
+        // GTK's toggles (`timer_view.blp`, `bell_rows.blp`) in their order.
+        for (i, mode) in [SessionMode::Timer, SessionMode::Guided, SessionMode::BoxBreath].into_iter().enumerate() {
+            assert_eq!(chip(&MODE_CHIPS, i as i32), Some(mode));
+            assert_eq!(chip_index(&MODE_CHIPS, mode), i as i32);
         }
-    }
-
-    #[test]
-    fn chip_index_order_matches_blp_toggle_order() {
-        // `timer_view.blp` declares the Adw.ToggleGroup children in
-        // this exact order: countdown_toggle, guided_toggle,
-        // breathing_toggle. The Slint chip group must match so an
-        // index passed from either shell selects the same row.
-        assert_eq!(TimerMode::from_chip_index(0), TimerMode::Timer);
-        assert_eq!(TimerMode::from_chip_index(1), TimerMode::Guided);
-        assert_eq!(TimerMode::from_chip_index(2), TimerMode::Breathing);
-    }
-
-    #[test]
-    fn chip_index_out_of_range_falls_back_to_default() {
-        assert_eq!(TimerMode::from_chip_index(-1), TimerMode::Timer);
-        assert_eq!(TimerMode::from_chip_index(99), TimerMode::Timer);
-    }
-
-    // ── SignalMode chip mapping ─────────────────────────────────
-
-    #[test]
-    fn signal_mode_chip_index_round_trips_for_every_variant() {
-        use meditate_core::SignalMode;
-        for m in [SignalMode::Sound, SignalMode::Vibration, SignalMode::Both] {
-            assert_eq!(
-                signal_mode_from_chip_index(signal_mode_to_chip_index(m)),
-                m,
-            );
+        for (i, m) in [SignalMode::Sound, SignalMode::Vibration, SignalMode::Both].into_iter().enumerate() {
+            assert_eq!(chip(&SIGNAL_CHIPS, i as i32), Some(m));
+            assert_eq!(chip_index(&SIGNAL_CHIPS, m), i as i32);
         }
-    }
-
-    #[test]
-    fn signal_mode_chip_index_order_matches_blp_toggle_order() {
-        // `timer_view.blp` builds the Cues toggle group as
-        // Sound (name "sound"), Vibration ("vibration"), Both
-        // ("both") — in that order. The Slint chip group has to
-        // agree so the same int round-trips through the DB.
-        use meditate_core::SignalMode;
-        assert_eq!(signal_mode_from_chip_index(0), SignalMode::Sound);
-        assert_eq!(signal_mode_from_chip_index(1), SignalMode::Vibration);
-        assert_eq!(signal_mode_from_chip_index(2), SignalMode::Both);
-    }
-
-    #[test]
-    fn signal_mode_chip_index_out_of_range_falls_back_to_both() {
-        // Falls back to Both because that's both the GTK shell's
-        // default and the safest "all channels on" mode for a
-        // user with a broken int.
-        use meditate_core::SignalMode;
-        assert_eq!(signal_mode_from_chip_index(-1), SignalMode::Both);
-        assert_eq!(signal_mode_from_chip_index(99), SignalMode::Both);
-    }
-
-    #[test]
-    fn timer_mode_maps_to_core_session_mode() {
-        use meditate_core::SessionMode;
-        assert_eq!(SessionMode::from(TimerMode::Timer), SessionMode::Timer);
-        assert_eq!(SessionMode::from(TimerMode::Breathing), SessionMode::BoxBreath);
-        assert_eq!(SessionMode::from(TimerMode::Guided), SessionMode::Guided);
+        assert_eq!(chip(&MODE_CHIPS, 3), None);
+        assert_eq!(chip(&SIGNAL_CHIPS, -1), None);
+        // A broken index: Timer, and all channels on.
+        assert_eq!((mode_chip(-1), mode_chip(3)), (SessionMode::Timer, SessionMode::Timer));
+        assert_eq!((signal_chip(-1), signal_chip(3)), (SignalMode::Both, SignalMode::Both));
     }
 
 
@@ -4974,7 +4824,7 @@ mod tests {
         let at = Duration::from_secs;
         let run = start(timer_countdown(at(60)), Duration::ZERO).tick(at(60)).tick(at(70));
         assert!(run.is_overtime());
-        assert_eq!(media_tap(&run, true, MEDIA_HEADPHONES), None, "the headphones' key");
+        assert_eq!(session_tap(&run, true, Duration::ZERO, SessionTap::Headphones).map(|(b, _)| b), None, "the headphones' key");
         // The Pause button's and a call's path.
         let run = run.toggle(at(75));
         assert!(run.is_overtime() && run.effects.is_empty());
@@ -5256,15 +5106,15 @@ mod tests {
         let t0 = Duration::from_secs(100);
         let shape = timer_countdown(Duration::from_secs(60));
         let running = start(shape.clone(), t0);
-        assert_eq!(media_buttons(&running, true), vec![0, 2, 4], "Pause, Save, Discard");
+        assert_eq!(media_buttons(&running, true), vec![R::Pause, R::Save, R::Discard], "Pause, Save, Discard");
         let paused = running.toggle(t0 + Duration::from_secs(5));
-        assert_eq!(media_buttons(&paused, true), vec![1, 2, 4], "Resume, Save, Discard");
+        assert_eq!(media_buttons(&paused, true), vec![R::Resume, R::Save, R::Discard], "Resume, Save, Discard");
         let prep = start_with(timer_settings_with_starting_bell(Some(10)), t0);
-        assert_eq!(media_buttons(&prep, true), vec![0, 4], "Pause, Discard");
+        assert_eq!(media_buttons(&prep, true), vec![R::Pause, R::Discard], "Pause, Discard");
         let prep_paused = prep.toggle(t0 + Duration::from_secs(2));
-        assert_eq!(media_buttons(&prep_paused, true), vec![1, 4], "Resume, Discard");
+        assert_eq!(media_buttons(&prep_paused, true), vec![R::Resume, R::Discard], "Resume, Discard");
         let over = start(shape, t0).tick(t0 + Duration::from_secs(90));
-        assert_eq!(media_buttons(&over, true), vec![2, 3, 4], "Save, Add, Discard");
+        assert_eq!(media_buttons(&over, true), vec![R::Save, R::Add, R::Discard], "Save, Add, Discard");
         assert!(media_buttons(&AppState::default(), true).is_empty());
         assert!(media_buttons(&ended(), true).is_empty(), "the service is gone");
     }
@@ -5281,7 +5131,7 @@ mod tests {
         let send = &ui[ui.find("fn send_media_buttons(").unwrap()..];
         let send = &send[..send.find("\n}\n").unwrap()];
         assert!(send.contains("media_title(state.started().and_then(|s| s.guided_name.as_deref()))"), "title from the session's name");
-        assert!(ui.contains("let pick = meditate_core::SessionMode::from(mode).guided_file(guided.pick()).cloned();") && ui.contains("guided_name: pick.map(|g| g.name.clone()),"), "a Timer after a Guided session has no name");
+        assert!(ui.contains("let pick = mode.guided_file(guided.pick()).cloned();") && ui.contains("guided_name: pick.map(|g| g.name.clone()),"), "a Timer after a Guided session has no name");
     }
 
     #[test]
@@ -5319,27 +5169,26 @@ mod tests {
         let shape = timer_countdown(Duration::from_secs(60));
         let running = start(shape.clone(), t0);
         let paused = running.toggle(t0 + Duration::from_secs(5));
-        assert_eq!(media_tap(&paused, true, 1), Some(1), "Resume");
-        assert_eq!(media_tap(&paused, true, 2), Some(2), "Save");
-        assert_eq!(media_tap(&paused, true, 0), None, "a Pause sent while it was running");
+        assert_eq!(session_tap(&paused, true, Duration::ZERO, SessionTap::Button(R::Resume)).map(|(b, _)| b), Some(R::Resume), "Resume");
+        assert_eq!(session_tap(&paused, true, Duration::ZERO, SessionTap::Button(R::Save)).map(|(b, _)| b), Some(R::Save), "Save");
+        assert_eq!(session_tap(&paused, true, Duration::ZERO, SessionTap::Button(R::Pause)).map(|(b, _)| b), None, "a Pause sent while it was running");
         let running = start(shape.clone(), t0);
-        assert_eq!(media_tap(&running, true, 2), Some(2), "Save while running");
+        assert_eq!(session_tap(&running, true, Duration::ZERO, SessionTap::Button(R::Save)).map(|(b, _)| b), Some(R::Save), "Save while running");
         let over = start(shape, t0).tick(t0 + Duration::from_secs(90));
-        assert_eq!(media_tap(&over, true, 3), Some(3), "Add");
-        assert_eq!(media_tap(&AppState::default(), true, MEDIA_DISCARD), None, "after the session ended");
-        assert_eq!(media_tap(&over, true, 9), None);
+        assert_eq!(session_tap(&over, true, Duration::ZERO, SessionTap::Button(R::Add)).map(|(b, _)| b), Some(R::Add), "Add");
+        assert_eq!(session_tap(&AppState::default(), true, Duration::ZERO, SessionTap::Button(R::Discard)).map(|(b, _)| b), None, "after the session ended");
 
         // The tick hands the tap to the app's own buttons; a new session
         // never gets a tap left from the last one.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        let at = ui.find("app::Event::SessionTap(code) => Some(*code),").expect("the tick takes taps");
+        let at = ui.find("app::Event::SessionTap(tap) => Some(*tap),").expect("the tick takes taps");
         let body = &ui[at..at + 1400];
-        assert!(body.contains("for code in taps.filter(|_| state.borrow().is_active())"), "only a live session takes taps");
+        assert!(body.contains("for tap in taps.filter(|_| state.borrow().is_active())"), "only a live session takes taps");
         assert!(body.contains("app::session_tap("));
         assert!(body.contains("ui.invoke_release_note()"), "the note lets go, like the page's buttons");
-        assert!(body.contains("ui.invoke_discard_tap()"));
-        assert!(body.contains("ui.invoke_end_button_tap("));
+        assert!(!body.contains("invoke_discard_tap"), "Discard too goes through the page's button tap");
+        assert!(body.contains("ui.invoke_end_button_tap(end_kind(button));"));
         assert!(at < ui.find("PlayerAction::StartSession =>").unwrap(), "taps go before a session starts this tick");
     }
 
@@ -5348,9 +5197,9 @@ mod tests {
         let t0 = Duration::from_secs(100);
         let shape = timer_countdown(Duration::from_secs(60));
         let paused = start(shape.clone(), t0).toggle(t0 + Duration::from_secs(5));
-        assert_eq!(media_tap(&paused, true, MEDIA_DISCARD), Some(MEDIA_DISCARD));
-        assert_eq!(media_buttons(&paused, false), vec![1, 2], "no Discard once a note is written");
-        assert_eq!(media_tap(&paused, false, MEDIA_DISCARD), None, "a Discard sent before the note");
+        assert_eq!(session_tap(&paused, true, Duration::ZERO, SessionTap::Button(R::Discard)).map(|(b, _)| b), Some(R::Discard));
+        assert_eq!(media_buttons(&paused, false), vec![R::Resume, R::Save], "no Discard once a note is written");
+        assert_eq!(session_tap(&paused, false, Duration::ZERO, SessionTap::Button(R::Discard)).map(|(b, _)| b), None, "a Discard sent before the note");
     }
 
     #[test]
@@ -5358,11 +5207,11 @@ mod tests {
         let t0 = Duration::from_secs(100);
         let shape = timer_countdown(Duration::from_secs(60));
         let running = start(shape.clone(), t0);
-        assert_eq!(media_tap(&running, true, MEDIA_HEADPHONES), Some(0), "Pause");
+        assert_eq!(session_tap(&running, true, Duration::ZERO, SessionTap::Headphones).map(|(b, _)| b), Some(R::Pause), "Pause");
         let paused = running.toggle(t0 + Duration::from_secs(5));
-        assert_eq!(media_tap(&paused, false, MEDIA_HEADPHONES), Some(1), "Resume");
+        assert_eq!(session_tap(&paused, false, Duration::ZERO, SessionTap::Headphones).map(|(b, _)| b), Some(R::Resume), "Resume");
         let over = start(shape, t0).tick(t0 + Duration::from_secs(90));
-        assert_eq!(media_tap(&over, true, MEDIA_HEADPHONES), None, "no Pause in overtime");
+        assert_eq!(session_tap(&over, true, Duration::ZERO, SessionTap::Headphones).map(|(b, _)| b), None, "no Pause in overtime");
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
@@ -5375,22 +5224,21 @@ mod tests {
     fn each_void_gesture_stands_for_one_session_button() {
         let t0 = Duration::from_secs(100);
         let shape = timer_countdown(Duration::from_secs(60));
-        let gestures = |state: &AppState, now| [VOID_FACE_DOWN, VOID_FACE_UP, VOID_SHAKE].map(|g| void_tap(state, true, now, g));
+        let gestures = |state: &AppState, now| [SessionTap::FaceDown, SessionTap::FaceUp, SessionTap::Shake].map(|g| session_tap(state, true, now, g).map(|(b, _)| b));
         let running = start(shape.clone(), t0);
-        assert_eq!(gestures(&running, t0 + Duration::from_secs(1)), [Some(0), None, Some(2)], "running: Pause, -, Save");
-        assert_eq!(void_tap(&running, true, t0, 2), None, "a media code is no gesture");
+        assert_eq!(gestures(&running, t0 + Duration::from_secs(1)), [Some(R::Pause), None, Some(R::Save)], "running: Pause, -, Save");
         let paused = running.toggle(t0 + Duration::from_secs(5));
-        assert_eq!(gestures(&paused, t0 + Duration::from_secs(6)), [None, Some(1), Some(2)], "paused: -, Resume, Save");
+        assert_eq!(gestures(&paused, t0 + Duration::from_secs(6)), [None, Some(R::Resume), Some(R::Save)], "paused: -, Resume, Save");
         let prep = start_with(timer_settings_with_starting_bell(Some(10)), t0);
-        assert_eq!(gestures(&prep, t0 + Duration::from_secs(1)), [Some(0), None, None], "preparing: Pause, -, -");
+        assert_eq!(gestures(&prep, t0 + Duration::from_secs(1)), [Some(R::Pause), None, None], "preparing: Pause, -, -");
         let prep_paused = prep.toggle(t0 + Duration::from_secs(2));
-        assert_eq!(gestures(&prep_paused, t0 + Duration::from_secs(3)), [None, Some(1), None], "paused in preparation: -, Resume, -");
+        assert_eq!(gestures(&prep_paused, t0 + Duration::from_secs(3)), [None, Some(R::Resume), None], "paused in preparation: -, Resume, -");
         let over_30 = t0 + Duration::from_secs(90);
         let over = start(shape, t0).tick(over_30);
-        assert_eq!(gestures(&over, over_30), [None, None, Some(2)], "overtime 30 s: Save");
-        assert_eq!(void_tap(&over, true, t0 + Duration::from_secs(120), VOID_SHAKE), Some(2), "exactly a minute over: still Save");
-        assert_eq!(void_tap(&over, true, t0 + Duration::from_secs(121), VOID_SHAKE), Some(3), "over a minute: Add");
-        assert_eq!(gestures(&over, t0 + Duration::from_secs(150)), [None, None, Some(3)], "overtime 90 s: Add");
+        assert_eq!(gestures(&over, over_30), [None, None, Some(R::Save)], "overtime 30 s: Save");
+        assert_eq!(session_tap(&over, true, t0 + Duration::from_secs(120), SessionTap::Shake).map(|(b, _)| b), Some(R::Save), "exactly a minute over: still Save");
+        assert_eq!(session_tap(&over, true, t0 + Duration::from_secs(121), SessionTap::Shake).map(|(b, _)| b), Some(R::Add), "over a minute: Add");
+        assert_eq!(gestures(&over, t0 + Duration::from_secs(150)), [None, None, Some(R::Add)], "overtime 90 s: Add");
         assert_eq!(gestures(&AppState::default(), t0), [None, None, None], "no session");
     }
 
@@ -5399,26 +5247,51 @@ mod tests {
         let t0 = Duration::from_secs(100);
         let running = start(timer_countdown(Duration::from_secs(60)), t0);
         let now = t0 + Duration::from_secs(1);
-        assert_eq!(session_tap(&running, true, now, VOID_FACE_DOWN), Some((0, true)), "Pause, with a pulse");
-        assert_eq!(session_tap(&running, true, now, VOID_FACE_UP), None, "nothing, no pulse");
-        assert_eq!(session_tap(&running, true, now, VOID_SHAKE), Some((2, true)), "Save, with a pulse");
-        assert_eq!(session_tap(&running, true, now, 0), Some((0, false)), "the media control's Pause, no pulse");
-        assert_eq!(session_tap(&running, true, now, MEDIA_HEADPHONES), Some((0, false)));
-        assert_eq!(session_tap(&running, true, now, 9), None);
+        assert_eq!(session_tap(&running, true, now, SessionTap::FaceDown), Some((R::Pause, true)), "Pause, with a pulse");
+        assert_eq!(session_tap(&running, true, now, SessionTap::FaceUp), None, "nothing, no pulse");
+        assert_eq!(session_tap(&running, true, now, SessionTap::Shake), Some((R::Save, true)), "Save, with a pulse");
+        assert_eq!(session_tap(&running, true, now, SessionTap::Button(R::Pause)), Some((R::Pause, false)), "the media control's Pause, no pulse");
+        assert_eq!(session_tap(&running, true, now, SessionTap::Headphones), Some((R::Pause, false)));
         // A gesture comes in the media tap's file and takes the same
         // path to the page's buttons; only an accepted one vibrates.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        let at = ui.find("app::Event::SessionTap(code) => Some(*code),").expect("the tick takes taps");
+        let at = ui.find("app::Event::SessionTap(tap) => Some(*tap),").expect("the tick takes taps");
         let body = &ui[at..at + 1400];
-        let gesture = body.find("app::session_tap(&state.borrow(), ui.get_note_text().is_empty(), now_since_epoch(), code)").expect("every tap goes through session_tap");
-        let invoke = body.find("ui.invoke_end_button_tap(code)").unwrap();
+        let gesture = body.find("app::session_tap(&state.borrow(), ui.get_note_text().is_empty(), now_since_epoch(), tap)").expect("every tap goes through session_tap");
+        let invoke = body.find("ui.invoke_end_button_tap(end_kind(button))").unwrap();
         assert!(gesture < invoke, "the page's own button");
         // After the button: a Save stops every signal still playing
         // (StopActiveSignals), which cut a pulse sent before it.
         let pulse = body.find("haptics::vibrate_waveform(app, &[(1.0, 60)])").expect("the pulse");
         assert!(body[..pulse].trim_end().ends_with("if pulse {"), "only for a gesture the session takes");
         assert!(invoke < pulse, "the pulse after the button, so a Save doesn't cancel it");
+    }
+
+    #[test]
+    fn the_service_codes_stay_as_kotlin_knows_them() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
+        let codes = [
+            ("MEDIA_PAUSE", SessionTap::Button(R::Pause)),
+            ("MEDIA_RESUME", SessionTap::Button(R::Resume)),
+            ("MEDIA_SAVE", SessionTap::Button(R::Save)),
+            ("MEDIA_ADD", SessionTap::Button(R::Add)),
+            ("MEDIA_DISCARD", SessionTap::Button(R::Discard)),
+            ("MEDIA_HEADPHONES", SessionTap::Headphones),
+            ("VOID_FACE_DOWN", SessionTap::FaceDown),
+            ("VOID_FACE_UP", SessionTap::FaceUp),
+            ("VOID_SHAKE", SessionTap::Shake),
+        ];
+        for (code, (name, tap)) in codes.into_iter().enumerate() {
+            assert!(kt.contains(&format!("const val {name} = {code}\n")), "{name} = {code}");
+            assert_eq!(SessionTap::from_code(code as i32), Some(tap), "{name}");
+            if let SessionTap::Button(b) = tap {
+                assert_eq!(b.code(), code as i32, "the media control's line for {name}");
+            }
+        }
+        assert_eq!(SessionTap::from_code(9), None);
+        assert_eq!(SessionTap::from_code(-1), None);
     }
 
     #[test]
@@ -5518,10 +5391,6 @@ mod tests {
         assert_eq!(saved.end_buttons(), EndButtons::ENDED);
         let over = start(timer_countdown(Duration::from_secs(60)), t0).tick(t0 + Duration::from_secs(90));
         assert_eq!(Effect::ended_secs(&over.save_end(t0 + Duration::from_secs(95)).effects), Some(60));
-        for b in [EndButton::Pause, EndButton::Resume, EndButton::Save, EndButton::Add] {
-            assert_eq!(end_button_from_code(end_button_code(b)), Some(b), "Slint hands back the button it was given");
-        }
-        assert_eq!(end_button_from_code(-1), None, "no second button, nothing to do");
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
@@ -5534,8 +5403,8 @@ mod tests {
         assert!(!code.contains("done_label") && !code.contains("LabelTarget::Done"));
         let tap = handler(&code, "end_button_tap");
         for (button, does) in [
-            ("EndButton::Save", "ui.invoke_save_tap()"),
-            ("EndButton::Add", "ui.invoke_add_tap()"),
+            ("EndKind::Save", "ui.invoke_save_tap()"),
+            ("EndKind::Add", "ui.invoke_add_tap()"),
         ] {
             let at = tap.find(button).unwrap_or_else(|| panic!("{button}"));
             assert!(tap[at..].contains(does), "{button}");
@@ -5671,18 +5540,37 @@ mod tests {
             c == '}' && depth == 0
         }).unwrap().0;
         let block = &running[at..end];
-        for part in ["root.remaining-text", "root.bb-counter-text", "kind: root.end-left;", "kind: 4;"] {
+        for part in ["root.remaining-text", "root.bb-counter-text", "for kind in root.end-row : EndButtonView {", "kind: EndKind.discard;"] {
             assert!(block.contains(part), "{part} sits in the block");
         }
         assert!(running[end..].contains("running-note := NoteField {"), "the note comes after the block");
         assert!(running.contains("running-block.preferred-height) / 2"), "centred by padding");
         // Discard is always there and goes straight to the discard tap.
-        let before = &block[..block.find("kind: 4;").unwrap()];
+        let before = &block[..block.find("kind: EndKind.discard;").unwrap()];
         let holder = before[..before.rfind("EndButtonView {").unwrap()].lines().rev().find(|l| l.contains("HorizontalLayout {")).unwrap();
         assert!(!holder.contains("if "), "Discard is never behind an if: {holder}");
         assert!(block[before.len()..].contains("root.discard-tap();"));
-        assert!(block.contains("if root.end-right >= 0 : EndButtonView {"), "the second button only when there is one");
-        assert!(ui_code().contains("ui.set_end_right(end.second.map_or(-1, app::end_button_code));"));
+        assert!(ui_code().contains("app::put_rows(ui.get_end_row(), end.row().into_iter().flatten().map(|b| end_kind(b.into())).collect(), |m| ui.set_end_row(m));"), "core's one or two buttons, changed in place");
+    }
+
+    #[test]
+    fn run_buttons_are_typed_in_slint() {
+        let slint = slint_code();
+        assert!(slint.contains("export enum EndKind { pause, resume, save, add, discard }"));
+        assert!(slint.contains("in property <[EndKind]> end-row;"));
+        assert!(slint.contains("callback end-button-tap(EndKind);"));
+        assert!(slint.contains("public pure function end-button(kind: EndKind, add-label: string) -> string {"));
+        assert!(slint.contains("destructive: root.kind == EndKind.discard;"));
+        for gone in ["end-left", "end-right", "kind == 4", "kind: int", "kind: 4"] {
+            assert!(!slint.contains(gone), "{gone}");
+        }
+        let ui = ui_code();
+        for gone in ["end_button_code", "end_button_from_code", "MEDIA_DISCARD"] {
+            assert!(!ui.contains(gone), "{gone}");
+        }
+        // The media control's label and line: Slint's name, Kotlin's code.
+        assert!(ui.contains("ui.global::<Tr>().invoke_end_button(end_kind(button), ui.get_overtime_add_label())"));
+        assert!(ui.contains("format!(\"\\n{}\\t{label}\", button.code())"));
     }
 
     #[test]
@@ -6480,7 +6368,7 @@ mod tests {
         assert!(layout.contains(wipe), "Wipe Local is not red");
         // Discard on the session screen: the laptop's filled red pill.
         let end = component(&layout, "EndButtonView");
-        assert!(end.contains("destructive: root.kind == 4;") && !end.contains("outline:"), "{end}");
+        assert!(end.contains("destructive: root.kind == EndKind.discard;") && !end.contains("outline:"), "{end}");
         let wrap = component(&layout, "WrapButton");
         // GTK's flat destructive pill: red text on a 15 % tint of the same red.
         assert!(wrap.contains("property <color> error: MaterialPalette.schemes.light.error;"), "{wrap}");

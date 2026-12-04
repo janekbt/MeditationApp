@@ -5,7 +5,7 @@
 
 use super::*;
 
-use app::{import_dest, signal_mode_from_chip_index, signal_mode_to_chip_index, AppState, ChooserTarget, ImportKind, TimerMode};
+use app::{chip_index, import_dest, mode_chip, signal_chip, AppState, ChooserTarget, ImportKind, MODE_CHIPS, SIGNAL_CHIPS};
 use meditate_core::bell_volume::BellSlot;
 use meditate_core::bells::SlotEdit;
 use meditate_core::preview::{PreviewAction, PreviewToggle};
@@ -264,6 +264,18 @@ thread_local! {
     static MEDIA_SENT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
+/// Slint's name for a running-page button.
+fn end_kind(button: app::RunButton) -> EndKind {
+    use app::RunButton as B;
+    match button {
+        B::Pause => EndKind::Pause,
+        B::Resume => EndKind::Resume,
+        B::Save => EndKind::Save,
+        B::Add => EndKind::Add,
+        B::Discard => EndKind::Discard,
+    }
+}
+
 /// Hand the session's title, time, bar, buttons, their labels and the
 /// accent to the media control: the accent's ARGB, the header
 /// (`app::media_header`), then one "code<TAB>label" line per button.
@@ -276,9 +288,9 @@ fn send_media_buttons(app: &slint::android::AndroidApp, ui: &MainWindow, state: 
     let title = meditate_core::session::media_title(state.started().and_then(|s| s.guided_name.as_deref()));
     payload += "\n";
     payload += &app::media_header(title, &media_line_text(ui, status), status, now);
-    for code in app::media_buttons(state, ui.get_note_text().is_empty()) {
-        let label = ui.global::<Tr>().invoke_end_button(code, ui.get_overtime_add_label());
-        payload += &format!("\n{code}\t{label}");
+    for button in app::media_buttons(state, ui.get_note_text().is_empty()) {
+        let label = ui.global::<Tr>().invoke_end_button(end_kind(button), ui.get_overtime_add_label());
+        payload += &format!("\n{}\t{label}", button.code());
     }
     if MEDIA_SENT.replace(payload.clone()) != payload {
         service::show_buttons(app, &payload);
@@ -434,7 +446,7 @@ const TICK: Duration = Duration::from_millis(200);
 fn configured_duration(ui: &MainWindow) -> Duration {
     // Guided has no duration stepper — the picked file's probed
     // length IS the duration (idle hero + countdown target).
-    if ui.get_setup_mode() == 1 {
+    if setup_session_mode(ui) == meditate_core::SessionMode::Guided {
         return Duration::from_secs(
             ui.get_guided_duration_secs().max(0) as u64,
         );
@@ -490,8 +502,7 @@ fn refresh(ui: &MainWindow, state: &AppState, now: Duration) {
         meditate_core::format::format_hhmm(target.as_secs() as u32).into(),
     );
     let end = state.end_buttons();
-    ui.set_end_left(app::end_button_code(end.first));
-    ui.set_end_right(end.second.map_or(-1, app::end_button_code));
+    app::put_rows(ui.get_end_row(), end.row().into_iter().flatten().map(|b| end_kind(b.into())).collect(), |m| ui.set_end_row(m));
     ui.set_end_note(end.note);
     ui.set_running_page(!state.is_idle());
     // The Add button counts the overtime, like GTK's.
@@ -878,48 +889,39 @@ fn try_widget_deep_link(
         );
         return true;
     };
-    let tmode = match preset.mode {
-        meditate_core::SessionMode::Timer => Some(TimerMode::Timer),
-        meditate_core::SessionMode::BoxBreath => Some(TimerMode::Breathing),
-        // Guided has no presets (mode_supports_presets); a uuid
-        // landing here is a corrupt link — ignore, don't mis-start.
-        meditate_core::SessionMode::Guided => None,
-    };
-    match tmode {
-        Some(tmode) if presets_supported(preset.mode) => {
-            // The Running view only renders on the Timer tab
-            // (`visible: nav-page == 0`) — if the app was left on
-            // Stats/Log, the autostarted session would run
-            // invisibly behind that tab until the user pressed
-            // back. A widget tap means "start and SHOW me the
-            // session", so force the tab first — and close every
-            // overlay page/dialog too: the Running view is the
-            // LOWEST overlay layer, so a stale Preferences page or
-            // chooser left open would otherwise cover the running
-            // session entirely (bug-audit #9).
-            show_setup_for_launch(ui, tmode);
-            if apply_preset_json(
-                ui,
-                &preset.config_json,
-                preset.mode,
-                timer_session_secs,
-            ) {
-                ui.invoke_action_tap();
-                meditate_core::log(
-                    "widget",
-                    &format!("deep-link autostart uuid={uuid}"),
-                );
-            } else {
-                meditate_core::log(
-                    "widget",
-                    &format!("deep-link apply FAILED uuid={uuid}"),
-                );
-            }
+    // Guided has no presets (mode_supports_presets); a uuid
+    // landing here is a corrupt link: ignore, don't mis-start.
+    if presets_supported(preset.mode) {
+        // The Running view only renders on the Timer tab
+        // (`visible: nav-page == 0`) — if the app was left on
+        // Stats/Log, the autostarted session would run
+        // invisibly behind that tab until the user pressed
+        // back. A widget tap means "start and SHOW me the
+        // session", so force the tab first — and close every
+        // overlay page/dialog too: the Running view is the
+        // LOWEST overlay layer, so a stale Preferences page or
+        // chooser left open would otherwise cover the running
+        // session entirely (bug-audit #9).
+        show_setup_for_launch(ui, preset.mode);
+        if apply_preset_json(
+            ui,
+            &preset.config_json,
+            preset.mode,
+            timer_session_secs,
+        ) {
+            ui.invoke_action_tap();
+            meditate_core::log(
+                "widget",
+                &format!("deep-link autostart uuid={uuid}"),
+            );
+        } else {
+            meditate_core::log(
+                "widget",
+                &format!("deep-link apply FAILED uuid={uuid}"),
+            );
         }
-        _ => meditate_core::log(
-            "widget",
-            &format!("deep-link ignored (mode) uuid={uuid}"),
-        ),
+    } else {
+        meditate_core::log("widget", &format!("deep-link ignored (mode) uuid={uuid}"));
     }
     true
 }
@@ -927,10 +929,15 @@ fn try_widget_deep_link(
 /// A widget start shows the Setup of `mode` on the Timer tab with no
 /// page or dialog over it: the Running view is the lowest overlay
 /// layer and renders only on that tab.
-fn show_setup_for_launch(ui: &MainWindow, mode: TimerMode) {
+fn show_setup_for_launch(ui: &MainWindow, mode: meditate_core::SessionMode) {
     ui.set_nav_page(0);
     close_transient_overlays(ui);
-    let idx = mode.to_chip_index();
+    select_mode(ui, mode);
+}
+
+/// Switch Setup to `mode` the way the user's chip tap does.
+fn select_mode(ui: &MainWindow, mode: meditate_core::SessionMode) {
+    let idx = chip_index(&MODE_CHIPS, mode);
     ui.set_setup_mode(idx);
     ui.invoke_mode_changed(idx);
 }
@@ -939,7 +946,7 @@ fn show_setup_for_launch(ui: &MainWindow, mode: TimerMode) {
 /// through the Starred Files tap, and starts it. A file that is gone,
 /// or being read again, says so and starts nothing.
 fn start_guided_from_widget(ui: &MainWindow, id: &meditate_core::local_folder::StarredGuidedId) {
-    show_setup_for_launch(ui, TimerMode::Guided);
+    show_setup_for_launch(ui, meditate_core::SessionMode::Guided);
     if let meditate_core::local_folder::StarredGuidedId::Library(uuid) = id {
         if guided_file_by_uuid(uuid).is_none() {
             show_notice(ui, ui.global::<Tr>().invoke_file_not_found(), None, 4);
@@ -2251,8 +2258,19 @@ fn refresh_breathing_tiles(ui: &MainWindow, pattern: meditate_core::breath::Brea
     edit_bb_phases(ui, |phase, row| row.seconds = pattern.secs(phase) as i32);
 }
 
+/// A Box Breath phase's volume row.
+fn phase_slot(phase: meditate_core::breath::Phase) -> VolumeSlot {
+    use meditate_core::breath::Phase;
+    match phase {
+        Phase::In => VolumeSlot::Inhale,
+        Phase::HoldIn => VolumeSlot::HoldIn,
+        Phase::Out => VolumeSlot::Exhale,
+        Phase::HoldOut => VolumeSlot::HoldOut,
+    }
+}
+
 /// Setup's four Box Breath phase rows as they are, with `edit` applied
-/// to each; the limits and the volume slot name come with the first fill.
+/// to each; the limits and the volume slot come with the first fill.
 fn edit_bb_phases(ui: &MainWindow, mut edit: impl FnMut(meditate_core::breath::Phase, &mut BbPhaseRow)) {
     use slint::Model;
     let model = ui.get_bb_phases();
@@ -2261,7 +2279,7 @@ fn edit_bb_phases(ui: &MainWindow, mut edit: impl FnMut(meditate_core::breath::P
             seconds: meditate_core::breath::BreathPattern::box_breath().secs(phase) as i32,
             min_seconds: phase.min_secs() as i32,
             volume: meditate_core::bell_volume::BellVolume::default().percent().into(),
-            tag: phase.as_db_str().into(),
+            slot: phase_slot(phase),
             ..Default::default()
         });
         edit(phase, &mut row);
@@ -2449,7 +2467,7 @@ fn load_setup_for_mode(
 ) {
     ui.set_keep_awake_on(read_keep_awake_for_mode(mode));
     ui.set_auto_finish_on(read_auto_finish_for_mode(mode));
-    ui.set_cues_mode(signal_mode_to_chip_index(read_signal_mode_for_mode(mode)));
+    ui.set_cues_mode(chip_index(&SIGNAL_CHIPS, read_signal_mode_for_mode(mode)));
     ui.set_stopwatch_on(read_stopwatch_for_mode(mode));
     ui.set_label_active(read_label_active_for_mode(mode));
     ui.set_label_name(
@@ -2747,19 +2765,19 @@ thread_local! {
 /// Guided file).
 fn session_shape(
     ui: &MainWindow,
-    mode: TimerMode,
+    mode: meditate_core::SessionMode,
     guided: &GuidedChoice,
 ) -> Option<(meditate_core::session::SessionShape, Option<GuidedPick>)> {
     // The guided file goes with a Guided session only.
-    let pick = meditate_core::SessionMode::from(mode).guided_file(guided.pick()).cloned();
-    if mode == TimerMode::Guided && pick.is_none() {
+    let pick = mode.guided_file(guided.pick()).cloned();
+    if mode == meditate_core::SessionMode::Guided && pick.is_none() {
         return None;
     }
     let secs = match &pick {
         Some(g) => g.duration_secs,
         None => u32::try_from(configured_duration(ui).as_secs()).unwrap_or(u32::MAX),
     };
-    let shape = meditate_core::session::SessionShape::new(mode.into(), ui.get_stopwatch_on(), secs, shown_breath_pattern(ui))?;
+    let shape = meditate_core::session::SessionShape::new(mode, ui.get_stopwatch_on(), secs, shown_breath_pattern(ui))?;
     Some((shape, pick))
 }
 
@@ -3260,7 +3278,7 @@ fn apply_accent(ui: &MainWindow, baseline: &MaterialSchemes, accent: theme::Acce
 /// per-mode End Bell surfaces read/write whichever mode is
 /// showing. Mirrors GTK's `current_mode()` lookups.
 fn setup_session_mode(ui: &MainWindow) -> meditate_core::SessionMode {
-    TimerMode::from_chip_index(ui.get_setup_mode()).into()
+    mode_chip(ui.get_setup_mode())
 }
 
 /// Core's End Bell row state for `mode` under its Stopwatch switch.
@@ -3300,8 +3318,8 @@ fn refresh_bell_rows(ui: &MainWindow) {
         ui.set_end_bell_active(row.active);
         ui.set_starting_bell_sound_name(sound(BellSlot::Starting).into());
         ui.set_end_bell_sound_name(sound(BellSlot::End(eb_mode)).into());
-        ui.set_starting_bell_signal_mode(signal_mode_to_chip_index(starting.cue.signal_mode));
-        ui.set_end_bell_signal_mode(signal_mode_to_chip_index(end.cue.signal_mode));
+        ui.set_starting_bell_signal_mode(chip_index(&SIGNAL_CHIPS, starting.cue.signal_mode));
+        ui.set_end_bell_signal_mode(chip_index(&SIGNAL_CHIPS, end.cue.signal_mode));
         ui.set_starting_bell_pattern_name(pattern(BellSlot::Starting).into());
         ui.set_end_bell_pattern_name(pattern(BellSlot::End(eb_mode)).into());
         ui.set_starting_bell_volume(starting.cue.volume.percent().into());
@@ -3368,7 +3386,7 @@ fn refresh_boxbreath_cues(ui: &MainWindow) {
     edit_bb_phases(ui, |phase, row| {
         let Some((r, sound, pattern)) = cues.iter().find(|(r, ..)| r.phase == phase) else { return; };
         row.active = r.enabled;
-        row.signal_mode = signal_mode_to_chip_index(r.signal_mode);
+        row.signal_mode = chip_index(&SIGNAL_CHIPS, r.signal_mode);
         row.sound_name = sound.as_str().into();
         row.pattern_name = pattern.as_str().into();
         row.volume = r.volume.percent().into();
@@ -3710,7 +3728,7 @@ fn build_ui() -> MainWindow {
     // launch; persistence across launches lands when settings
     // wiring arrives. Shared with the mode-changed callback and
     // the Save handler so both read the same source of truth.
-    let current_mode = Rc::new(Cell::new(TimerMode::default()));
+    let current_mode = Rc::new(Cell::new(meditate_core::SessionMode::Timer));
 
     // Per-mode session-length cells. Mirrors the GTK shell's
     // pair of state Cells backing the shared `duration_row`
@@ -3831,7 +3849,7 @@ fn build_ui() -> MainWindow {
             let mode = current_mode.get();
             let Some((shape, pick)) = session_shape(&ui, mode, &guided_sel.borrow()) else {
                 // Only a Guided file of 0 s gets here (Start is off otherwise).
-                if mode == TimerMode::Guided {
+                if mode == meditate_core::SessionMode::Guided {
                     show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
                 }
                 return;
@@ -3892,22 +3910,21 @@ fn build_ui() -> MainWindow {
     {
         let weak = ui.as_weak();
         let state = state.clone();
-        ui.on_end_button_tap(move |code| {
-            use meditate_core::session::EndButton;
+        ui.on_end_button_tap(move |kind| {
             let Some(ui) = weak.upgrade() else { return; };
-            let Some(button) = app::end_button_from_code(code) else { return; };
-            match button {
-                EndButton::Pause | EndButton::Resume => ui.invoke_action_tap(),
-                EndButton::Save => {
+            match kind {
+                EndKind::Pause | EndKind::Resume => ui.invoke_action_tap(),
+                EndKind::Save => {
                     if state.borrow().is_active() {
                         ui.invoke_save_end_tap();
                     }
                     ui.invoke_save_tap();
                 }
-                EndButton::Add => {
+                EndKind::Add => {
                     ui.invoke_add_tap();
                     ui.invoke_save_tap();
                 }
+                EndKind::Discard => ui.invoke_discard_tap(),
             }
         });
     }
@@ -4035,7 +4052,7 @@ fn build_ui() -> MainWindow {
                 if local_watch.as_mut().is_some_and(|w| w.take_new()) {
                     trigger_sync("local change");
                     // A changed setting can make another preset active.
-                    refresh_preset_list(&ui, current_mode.get().into());
+                    refresh_preset_list(&ui, current_mode.get());
                 }
                 // Sync started/finished (SY-4): refresh the
                 // indicator exactly on the edges the trigger +
@@ -4060,7 +4077,7 @@ fn build_ui() -> MainWindow {
                     refresh_after_pull(
                         &ui,
                         pulled,
-                        current_mode.get().into(),
+                        current_mode.get(),
                         &timer_session_secs,
                         &loaded_log_sessions_tick,
                         &pending_deletes_tick,
@@ -4217,18 +4234,14 @@ fn build_ui() -> MainWindow {
                     // before a session starts this tick, so an old one's tap
                     // never reaches it.
                     let taps = events.iter().filter_map(|e| match e {
-                        app::Event::SessionTap(code) => Some(*code),
+                        app::Event::SessionTap(tap) => Some(*tap),
                         _ => None,
                     });
-                    for code in taps.filter(|_| state.borrow().is_active()) {
-                        let tap = app::session_tap(&state.borrow(), ui.get_note_text().is_empty(), now_since_epoch(), code);
-                        let Some((code, pulse)) = tap else { continue };
+                    for tap in taps.filter(|_| state.borrow().is_active()) {
+                        let tap = app::session_tap(&state.borrow(), ui.get_note_text().is_empty(), now_since_epoch(), tap);
+                        let Some((button, pulse)) = tap else { continue };
                         ui.invoke_release_note();
-                        if code == app::MEDIA_DISCARD {
-                            ui.invoke_discard_tap();
-                        } else {
-                            ui.invoke_end_button_tap(code);
-                        }
+                        ui.invoke_end_button_tap(end_kind(button));
                         // After the button: a Save stops the signals still playing.
                         if pulse {
                             haptics::vibrate_waveform(app, &[(1.0, 60)]);
@@ -4465,29 +4478,28 @@ fn build_ui() -> MainWindow {
         let timer_session_secs = timer_session_secs.clone();
         let guided_sel = guided_sel.clone();
         ui.on_mode_changed(move |idx| {
-            let new_mode = TimerMode::from_chip_index(idx);
+            let new_mode = mode_chip(idx);
             if new_mode != current_mode.get() {
                 cancel_opening();
             }
             current_mode.set(new_mode);
             if let Some(ui) = weak.upgrade() {
-                let core_mode: meditate_core::SessionMode = new_mode.into();
                 // An open Undo (a preset's, above all) belongs to the
                 // mode left.
                 finish_notice(&ui);
                 // After that, so a failed save stays on screen (#22).
                 // With no database there is nothing to remember into.
-                if let Some(res) = lock_db().map(|db| meditate_core::settings_keys::set_last_mode(&db, core_mode)) {
+                if let Some(res) = lock_db().map(|db| meditate_core::settings_keys::set_last_mode(&db, new_mode)) {
                     write_ok(&ui, "mode.remember", Some(res));
                 }
                 // Reflect the current Guided pick (if any) into
                 // the Setup row + Start gate.
                 show_guided_sel(&ui, &guided_sel.borrow());
-                load_setup_for_mode(&ui, core_mode, &timer_session_secs);
+                load_setup_for_mode(&ui, new_mode, &timer_session_secs);
                 // Starred presets are per-mode (P-2).
-                refresh_preset_list(&ui, core_mode);
+                refresh_preset_list(&ui, new_mode);
                 // Guided starred-files list (GM-F3).
-                if new_mode == TimerMode::Guided {
+                if new_mode == meditate_core::SessionMode::Guided {
                     refresh_guided_files(&ui);
                 }
                 // End Bell is per-mode (2026-07-17) — reload its
@@ -4635,7 +4647,7 @@ fn build_ui() -> MainWindow {
             let Some(ui) = weak.upgrade() else { return; };
             // Save is off (a stale Enter): nothing to do.
             let Some((target, name)) = name_to_save() else { return; };
-            let mode: meditate_core::SessionMode = current_mode.get().into();
+            let mode = current_mode.get();
             match target {
                 NameTarget::PresetCreate => {
                     // Kept until the next Save tap replaces it, so a retry works.
@@ -5031,9 +5043,8 @@ fn build_ui() -> MainWindow {
         ui.on_preset_row_tap(move |uuid| {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                let core_mode: meditate_core::SessionMode =
-                    current_mode.get().into();
-                if !presets_supported(core_mode) {
+                let mode = current_mode.get();
+                if !presets_supported(mode) {
                     return;
                 }
                 let Some(preset) = find_preset_by_uuid(uuid.as_str())
@@ -5042,14 +5053,14 @@ fn build_ui() -> MainWindow {
                 };
                 // Stale cross-mode tap (callback retained across a
                 // mode switch) — refuse rather than mutate Setup.
-                if preset.mode != core_mode {
+                if preset.mode != mode {
                     return;
                 }
                 // Snapshot BEFORE apply so Undo can restore it; a
                 // failure has said so already.
                 let Some(snapshot) = snapshot_setup_json(
                     &ui,
-                    core_mode,
+                    mode,
                     timer_session_secs.get(),
                 ) else {
                     return;
@@ -5057,7 +5068,7 @@ fn build_ui() -> MainWindow {
                 if !apply_preset_json(
                     &ui,
                     &preset.config_json,
-                    core_mode,
+                    mode,
                     &timer_session_secs,
                 ) {
                     return;
@@ -5103,21 +5114,20 @@ fn build_ui() -> MainWindow {
         ui.on_save_settings_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                let core_mode: meditate_core::SessionMode =
-                    current_mode.get().into();
-                if !presets_supported(core_mode) {
+                let mode = current_mode.get();
+                if !presets_supported(mode) {
                     return;
                 }
                 // A failure has said so already.
                 let Some(snap) = snapshot_setup_json(
                     &ui,
-                    core_mode,
+                    mode,
                     timer_session_secs.get(),
                 ) else {
                     return;
                 };
-                *pending_save_snapshot.borrow_mut() = Some((snap, core_mode));
-                populate_preset_chooser(&ui, core_mode);
+                *pending_save_snapshot.borrow_mut() = Some((snap, mode));
+                populate_preset_chooser(&ui, mode);
                 ui.set_preset_chooser_save_mode(true);
                 ui.set_preset_chooser_page(true);
             }
@@ -5129,12 +5139,11 @@ fn build_ui() -> MainWindow {
         ui.on_manage_presets_tap(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                let core_mode: meditate_core::SessionMode =
-                    current_mode.get().into();
-                if !presets_supported(core_mode) {
+                let mode = current_mode.get();
+                if !presets_supported(mode) {
                     return;
                 }
-                populate_preset_chooser(&ui, core_mode);
+                populate_preset_chooser(&ui, mode);
                 ui.set_preset_chooser_save_mode(false);
                 ui.set_preset_chooser_page(true);
             }
@@ -5178,8 +5187,7 @@ fn build_ui() -> MainWindow {
         ui.on_override_preset_confirm(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                let core_mode: meditate_core::SessionMode =
-                    current_mode.get().into();
+                let mode = current_mode.get();
                 let Some(uuid) = pending_override_uuid.borrow().clone() else {
                     return;
                 };
@@ -5198,7 +5206,7 @@ fn build_ui() -> MainWindow {
                     return;
                 }
                 ui.set_preset_chooser_page(false);
-                presets_changed(&ui, core_mode);
+                presets_changed(&ui, mode);
 
                 show_notice(
                     &ui,
@@ -5218,8 +5226,7 @@ fn build_ui() -> MainWindow {
         ui.on_preset_star_tap(move |uuid| {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                let core_mode: meditate_core::SessionMode =
-                    current_mode.get().into();
+                let mode = current_mode.get();
                 let Some(p) = find_preset_by_uuid(uuid.as_str()) else {
                     return;
                 };
@@ -5229,7 +5236,7 @@ fn build_ui() -> MainWindow {
                 if !setting_saved(&ui, "preset.star", lock_db().map(|db| db.update_preset_starred(uuid.as_str(), next))) {
                     return;
                 }
-                presets_changed(&ui, core_mode);
+                presets_changed(&ui, mode);
             }
         });
     }
@@ -5241,12 +5248,12 @@ fn build_ui() -> MainWindow {
         let current_mode = current_mode.clone();
         ui.on_preset_move(move |uuid, to| {
             let Some(ui) = weak.upgrade() else { return; };
-            let core_mode: meditate_core::SessionMode = current_mode.get().into();
+            let mode = current_mode.get();
             let to = usize::try_from(to).unwrap_or(0);
             if !setting_saved(&ui, "preset.move", lock_db().map(|db| db.move_preset(uuid.as_str(), to))) {
                 return;
             }
-            presets_changed(&ui, core_mode);
+            presets_changed(&ui, mode);
         });
     }
     {
@@ -5254,12 +5261,12 @@ fn build_ui() -> MainWindow {
         let current_mode = current_mode.clone();
         ui.on_preset_setup_move(move |uuid, to| {
             let Some(ui) = weak.upgrade() else { return; };
-            let core_mode: meditate_core::SessionMode = current_mode.get().into();
+            let mode = current_mode.get();
             let to = usize::try_from(to).unwrap_or(0);
             if !setting_saved(&ui, "preset.move", lock_db().map(|db| db.move_starred_preset(uuid.as_str(), to))) {
                 return;
             }
-            presets_changed(&ui, core_mode);
+            presets_changed(&ui, mode);
         });
     }
     {
@@ -5310,8 +5317,7 @@ fn build_ui() -> MainWindow {
         ui.on_delete_preset_confirm(move || {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                let core_mode: meditate_core::SessionMode =
-                    current_mode.get().into();
+                let mode = current_mode.get();
                 close_modal(&ui, Modal::DeletePreset);
                 let Some(uuid) = delete_preset_uuid.borrow().clone() else {
                     return;
@@ -5327,7 +5333,7 @@ fn build_ui() -> MainWindow {
                 }
                 // Manage Presets stays open (like GTK), so several
                 // presets can go in a row; the snackbar shows above it.
-                presets_changed(&ui, core_mode);
+                presets_changed(&ui, mode);
 
                 show_notice(
                     &ui,
@@ -5353,7 +5359,7 @@ fn build_ui() -> MainWindow {
             let total_secs = (ui.get_setup_hours().max(0) as u32) * 3600
                 + (ui.get_setup_minutes().max(0) as u32) * 60;
             match current_mode.get() {
-                TimerMode::Breathing => {
+                meditate_core::SessionMode::BoxBreath => {
                     if let Some((_, secs)) = write_breathing(&ui, |_, stored| *stored = total_secs) {
                         push_session_length_to_ui(&ui, secs);
                     }
@@ -5377,7 +5383,7 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_keep_awake_toggled(move |value| {
             let Some(ui) = weak.upgrade() else { return; };
-            write_keep_awake_for_mode(&ui, current_mode.get().into(), value);
+            write_keep_awake_for_mode(&ui, current_mode.get(), value);
         });
     }
     {
@@ -5385,7 +5391,7 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_auto_finish_toggled(move |value| {
             let Some(ui) = weak.upgrade() else { return; };
-            write_auto_finish_for_mode(&ui, current_mode.get().into(), value);
+            write_auto_finish_for_mode(&ui, current_mode.get(), value);
         });
     }
 
@@ -5399,7 +5405,7 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_stopwatch_toggled(move |value| {
             let Some(ui) = weak.upgrade() else { return; };
-            write_stopwatch_for_mode(&ui, current_mode.get().into(), value);
+            write_stopwatch_for_mode(&ui, current_mode.get(), value);
             // The End Bell row and the bell count follow it.
             refresh_bell_rows(&ui);
         });
@@ -5415,8 +5421,8 @@ fn build_ui() -> MainWindow {
         ui.on_cues_changed(move |idx| {
             let Some(ui) = weak.upgrade() else { return; };
             write_signal_mode_for_mode(&ui,
-                current_mode.get().into(),
-                signal_mode_from_chip_index(idx),
+                current_mode.get(),
+                signal_chip(idx),
             );
         });
     }
@@ -5429,7 +5435,7 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_label_active_toggled(move |value| {
             let Some(ui) = weak.upgrade() else { return; };
-            write_label_active_for_mode(&ui, current_mode.get().into(), value);
+            write_label_active_for_mode(&ui, current_mode.get(), value);
         });
     }
 
@@ -5444,7 +5450,7 @@ fn build_ui() -> MainWindow {
             {
                 let Some(ui) = weak.upgrade() else { return; };
                 ui.set_label_target(LabelTarget::Setup);
-                refresh_label_state(&ui, current_mode.get().into());
+                refresh_label_state(&ui, current_mode.get());
                 ui.set_labels_page(true);
             }
         });
@@ -5556,10 +5562,10 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_lead_in_test(move || {
             let Some(ui) = weak.upgrade() else { return; };
-            if ui.get_volume_previewing() == "lead-in-test" {
+            if ui.get_volume_previewing() == VolumeSlot::LeadInTest {
                 stop_volume_preview(&ui);
             } else {
-                play_volume_preview(&ui, "lead-in-test", meditate_core::seeds::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default());
+                play_volume_preview(&ui, VolumeSlot::LeadInTest, meditate_core::seeds::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default());
             }
         });
     }
@@ -5618,7 +5624,7 @@ fn build_ui() -> MainWindow {
         let weak = ui.as_weak();
         ui.on_bbc_signal_mode_changed(move |i, m| {
             let (Some(ui), Some(slot)) = (weak.upgrade(), cue_slot(i)) else { return; };
-            write_slot(&ui, slot, &SlotEdit { signal_mode: Some(signal_mode_from_chip_index(m)), ..Default::default() });
+            write_slot(&ui, slot, &SlotEdit { signal_mode: Some(signal_chip(m)), ..Default::default() });
         });
     }
     {
@@ -5731,7 +5737,7 @@ fn build_ui() -> MainWindow {
         ui.on_starting_bell_signal_mode_changed(move |idx| {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                write_slot(&ui, BellSlot::Starting, &SlotEdit { signal_mode: Some(signal_mode_from_chip_index(idx)), ..Default::default() });
+                write_slot(&ui, BellSlot::Starting, &SlotEdit { signal_mode: Some(signal_chip(idx)), ..Default::default() });
                 refresh_bell_rows(&ui);
             }
         });
@@ -5741,7 +5747,7 @@ fn build_ui() -> MainWindow {
         ui.on_end_bell_signal_mode_changed(move |idx| {
             {
                 let Some(ui) = weak.upgrade() else { return; };
-                write_slot(&ui, BellSlot::End(setup_session_mode(&ui)), &SlotEdit { signal_mode: Some(signal_mode_from_chip_index(idx)), ..Default::default() });
+                write_slot(&ui, BellSlot::End(setup_session_mode(&ui)), &SlotEdit { signal_mode: Some(signal_chip(idx)), ..Default::default() });
                 refresh_bell_rows(&ui);
             }
         });
@@ -6661,7 +6667,7 @@ fn build_ui() -> MainWindow {
                 set_ie_times(&ui, bell.time, bell.jitter, bell.step);
                 ui.set_ie_sound_uuid(bell.sound_uuid.as_str().into());
                 ui.set_ie_sound_name(bell_sound_name(&ui, bell.sound_uuid.as_str()).into());
-                ui.set_ie_signal_mode(signal_mode_to_chip_index(bell.signal_mode));
+                ui.set_ie_signal_mode(chip_index(&SIGNAL_CHIPS, bell.signal_mode));
                 ui.set_ie_pattern_uuid(bell.vibration_pattern_uuid.as_str().into());
                 ui.set_ie_pattern_name(pattern_name(&ui, bell.vibration_pattern_uuid.as_str()).into());
                 ui.set_ie_volume(bell.volume.percent().into());
@@ -6690,7 +6696,7 @@ fn build_ui() -> MainWindow {
                 ui.set_ie_sound_name(bell_sound_name(&ui, &su).into());
                 ui.set_ie_sound_uuid(su.into());
                 // B-2c: load the bell's persisted Type + pattern.
-                ui.set_ie_signal_mode(signal_mode_to_chip_index(bell.signal_mode));
+                ui.set_ie_signal_mode(chip_index(&SIGNAL_CHIPS, bell.signal_mode));
                 let pu = bell.vibration_pattern_uuid.to_string();
                 ui.set_ie_pattern_name(pattern_name(&ui, &pu).into());
                 ui.set_ie_pattern_uuid(pu.into());
@@ -6766,7 +6772,7 @@ fn build_ui() -> MainWindow {
                 );
                 let sound = ui.get_ie_sound_uuid().to_string();
                 let signal_mode =
-                    signal_mode_from_chip_index(ui.get_ie_signal_mode());
+                    signal_chip(ui.get_ie_signal_mode());
                 let pattern = ui.get_ie_pattern_uuid().to_string();
                 let volume = meditate_core::bell_volume::BellVolume::from_percent(
                     ui.get_ie_volume().into(),
@@ -6876,7 +6882,7 @@ fn build_ui() -> MainWindow {
             {
                 let id = ui.get_delete_label_id() as i64;
                 if delete_label_in_db(id) {
-                    let mode: meditate_core::SessionMode = current_mode.get().into();
+                    let mode = current_mode.get();
                     refresh_after_label_change(&ui, mode);
                     refresh_filter_label_items(&ui);
                     reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);
@@ -6913,8 +6919,7 @@ fn build_ui() -> MainWindow {
                     return;
                 }
             }
-            let mode: meditate_core::SessionMode =
-                current_mode.get().into();
+            let mode = current_mode.get();
             // An Edit page on the merged-away label follows its
             // sessions to the kept one; then Delete's cleanup (a mode
             // default on it moved in core).
@@ -6973,7 +6978,7 @@ fn build_ui() -> MainWindow {
                     }
                     LabelTarget::Setup => {
                         // Setup flow (existing behavior)
-                        let mode: meditate_core::SessionMode = current_mode.get().into();
+                        let mode = current_mode.get();
                         if let Some(uuid) = lookup_label_uuid(id as i64) {
                             write_label_uuid_for_mode(&ui, mode, &uuid);
                         }
@@ -7025,13 +7030,13 @@ fn build_ui() -> MainWindow {
     // the default mode (Timer). Subsequent mode flips refresh the
     // same properties via the `on_mode_changed` handler above.
     {
-        let core_mode: meditate_core::SessionMode = current_mode.get().into();
-        load_setup_for_mode(&ui, core_mode, &timer_session_secs);
+        let mode = current_mode.get();
+        load_setup_for_mode(&ui, mode, &timer_session_secs);
         reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);
         refresh_sync_indicator(&ui);
         refresh_stats(&ui);
         refresh_bell_rows(&ui);
-        refresh_preset_list(&ui, core_mode);
+        refresh_preset_list(&ui, mode);
     }
 
     // "Load more" tap on the Log feed — fetch the next page,
@@ -7112,7 +7117,7 @@ fn build_ui() -> MainWindow {
             // Only Undo has a pending undo; the other action is Refresh, as
             // the Local Folder page's button.
             let Some(undo) = NOTICE.with_borrow_mut(app::Notice::take) else { return ui.invoke_local_refresh() };
-            let core_mode: meditate_core::SessionMode = current_mode.get().into();
+            let mode = current_mode.get();
             use app::PendingUndo as U;
             match undo {
                 U::LogDeletes => {
@@ -7134,17 +7139,17 @@ fn build_ui() -> MainWindow {
                     }
                 }
                 U::PresetApply(json) => {
-                    apply_preset_json(&ui, &json, core_mode, &timer_session_secs);
+                    apply_preset_json(&ui, &json, mode, &timer_session_secs);
                 }
                 U::PresetDelete(p) => {
                     write_ok(&ui, "preset.undo", lock_db().map(|db| db.restore_preset(&p)));
-                    presets_changed(&ui, core_mode);
+                    presets_changed(&ui, mode);
                 }
                 U::Override(u, prior) => {
                     write_ok(&ui, "preset.override.undo", lock_db().map(|db| db.update_preset_config(&u, &prior)));
                     // The preset rows on screen are the current mode's; the
                     // override may belong to the mode switched away from.
-                    presets_changed(&ui, core_mode);
+                    presets_changed(&ui, mode);
                 }
                 // The file was kept for Undo, so the row comes back whole.
                 U::GuidedDelete(f) => match lock_db().map(|db| meditate_core::guided::undo_delete(&db, &f)) {
@@ -7814,7 +7819,7 @@ fn build_ui() -> MainWindow {
         {
             let Some(ui) = weak.upgrade() else { return; };
             let volume = meditate_core::bell_volume::BellVolume::from_percent(percent.into());
-            let sound = match app::bell_slot(slot.as_str(), setup_session_mode(&ui)) {
+            let sound = match bell_slot(slot, setup_session_mode(&ui)) {
                 Some(bell) => {
                     // No preview of a level that springs back.
                     let edit = SlotEdit { volume: Some(volume), ..Default::default() };
@@ -7826,7 +7831,7 @@ fn build_ui() -> MainWindow {
                 // The bell editor: saved with the bell on Save.
                 None => ui.get_ie_sound_uuid().to_string(),
             };
-            play_volume_preview(&ui, slot.as_str(), &sound, volume);
+            play_volume_preview(&ui, slot, &sound, volume);
         }
     });
     }
@@ -8395,14 +8400,10 @@ fn build_ui() -> MainWindow {
     if let Some(mode) = remembered {
         // The restored file shows through Guided's mode change.
         if guided_sel.borrow().pick().is_some() {
-            let idx = TimerMode::Guided.to_chip_index();
-            ui.set_setup_mode(idx);
-            ui.invoke_mode_changed(idx);
+            select_mode(&ui, meditate_core::SessionMode::Guided);
         }
-        let idx = TimerMode::from(mode).to_chip_index();
-        if ui.get_setup_mode() != idx {
-            ui.set_setup_mode(idx);
-            ui.invoke_mode_changed(idx);
+        if setup_session_mode(&ui) != mode {
+            select_mode(&ui, mode);
         }
     }
 
@@ -8890,7 +8891,7 @@ fn bells_as_alarm() -> bool {
 /// Stop pill until the bell ends.
 fn play_volume_preview(
     ui: &MainWindow,
-    slot: &str,
+    slot: VolumeSlot,
     sound: &str,
     volume: meditate_core::bell_volume::BellVolume,
 ) {
@@ -8901,13 +8902,13 @@ fn play_volume_preview(
         g.set(g.get() + 1);
         g.get()
     });
-    ui.set_volume_previewing(if dur_ms > 0 { slot.into() } else { slint::SharedString::new() });
+    ui.set_volume_previewing(if dur_ms > 0 { slot } else { VolumeSlot::None });
     if dur_ms > 0 {
         let weak = ui.as_weak();
         when_preview_ends(dur_ms, move || {
             if VOLUME_PREVIEW_GEN.with(std::cell::Cell::get) == generation {
                 if let Some(ui) = weak.upgrade() {
-                    ui.set_volume_previewing(slint::SharedString::new());
+                    ui.set_volume_previewing(VolumeSlot::None);
                 }
             }
         });
@@ -8940,13 +8941,27 @@ fn chooser_bell_volume(ui: &MainWindow) -> meditate_core::bell_volume::BellVolum
     }
 }
 
+/// The Setup bell a volume row edits; `mode` is Setup's mode, whose end
+/// bell `End` means. `None` for the bell editor (it stages the volume and
+/// saves it with the bell) and the lead-in test.
+fn bell_slot(slot: VolumeSlot, mode: meditate_core::SessionMode) -> Option<BellSlot> {
+    match slot {
+        VolumeSlot::Start => Some(BellSlot::Starting),
+        VolumeSlot::End => Some(BellSlot::End(mode)),
+        VolumeSlot::Inhale | VolumeSlot::HoldIn | VolumeSlot::Exhale | VolumeSlot::HoldOut => {
+            meditate_core::breath::Phase::all().iter().copied().find(|&p| phase_slot(p) == slot).map(BellSlot::BoxBreathCue)
+        }
+        VolumeSlot::Interval | VolumeSlot::LeadInTest | VolumeSlot::None => None,
+    }
+}
+
 /// Stop a Volume-row preview if one is ringing.
 fn stop_volume_preview(ui: &MainWindow) {
-    if ui.get_volume_previewing().is_empty() {
+    if ui.get_volume_previewing() == VolumeSlot::None {
         return;
     }
     VOLUME_PREVIEW_GEN.with(|g| g.set(g.get() + 1));
-    ui.set_volume_previewing(slint::SharedString::new());
+    ui.set_volume_previewing(VolumeSlot::None);
     if let Some(app) = android_app() {
         audio::stop(app);
     }

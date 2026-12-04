@@ -44,7 +44,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); guided-choice (#480, #372's guided delete, #531, batch II); local-folder-job (#371, #481, #439, #532, batch JJ, bug #391) | JJ |
 | [x] | P8. Sync core | done: sync-redesign, sync-files, sync-requests (#254, #255, #258, #261, bugs #263 and #268, batch Q) | W, Q |
 | [x] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part), count-and-minutes (#295, #296), log-sections (#329, #236, #496, the grouping half of #433), log-writes (#334, #335), log-filter (#330), log-feed (#457, the Log half of #398), stats-chart (#456) | T |
-| [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
+| [ ] | P10. Typed texts and values | done: typed-codes (#222, #431); open: #301, #482 | T |
 | [ ] | P11. Startup | #228, #336, #419, #483 | bugs #246, #490, #351 |
 | [ ] | P12. Android screens (Slint) | #453, #454, #546, #458, #459, #460, #461, #464, #467, #469, #471, #404, #417 | GG, T, LL |
 | [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #438, #441, #442 | FF, KK |
@@ -74,6 +74,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - local-folder-run (2026-11-28): phone, a Local Folder on Nextcloud or Drive: revoke the app's access to it in the system settings (or take the provider offline), start a file, tap Refresh on the message: "Folder not reachable"; access back, the next start walks quietly.
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a cloud Local Folder: start a file right after opening the app, while the quiet walk runs: "not found" with Refresh is the agreed answer; once the walk ends, Start plays.
 - local-folder-run (2026-11-28): both apps, delete a scanned Local Folder file outside the app and start it: "File not found in the local folder" with Refresh, which walks the folder; the file leaves the lists (on the phone in German: the snackbar's "Aktualisieren" shows in full).
+- typed-codes (2026-12-04): phone, a session: the media control's Pause, Resume, Save, Add and Discard, the headphones' play/pause and the three Void-Controls gestures act as before (a gesture with its pulse).
 - stats-reads (2026-11-29): phone, 360 px, German and Chinese: Stats shows the 4-week, 3-month and year charts with every date label in full under its bars, none cut or ending in "…"; a total over 100 h, a 2 h 30 min goal and a long label name wrap in their tile or row, the three tiles equally tall.
 - stats-reads (2026-11-29): Linux and Librem 5: the chart's date labels line up with the bars in all four periods (each spans to the next label); Bars/Line switches without a flicker of other data; the tile values wrap on the Librem 5.
 - stats-reads (2026-11-29): both apps, Stats with sessions today, yesterday and a week ago: the ring, today's heatmap cell, today's bar, the streaks and the tiles show the same as before this change.
@@ -112,11 +113,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Related: #232's device note; do the batching for both together. The sync side (#258) is done: a pull's records and a push's marks are one write each.
 - Problem: clearing or importing 5,000 sessions runs about 25k statements; `reclaim_suffixed_names` re-parses four statements on every sync.
 - Fix: read the device id once per batch and bump the clock with `UPDATE ... RETURNING`; one cached insert statement; memoise label uuids during import; one scan for uuids and start/duration pairs; `prepare_cached`; chunked `WHERE id IN (...)` for `mark_events_synced`.
-
-#### #222 `EventKind::from_db_str` mirrors `as_db_str` by hand
-- Where: `events.rs:81-108`, test `850-874`.
-- Problem: 23 variants listed three times; every new kind is three edits, and only `as_db_str` is checked by the compiler.
-- Fix: `const ALL: [EventKind; 23]`; `from_db_str` finds in `ALL`; the test iterates `ALL`.
 
 #### #223 Smaller ones
 - `uuid::Uuid::new_v4().to_string()` at `events.rs:493`, `sessions.rs:441, 557`: use `crate::db::mint_uuid()`.
@@ -299,7 +295,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 #### #319 Redundant state and copied switch handlers
 - `stopwatch_toggle_on` (255) mirrors `stopwatch_mode_row.is_active()`, set together in five places with a set-guard-set-set-unguard ritual.
 - `tick_mode` (208) duplicates `Session::mode()`; `on_pause` (2401) reads it, `on_resume` (2355) reads `current_mode()`.
-- `TimerMode` (36-67) renames core's `SessionMode` one to one (Android `app.rs:25-52` too); two hand-written matches (2609, 2843) copy its `From` impl.
+- `TimerMode` (36-67) renames core's `SessionMode` one to one; two hand-written matches (2609, 2843) copy its `From` impl.
 - The stopwatch, keep-awake and auto-finish switch handlers (443-495) and the starting-bell, prep and interval-bell expander handlers (880-988), plus the cues master (1323-1336): seven copies of about 15 lines; `read_bool(stopwatch_key_for_mode(..))` five times across both apps, with no core `stopwatch_from_db`.
 - 53 `*_loading` guards (fields 246, 258, 264) suppress writes core already skips when unchanged (`db/settings.rs:20-30`); one missed guard caused the Cues bug. Caveat: the first save of a default value still records an event.
 - Fix: read the switch; the session's mode; `SessionMode` directly; a `bind_per_mode_switch(row, key_fn)`; a core `stopwatch_from_db`; drop guards whose only job is the write, after checking the first-save case.
@@ -458,7 +454,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Related: #58 (the dead `let _` lines, listed earlier), #85 (`validate_label_name`, `bell_name_taken`).
 - Dead: `let _ = current_mode.get();` (5241), `let _ = weak.clone();` (5421, 5460, 5518, 5595, 5624, and past 5627), with `weak` captured only for it (5410, 5511).
 - Misplaced docs: `try_widget_deep_link`'s on `close_modal` (885-905), "Snapshot of an in-flight session" alone (582-586), `present_guided_import_dialog`'s on `insert_bell_sound_import` (1613-1617), `delete_label_impact_text`'s on `check_label_conflicts` (3301-3306). Stale: "is_syncing is hard-false" (1929-1938), "i18n isn't wired" (2008-2013), "persistence lands when settings wiring arrives" (4296-4298), "Timer keeps its value in-memory only" (4305-4307), "Guided still gated .. phase 5" (4459-4461), the i18n comment above the clock code (4234-4240).
-- `SessionMode` to `TimerMode` by hand (986-992) where `From` exists (`app.rs:45`), and the `presets_supported` guard after it can't fire; `configured_duration` compares `== 1` (490); `current_mode` (78 uses) mirrors `ui.setup-mode`, and the action tap reads both (4463, 4524): check whether the cell can go.
+- `current_mode` (78 uses) mirrors `ui.setup-mode`, and the action tap reads both (4463, 4524): check whether the cell can go.
 - `ticked_pattern_uuid` copied inline (4151-4156); `push_session_length_to_ui` copied (4441-4445); `refresh_setup_label_name` copied (2791-2796); the `hm(secs)` closure three times (2152, 2340, 2401); `ClockFormat::parse` twice (4247, 4257); `Local::now().date_naive()` (3558-3565) for `today_local()`; `bell_name_taken` is `bell_sound_name_taken(n, "")` (1660, 4104).
 - `type Slot<T>` (1607) exists but about 14 places spell out `Rc<RefCell<Option<..>>>`; `Rc<RefCell<Vec<(i64, Session)>>>` 11 times; redundant braces (4308-4312 and others); `now_since_epoch` (500-514) is a misnamed wrapper of `boot_time_now`; `presets_supported` (681) a pass-through.
 - For slice 18: `preset_subtitle` (725-778) repeats GTK's label lookup and pattern text; the chart's month parse from ISO strings (2285-2288) is GTK's `stats/imp.rs:709`.
@@ -506,11 +502,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 ### Slice 14: android `app.rs` (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/app.rs` unless named. About 1350 of its 6195 lines are production code; the rest are tests. Ordered by gain.
-
-#### #431 Typed values instead of index and string codes
-- Related: #459 (`setup-mode` codes).
-- Where: four two-way index maps written as match pairs (75-95 end buttons, 267-284 bell kind, 332-346 signal mode chips, 360-384 `TimerMode` chips), each order twice with its own round-trip test; GTK uses one const table (`MODE_NAMES`, `timer/imp.rs:56`); the bell-kind order is also inline in GTK (`bells.rs:590-594, 768-772`) with another fallback (#354). End buttons travel as bare `i32` codes inside Rust and Slint decodes `kind == 0`/`kind == 4` (main.slint 176, 687). Volume rows are named by strings ("start", "holdin" ..) kept in step with main.slint by a source-grep test (845-860, test at 2421), unknown strings falling to the interval-editor case. `TimerMode` is `SessionMode` with one variant renamed (17-53), converted back and forth 22 times in ui.rs.
-- Fix: `const ORDER: [T; N]` for each; keep `EndButton` typed to the Kotlin boundary, a Slint `export enum` for buttons and volume slots (main.slint already has `Modal`, `LabelTarget`); use `SessionMode`.
 
 #### #432 Tests
 - Related: #438 (the JNI table and its source parser), #441 (`alarm_volume.rs` source tests).
@@ -586,7 +577,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 #### #459 Whether Start is allowed is decided in Slint
 - Where: `start-enabled` (3149-3153) decides in the layout that Timer and Box Breath need Stopwatch or a non-zero duration and Guided a file with a known length; GTK leaves Start on and returns silently on a zero countdown (`timer/imp.rs:2199`), greying it only while reading (3737). The mode is compared as `setup-mode == 0/1/2` 15 times.
 - Also (one-android-session, 2026-11-11): core `SessionShape::new` gives no shape for a 0 s countdown or file; Android's Start then shows "Couldn't start playback" for Guided and returns silently otherwise (a 0 min widget preset), GTK returns silently. `can_start` can be `SessionShape::new(..).is_some()`. Decided 2026-11-12: GTK gets the same "Couldn't start playback" for an empty Guided file (a new msgid, the nine translations from "Couldn't start playback: {error}"); the 0 min widget preset waits for this item.
-- Fix: core `can_start(mode, stopwatch, target_secs, guided_ready)` for both apps; Rust sets `start-enabled`; the mode as an enum (#431).
+- Fix: core `can_start(mode, stopwatch, target_secs, guided_ready)` for both apps; Rust sets `start-enabled`; the mode as a Slint enum.
 
 #### #460 Reorderable rows and letting go of focus
 - Related: #467 (the RowDrop copy in the preset chooser).
@@ -633,7 +624,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - The window watcher (9531-9538) is a 0x0 Rectangle with `watch-w`/`watch-h`; both fire on a rotation, so the insets are read over JNI twice. `changed width`/`changed height` on the root (which already has `changed height`, 2459), or one handler.
 - The Box Breath halo and dot each animate `x` and `y` from the same `bb-dot-x/y` (6450-6475): one 22x22 container with one `animate x, y`.
 - Three StartBars with the same seven bindings (5744, 6059, 6235).
-- AppBar: an inner Rectangle repaints the outer's colour (5380-5384); two `if root.nav-page == 2` blocks (5438, 5445); the sync state an int decoded by three `if`s (5407-5435, #431). NavigationBar items set `selected-icon` equal to `icon` (5526, 5531, 5536), which the library already falls back to.
+- AppBar: an inner Rectangle repaints the outer's colour (5380-5384); two `if root.nav-page == 2` blocks (5438, 5445); the sync state an int decoded by three `if`s (5407-5435). NavigationBar items set `selected-icon` equal to `icon` (5526, 5531, 5536), which the library already falls back to.
 - `value-text: ""` repeats DurationRow's default seven times (8715-8882); `root.height < 560px` six times on the running page (6290-6366); "Converting… {}%" twice (9089, 9109).
 - Recovery's Wipe sets `modal = none` and at once `recovery-wipe-confirm` (9346-9347). `interval-bell-delete` is the only delete confirm that closes in Slint and passes a Slint-held uuid (6223, 9190-9192).
 - The interval-bell row's 52x32 Switch box (6198-6213) is a fourth copy of #453's header.

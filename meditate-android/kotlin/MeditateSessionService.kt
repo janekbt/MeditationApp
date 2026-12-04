@@ -60,14 +60,14 @@ class MeditateSessionService : Service() {
         const val EXTRA_PAYLOAD = "payload"
         const val EXTRA_CODE = "code"
 
-        // Button codes, as in src/app.rs (end_button_code, MEDIA_*).
+        // Button codes, as in src/app.rs (RunButton::code, SessionTap::from_code).
         const val MEDIA_PAUSE = 0
         const val MEDIA_RESUME = 1
         const val MEDIA_SAVE = 2
         const val MEDIA_ADD = 3
         const val MEDIA_DISCARD = 4
         const val MEDIA_HEADPHONES = 5
-        // Void-Controls gestures, as in src/app.rs (VOID_*).
+        // Void-Controls gestures, as in src/app.rs (SessionTap::from_code).
         const val VOID_FACE_DOWN = 6
         const val VOID_FACE_UP = 7
         const val VOID_SHAKE = 8
