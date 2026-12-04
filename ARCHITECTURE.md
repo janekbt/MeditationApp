@@ -105,11 +105,14 @@ is a plain file (`<data>/diagnostics.log`) and does not sync either.
 `Database::open` applies the schema, turns on WAL, and sets a 1 s
 busy timeout; the sync worker opens with `Database::open_for_sync`,
 the same open with an 8 s timeout, so it waits out an app write.
-Each app runs `check_integrity` (`PRAGMA quick_check`, which reads
-every page) once after its startup open; a problem goes to the log.
-Bundled rows are seeded by the caller after open:
-`seed_all_non_audio` plus `seed_bundled_bell_sounds`, which seeds
-core's bundled bell list at the paths the app gives.
+Both apps start through `startup::open_for_app`: open, seed each
+bundled set on its own (the bells at the paths the app gives), save a
+session a crash left, delete leftover files, in that order. What fails
+without stopping comes back as a `StartupNotice` the app shows; a
+failed seed is tried again at the next start. Android opens once per
+process. After the window shows, each app runs `startup::integrity_ok`
+(`PRAGMA quick_check` on its own read-only connection) beside it;
+damage opens a dialog that offers the export.
 A `Database` wraps a single connection and is not thread-safe.
 
 ## Sync
@@ -386,7 +389,13 @@ battery. The shell snapshots it into the device-local
 label and the guided file, its title in the `mode_payload` JSON) at start and then about once a minute. The row is
 outside the event log, so sync sees nothing while a session runs. On
 the next launch core's `finalize_session_in_progress` saves what was
-done as an ordinary session and clears the row.
+done as an ordinary session and clears the row. When that save fails,
+the row stays and the app says so; the next launch tries again, and a
+new session's first snapshot saves the kept row first instead of
+overwriting it. The row's start text is the session's identity: each
+app makes it once at Start and uses it for every snapshot, Save and
+Discard, so a time zone change mid-session can't make the same
+session look like a kept one.
 
 No `std::time::Instant` in any persisted state: it means nothing
 after a restart. Persist a wall-clock start and an accumulated

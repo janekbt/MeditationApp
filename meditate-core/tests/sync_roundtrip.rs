@@ -27,7 +27,7 @@ use meditate_core::Database;
 /// Open a fresh `Database` at a unique sub-path of `tempdir`, run
 /// the non-audio seeds (default labels + presets + vibration
 /// patterns + box-breath phases), and return it. Mirrors what the
-/// gtk shell's `Database::open` does at startup.
+/// apps' startup seeds, without the bells.
 fn open_test_db(tempdir: &tempfile::TempDir, name: &str) -> Database {
     let path = tempdir.path().join(format!("{name}.db"));
     let db = Database::open(&path).expect("open db");

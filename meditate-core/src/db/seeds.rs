@@ -144,18 +144,22 @@ impl Database {
         Ok(())
     }
 
-    /// Composition of all non-audio seed steps — box-breath phases,
-    /// default labels, default presets, bundled vibration patterns.
-    /// The bundled bells need each app's paths: the app calls
-    /// `seed_bundled_bell_sounds` separately.
+    /// Every non-audio seed step, for tests: the apps run the same
+    /// list one step at a time in `startup::open_for_app`.
     pub fn seed_all_non_audio(&self) -> Result<()> {
-        self.seed_box_breath_phases()?;
-        self.seed_default_labels()?;
-        self.seed_default_presets()?;
-        self.seed_bundled_vibration_patterns()?;
-        Ok(())
+        NON_AUDIO_SEEDS.iter().try_for_each(|(_, seed)| seed(self))
     }
 }
+
+type SeedStep = fn(&Database) -> Result<()>;
+
+/// The seed steps every app runs whatever its audio files, by name.
+pub(crate) const NON_AUDIO_SEEDS: [(&str, SeedStep); 4] = [
+    ("box_breath_phases", Database::seed_box_breath_phases),
+    ("labels", Database::seed_default_labels),
+    ("presets", Database::seed_default_presets),
+    ("vibration_patterns", Database::seed_bundled_vibration_patterns),
+];
 
 #[cfg(test)]
 mod tests {

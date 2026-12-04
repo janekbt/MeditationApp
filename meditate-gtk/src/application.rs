@@ -27,10 +27,10 @@ mod imp {
 
         /// Whether the device exposes feedbackd's `Haptic` interface
         /// (i.e. has a vibration motor and feedbackd reachable on the
-        /// session bus). Set once at startup by the synchronous probe;
-        /// UI consumers read it via `app.has_haptic()` to gate
-        /// vibration affordances. `false` until the probe runs.
-        pub has_haptic: std::cell::Cell<bool>,
+        /// session bus): the probe startup runs on a thread, answered
+        /// once through `app.has_haptic()`.
+        pub has_haptic: std::cell::OnceCell<bool>,
+        pub haptic_probe: Mutex<Option<std::thread::JoinHandle<bool>>>,
 
         /// Path to the SQLite file. Cached here so the sync worker
         /// thread can open its OWN connection (rusqlite::Connection
@@ -56,6 +56,9 @@ mod imp {
         /// surfaces an Undo toast — startup itself can't toast because
         /// no window exists yet.
         pub pending_recovery_toast: Mutex<Option<meditate_core::db::FinalizedSession>>,
+
+        /// What startup couldn't do without stopping; activate says it.
+        pub startup_notices: Mutex<Vec<meditate_core::startup::StartupNotice>>,
     }
 
     impl Default for MeditateApplication {
@@ -64,10 +67,12 @@ mod imp {
                 db: Arc::default(),
                 stats_dirty: std::cell::Cell::new(true),
                 log_dirty:   std::cell::Cell::new(true),
-                has_haptic: std::cell::Cell::new(false),
+                has_haptic: std::cell::OnceCell::new(),
+                haptic_probe: Mutex::new(None),
                 db_path: Mutex::new(None),
                 last_open_error: Mutex::new(None),
                 pending_recovery_toast: Mutex::new(None),
+                startup_notices: Mutex::default(),
                 sync_coordinator: Arc::new(
                     meditate_core::sync::coordinator::SyncCoordinator::new(),
                 ),
@@ -128,66 +133,36 @@ mod imp {
             // (and in pending sync events); the toast just tells the
             // user it happened and gives them a one-tap undo.
             self.present_recovery_toast_if_pending();
+            self.present_startup_notices();
         }
 
         fn startup(&self) {
             self.parent_startup();
+            // Probe whether feedbackd's Haptic interface is reachable
+            // beside the whole start (up to 500 ms); the first `has_haptic()`
+            // waits for the answer.
+            *self.haptic_probe.lock().unwrap() = Some(std::thread::spawn(|| {
+                let has_haptic = crate::vibration::probe_haptic();
+                meditate_core::log("haptic.probe", &format!("has_haptic={has_haptic}"));
+                has_haptic
+            }));
+
             crate::format::read_clock_format();
 
             // Open (or create) the SQLite database in the user data directory.
             let db_path = glib::user_data_dir()
                 .join("meditate")
                 .join("meditate.db");
-            match crate::db::open(&db_path) {
-                Ok(db) => {
-                    // Crash-recovery finalize. A session-in-progress
-                    // row left behind by a kernel OOM / battery-death
-                    // / panic mid-session becomes one session_insert
-                    // event here, so the work the user already did
-                    // shows up in the log as soon as activate runs.
-                    // The Undo toast happens later in activate
-                    // (startup is too early — no window exists yet).
-                    match db.finalize_session_in_progress() {
-                        Ok(Some(finalized)) => {
-                            meditate_core::log(
-                                "session.recovery",
-                                &format!(
-                                    "finalised in-flight uuid={} duration_secs={}",
-                                    finalized.session_uuid, finalized.duration_secs,
-                                ),
-                            );
-                            *self.pending_recovery_toast.lock().unwrap() = Some(finalized);
-                        }
-                        Ok(None) => {}
-                        Err(e) => {
-                            meditate_core::log(
-                                "session.recovery",
-                                &format!("finalize FAILED at startup: {e}"),
-                            );
-                        }
-                    }
-                    // What an interrupted import or download left behind.
-                    match meditate_core::audio_files::remove_orphan_files(
-                        &db,
-                        &crate::sync_runner::local_sounds_dir(),
-                        &crate::sync_runner::local_guided_dir(),
-                    ) {
-                        Ok(0) => {}
-                        Ok(n) => meditate_core::log("files.orphans", &format!("removed {n}")),
-                        Err(e) => meditate_core::log("files.orphans", &format!("FAILED: {e:?}")),
-                    }
+            match meditate_core::startup::open_for_app(&db_path, crate::db::resource_path, true, &crate::sync_runner::local_sounds_dir(), &crate::sync_runner::local_guided_dir()) {
+                Ok(opened) => {
+                    // Activate shows these once the window exists.
+                    *self.pending_recovery_toast.lock().unwrap() = opened.recovered;
+                    *self.startup_notices.lock().unwrap() = opened.notices;
                     // Activate starts the first sync itself, after the window.
-                    db.take_committed();
-                    *self.db.lock().unwrap() = Some(db);
-                    meditate_core::log("db.open", &format!("ok path={}", db_path.display()));
+                    *self.db.lock().unwrap() = Some(opened.db);
                 }
-                Err(e) => {
-                    let key = meditate_core::format::db_open_failure_key(&e);
-                    eprintln!("Failed to open database: {e:?}");
-                    meditate_core::log(
-                        "db.open",
-                        &format!("FAILED path={} err={e:?}", db_path.display()),
-                    );
+                Err(key) => {
+                    eprintln!("Failed to open database: {key:?}");
                     *self.last_open_error.lock().unwrap() = Some(key);
                 }
             }
@@ -212,14 +187,6 @@ mod imp {
                 &provider,
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
             );
-
-            // Probe whether feedbackd's Haptic interface is reachable
-            // before any UI assembles. Synchronous so app.has_haptic()
-            // returns the true answer the first time anything reads
-            // it. Worst-case 500 ms; typical <50 ms.
-            let has_haptic = crate::vibration::probe_haptic();
-            self.has_haptic.set(has_haptic);
-            meditate_core::log("haptic.probe", &format!("has_haptic={has_haptic}"));
 
             self.setup_actions();
             self.setup_accels();
@@ -405,6 +372,53 @@ mod imp {
             crate::db::post_toast(&win, Some("session.recovered"), toast);
         }
 
+        /// Toasts for what startup couldn't do; the overlay queues them
+        /// behind the recovery toast, so its Undo stays.
+        fn present_startup_notices(&self) {
+            let Some(win) = self.obj().main_window() else { return };
+            for notice in std::mem::take(&mut *self.startup_notices.lock().unwrap()) {
+                let text = match notice {
+                    meditate_core::startup::StartupNotice::DefaultsMissing => {
+                        gettext("Some defaults couldn't be created. Meditate tries again at the next start.")
+                    }
+                    meditate_core::startup::StartupNotice::RecoveryFailed => gettext(
+                        "The session from before the crash couldn't be saved. Meditate tries again at the next start.",
+                    ),
+                };
+                let toast = crate::db::plain_toast(text);
+                toast.set_timeout(8);
+                crate::db::post_toast(&win, None, toast);
+            }
+        }
+
+        /// The database file check, beside the running app; damage opens a
+        /// dialog that offers the backup export. The window's first-map
+        /// warm-up starts it last, so its read doesn't compete with the first frames.
+        pub(crate) fn check_file_beside_the_app(&self) {
+            let Some(path) = self.db_path.lock().unwrap().clone() else { return };
+            let app = self.obj().clone();
+            glib::MainContext::default().spawn_local(async move {
+                let healthy = gio::spawn_blocking(move || meditate_core::startup::integrity_ok(&path))
+                    .await
+                    .unwrap_or(true);
+                if let (false, Some(anchor)) = (healthy, app.main_window()) {
+                    let dialog = adw::AlertDialog::new(
+                        Some(&gettext("Database damaged")),
+                        Some(&gettext("Meditate found damage in its database file. Export your sessions now as a backup.")),
+                    );
+                    dialog.add_responses(&[("close", &gettext("Close")), ("export", &gettext("Export"))]);
+                    dialog.set_response_appearance("export", adw::ResponseAppearance::Suggested);
+                    dialog.set_default_response(Some("export"));
+                    dialog.set_close_response("close");
+                    let window = anchor.clone();
+                    dialog.connect_response(Some("export"), move |_, _| {
+                        crate::preferences::export_session_log(&app, window.upcast_ref());
+                    });
+                    dialog.present(Some(&anchor));
+                }
+            });
+        }
+
         fn setup_accels(&self) {
             let app = self.obj();
             app.set_accels_for_action("app.preferences", &["<Control>comma"]);
@@ -457,7 +471,10 @@ impl MeditateApplication {
     /// the real answer).
     pub fn has_haptic(&self) -> bool {
         use glib::subclass::prelude::ObjectSubclassIsExt;
-        self.imp().has_haptic.get()
+        let imp = self.imp();
+        *imp.has_haptic.get_or_init(|| {
+            imp.haptic_probe.lock().unwrap().take().is_some_and(|probe| probe.join().unwrap_or(false))
+        })
     }
 
     /// Run a closure with the open database, on the current thread,
@@ -657,15 +674,15 @@ impl MeditateApplication {
 
 #[cfg(test)]
 mod tests {
-    /// Startup, before activate's first sync, removes what an
-    /// interrupted import or download left behind.
+    /// Startup, before activate's first sync, opens through core,
+    /// which removes what an interrupted import or download left behind.
     #[test]
     fn startup_clears_orphaned_audio_before_the_first_sync() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let src = std::fs::read_to_string(root.join("src/application.rs")).unwrap();
         let startup = &src[src.find("        fn startup(&self) {").unwrap()..];
         let startup = &startup[..startup.find("\n        }\n").unwrap()];
-        assert!(startup.contains("meditate_core::audio_files::remove_orphan_files("));
+        assert!(startup.contains("meditate_core::startup::open_for_app("));
         assert!(!startup.contains("trigger_sync"));
     }
 

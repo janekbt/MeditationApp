@@ -1344,3 +1344,33 @@ msgid_plural "{n} files couldn't be read"
 msgstr[0] "Не удалось прочитать {n} файл"
 msgstr[1] "Не удалось прочитать {n} файла"
 msgstr[2] "Не удалось прочитать {n} файлов"
+
+msgid "Database damaged"
+msgstr "База данных повреждена"
+
+msgid "Meditate found damage in its database file. Export your sessions now as a backup."
+msgstr "Meditate обнаружил повреждение файла базы данных. Экспортируйте свои сессии сейчас, чтобы сохранить резервную копию."
+
+msgid "Some defaults couldn't be created. Meditate tries again at the next start."
+msgstr "Не удалось создать некоторые значения по умолчанию. Meditate попробует снова при следующем запуске."
+
+msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start."
+msgstr "Не удалось сохранить сессию, прерванную сбоем. Meditate попробует снова при следующем запуске."
+
+msgid "The local database (version {}) was written by a newer build than this one (version {}). Install a matching version."
+msgstr "Локальная база данных (версия {}) создана более новой сборкой, чем эта (версия {}). Установите подходящую версию."
+
+msgid "An unexpected error prevented opening the local database. Diagnostics shows the details."
+msgstr "Непредвиденная ошибка помешала открыть локальную базу данных. Подробности см. в «Диагностике»."
+
+msgid "Database is newer than this app"
+msgstr "База данных новее, чем приложение"
+
+msgid "Couldn't open database"
+msgstr "Не удалось открыть базу данных"
+
+msgid "Quit"
+msgstr "Выход"
+
+msgid "Export"
+msgstr "Экспортировать"

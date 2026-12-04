@@ -18,14 +18,14 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #497 | what the user typed or saved goes missing |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
-| [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #448, #534 | the user thinks it worked |
+| [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #448, #534, #547 | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #472, #473, #478, #479 | wrong times, lost words, popping bars |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
 | [ ] | W. Sync that stops on one bad item | #164, #172, #173, #188, #192 | one bad file or event blocks sync |
 | [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
-| [ ] | KK. Android screen recreate and widget (manifest: ask first) | #406, #424, #435, #445, #449, #450 | rotation, recreate and widget taps |
+| [ ] | KK. Android screen recreate and widget (manifest: ask first) | #406, #445, #449, #450 | rotation, recreate and widget taps |
 | [ ] | T. Text that doesn't fit | #159, #434, #452, #463, #436 (done: #462 in guided-log-wrap) | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #517, #477, #511, #147 | controls some users can't reach |
 | [ ] | MM. Linux small ones | #348, #492, #350, #393, #529, #530 | stale screens, leaks, warnings |
@@ -43,7 +43,6 @@ Answer these once; each batch waits only for its own.
 - #434, #452 (T): may a Log card note preview and a widget row be cut after two lines (as GTK does), or must they show in full?
 - #436 (T): should pt-PT get the pt_BR translation, and zh-Hant/zh-TW the zh_CN one, or stay English?
 - #473 (GG): fix the 12-hour AM/PM at Meditate's call site now, or wait for the Slint AM/PM fix upstream (parked)?
-- #490 (P11): a failed seed at startup: open anyway and tell the user, or refuse the database as Linux does?
 - #164 (W): should a newer peer's unknown value keep blocking the pull on purpose, or be skipped and kept for a later build?
 - #445 (KK): fix the rotation during a file pick in the manifest (protected) or in Kotlin only?
 - REFACTORING #197: plain show/hide without the slide? #171: `synchronous=FULL` around Save and Edit?
@@ -129,21 +128,6 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 
 Each is fixed in the REFACTORING package that rewrites its code, not before (2026-11-11). Under each package, the refactor item that covers it.
 
-### P11. Startup
-
-With #228:
-
-#### #246 A failed integrity check is only logged
-- (Related: #228.) `db/mod.rs` `check_integrity`, run once after each app's startup open since sync-requests (#100): `quick_check` failures go to the diagnostics log and the app carries on, so the user keeps writing into a damaged file without knowing. AGENTS.md: a failure that only reaches the log is a bug. Not refusing to open is deliberate; telling the user is missing. Do together with #228.
-
-With #483:
-
-#### #490 A failed seed: Linux refuses the database, Android only logs it
-- GTK's open runs the seeds with `?` (`db/mod.rs:417-418`), so a failed seed shows the database as unavailable; Android logs `seed_all_non_audio FAILED` and carries on (`ui.rs:10512-10517`), so missing defaults go unsaid. Decide one rule in #483.
-
-#### #351 A crashed session that can't be recovered at startup is only logged
-- `application.rs:161-165`: `finalize FAILED at startup` goes to the log; the session from the crash is silently not saved. Tell the user, and keep the snapshot for a retry.
-
 ### P14. GTK structure
 
 With #302:
@@ -212,6 +196,11 @@ The Android half of EE.
 - Fix: count the skipped subfolders in the scan's text, keep their files as they were (not missing), and say at the end of the scan that some folders couldn't be read.
 
 - Seen in change one-name-dialog's review (2026-11-11), there before it: the name dialog's import arm (`name_dialog_confirm`, android `ui.rs`) returns silently when the picked source, the Android app handle or its data path is missing. Each needs a message, as the conversion failure has.
+
+### #547 A damaged database floods the diagnostics log
+- Where: android `ui.rs` `names_read` logs "bells.names failed" for every bell and pattern row it renders. Found on the emulator in change startup (2026-12-04); there before it.
+- Scenario: a database file with a damaged page. Thousands of identical lines within seconds; the log keeps only its tail, so the startup lines and the damage itself are gone when the user sends it.
+- Fix: log a failed name read once per kind until a read succeeds again, as the notice already does (`NAMES_SAYING`).
 
 ### #409 A widget tap that can't start says nothing
 - Where: a deleted or not-yet-synced preset only logs "deep-link preset gone" (979), a mode mismatch logs "deep-link ignored"; a starred Local Folder file whose length isn't read yet selects the file and never starts (1058-1066: `ready` is false, and `poll_local_folder` 1571-1586 doesn't start when the length arrives).
@@ -308,15 +297,6 @@ What breaks when Android rebuilds the screen, and the home-screen widget. #445 n
 - Where: `build_ui` `Box::leak`s the tick `Timer` (4708) and the snapshot timer (4413), and `android_main` runs again on every activity recreate (the comment at 15-32 says so). The leaked closure holds the old `AppState`, the guided selection and the import slots.
 - Scenario (plausible, not traced): after a USB attach or a low-memory recreate, the old timer keeps its state alive; if the new event loop runs on the same thread, the old tick still fires and runs `state.tick`, effects and `on_state_changed` on stale state, next to the new one.
 - Fix: let the timers live as long as the window (return them from `build_ui` and hold them next to `ui`), never leaked.
-
-### #424 Every activity recreate re-runs startup cleanup under a running sync or import
-- Related: #435.
-- Where: `open_database` (10479-10584) runs on every `android_main`; its cleanup deletes every `*.part` file and every file no row owns (`remove_orphan_files`, `remove_stale_import_files`, 10561-10566) on a second connection.
-- Scenario (plausible): a sync downloads `guided/<uuid>.part`, the wallpaper colours change and Android recreates the activity: the half-written file is deleted, the download fails or leaves a row without its file. The second connection is then dropped.
-- Fix: open and clean up once per process (#419).
-
-### #435 A screen recreated during a guided import undoes its cancel and orphans the result
-- `remove_stale_import_files` (955-964) runs on every `android_main` (#419, #424) and deletes the running import's cancel and progress files: a cancel is undone, the transcode finishes, and its result and audio are never adopted until the next start. Plausible, not tried on a device. Fix: once per process (#419).
 
 ### #445 Rotating the phone during a file pick leaves an invisible screen on top
 - `MeditateFilePickerActivity` returns early in a recreated instance (`savedInstanceState != null`, 38) and never finishes; the copy thread's `finish()` (148) finishes the old, destroyed instance. The translucent activity then takes every touch and the app looks frozen until Back. Kotlin-only fix possible; adding `configChanges` to the manifest **needs maintainer approval**.

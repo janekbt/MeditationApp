@@ -67,8 +67,22 @@ impl Session {
         guided_file_uuid: Option<super::GuidedFileUuid>,
         guided_file_name: Option<String>,
     ) -> Self {
+        Self::started(crate::time::unix_to_local_iso(start_time), duration_secs, label_id, notes, mode, guided_file_uuid, guided_file_name)
+    }
+
+    /// `from_unix` with the local start text an app made at Start: a
+    /// session keeps it through a time zone change.
+    pub fn started(
+        start_iso: String,
+        duration_secs: i64,
+        label_id: Option<i64>,
+        notes: Option<String>,
+        mode: SessionMode,
+        guided_file_uuid: Option<super::GuidedFileUuid>,
+        guided_file_name: Option<String>,
+    ) -> Self {
         Self {
-            start_iso: crate::time::unix_to_local_iso(start_time),
+            start_iso,
             duration_secs: duration_secs.clamp(0, i64::from(u32::MAX)) as u32,
             label_id,
             notes,

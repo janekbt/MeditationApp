@@ -557,6 +557,42 @@ fn file_row(group: &adw::PreferencesGroup, title: &str, subtitle: &str, icon: &s
     btn
 }
 
+/// The CSV export, from its file dialog to the toast on `anchor`.
+pub fn export_session_log(app: &MeditateApplication, anchor: &gtk::Widget) {
+    use crate::data_io;
+    let file_dialog = gtk::FileDialog::builder()
+        .title(gettext("Export Session Log"))
+        .initial_name(data_io::suggested_export_filename())
+        .build();
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(&gettext("CSV files")));
+    filter.add_suffix("csv");
+    file_dialog.set_default_filter(Some(&filter));
+
+    let parent = app.active_window().and_downcast::<gtk::Window>();
+    file_dialog.save(
+        parent.as_ref(),
+        None::<&gio::Cancellable>,
+        clone!(
+            #[weak] app,
+            #[weak] anchor,
+            move |result| {
+                let Ok(file) = result else { return; };
+                let Some(path) = file.path() else { return; };
+                match data_io::export_csv(&app, &path) {
+                    Ok(n) => crate::db::show_toast(&anchor, ngettext(
+                        "Exported 1 session",
+                        "Exported {n} sessions",
+                        n as u32,
+                    ).replace("{n}", &n.to_string())),
+                    Err(e) => crate::db::show_toast(&anchor, gettext("Export failed: {error}")
+                        .replace("{error}", &e.to_string())),
+                }
+            }
+        ),
+    );
+}
+
 fn wire_data_actions(
     app: &MeditateApplication,
     dialog: &adw::PreferencesDialog,
@@ -572,39 +608,7 @@ fn wire_data_actions(
     export_btn.connect_clicked(clone!(
         #[weak] app,
         #[weak] dialog,
-        move |_| {
-            let file_dialog = gtk::FileDialog::builder()
-                .title(gettext("Export Session Log"))
-                .initial_name(data_io::suggested_export_filename())
-                .build();
-            let filter = gtk::FileFilter::new();
-            filter.set_name(Some(&gettext("CSV files")));
-            filter.add_suffix("csv");
-            file_dialog.set_default_filter(Some(&filter));
-
-            let parent = app.active_window().and_downcast::<gtk::Window>();
-            file_dialog.save(
-                parent.as_ref(),
-                None::<&gio::Cancellable>,
-                clone!(
-                    #[weak] app,
-                    #[weak] dialog,
-                    move |result| {
-                        let Ok(file) = result else { return; };
-                        let Some(path) = file.path() else { return; };
-                        match data_io::export_csv(&app, &path) {
-                            Ok(n) => crate::db::show_toast(&dialog, ngettext(
-                                "Exported 1 session",
-                                "Exported {n} sessions",
-                                n as u32,
-                            ).replace("{n}", &n.to_string())),
-                            Err(e) => crate::db::show_toast(&dialog, gettext("Export failed: {error}")
-                                .replace("{error}", &e.to_string())),
-                        }
-                    }
-                ),
-            );
-        }
+        move |_| export_session_log(&app, dialog.upcast_ref())
     ));
 
     // ── Import from Meditate CSV ─────────────────────────────────────────

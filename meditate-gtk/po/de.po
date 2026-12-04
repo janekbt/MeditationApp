@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 16:10+0100\n"
+"POT-Creation-Date: 2026-12-04 17:42+0100\n"
 "PO-Revision-Date: 2026-04-20 18:10+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: German\n"
@@ -16,26 +16,26 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/application.rs:242
+#: src/application.rs:210
 msgid "Database is newer than this app"
 msgstr "Datenbank ist neuer als diese App"
 
-#: src/application.rs:244
+#: src/application.rs:212
 #, rust-format
 msgid ""
 "The local database (version {db}) was written by a newer build than this one "
 "(version {build}). Install a matching version, or move the file aside to "
 "start fresh."
 msgstr ""
-"Die lokale Datenbank (Version {db}) wurde von einer neueren Version dieser "
-"App geschrieben (Version {build}). Installiere eine passende Version oder "
+"Die lokale Datenbank (Version {db}) wurde von einer neueren Version als "
+"dieser (Version {build}) geschrieben. Installiere eine passende Version oder "
 "verschiebe die Datei, um neu zu beginnen."
 
-#: src/application.rs:253
+#: src/application.rs:221
 msgid "Couldn't open database"
 msgstr "Datenbank konnte nicht geöffnet werden"
 
-#: src/application.rs:255
+#: src/application.rs:223
 msgid ""
 "An unexpected error prevented opening the local database. Check the "
 "diagnostics log in About → Troubleshooting for details."
@@ -43,26 +43,55 @@ msgstr ""
 "Ein unerwarteter Fehler hat das Öffnen der lokalen Datenbank verhindert. "
 "Details findest du im Diagnoseprotokoll unter Über → Fehlerbehebung."
 
-#: src/application.rs:275
+#: src/application.rs:243
 msgid "Open Data Folder"
 msgstr "Datenordner öffnen"
 
-#: src/application.rs:283 data/ui/shortcuts.ui:42
+#: src/application.rs:251 data/ui/shortcuts.ui:42
 msgid "Quit"
 msgstr "Beenden"
 
-#: src/application.rs:295 data/ui/window.blp:20 data/ui/window.blp:32
+#: src/application.rs:263 data/ui/window.blp:20 data/ui/window.blp:32
 #: data/io.github.janekbt.Meditate.desktop.in:2
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:7
 msgid "Meditate"
 msgstr "Meditate"
 
-#: src/application.rs:393
+#: src/application.rs:361
 #, rust-format
 msgid "Recovered 1 min session"
 msgid_plural "Recovered {n} min session"
 msgstr[0] "1-Min.-Sitzung wiederhergestellt"
 msgstr[1] "{n}-Min.-Sitzung wiederhergestellt"
+
+#: src/application.rs:383
+msgid ""
+"Some defaults couldn't be created. Meditate tries again at the next start."
+msgstr "Einige Standardwerte konnten nicht angelegt werden. Meditate versucht es beim nächsten Start erneut."
+
+#: src/application.rs:386
+msgid ""
+"The session from before the crash couldn't be saved. Meditate tries again at "
+"the next start."
+msgstr "Die Sitzung von vor dem Absturz konnte nicht gespeichert werden. Meditate versucht es beim nächsten Start erneut."
+
+#: src/application.rs:406
+msgid "Database damaged"
+msgstr "Datenbank beschädigt"
+
+#: src/application.rs:407
+msgid ""
+"Meditate found damage in its database file. Export your sessions now as a "
+"backup."
+msgstr "Meditate hat einen Schaden in seiner Datenbankdatei gefunden. Exportiere deine Sitzungen jetzt als Sicherung."
+
+#: src/application.rs:409
+msgid "Close"
+msgstr "Schließen"
+
+#: src/application.rs:409 src/preferences.rs:193
+msgid "Export"
+msgstr "Exportieren"
 
 #: src/bells.rs:54 data/ui/timer_view.blp:557
 msgid "Interval Bells"
@@ -89,7 +118,7 @@ msgstr "Diese Glocke läutet dann nicht mehr während der Sitzungen."
 #. without the underscore rendering literally. Return and Esc
 #. still cover the common activations.
 #: src/bells.rs:314 src/guided.rs:183 src/guided.rs:740 src/labels.rs:303
-#: src/name_dialog.rs:154 src/preferences.rs:647 src/preferences.rs:720
+#: src/name_dialog.rs:154 src/preferences.rs:651 src/preferences.rs:724
 #: src/presets.rs:480 src/presets.rs:529 src/recovery_dialog.rs:42
 #: src/recovery_dialog.rs:99 src/sounds.rs:429 src/sounds.rs:753
 #: src/timer/imp.rs:1880 src/timer/imp.rs:3517 src/vibration_editor.rs:139
@@ -199,7 +228,7 @@ msgstr "Sekunden"
 msgid "min"
 msgstr "Min."
 
-#: src/bells.rs:462 src/log/imp.rs:660 src/timer/imp.rs:3491
+#: src/bells.rs:462 src/log/imp.rs:656 src/timer/imp.rs:3491
 msgid "Minutes"
 msgstr "Minuten"
 
@@ -271,22 +300,22 @@ msgstr "Datenbankfehler"
 msgid "Database unavailable"
 msgstr "Datenbank nicht verfügbar"
 
-#: src/db/mod.rs:47
+#: src/db/mod.rs:46
 #, rust-format
 msgid "«{name}» is already taken"
 msgstr "„{name}“ ist bereits vergeben"
 
-#: src/db/mod.rs:52 src/guided.rs:811 src/labels.rs:367 src/local_folder.rs:86
+#: src/db/mod.rs:51 src/guided.rs:811 src/labels.rs:367 src/local_folder.rs:86
 #: src/name_dialog.rs:19 src/preferences.rs:464 src/recovery_dialog.rs:78
 #: src/recovery_dialog.rs:126
 msgid "Save failed"
 msgstr "Speichern fehlgeschlagen"
 
-#: src/db/mod.rs:53
+#: src/db/mod.rs:52
 msgid "Delete failed"
 msgstr "Löschen fehlgeschlagen"
 
-#: src/db/mod.rs:103
+#: src/db/mod.rs:102
 msgid "Undo"
 msgstr "Rückgängig"
 
@@ -661,88 +690,88 @@ msgstr "Heute"
 msgid "Yesterday"
 msgstr "Gestern"
 
-#: src/log/imp.rs:537
+#: src/log/imp.rs:533
 #, rust-format
 msgid "1 session"
 msgid_plural "{n} sessions"
 msgstr[0] "{n} Sitzung"
 msgstr[1] "{n} Sitzungen"
 
-#: src/log/imp.rs:555
+#: src/log/imp.rs:551
 #, rust-format
 msgid "Session deleted"
 msgid_plural "{n} sessions deleted"
 msgstr[0] "Sitzung gelöscht"
 msgstr[1] "{n} Sitzungen gelöscht"
 
-#: src/log/imp.rs:647 src/timer/imp.rs:3484
+#: src/log/imp.rs:643 src/timer/imp.rs:3484
 msgid "Hours"
 msgstr "Stunden"
 
-#: src/log/imp.rs:680
+#: src/log/imp.rs:676
 msgid "Date"
 msgstr "Datum"
 
-#: src/log/imp.rs:697
+#: src/log/imp.rs:693
 msgid "Pick a Date"
 msgstr "Datum wählen"
 
-#: src/log/imp.rs:722
+#: src/log/imp.rs:718
 msgid "Hour"
 msgstr "Stunde"
 
-#: src/log/imp.rs:727
+#: src/log/imp.rs:723
 msgid "Minute"
 msgstr "Minute"
 
-#: src/log/imp.rs:741 data/ui/timer_view.blp:409
+#: src/log/imp.rs:737 data/ui/timer_view.blp:409
 msgid "Selected"
 msgstr "Ausgewählt"
 
-#: src/log/imp.rs:756 data/ui/timer_view.blp:403 data/ui/window.blp:107
+#: src/log/imp.rs:752 data/ui/timer_view.blp:403 data/ui/window.blp:107
 msgid "Label"
 msgstr "Label"
 
-#: src/log/imp.rs:757 data/ui/timer_view.blp:404
+#: src/log/imp.rs:753 data/ui/timer_view.blp:404
 msgid "Tag this session"
 msgstr "Sitzung taggen"
 
-#: src/log/imp.rs:815 src/window/imp.rs:523
+#: src/log/imp.rs:811 src/window/imp.rs:532
 msgid "Note (optional)"
 msgstr "Notiz (optional)"
 
-#: src/log/imp.rs:835 src/timer/imp.rs:3430 src/vibration_editor.rs:192
+#: src/log/imp.rs:831 src/timer/imp.rs:3430 src/vibration_editor.rs:192
 #: data/ui/timer_view.blp:42 data/ui/timer_view.blp:385
 #: data/ui/timer_view.blp:544
 msgid "Duration"
 msgstr "Dauer"
 
-#: src/log/imp.rs:841
+#: src/log/imp.rs:837
 msgid "Start time"
 msgstr "Startzeit"
 
-#: src/log/imp.rs:879
+#: src/log/imp.rs:876
 msgid "_Cancel"
 msgstr "_Abbrechen"
 
-#: src/log/imp.rs:883 src/preferences.rs:373
+#: src/log/imp.rs:880 src/preferences.rs:373
 msgid "_Save"
 msgstr "_Speichern"
 
-#: src/log/imp.rs:883
+#: src/log/imp.rs:880
 msgid "_Add"
 msgstr "_Hinzufügen"
 
-#: src/log/imp.rs:927 src/log/imp.rs:934
+#: src/log/imp.rs:924 src/log/imp.rs:931
 msgid "Edit Session"
 msgstr "Sitzung bearbeiten"
 
-#: src/log/imp.rs:927 src/log/imp.rs:934 data/ui/log_view.blp:18
+#: src/log/imp.rs:924 src/log/imp.rs:931 data/ui/log_view.blp:18
 #: data/ui/window.blp:117
 msgid "Add Session"
 msgstr "Sitzung hinzufügen"
 
-#: src/log/imp.rs:955 src/timer/imp.rs:2944
+#: src/log/imp.rs:952 src/timer/imp.rs:2944
 msgid "(none, pick one)"
 msgstr "(keine, bitte wählen)"
 
@@ -849,10 +878,6 @@ msgstr "Sitzungen exportieren"
 msgid "Save every session to a CSV file"
 msgstr "Alle Sitzungen in einer CSV-Datei speichern"
 
-#: src/preferences.rs:193
-msgid "Export"
-msgstr "Exportieren"
-
 #: src/preferences.rs:194
 msgid "Import from Meditate CSV"
 msgstr "Aus Meditate-CSV importieren"
@@ -869,7 +894,7 @@ msgstr "Migrieren"
 msgid "Import sessions from another meditation app."
 msgstr "Sitzungen aus einer anderen Meditations-App importieren."
 
-#: src/preferences.rs:203 src/preferences.rs:624
+#: src/preferences.rs:203 src/preferences.rs:628
 msgid "Import from Insight Timer"
 msgstr "Aus Insight Timer importieren"
 
@@ -881,7 +906,7 @@ msgstr "CSV-Export aus Insight Timer hochladen"
 msgid "Import Insight Timer CSV"
 msgstr "Insight-Timer-CSV importieren"
 
-#: src/preferences.rs:204 src/preferences.rs:632
+#: src/preferences.rs:204 src/preferences.rs:636
 msgid "Import from Meditation Assistant"
 msgstr "Aus Meditation Assistant importieren"
 
@@ -998,35 +1023,35 @@ msgstr "Entfernt alle protokollierten Sitzungen dauerhaft"
 msgid "_Delete All"
 msgstr "_Alle löschen"
 
-#: src/preferences.rs:577
+#: src/preferences.rs:564
 msgid "Export Session Log"
 msgstr "Sitzungen exportieren"
 
-#: src/preferences.rs:581 src/preferences.rs:689
+#: src/preferences.rs:568 src/preferences.rs:693
 msgid "CSV files"
 msgstr "CSV-Dateien"
 
-#: src/preferences.rs:597
+#: src/preferences.rs:584
 #, rust-format
 msgid "Exported 1 session"
 msgid_plural "Exported {n} sessions"
 msgstr[0] "1 Sitzung exportiert"
 msgstr[1] "{n} Sitzungen exportiert"
 
-#: src/preferences.rs:601
+#: src/preferences.rs:588
 #, rust-format
 msgid "Export failed: {error}"
 msgstr "Export fehlgeschlagen: {error}"
 
-#: src/preferences.rs:615
+#: src/preferences.rs:619
 msgid "Import Session Log"
 msgstr "Sitzungen importieren"
 
-#: src/preferences.rs:642
+#: src/preferences.rs:646
 msgid "Delete Every Session?"
 msgstr "Alle Sitzungen löschen?"
 
-#: src/preferences.rs:643
+#: src/preferences.rs:647
 msgid ""
 "This permanently removes every session in your log. Export a backup first if "
 "you want to keep any history."
@@ -1034,57 +1059,57 @@ msgstr ""
 "Entfernt alle Sitzungen dauerhaft. Vorher exportieren, wenn der Verlauf "
 "bleiben soll."
 
-#: src/preferences.rs:648
+#: src/preferences.rs:652
 msgid "Delete All"
 msgstr "Alle löschen"
 
-#: src/preferences.rs:659
+#: src/preferences.rs:663
 #, rust-format
 msgid "Deleted 1 session"
 msgid_plural "Deleted {n} sessions"
 msgstr[0] "1 Sitzung gelöscht"
 msgstr[1] "{n} Sitzungen gelöscht"
 
-#: src/preferences.rs:665
+#: src/preferences.rs:669
 #, rust-format
 msgid "Delete failed: {error}"
 msgstr "Löschen fehlgeschlagen: {error}"
 
-#: src/preferences.rs:705 src/preferences.rs:764
+#: src/preferences.rs:709 src/preferences.rs:768
 #, rust-format
 msgid "Import failed: {error}"
 msgstr "Import fehlgeschlagen: {error}"
 
-#: src/preferences.rs:715
+#: src/preferences.rs:719
 msgid "Some Lines Can't Be Read"
 msgstr "Einige Zeilen sind nicht lesbar"
 
-#: src/preferences.rs:721
+#: src/preferences.rs:725
 msgid "Import the Rest"
 msgstr "Den Rest importieren"
 
-#: src/preferences.rs:738
+#: src/preferences.rs:742
 #, rust-format
 msgid "Line {line}: the start time can't be read."
 msgstr "Zeile {line}: Die Startzeit ist nicht lesbar."
 
-#: src/preferences.rs:739
+#: src/preferences.rs:743
 #, rust-format
 msgid "Line {line}: the duration can't be read."
 msgstr "Zeile {line}: Die Dauer ist nicht lesbar."
 
-#: src/preferences.rs:743
+#: src/preferences.rs:747
 #, rust-format
 msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
 msgstr[0] "{n} weitere Zeile ist ebenfalls nicht lesbar."
 msgstr[1] "{n} weitere Zeilen sind ebenfalls nicht lesbar."
 
-#: src/preferences.rs:748
+#: src/preferences.rs:752
 msgid "Nothing in this file can be imported."
 msgstr "Aus dieser Datei lässt sich nichts importieren."
 
-#: src/preferences.rs:758
+#: src/preferences.rs:762
 #, rust-format
 msgid "Imported 1 session"
 msgid_plural "Imported {n} sessions"
@@ -1551,7 +1576,7 @@ msgstr "Sitzung verwerfen?"
 msgid "Your note will be lost."
 msgstr "Die Notiz geht verloren."
 
-#: src/timer/imp.rs:1881 src/window/imp.rs:511
+#: src/timer/imp.rs:1881 src/window/imp.rs:520
 msgid "Discard"
 msgstr "Verwerfen"
 
@@ -1786,148 +1811,148 @@ msgstr ""
 msgid "Volume"
 msgstr "Lautstärke"
 
-#: src/window/imp.rs:190
+#: src/window/imp.rs:199
 msgid "Meditating"
 msgstr "Meditation läuft"
 
-#: src/window/imp.rs:314 src/window/imp.rs:501
+#: src/window/imp.rs:323 src/window/imp.rs:510
 msgid "Box Breathing"
 msgstr "Box-Atmung"
 
-#: src/window/imp.rs:477
+#: src/window/imp.rs:486
 msgid "Breathe in"
 msgstr "Einatmen"
 
-#: src/window/imp.rs:478
+#: src/window/imp.rs:487
 msgid "Hold"
 msgstr "Halten"
 
-#: src/window/imp.rs:479
+#: src/window/imp.rs:488
 msgid "Breathe out"
 msgstr "Ausatmen"
 
-#: src/window/imp.rs:812
+#: src/window/imp.rs:821
 msgid "Syncing with Nextcloud…"
 msgstr "Synchronisiere mit Nextcloud…"
 
-#: src/window/imp.rs:814
+#: src/window/imp.rs:823
 msgid "Last sync failed"
 msgstr "Letzte Synchronisation fehlgeschlagen"
 
-#: src/window/imp.rs:818
+#: src/window/imp.rs:827
 msgid "Some files weren't synced"
 msgstr "Einige Dateien wurden nicht synchronisiert"
 
-#: src/window/imp.rs:820
+#: src/window/imp.rs:829
 msgid "No password saved"
 msgstr "Kein Passwort gespeichert"
 
-#: src/window/imp.rs:822
+#: src/window/imp.rs:831
 msgid "Sync configured (waiting for first run)"
 msgstr "Sync eingerichtet (wartet auf ersten Lauf)"
 
-#: src/window/imp.rs:851
+#: src/window/imp.rs:860
 msgid "Network error"
 msgstr "Netzwerkfehler"
 
-#: src/window/imp.rs:852
+#: src/window/imp.rs:861
 msgid "Authentication failed"
 msgstr "Anmeldung fehlgeschlagen"
 
-#: src/window/imp.rs:853
+#: src/window/imp.rs:862
 msgid "Server error"
 msgstr "Serverfehler"
 
-#: src/window/imp.rs:855
+#: src/window/imp.rs:864
 #, rust-format
 msgid "Server error ({status})"
 msgstr "Serverfehler ({status})"
 
-#: src/window/imp.rs:857
+#: src/window/imp.rs:866
 msgid "The server redirected the address"
 msgstr "Der Server hat die Adresse umgeleitet"
 
-#: src/window/imp.rs:858
+#: src/window/imp.rs:867
 msgid "The server's reply can't be read"
 msgstr "Die Antwort des Servers ist nicht lesbar"
 
-#: src/window/imp.rs:859
+#: src/window/imp.rs:868
 msgid "Local database error"
 msgstr "Fehler in der lokalen Datenbank"
 
-#: src/window/imp.rs:860
+#: src/window/imp.rs:869
 msgid "A file couldn't be saved on this device"
 msgstr "Eine Datei ließ sich auf diesem Gerät nicht speichern"
 
-#: src/window/imp.rs:861
+#: src/window/imp.rs:870
 msgid "Not a WebDAV folder"
 msgstr "Kein WebDAV-Ordner"
 
-#: src/window/imp.rs:862
+#: src/window/imp.rs:871
 msgid "The password couldn't be read"
 msgstr "Das Passwort konnte nicht gelesen werden"
 
-#: src/window/imp.rs:889
+#: src/window/imp.rs:898
 #, rust-format
 msgid "{name}: too large to sync"
 msgstr "{name}: zu groß für die Synchronisation"
 
-#: src/window/imp.rs:890
+#: src/window/imp.rs:899
 #, rust-format
 msgid "{name}: too large for the server"
 msgstr "{name}: zu groß für den Server"
 
-#: src/window/imp.rs:891
+#: src/window/imp.rs:900
 #, rust-format
 msgid "{name}: the server is full"
 msgstr "{name}: Der Server ist voll"
 
-#: src/window/imp.rs:892
+#: src/window/imp.rs:901
 #, rust-format
 msgid "{name}: too large to download"
 msgstr "{name}: zu groß zum Herunterladen"
 
-#: src/window/imp.rs:893
+#: src/window/imp.rs:902
 #, rust-format
 msgid "{name}: can't be read on this device"
 msgstr "{name}: auf diesem Gerät nicht lesbar"
 
-#: src/window/imp.rs:894
+#: src/window/imp.rs:903
 #, rust-format
 msgid "{name}: couldn't be saved on this device"
 msgstr "{name}: ließ sich auf diesem Gerät nicht speichern"
 
-#: src/window/imp.rs:896
+#: src/window/imp.rs:905
 #, rust-format
 msgid "{name}: refused by the server ({status})"
 msgstr "{name}: vom Server abgelehnt ({status})"
 
-#: src/window/imp.rs:907
+#: src/window/imp.rs:916
 msgid "Synced just now"
 msgstr "Gerade synchronisiert"
 
-#: src/window/imp.rs:909
+#: src/window/imp.rs:918
 #, rust-format
 msgid "Synced 1 minute ago"
 msgid_plural "Synced {n} minutes ago"
 msgstr[0] "Vor 1 Minute synchronisiert"
 msgstr[1] "Vor {n} Minuten synchronisiert"
 
-#: src/window/imp.rs:912
+#: src/window/imp.rs:921
 #, rust-format
 msgid "Synced 1 hour ago"
 msgid_plural "Synced {n} hours ago"
 msgstr[0] "Vor 1 Stunde synchronisiert"
 msgstr[1] "Vor {n} Stunden synchronisiert"
 
-#: src/window/imp.rs:915
+#: src/window/imp.rs:924
 #, rust-format
 msgid "Synced 1 day ago"
 msgid_plural "Synced {n} days ago"
 msgstr[0] "Vor 1 Tag synchronisiert"
 msgstr[1] "Vor {n} Tagen synchronisiert"
 
-#: src/window/imp.rs:1224
+#: src/window/imp.rs:1233
 #, rust-format
 msgid "{rung} of {total}"
 msgstr "{rung} von {total}"

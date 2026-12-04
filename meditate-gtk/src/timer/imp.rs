@@ -6,7 +6,7 @@ use gtk::{glib, CompositeTemplate};
 use glib::subclass::Signal;
 use std::sync::OnceLock;
 
-use crate::db::{Phase, Label, SessionData, SessionMode};
+use crate::db::{Phase, Label, SessionMode};
 use crate::i18n::{gettext, ngettext};
 use glib::clone;
 
@@ -183,8 +183,10 @@ pub struct TimerView {
     // Session retains its `Stopped` phase + the saved duration after
     // a session ends, so the Done view reads both off the Session
     // until the shell drops it at reset_mode.
-    /// Unix timestamp when the active session started (for DB save).
-    session_start_time: Cell<i64>,
+    /// The active session's local start text, made once at Start (empty
+    /// without one): a time zone change mid-session must not give the
+    /// same session another one (Save, snapshot, Discard).
+    session_start_iso: RefCell<String>,
 
     /// Which mode the active tick belongs to. Only meaningful while
     /// tick_source is Some.
@@ -1511,7 +1513,7 @@ impl TimerView {
         self.dispatch_session_effects(&start_effects);
         *self.core_session.borrow_mut() = Some(session);
 
-        self.session_start_time.set(unix_now());
+        *self.session_start_iso.borrow_mut() = meditate_core::time::unix_to_local_iso(unix_now());
 
         // Crash-recovery snapshot. Initial write with accumulated_secs=0
         // so a process death before the first 60 s heartbeat still
@@ -1634,6 +1636,9 @@ impl TimerView {
         if let Some(app) = self.get_app() {
             self.release_screen_awake_lock(&app);
         }
+        // The heartbeat stops with the session, as on Android: it must
+        // not write a saved session's row back on the Done screen.
+        self.cancel_snapshot_tick();
         self.write_in_progress_snapshot(self.saved_secs().try_into().unwrap_or(u32::MAX));
         self.refresh_media();
     }
@@ -1758,7 +1763,6 @@ impl TimerView {
         let mode = self.current_mode();
 
         let elapsed = self.saved_secs();
-        let start_time = self.session_start_time.get();
 
         if elapsed == 0 {
             self.reset_mode(mode, true);
@@ -1777,15 +1781,15 @@ impl TimerView {
         // Transient Open-File picks log None.
         let guided_file_uuid = session_mode.guided_file(self.guided_uuid());
 
-        let data = SessionData {
-            start_time,
-            duration_secs: elapsed as i64,
-            mode:          session_mode,
+        let session = meditate_core::db::Session::started(
+            self.session_start_iso.borrow().clone(),
+            elapsed as i64,
             label_id,
             note,
-            guided_file_uuid,
-            guided_file_name: self.guided_file_name(mode == TimerMode::Guided),
-        };
+            session_mode,
+            guided_file_uuid.map(meditate_core::db::GuidedFileUuid::new),
+            self.guided_file_name(mode == TimerMode::Guided),
+        );
         // A file from the Local Folder: the save counts its play.
         let local_file_id = if mode == TimerMode::Guided {
             self.guided.borrow().pick().and_then(|p| p.local.as_ref()).map(|l| l.id)
@@ -1803,7 +1807,7 @@ impl TimerView {
             let obj = self.obj().clone();
             glib::MainContext::default().spawn_local(async move {
                 let result = app
-                    .with_db_blocking(move |db| crate::db::save_ended_session(db, &data, local_file_id))
+                    .with_db_blocking(move |db| crate::db::save_ended_session(db, &session, local_file_id))
                     .await;
                 obj.imp().saving.set(false);
                 let session = match result {
@@ -1926,14 +1930,14 @@ impl TimerView {
         }
         // Dropping core_session above also drops the saved final
         // duration, so the next refresh sees `ui_state == Idle`.
-        self.session_start_time.set(0);
+        let start_iso = self.session_start_iso.take();
 
         // Cancel the 60 s snapshot heartbeat and drop the crash-
         // recovery snapshot. Every path that ends a session funnels
         // through here; Save leaves the drop to its own insert.
         self.cancel_snapshot_tick();
         if clear_snapshot {
-            self.clear_in_progress_snapshot();
+            self.clear_in_progress_snapshot(&start_iso);
         }
 
         // The running page pops; its widgets go with it.
@@ -1966,9 +1970,8 @@ impl TimerView {
 
     fn write_in_progress_snapshot(&self, accumulated_secs: u32) {
         let Some(app) = self.get_app() else { return; };
-        let unix_start = self.session_start_time.get();
-        if unix_start <= 0 {
-            // No session has started yet (or already ended) — nothing
+        if self.session_start_iso.borrow().is_empty() {
+            // No session has started yet (or already ended): nothing
             // to snapshot.
             return;
         }
@@ -1976,29 +1979,32 @@ impl TimerView {
         let label_id = self.setup_selected_label_id();
         let guided_file_uuid = mode.guided_file(self.guided_uuid()).map(meditate_core::db::GuidedFileUuid::new);
         let snapshot = meditate_core::db::SessionInProgress {
-            start_iso: meditate_core::time::unix_to_local_iso(unix_start),
+            start_iso: self.session_start_iso.borrow().clone(),
             accumulated_secs,
             mode,
             guided_file_name: self.guided_file_name(matches!(mode, meditate_core::SessionMode::Guided)),
             label_id,
             guided_file_uuid,
         };
-        // Local-only row, no event: nothing for a sync to push.
-        // Only logged: telling the user is #323.
-        if let Some(Err(e)) = app.with_db(|db| db.set_session_in_progress(&snapshot)) {
-            meditate_core::log("session.recovery", &format!("set snapshot failed: {e}"));
+        // Local-only row, no event: nothing for a sync to push. A kept
+        // session saved first shows in the Log. Only logged: telling the user is #323.
+        match app.with_db(|db| db.set_session_in_progress(&snapshot)) {
+            Some(Ok(true)) => app.data_changed(Refresh::SESSIONS),
+            Some(Err(e)) => meditate_core::log("session.recovery", &format!("set snapshot failed: {e}")),
+            Some(Ok(false)) | None => {}
         }
     }
 
-    /// Drop the crash-recovery snapshot if any. Idempotent — a no-op
+    /// Drop the crash-recovery snapshot of the session that began at
+    /// `start_iso`, if any; a session kept from a crash stays. Idempotent — a no-op
     /// when no session was in flight. DB errors are logged but
     /// otherwise swallowed: failing to clear the snapshot is at
     /// worst a one-off phantom auto-finalize on the next launch
     /// (which the user can Undo), not a state corruption.
-    fn clear_in_progress_snapshot(&self) {
+    fn clear_in_progress_snapshot(&self, start_iso: &str) {
         let Some(app) = self.get_app() else { return; };
         // Only logged: telling the user is #323.
-        if let Some(Err(e)) = app.with_db(|db| db.clear_session_in_progress()) {
+        if let Some(Err(e)) = app.with_db(|db| db.clear_session_in_progress(start_iso)) {
             meditate_core::log("session.recovery", &format!("clear snapshot failed: {e}"));
         }
     }

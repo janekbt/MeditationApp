@@ -181,9 +181,10 @@ vibration patterns), add:
   across reopens; without the gate, the seed resurrects the row and
   the resurrect event's higher Lamport ts overrides the user's
   delete on every synced peer). The gate is a synced setting.
-- Add the call to `seed_all_non_audio()` if the seed payload is
-  platform-agnostic. Audio files stay shell-side (the file paths
-  are per-shell).
+- Add it to the `seeds` steps in `startup::open_for_app`
+  (`meditate-core/src/startup.rs`), which both apps run at start,
+  and to `seed_all_non_audio()` if its payload is platform-agnostic
+  (the core integration tests seed through it).
 
 ## 9. Preset / preset_config payload (if reachable from a preset)
 

@@ -67,16 +67,6 @@ fn android_app() -> Option<&'static slint::android::AndroidApp> {
     }
 }
 
-/// Single-shot hand-off for a crash-recovered session (L-6).
-/// `open_database` runs `finalize_session_in_progress` at
-/// `android_main` entry — before `build_ui` exists — so a
-/// rescued `(session_uuid, duration_secs)` is parked here and
-/// drained once by `build_ui` to raise the recovery Undo
-/// snackbar. Mirrors GTK's `pending_recovery_toast` stash at
-/// `meditate-gtk/src/application.rs:374`.
-static RECOVERED_SESSION: OnceLock<std::sync::Mutex<Option<(String, u32)>>> =
-    OnceLock::new();
-
 /// Parking slot for the Test-connection worker's outcome (SY-3). The
 /// worker thread can't touch Slint state (!Send), so it parks here and
 /// the tick loop polls and raises the toast. Core logged the detail.
@@ -135,12 +125,10 @@ static SYNC_UI_DIRTY: std::sync::atomic::AtomicBool =
 /// When the DB is busy right now, say yes and let the worker find
 /// out on its own connection; never block or re-lock here.
 fn sync_configured() -> bool {
-    let Some(db_arc) = DATABASE.get() else { return false; };
-    let Ok(guard) = db_arc.try_lock() else { return true; };
-    match guard.as_ref() {
-        Some(db) => meditate_core::sync::should_attempt(db),
-        None => true,
-    }
+    // A database that didn't open is never synced.
+    let Some(db) = DATABASE.get() else { return false; };
+    let Ok(db) = db.try_lock() else { return true; };
+    meditate_core::sync::should_attempt(&db)
 }
 
 /// Kick off one background sync (SY-4) — the Android analogue of
@@ -1270,7 +1258,7 @@ fn local_save<T, E: std::fmt::Debug>(
             LOCAL_JOB.with_borrow_mut(|j| j.write_failed());
             // Once no other notice shows: a quiet walk's failure at start
             // must not take a recovered session's Undo away.
-            show_notice_when_free(ui.as_weak(), ui.global::<Tr>().invoke_save_failed(), Duration::ZERO, |_| true);
+            show_notice_when_free(ui.global::<Tr>().invoke_save_failed(), Duration::ZERO, 4, |_| true);
             None
         }
     }
@@ -1320,7 +1308,7 @@ fn report_local_scan(ui: &MainWindow) {
         Some(ScanReport::Unreachable) => tr.invoke_folder_not_reachable(),
         None => return,
     };
-    show_notice_when_free(ui.as_weak(), text, Duration::ZERO, |_| true);
+    show_notice_when_free(text, Duration::ZERO, 4, |_| true);
 }
 
 /// Hand every waiting length to Kotlin. When the reading can't
@@ -1777,10 +1765,26 @@ fn render_hm(ui: &MainWindow, key: meditate_core::format::HmKey) -> String {
 /// Refresh the Stats page from one read. A failed read keeps what the
 /// page shows and says so while Stats is on screen (#308).
 fn refresh_stats(ui: &MainWindow) {
+    // Off the Stats tab only the Timer screen's streak line shows;
+    // entering it reloads (`nav_changed`).
+    if ui.get_nav_page() != 1 {
+        if let Some(streak) = stats_read(ui, |db, _| meditate_core::db::get_streak_from_db(db, meditate_core::time::today_local())) {
+            show_streak_line(ui, streak);
+        }
+        return;
+    }
     let shown = ui.get_stat_chart_period();
     if let Some(page) = stats_read(ui, |db, now| stats_page(db, now, shown)) {
         show_stats(ui, page, shown);
     }
+}
+
+/// The Timer screen's streak line, like GTK's streak chip.
+fn show_streak_line(ui: &MainWindow, streak: u32) {
+    ui.set_streak_text(match meditate_core::format::streak_key(streak) {
+        meditate_core::format::StreakKey::Zero => ui.global::<Tr>().invoke_streak_zero(),
+        meditate_core::format::StreakKey::Days(n) => ui.global::<Tr>().invoke_streak_days(n as i32),
+    });
 }
 
 /// The Stats page with the chart of period index `shown`.
@@ -1830,11 +1834,7 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
     };
     ui.set_stat_goal_sub(sub.into());
 
-    // The Timer screen's streak line, like GTK's streak chip.
-    ui.set_streak_text(match meditate_core::format::streak_key(page.input.current_streak) {
-        meditate_core::format::StreakKey::Zero => ui.global::<Tr>().invoke_streak_zero(),
-        meditate_core::format::StreakKey::Days(n) => ui.global::<Tr>().invoke_streak_days(n as i32),
-    });
+    show_streak_line(ui, page.input.current_streak);
     let rows: Vec<InsightRow> = page.insights
         .into_iter()
         .map(|k| {
@@ -2391,6 +2391,10 @@ fn reload_log_feed(
     pending: &std::rc::Rc<std::cell::RefCell<Vec<(i64, meditate_core::db::Session)>>>,
     rows: u32,
 ) {
+    // Only on the Log tab; entering it reloads (`nav_changed`).
+    if ui.get_nav_page() != 2 {
+        return;
+    }
     // A filtered label the sheet no longer lists (deleted here or by
     // a sync) shows everything, as GTK's `refresh`.
     let mut filter = log_filter(ui);
@@ -2562,7 +2566,7 @@ fn commit_pending_deletes(
         // Keeps pagination offsets right for the next "Load more".
         loaded.borrow_mut().retain(|(id, _)| !ids.contains(id));
     } else {
-        show_notice_when_free(ui.as_weak(), ui.global::<Tr>().invoke_delete_failed(), Duration::ZERO, |_| true);
+        show_notice_when_free(ui.global::<Tr>().invoke_delete_failed(), Duration::ZERO, 4, |_| true);
     }
     ui.set_snackbar_visible(false);
     render_log_feed(ui, loaded, pending);
@@ -2629,7 +2633,7 @@ fn session_label_id(mode: meditate_core::SessionMode) -> Option<i64> {
 fn session_in_progress_snapshot(db: &meditate_core::db::Database, state: &AppState, now: Duration) -> Option<meditate_core::db::SessionInProgress> {
     let (started, mode) = (state.started()?, state.mode()?);
     Some(meditate_core::db::SessionInProgress {
-        start_iso: meditate_core::time::unix_to_local_iso(started.unix_start),
+        start_iso: started.start_iso.clone(),
         accumulated_secs: u32::try_from(state.saved_secs(now)).unwrap_or(u32::MAX),
         mode,
         guided_file_name: started.guided_name.clone(),
@@ -2642,11 +2646,16 @@ fn session_in_progress_snapshot(db: &meditate_core::db::Database, state: &AppSta
 fn write_session_in_progress_snapshot(state: &AppState, now: Duration) {
     let Some(db) = lock_db() else { return; };
     let Some(snapshot) = session_in_progress_snapshot(&db, state, now) else { return; };
-    if let Err(e) = db.set_session_in_progress(&snapshot) {
-        meditate_core::log(
-            "session.recovery",
-            &format!("set snapshot FAILED err={e:?}"),
-        );
+    snapshot_written(db.set_session_in_progress(&snapshot), "set");
+}
+
+/// After a snapshot write: a session kept from a crash, saved first,
+/// shows on the next tick; a failure is logged.
+fn snapshot_written(written: meditate_core::db::Result<bool>, what: &str) {
+    match written {
+        Ok(true) => mark_pulled(meditate_core::db::Refresh::SESSIONS),
+        Ok(false) => {}
+        Err(e) => meditate_core::log("session.recovery", &format!("{what} snapshot FAILED err={e:?}")),
     }
 }
 
@@ -2683,17 +2692,9 @@ fn on_auto_finish(ui: &MainWindow, effects: &[meditate_core::session::Effect]) {
 /// Save or Discard clears it (core `hold_ended_session`; 0 s clears).
 fn hold_ended_session_snapshot(state: &AppState, now: Duration) {
     let Some(db) = lock_db() else { return; };
-    let Some(snapshot) = session_in_progress_snapshot(&db, state, now) else {
-        drop(db);
-        clear_session_in_progress_snapshot();
-        return;
-    };
-    if let Err(e) = db.hold_ended_session(&snapshot) {
-        meditate_core::log(
-            "session.recovery",
-            &format!("hold snapshot FAILED err={e:?}"),
-        );
-    }
+    // No session began, so none of its own to hold.
+    let Some(snapshot) = session_in_progress_snapshot(&db, state, now) else { return; };
+    snapshot_written(db.hold_ended_session(&snapshot), "hold");
 }
 
 thread_local! {
@@ -2745,7 +2746,7 @@ fn begin_session(
         None => meditate_core::session::SessionSettings { shape, ..Default::default() },
     };
     let started = app::Started {
-        unix_start: meditate_core::time::unix_now(),
+        start_iso: meditate_core::time::unix_to_local_iso(meditate_core::time::unix_now()),
         guided_file: pick.and_then(|g| g.uuid.clone()).map(meditate_core::db::GuidedFileUuid::new),
         guided_name: pick.map(|g| g.name.clone()),
         local_file: pick.and_then(|g| g.local.as_ref()).map(|l| l.id),
@@ -2809,9 +2810,11 @@ fn start_snapshot_heartbeat(state: Rc<RefCell<AppState>>) {
 /// (which would double-count). An end holds it instead. DB
 /// errors are logged but swallowed — at worst the next launch
 /// auto-finalizes a stale row.
-fn clear_session_in_progress_snapshot() {
+fn clear_session_in_progress_snapshot(state: &AppState) {
+    // Only this session's: one kept from a crash waits to be saved.
+    let Some(started) = state.started() else { return; };
     let Some(db) = lock_db() else { return; };
-    if let Err(e) = db.clear_session_in_progress() {
+    if let Err(e) = db.clear_session_in_progress(&started.start_iso) {
         meditate_core::log(
             "session.recovery",
             &format!("clear snapshot FAILED err={e:?}"),
@@ -3129,7 +3132,7 @@ fn say_unreadable(ui: &MainWindow, text: slint::SharedString, saying: &'static s
     if showing || saying.replace(true) {
         return;
     }
-    show_notice_when_free(ui.as_weak(), text, Duration::ZERO, due);
+    show_notice_when_free(text, Duration::ZERO, 4, due);
 }
 
 /// Whether the waiting "can't be read" notice is still due once the
@@ -3148,7 +3151,7 @@ fn names_still_unreadable(ui: &MainWindow) -> bool {
 
 /// Resolve a bell-sound uuid to its file on this device through
 /// `meditate_core::audio_files` (bundled: the file
-/// `sounds::extract_and_seed` wrote; custom: `<uuid>.<ext>` in the
+/// `sounds::extract` wrote; custom: `<uuid>.<ext>` in the
 /// sounds folder). Empty when the row or file is unknown —
 /// `audio::play` no-ops on an empty path. Sibling of
 /// `bell_sound_name`.
@@ -3583,7 +3586,7 @@ fn show_guided_sel(ui: &MainWindow, choice: &GuidedChoice) {
     ui.set_guided_subtitle(subtitle.into());
 }
 
-fn build_ui() -> MainWindow {
+fn build_ui(startup: Startup) -> MainWindow {
     let ui = MainWindow::new().unwrap();
 
     // i18n (P8): select the bundled translation FIRST — the
@@ -6943,7 +6946,7 @@ fn build_ui() -> MainWindow {
                 ui.invoke_stop_tap();
             }
             stop_active_signals();
-            clear_session_in_progress_snapshot();
+            clear_session_in_progress_snapshot(&state.borrow());
             ui.set_note_text("".into());
             apply(&ui, &state, AppState::dismiss);
         });
@@ -6966,18 +6969,10 @@ fn build_ui() -> MainWindow {
         });
     }
 
-    // Seed per-mode persisted settings into Slint properties for
-    // the default mode (Timer). Subsequent mode flips refresh the
-    // same properties via the `on_mode_changed` handler above.
-    {
-        let mode = current_mode.get();
-        load_setup_for_mode(&ui, mode, &timer_session_secs);
-        reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);
-        refresh_sync_indicator(&ui);
-        refresh_stats(&ui);
-        refresh_bell_rows(&ui);
-        refresh_preset_list(&ui, mode);
-    }
+    // Setup loads through the mode switch below. Log and Stats load
+    // when shown; `refresh_stats` gives the streak line meanwhile.
+    refresh_sync_indicator(&ui);
+    refresh_stats(&ui);
 
     // "Load more" tap on the Log feed — fetch the next page,
     // append + re-render. Mirrors GTK's `LogView::load_more`
@@ -8199,6 +8194,8 @@ fn build_ui() -> MainWindow {
         ui.on_nav_changed(move |idx| {
             {
                 let Some(ui) = weak.upgrade() else { return; };
+                // The reloads below read the tab they are on.
+                ui.set_nav_page(idx);
                 // Tab order mirrors GTK: 0 Timer, 1 Stats,
                 // 2 Log.
                 if idx == 2 {
@@ -8245,6 +8242,10 @@ fn build_ui() -> MainWindow {
             let Some(ui) = weak.upgrade() else { return; };
             // A dialog is above every page; then pages, topmost first.
             if ui.get_modal() != Modal::None {
+                // Back closes the damage dialog for good, like Close.
+                if ui.get_modal() == Modal::DbDamaged {
+                    ui.invoke_db_damage_seen();
+                }
                 dismiss_modal(&ui);
                 return;
             }
@@ -8335,17 +8336,10 @@ fn build_ui() -> MainWindow {
     }
 
     // Open the mode and the Guided file this device had last (core
-    // restored the file above), through the same mode switch the user would make.
-    // Before the recovery snackbar: a mode switch closes an open notice.
-    if let Some(mode) = remembered {
-        // The restored file shows through Guided's mode change.
-        if guided_sel.borrow().pick().is_some() {
-            select_mode(&ui, meditate_core::SessionMode::Guided);
-        }
-        if setup_session_mode(&ui) != mode {
-            select_mode(&ui, mode);
-        }
-    }
+    // restored the file above), through the same mode switch the user
+    // would make; it loads Setup once. Before the recovery snackbar: a
+    // mode switch closes an open notice.
+    select_mode(&ui, remembered.unwrap_or(current_mode.get()));
 
     // A refresh that didn't end before the app closed is walked again
     // (core's rule; its end comes through the tick).
@@ -8353,26 +8347,65 @@ fn build_ui() -> MainWindow {
         local_scan(&ui, false);
     }
 
-    // Crash-recovery Undo snackbar (L-6). Drain the single-shot
-    // stash `open_database` parked the rescued session in; if
-    // present, raise the shared Snackbar in recovery mode.
-    // Mirrors GTK's `present_recovery_toast_if_pending` at
-    // `meditate-gtk/src/application.rs:374`: the row already
-    // exists, the snackbar just narrates it + offers a one-tap
-    // undo. 8 s timeout matches GTK's recovery toast (vs the
-    // 5 s delete toast); on expiry the session is simply kept.
-    if let Some(slot) = RECOVERED_SESSION.get() {
-        let rescued = slot.lock().ok().and_then(|mut g| g.take());
-        if let Some((uuid, secs)) = rescued {
-            let minutes = meditate_core::format::log_card_minutes(secs.into());
-            show_notice(
-                &ui,
-                ui.global::<Tr>().invoke_recovered_min(minutes as i32),
-                Some(app::PendingUndo::Recovery(uuid, None)),
-                8,
-            );
-        }
+    // What startup found. The recovery snackbar first: the other
+    // notices wait for it, so its Undo isn't committed by the next.
+    if let Some(rescued) = startup.recovered {
+        let minutes = meditate_core::format::log_card_minutes(rescued.duration_secs.into());
+        show_notice(
+            &ui,
+            ui.global::<Tr>().invoke_recovered_min(minutes as i32),
+            Some(app::PendingUndo::Recovery(rescued.session_uuid, None)),
+            8,
+        );
     }
+    for notice in startup.notices {
+        let text = match notice {
+            meditate_core::startup::StartupNotice::DefaultsMissing => ui.global::<Tr>().invoke_defaults_missing(),
+            meditate_core::startup::StartupNotice::RecoveryFailed => ui.global::<Tr>().invoke_recovery_failed(),
+        };
+        show_notice_when_free(text, Duration::ZERO, 8, |_| true);
+    }
+    match startup.failure {
+        Some(meditate_core::format::DbOpenFailureKey::SchemaTooNew { db, build }) => {
+            ui.set_db_failure(DbFailure::TooNew);
+            ui.set_db_failure_version(db as i32);
+            ui.set_db_app_version(build as i32);
+        }
+        Some(meditate_core::format::DbOpenFailureKey::Other) => ui.set_db_failure(DbFailure::Other),
+        None => {}
+    }
+    ui.on_quit_tap(|| {
+        if let Some(app) = android_app() {
+            screen::finish(app);
+        }
+    });
+    // The file check, beside the running app; damage opens the dialog,
+    // again after a screen rebuild until it is closed.
+    // The current window, also for the check's answer after a rebuild.
+    NOTICE_WINDOW.set(ui.as_weak());
+    ui.set_db_damage_pending(DB_DAMAGE_UNSEEN.load(std::sync::atomic::Ordering::Relaxed));
+    if let Some(path) = startup.check {
+        // Once the event loop runs, so the read doesn't compete with the first frame.
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            std::thread::spawn(move || {
+                if !meditate_core::startup::integrity_ok(&path) {
+                    DB_DAMAGE_UNSEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+                    let _ = slint::invoke_from_event_loop(|| {
+                        if let Some(ui) = NOTICE_WINDOW.with_borrow(slint::Weak::upgrade) {
+                            ui.set_db_damage_pending(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    let weak = ui.as_weak();
+    ui.on_db_damage_seen(move || {
+        DB_DAMAGE_UNSEEN.store(false, std::sync::atomic::Ordering::Relaxed);
+        if let Some(ui) = weak.upgrade() {
+            ui.set_db_damage_pending(false);
+        }
+    });
 
     // Cold-start widget deep-link: all callbacks are registered
     // by here, so the helper's `invoke_*` calls run the real
@@ -8407,7 +8440,7 @@ fn android_main(android_app: slint::android::AndroidApp) {
     // process — each run must replace the handle or the JNI
     // bridges keep targeting the destroyed activity.
     set_android_app(android_app.clone());
-    open_database(&android_app);
+    let startup = open_database(&android_app);
     // Bell volumes are absolute: read this device's alarm steps,
     // and undo a raised alarm volume left behind if the app died
     // mid-bell.
@@ -8458,7 +8491,7 @@ fn android_main(android_app: slint::android::AndroidApp) {
     // the android_app() accessor set above) — it must precede
     // every Rust-composed string (preset subtitles, bell
     // summaries) those setup passes populate.
-    let ui = build_ui();
+    let ui = build_ui(startup);
     // Seed the widget projection once at startup so a widget added
     // while the app was dead still renders the current starred set
     // on first pull (it no-ops when no widget is installed). Sits
@@ -8472,44 +8505,16 @@ fn android_main(android_app: slint::android::AndroidApp) {
     ui.run().unwrap();
 }
 
-// First slice of DB persistence: open (or create) the SQLite DB in
-// the app's internal_data_path, store the handle in a OnceLock so
-// later slices (session-finish write, stats query, crash-recovery
-// finalize) can reach it. Mirrors the GTK shell's `Application::
-// startup` pattern: a fixed `meditate.db` filename inside a
-// `meditate/` subdirectory of the per-app data dir.
-//
-// internal_data_path is already per-app-private on Android
-// (/data/data/<pkg>/files), so the `meditate/` nesting is purely
-// for parity with the GTK layout — keeps export/import tooling
-// simple if we ever need it. The handle is `Arc<Mutex<...>>`-able
-// via meditate_core::Database if a future thread (sync worker)
-// needs concurrent access; for now nothing else touches it.
-// Arc<Mutex<Option<Database>>> mirrors the GTK shell's
-// `application::imp::Application::db` field: rusqlite's Connection
-// is !Sync (it caches prepared statements via RefCell), so the
-// Mutex is mandatory for a process-wide handle. Option<> models the
-// "open failed at startup, still alive without persistence" state
-// that Phase 3's recovery surface will resolve.
-static DATABASE: std::sync::OnceLock<
-    std::sync::Arc<std::sync::Mutex<Option<meditate_core::Database>>>,
-> = std::sync::OnceLock::new();
+/// The database this process opened once (`open_database`); a failed
+/// open is tried again on the next screen. rusqlite's Connection is
+/// !Sync, so the Mutex is needed for a process-wide handle.
+static DATABASE: OnceLock<std::sync::Mutex<meditate_core::Database>> = OnceLock::new();
 
 /// The open database, locked until the returned guard drops. None
 /// when it failed to open or the lock is poisoned. Never call it
 /// while holding the guard: the Mutex isn't re-entrant.
-fn lock_db() -> Option<DbGuard> {
-    let guard = DATABASE.get()?.lock().ok()?;
-    guard.is_some().then_some(DbGuard(guard))
-}
-
-struct DbGuard(std::sync::MutexGuard<'static, Option<meditate_core::Database>>);
-
-impl std::ops::Deref for DbGuard {
-    type Target = meditate_core::Database;
-    fn deref(&self) -> &meditate_core::Database {
-        self.0.as_ref().expect("lock_db only wraps an open database")
-    }
+fn lock_db() -> Option<std::sync::MutexGuard<'static, meditate_core::Database>> {
+    DATABASE.get()?.lock().ok()
 }
 
 /// Log rows, shared between `build_ui` and the notice commit.
@@ -8521,7 +8526,8 @@ thread_local! {
     static NOTICE: RefCell<app::Notice> = RefCell::new(app::Notice::default());
     /// Hides the snackbar, committing its Undo, when it times out.
     static NOTICE_TIMER: slint::Timer = slint::Timer::default();
-    /// The window the notice shows on, for `finish_notice` on Pause.
+    /// The current window: the notice shows on it (`finish_notice` on
+    /// Pause), and the file check's answer.
     static NOTICE_WINDOW: RefCell<slint::Weak<MainWindow>> = RefCell::default();
     /// The Log feed's loaded rows.
     static LOG_LOADED: LogRows = Rc::default();
@@ -8711,13 +8717,14 @@ fn show_file_missing(ui: &MainWindow) {
 /// Show `text` once no other notice is on screen. A commit runs
 /// while a notice is being replaced or hidden, so showing its failure
 /// at once would take the newer notice's Undo away.
-fn show_notice_when_free(weak: slint::Weak<MainWindow>, text: slint::SharedString, after: Duration, due: fn(&MainWindow) -> bool) {
+fn show_notice_when_free(text: slint::SharedString, after: Duration, secs: u64, due: fn(&MainWindow) -> bool) {
     slint::Timer::single_shot(after, move || {
-        let Some(ui) = weak.upgrade() else { return };
+        // The current window: a screen rebuild doesn't drop the notice.
+        let Some(ui) = NOTICE_WINDOW.with_borrow(slint::Weak::upgrade) else { return };
         if ui.get_snackbar_visible() {
-            show_notice_when_free(weak, text, Duration::from_secs(1), due);
+            show_notice_when_free(text, Duration::from_secs(1), secs, due);
         } else if due(&ui) {
-            show_notice(&ui, text, None, 4);
+            show_notice(&ui, text, None, secs);
         }
     });
 }
@@ -8903,110 +8910,55 @@ fn stop_volume_preview(ui: &MainWindow) {
     }
 }
 
-fn open_database(android_app: &slint::android::AndroidApp) {
-    // The GTK shell's `Application::startup` mirrors this exactly,
-    // just with `glib::user_data_dir()` standing in for
-    // internal_data_path. Keeping the file layout identical
-    // (<data>/meditate/{diagnostics.log,meditate.db}) means
-    // future export/import tooling works across both shells.
-    let Some(data_root) = android_app.internal_data_path() else {
-        // No logger yet at this point, so eprintln + early return —
-        // this branch only fires on a wholly broken android-activity
-        // wiring, never in normal use.
-        eprintln!("db.open FAILED: internal_data_path unavailable");
-        return;
-    };
-    let dir = data_root.join("meditate");
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!("db.open FAILED creating {}: {e}", dir.display());
-        return;
+/// The file check found damage and its dialog wasn't closed yet.
+static DB_DAMAGE_UNSEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What this process's start found, for `build_ui` to say once.
+#[derive(Default)]
+struct Startup {
+    /// The session a crash left, now in the Log (the Undo snackbar).
+    recovered: Option<meditate_core::db::FinalizedSession>,
+    notices: Vec<meditate_core::startup::StartupNotice>,
+    /// The database file to check beside the running app.
+    check: Option<std::path::PathBuf>,
+    /// Why the database didn't open (the failure page).
+    failure: Option<meditate_core::format::DbOpenFailureKey>,
+}
+
+/// Open the database through core's startup, once per process: a
+/// screen rebuild runs `android_main` again and finds it open, and
+/// only saves the session the lost screen held. The file layout
+/// matches GTK's (`<data>/meditate/{diagnostics.log,meditate.db}`).
+fn open_database(android_app: &slint::android::AndroidApp) -> Startup {
+    if let Some(db) = DATABASE.get() {
+        let mut notices = Vec::new();
+        let recovered = db.lock().ok().and_then(|db| meditate_core::startup::rescue(&db, &mut notices));
+        return Startup { recovered, notices, ..Startup::default() };
     }
-    // Init the diag log first so the open-result line below has a
-    // place to land. diag::init creates dir if missing (we already
-    // did, but the call is idempotent) and installs a panic hook.
-    meditate_core::diag::init(&dir);
-    let db_path = dir.join("meditate.db");
-    let opened = match meditate_core::Database::open(&db_path) {
-        Ok(db) => {
-            db.check_integrity();
-            // Mirror the GTK shell's `db::open` (in
-            // `meditate-gtk/src/db/mod.rs`): seed non-audio rows
-            // (default labels, presets, vibration patterns,
-            // box-breath phases) on every open. Idempotent —
-            // each seed gates on a `*_seeded` settings flag, so a
-            // user-deleted row stays deleted. Bell-sound seeding
-            // stays shell-side (Android bundles its own asset
-            // paths in phase 5).
-            if let Err(e) = db.seed_all_non_audio() {
-                meditate_core::log(
-                    "db.seed",
-                    &format!("seed_all_non_audio FAILED err={e:?}"),
-                );
-            }
-            // B-3a: bell-sound audio is the Android-specific bit
-            // the core seed deliberately omits — extract the
-            // bundled OGGs to disk and seed `bell_sounds` with
-            // their absolute paths (idempotent extraction,
-            // one-shot seed).
-            sounds::extract_and_seed(&db, &dir);
-            // Crash-recovery finalize: if the previous run was
-            // killed mid-session (kernel OOM, battery death,
-            // panic), the `session_in_progress` row carries the
-            // last snapshot. `finalize_session_in_progress` turns
-            // it into a `sessions` row + clears the snapshot,
-            // both inside one transaction. Mirrors GTK's
-            // `Application::startup` recovery call. No Undo
-            // toast yet (Snackbar surface is Phase 3 UI work);
-            // the diag line is the user-visible signal.
-            match db.finalize_session_in_progress() {
-                Ok(Some(finalized)) => {
-                    meditate_core::log(
-                        "session.recovery",
-                        &format!(
-                            "finalized uuid={} duration_secs={}",
-                            finalized.session_uuid, finalized.duration_secs,
-                        ),
-                    );
-                    // Park for `build_ui` to raise the recovery
-                    // Undo snackbar (L-6). Single-shot.
-                    let slot = RECOVERED_SESSION
-                        .get_or_init(|| std::sync::Mutex::new(None));
-                    if let Ok(mut guard) = slot.lock() {
-                        *guard = Some((
-                            finalized.session_uuid,
-                            finalized.duration_secs,
-                        ));
-                    }
-                }
-                Ok(None) => {} // Clean shutdown last run.
-                Err(e) => meditate_core::log(
-                    "session.recovery",
-                    &format!("finalize FAILED at startup err={e:?}"),
-                ),
-            }
-            // What an interrupted import or download left behind,
-            // before the first sync. Like GTK's startup.
-            match meditate_core::audio_files::remove_orphan_files(&db, &dir.join("sounds"), &dir.join("guided")) {
-                Ok(0) => {}
-                Ok(n) => meditate_core::log("files.orphans", &format!("removed {n}")),
-                Err(e) => meditate_core::log("files.orphans", &format!("FAILED: {e:?}")),
-            }
-            crate::app::remove_stale_import_files(&dir);
-            meditate_core::log("db.open", &format!("ok path={}", db_path.display()));
-            Some(db)
-        }
-        Err(e) => {
-            // Phase 3 will add a Slint recovery surface mirroring the
-            // GTK shell's recovery window. For Phase 1's open-only
-            // slice the log line is the whole user-facing signal —
-            // a failed open just means stats / persistence is
-            // unavailable for this run; the timer still works.
-            meditate_core::log(
-                "db.open",
-                &format!("FAILED path={} err={e:?}", db_path.display()),
-            );
-            None
-        }
+    let failed = |key| Startup { failure: Some(key), ..Startup::default() };
+    let Some(dir) = android_app.internal_data_path().map(|root| root.join("meditate")) else {
+        // Never in normal use: a wholly broken android-activity wiring.
+        eprintln!("db.open FAILED: internal_data_path unavailable");
+        return failed(meditate_core::format::DbOpenFailureKey::Other);
     };
-    let _ = DATABASE.set(std::sync::Arc::new(std::sync::Mutex::new(opened)));
+    // The diag log first, so the open's lines have a place to land.
+    meditate_core::diag::init(&dir);
+    let extracted = sounds::extract(&dir);
+    let db_path = dir.join("meditate.db");
+    let sounds_dir = dir.join("sounds");
+    let opened = meditate_core::startup::open_for_app(
+        &db_path,
+        |file| sounds_dir.join(file).to_string_lossy().into_owned(),
+        extracted,
+        &sounds_dir,
+        &dir.join("guided"),
+    );
+    match opened {
+        Ok(opened) => {
+            crate::app::remove_stale_import_files(&dir);
+            let _ = DATABASE.set(std::sync::Mutex::new(opened.db));
+            Startup { recovered: opened.recovered, notices: opened.notices, check: Some(db_path), failure: None }
+        }
+        Err(key) => failed(key),
+    }
 }

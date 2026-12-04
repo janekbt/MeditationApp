@@ -502,7 +502,7 @@ name (one of `in`, `holdin`, `out`, `holdout`).
 ### `box_breath_phase_update`
 
 There is no `_insert` or `_delete`. The four rows are seeded at
-app start (`Database::seed_all_non_audio`) and persist for the life
+app start (`startup::open_for_app`) and persist for the life
 of the DB; `wipe_local_event_log` re-seeds them. Seeding emits no
 events. With no event, a row keeps its seeded defaults. Applying
 an event for a phase that has no row yet creates it. Per-phase

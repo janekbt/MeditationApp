@@ -45,7 +45,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P8. Sync core | done: sync-redesign, sync-files, sync-requests (#254, #255, #258, #261, bugs #263 and #268, batch Q) | W, Q |
 | [x] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part), count-and-minutes (#295, #296), log-sections (#329, #236, #496, the grouping half of #433), log-writes (#334, #335), log-filter (#330), log-feed (#457, the Log half of #398), stats-chart (#456) | T |
 | [x] | P10. Typed texts and values | done: typed-codes (#222, #431), typed-texts (#301, #482) | T |
-| [ ] | P11. Startup | #228, #336, #419, #483 | bugs #246, #490, #351 |
+| [x] | P11. Startup | done: startup (#228, #336, #419, #483, bugs #246, #490, #351, and OPEN-ISSUES #548) |  |
 | [ ] | P12. Android screens (Slint) | #453, #454, #546, #458, #459, #460, #461, #464, #467, #469, #471, #404, #417 | GG, T, LL |
 | [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #438, #441, #442 | FF, KK |
 | [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323, #340 |
@@ -73,6 +73,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a Local Folder chosen: open the app: the folder is walked once without a message, then a Local Folder file starts and plays.
 - local-folder-run (2026-11-28): phone, a Local Folder on Nextcloud or Drive: revoke the app's access to it in the system settings (or take the provider offline), start a file, tap Refresh on the message: "Folder not reachable"; access back, the next start walks quietly.
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a cloud Local Folder: start a file right after opening the app, while the quiet walk runs: "not found" with Refresh is the agreed answer; once the walk ends, Start plays.
+- startup (2026-12-04): Librem 5: open the app: the first window comes noticeably sooner than with 26.11.1 (haptics are probed beside the start), and the first frames don't stutter while Stats, Log and the file check run after them.
+- startup (2026-12-04): phone: open the app, switch to Stats and Log for the first time: each builds without a visible stall; a session running while the app language changes lands in the Log with "Restored ... session" and Undo.
 - local-folder-run (2026-11-28): both apps, delete a scanned Local Folder file outside the app and start it: "File not found in the local folder" with Refresh, which walks the folder; the file leaves the lists (on the phone in German: the snackbar's "Aktualisieren" shows in full).
 - typed-codes (2026-12-04): phone, a session: the media control's Pause, Resume, Save, Add and Discard, the headphones' play/pause and the three Void-Controls gestures act as before (a gesture with its pulse).
 - stats-reads (2026-11-29): phone, 360 px, German and Chinese: Stats shows the 4-week, 3-month and year charts with every date label in full under its bars, none cut or ending in "…"; a total over 100 h, a 2 h 30 min goal and a long label name wrap in their tile or row, the three tiles equally tall.
@@ -139,12 +141,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Problem: every label insert and rename runs an UPDATE that `json_extract`s every session event with a correlated `NOT EXISTS`. A rename keeps the label's id, so nothing needs re-linking. During the cache-upgrade walk (#218) that's one full scan per label event.
 - Related: worst inside the cache-upgrade walk; do after #218.
 - Fix: re-link only when this recompute created the row (a deleted and re-created label counts). Needs a test that sessions still link when the label arrives later.
-
-#### #228 Startup work on every open
-- Where: `db/mod.rs` `check_integrity` (`PRAGMA quick_check`), `schema.rs:59-64` (ten `pragma_table_info` queries, one per added column), `mod.rs:292-298` (three `execute_batch` calls).
-- Problem: quick_check reads every page at every app start (`check_integrity`; since #100 no longer on the sync worker's open), and the event log only grows.
-- Related: #246 (a failure isn't shown); one change for both.
-- Fix: quick_check once per version change or off the UI thread; read each table's columns once; one batch for the pragmas.
 
 #### #229 Preset and guided-file moves read too much
 - Where: `presets.rs:358-359, 401-415` (`move_preset`, `move_starred_preset`: four queries carrying `config_json` where two do); `starred_order.rs:100` (`move_guided_file` loads the starred list, a setting and all local files on every move, used only in the no-room branch); `presets.rs:265-281` (`update_preset_name` reads the row twice); `presets.rs:423-432`, `labels.rs:131-137` (existence SELECT before DELETE).
@@ -316,10 +312,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: `window/imp.rs:760-777, 795-862`: 4-6 `sync_state` reads per tick (with a refused upload, all bell sounds and guided files too), and every widget property re-applied, CSS classes removed and re-added. The new-day check rides on this poll, pinned by a source grep (1218-1230).
 - Fix: keep the last `SyncIndicatorState` (it is `PartialEq`) and return early; refresh from the sync worker's main-loop hop and when a sync starts; a separate day watch. (`state_from_db` reads the sync state in one query since sync-requests.)
 
-#### #336 Startup work
-- Where: `application.rs:137-231`: database open, recovery finalise, orphan sweep and the haptic D-Bus probe (up to 500 ms) run one after another before the first window; `window/imp.rs:91-134` pre-warms Stats and Log on every map, not only the first; the ShortcutsWindow is parsed at build (1060-1074).
-- Fix: probe haptics on a thread joined before the UI reads it; pre-warm once (or not: both views load lazily); the orphan sweep can wait for the first frame as long as it runs before the first sync. Related: #228 (core's startup work).
-
 #### #337 Finding the app, the window and the accent colour
 - `get_app()` is the same in Log (`log/imp.rs:1298`), Stats (`stats/imp.rs:569`) and Timer (`timer/imp.rs:4206`); `application().and_then(downcast)` five more times in `window/imp.rs` (123, 700, 722, 781, 797) and twice in `application.rs`; `build_card` looks the window up three times (`log/imp.rs:554-596`) though `get_window` (1305) exists. One `MeditateApplication::of(widget)`. Related: #321.
 - `accent_rgb` (`window/imp.rs:946`, unused `_widget`) and two inline copies (`stats/imp.rs:603-608, 680-685`) plus `vibration_editor.rs:622`: one parameterless helper; drop `let _ = area;` (679).
@@ -465,13 +457,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: `on_back_pressed` (9840-9938) calls `invoke_*` for diag, preferences, guided manage, local and the interval editor, but copies the bodies of edit cancel, labels back, preset, bell and pattern chooser back, interval bells back and vibration editor cancel. They already differ: Back stops all previews in the editor, Cancel only the editor's.
 - Fix: `invoke_*` for every page (check each callback does what Back does today); the step before #404's page enum.
 
-#### #419 Startup
-- Related: #483 (one startup sequence in core), #490.
-- Related: #435 (the import files the cleanup deletes).
-- Where: `open_database` (10479-10584) runs in full on every activity recreate (`android_main` re-runs, 9998-10004): a second connection, diag trim, seeding, bundled-sound extraction, `finalize_session_in_progress`, orphan and stale-import cleanup; then `DATABASE.set` fails silently and the new connection is dropped (#420). The Setup surface is loaded for Timer (8498-8506) and then again through `invoke_mode_changed` once or twice for a remembered mode (9936-9948), with a folder scan and two `last_mode` writes when a guided file is remembered; the Log feed and the whole Stats page are built at startup (8501, 8503) and rebuilt on first visit (9800-9811).
-- `DATABASE` is `OnceLock<Arc<Mutex<..>>>` whose `Arc` is never cloned (10086, with a 20-line comment defending it); `RECOVERED_SESSION` is a static between two functions run one after the other on the same thread (74, 10544-10551, 9958): return it.
-- Fix: open and clean up once per process; seed once for the final mode; at startup compute only the streak line; plain `OnceLock<Mutex<..>>`; pass the recovered session as a value.
-
 #### #420 Vibration editor
 - Related: #471 (the plot inset in Slint, the dead height handler).
 - Related: #454 (the editor hears its own writes).
@@ -506,7 +491,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `truncate_note_for_card` (1113-1122) is a hand-written cut that appends "…" (#434); Slint 1.18 has `max-lines` with `overflow: elide`, matching GTK's `lines: 2; ellipsize: end`.
 - `day_header` (212-221) converts "now" per section; `local_date` uses `.earliest()` where core uses `.single()`. (The grouping went to core's `log_days` in log-sections.)
 - `tree_folder_name` (929-950) is a third percent-decoder (core `sync/webdav.rs:440`) guessing a name Kotlin could write from `DocumentFile.fromTreeUri(..).name`.
-- `remove_stale_import_files` (955-964) hard-codes the three prefixes of `guided.rs:37-44` and Kotlin; a subfolder per run wiped at startup would need none (#435).
+- `remove_stale_import_files` (955-964) hard-codes the three prefixes of `guided.rs:37-44` and Kotlin; a subfolder per run wiped at startup would need none.
 - `month_day_count` (247-257) where chrono has `num_days_in_month()`; `arc_param` is a closure called once (1157-1168).
 - `void_tap` computes `media_status` for every code (136-149); `media_tap`/`void_tap` allocate a Vec for a `contains`.
 - Stale docs: the module header (9-11: auto-finalise, no Add time), `Guided` "placeholder until phase 5" (29-31), `Active` holding Overtime transiently (456-461), `is_active` "Running OR Paused" (570-574), `stop` and a Done screen (642-649), "four-state" `AppState`, "Restart" in `toggle` (601).
@@ -628,10 +613,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 ### Slice 18: across apps, logic in both shells that belongs in core (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high, asked for places where the apps decide the same thing differently); every item re-checked against the code. `gtk` is `meditate-gtk/src/`, `android` is `meditate-android/src/`. Only items earlier slices didn't have, or a deeper form of one. Ordered by gain.
-
-#### #483 Startup in core
-- Where: open, seed non-audio rows, seed the bundled bells, `finalize_session_in_progress` with its Undo toast, `remove_orphan_files` and the log lines are written in gtk `application.rs:137-197` with `db/mod.rs:405-420` and android `ui.rs:10479-10584`. They drift: a failed seed fails the whole open on Linux and is only logged on Android (#490); the seed order differs.
-- Fix: core `open_for_app(path, sounds_dir, guided_dir, bundled) -> Result<Opened { db, recovered }, DbOpenFailureKey>`; the orphan sweep then has one place to move after the first frame. Related: #419, #336, #228, #85.
 
 #### #487 Smaller ones
 - Android builds the lead-in noise for every bell (`lead_in()`, `ui.rs:10376-10379`: DB lock, up to about 480k samples, a 1 MB JNI copy, `audio.rs:147, 175`), but Kotlin uses it only on Bluetooth (`MeditateAudio.kt:265`); GTK checks the route first and caches one WAV per length (`sound.rs:395-420`). Pass it only on a Bluetooth route, or the length and let Kotlin cache. Related: #303.

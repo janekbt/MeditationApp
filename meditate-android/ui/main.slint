@@ -99,6 +99,8 @@ export global Tr {
     public pure function keystore-read-failed() -> string { return @tr("Keystore read failed"); }
     public pure function exported() -> string { return @tr("Session log exported"); }
     public pure function export-failed() -> string { return @tr("Export failed"); }
+    public pure function defaults-missing() -> string { return @tr("Some defaults couldn't be created. Meditate tries again at the next start."); }
+    public pure function recovery-failed() -> string { return @tr("The session from before the crash couldn't be saved. Meditate tries again at the next start."); }
     public pure function imported-n(n: int) -> string { return @tr("Imported {n} session" | "Imported {n} sessions" % n); }
     public pure function import-failed() -> string { return @tr("Import failed, see Diagnostics"); }
     public pure function import-line-start(line: int) -> string { return @tr("Line {}: the start time can't be read.", line); }
@@ -1610,6 +1612,7 @@ component ConfirmDialog inherits DialogFrame {
     // One button per line, for a confirm text too long to sit beside
     // Cancel (Material's stacked dialog buttons).
     in property <bool> stacked;
+    in property <string> cancel-text: @tr("Cancel");
     callback confirm();
 
     if root.subtitle != "" : Text {
@@ -1632,7 +1635,7 @@ component ConfirmDialog inherits DialogFrame {
         alignment: end;
 
         TextButton {
-            text: @tr("Cancel");
+            text: root.cancel-text;
             clicked => { root.cancel(); }
         }
         ConfirmButton {
@@ -1657,7 +1660,7 @@ component ConfirmDialog inherits DialogFrame {
         HorizontalLayout {
             alignment: end;
             TextButton {
-                text: @tr("Cancel");
+                text: root.cancel-text;
                 clicked => { root.cancel(); }
             }
         }
@@ -2405,6 +2408,13 @@ export enum NameKind {
     bell-import,
 }
 
+/// Why the database didn't open; the failure page covers everything.
+export enum DbFailure {
+    none,
+    too-new,
+    other,
+}
+
 /// The open dialog. Dialogs never stack, so one property holds it;
 /// Back and a session start close whichever it is.
 export enum Modal {
@@ -2426,6 +2436,7 @@ export enum Modal {
     recovery-wipe-confirm,
     import-unreadable,
     sync-status,
+    db-damaged,
 }
 
 export component MainWindow inherits Window {
@@ -2449,6 +2460,7 @@ export component MainWindow inherits Window {
         if (root.modal == Modal.none) {
             KeyboardArea.hide();
         }
+        root.show-db-damage();
     }
     in-out property <Modal> modal;
     title: @tr("Meditate");
@@ -2660,6 +2672,20 @@ export component MainWindow inherits Window {
     // (CREATE_DOCUMENT out, OPEN_DOCUMENT in) + tick-poll
     // drop-files like every other platform hand-off.
     callback data-export-tap();
+    in property <DbFailure> db-failure;
+    in property <int> db-failure-version;
+    in property <int> db-app-version;
+    callback quit-tap();
+    callback db-damage-seen();
+    // The file check found damage: its dialog opens once no other is
+    // open, never over one the user is in.
+    in-out property <bool> db-damage-pending;
+    function show-db-damage() {
+        if (root.db-damage-pending && root.modal == Modal.none && !root.running-page) {
+            root.modal = Modal.db-damaged;
+        }
+    }
+    changed db-damage-pending => { root.show-db-damage(); }
     callback data-import-tap();
     callback data-insight-tap();
     callback data-meditation-assistant-tap();
@@ -3584,6 +3610,12 @@ export component MainWindow inherits Window {
         if (!root.running-page) {
             running-note.release();
         }
+        // A session started under the damage dialog hides it; it comes
+        // back when the session is over.
+        if (root.running-page && root.modal == Modal.db-damaged) {
+            root.modal = Modal.none;
+        }
+        root.show-db-damage();
     }
     property <length> edit-session-offset: root.edit-session-page ? root.width : 0px;
     animate edit-session-offset { duration: 300ms; easing: ease-out; }
@@ -8241,6 +8273,45 @@ export component MainWindow inherits Window {
         }
     }
 
+    // Nothing else is usable without the database: declared after
+    // every page but Diagnostics, which its button opens over it.
+    if root.db-failure != DbFailure.none : Rectangle {
+        background: MaterialPalette.surface;
+        TouchArea { }
+        VerticalLayout {
+            alignment: center;
+            padding: 24px;
+            spacing: 16px;
+
+            WrapText {
+                text: root.db-failure == DbFailure.too-new ? @tr("Database is newer than this app") : @tr("Couldn't open database");
+                font-size: 22px;
+                horizontal-alignment: center;
+                color: MaterialPalette.on-surface;
+            }
+            WrapText {
+                text: root.db-failure == DbFailure.too-new
+                    ? @tr("The local database (version {}) was written by a newer build than this one (version {}). Install a matching version.", root.db-failure-version, root.db-app-version)
+                    : @tr("An unexpected error prevented opening the local database. Diagnostics shows the details.");
+                font-size: 14px;
+                horizontal-alignment: center;
+                color: MaterialPalette.on-surface-variant;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                if root.db-failure == DbFailure.other : TextButton {
+                    text: @tr("Diagnostics");
+                    clicked => { root.diag-open-tap(); }
+                }
+                ConfirmButton {
+                    text: @tr("Quit");
+                    clicked => { root.quit-tap(); }
+                }
+            }
+        }
+    }
+
     // ── Diagnostics page (AB) ────────────────────────────────────
     // Full-screen slide-in over Preferences: the tail of core's
     // rolling diag log (startup, db open, sync, import results,
@@ -8722,6 +8793,22 @@ export component MainWindow inherits Window {
                 text: Tr.conflict-merge();
                 clicked => { root.conflict-merge-tap(); }
             }
+        }
+    }
+
+    if root.modal == Modal.db-damaged : ConfirmDialog {
+        title: @tr("Database damaged");
+        body: @tr("Meditate found damage in its database file. Export your sessions now as a backup.");
+        confirm-text: @tr("Export");
+        cancel-text: @tr("Close");
+        cancel => {
+            root.db-damage-seen();
+            root.modal = Modal.none;
+        }
+        confirm => {
+            root.db-damage-seen();
+            root.modal = Modal.none;
+            root.data-export-tap();
         }
     }
 

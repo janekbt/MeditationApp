@@ -1274,3 +1274,33 @@ msgstr "打开此文件用时过长"
 msgid "{n} file couldn't be read"
 msgid_plural "{n} files couldn't be read"
 msgstr[0] "{n} 个文件无法读取"
+
+msgid "Database damaged"
+msgstr "数据库已损坏"
+
+msgid "Meditate found damage in its database file. Export your sessions now as a backup."
+msgstr "Meditate 发现其数据库文件已损坏。请立即导出你的会话作为备份。"
+
+msgid "Some defaults couldn't be created. Meditate tries again at the next start."
+msgstr "无法创建部分默认设置。Meditate 将在下次启动时重试。"
+
+msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start."
+msgstr "无法保存崩溃前的会话。Meditate 将在下次启动时重试。"
+
+msgid "The local database (version {}) was written by a newer build than this one (version {}). Install a matching version."
+msgstr "本地数据库（版本 {}）由比当前版本（版本 {}）更新的构建写入。请安装匹配的版本。"
+
+msgid "An unexpected error prevented opening the local database. Diagnostics shows the details."
+msgstr "意外错误导致无法打开本地数据库。详情请见“诊断”。"
+
+msgid "Database is newer than this app"
+msgstr "数据库版本比本应用更新"
+
+msgid "Couldn't open database"
+msgstr "无法打开数据库"
+
+msgid "Quit"
+msgstr "退出"
+
+msgid "Export"
+msgstr "导出"

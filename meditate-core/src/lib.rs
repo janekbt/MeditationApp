@@ -70,6 +70,7 @@ pub mod release_notes;
 pub mod seeds;
 pub mod session;
 pub mod sound;
+pub mod startup;
 pub mod settings_keys;
 pub mod sync;
 pub mod time;

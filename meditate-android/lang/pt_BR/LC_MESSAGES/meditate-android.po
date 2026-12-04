@@ -1309,3 +1309,33 @@ msgid "{n} file couldn't be read"
 msgid_plural "{n} files couldn't be read"
 msgstr[0] "Não foi possível ler {n} arquivo"
 msgstr[1] "Não foi possível ler {n} arquivos"
+
+msgid "Database damaged"
+msgstr "Banco de dados danificado"
+
+msgid "Meditate found damage in its database file. Export your sessions now as a backup."
+msgstr "O Meditate encontrou danos no seu arquivo de banco de dados. Exporte suas sessões agora como backup."
+
+msgid "Some defaults couldn't be created. Meditate tries again at the next start."
+msgstr "Não foi possível criar alguns padrões. O Meditate tentará novamente na próxima inicialização."
+
+msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start."
+msgstr "Não foi possível salvar a sessão de antes da falha. O Meditate tentará novamente na próxima inicialização."
+
+msgid "The local database (version {}) was written by a newer build than this one (version {}). Install a matching version."
+msgstr "O banco de dados local (versão {}) foi gravado por uma versão mais recente que esta (versão {}). Instale uma versão correspondente."
+
+msgid "An unexpected error prevented opening the local database. Diagnostics shows the details."
+msgstr "Um erro inesperado impediu a abertura do banco de dados local. “Diagnóstico” mostra os detalhes."
+
+msgid "Database is newer than this app"
+msgstr "O banco de dados é mais recente que este aplicativo"
+
+msgid "Couldn't open database"
+msgstr "Não foi possível abrir o banco de dados"
+
+msgid "Quit"
+msgstr "Sair"
+
+msgid "Export"
+msgstr "Exportar"

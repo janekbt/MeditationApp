@@ -57,8 +57,20 @@ impl Database {
     /// row if any. Does NOT emit a sync event — the in-progress state
     /// is device-local and the only event sync ever sees for this
     /// session is the one `session_insert` that `finalize_session_in_progress`
-    /// emits.
-    pub fn set_session_in_progress(&self, snapshot: &SessionInProgress) -> Result<()> {
+    /// emits. A kept row of another session (a crash whose rescue
+    /// failed) is saved to the Log first, never overwritten: true then,
+    /// so the app shows it.
+    pub fn set_session_in_progress(&self, snapshot: &SessionInProgress) -> Result<bool> {
+        let tx = self.tx()?;
+        let mut saved_kept = false;
+        // ponytail: the start text (seconds, no offset) is the identity; two sessions starting in the same second of a repeated DST hour, the first kept by a failed rescue, would collide. Store the unix start if that ever matters.
+        let kept: Option<String> = self.conn.query_row("SELECT start_iso FROM session_in_progress WHERE id = 1", [], |row| row.get(0)).optional()?;
+        if kept.is_some_and(|start| start != snapshot.start_iso) {
+            if let Some(saved) = self.finalize_session_in_progress()? {
+                crate::diag::log("session.recovery", &format!("saved the kept uuid={} duration_secs={}", saved.session_uuid, saved.duration_secs));
+                saved_kept = true;
+            }
+        }
         self.conn.execute(
             "INSERT INTO session_in_progress
                 (id, start_iso, accumulated_secs, mode, mode_payload, label_id, guided_file_uuid)
@@ -81,7 +93,8 @@ impl Database {
                 snapshot.guided_file_uuid,
             ],
         )?;
-        Ok(())
+        tx.commit()?;
+        Ok(saved_kept)
     }
 
     /// Read the single in-flight session row, or `None` when no
@@ -124,13 +137,15 @@ impl Database {
         .transpose()
     }
 
-    /// Drop the in-flight session row. Idempotent — a no-op when the
-    /// row is absent. Called when a session is discarded; Save clears
-    /// it through `insert_session_clearing_snapshot` instead.
-    pub fn clear_session_in_progress(&self) -> Result<()> {
+    /// Drop the in-flight session row of the session that began at
+    /// `start_iso`. Idempotent — a no-op when the row is absent. Called
+    /// when a session is discarded; Save clears it through
+    /// `insert_session_clearing_snapshot` instead.
+    pub fn clear_session_in_progress(&self, start_iso: &str) -> Result<()> {
+        // Never a session kept from a crash: it waits to be saved.
         self.conn.execute(
-            "DELETE FROM session_in_progress WHERE id = 1",
-            [],
+            "DELETE FROM session_in_progress WHERE id = 1 AND start_iso = ?1",
+            [start_iso],
         )?;
         Ok(())
     }
@@ -144,9 +159,9 @@ impl Database {
     ///
     /// A zero-second session is never saved, so it clears the
     /// snapshot instead of holding it. Emits no event, like `set`.
-    pub fn hold_ended_session(&self, snapshot: &SessionInProgress) -> Result<()> {
+    pub fn hold_ended_session(&self, snapshot: &SessionInProgress) -> Result<bool> {
         if snapshot.accumulated_secs == 0 {
-            return self.clear_session_in_progress();
+            return self.clear_session_in_progress(&snapshot.start_iso).map(|()| false);
         }
         self.set_session_in_progress(snapshot)
     }
@@ -258,6 +273,7 @@ impl Database {
 mod tests {
     use super::*;
 
+    /// The snapshot of the session that began at 10:00:00.
     fn sample(secs: u32) -> SessionInProgress {
         SessionInProgress {
             start_iso: "2026-05-13T10:00:00".into(),
@@ -292,6 +308,36 @@ mod tests {
     }
 
     #[test]
+    fn a_new_session_saves_a_kept_one_first() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(!db.set_session_in_progress(&sample(60)).unwrap());
+        assert!(!db.set_session_in_progress(&sample(120)).unwrap());
+        assert!(super::super::list_sessions_from_db(&db).unwrap().is_empty(), "the same session's heartbeat saves nothing");
+        let next = SessionInProgress { start_iso: "2026-05-14T08:00:00".into(), ..sample(5) };
+        assert!(db.set_session_in_progress(&next).unwrap(), "says it saved the kept one");
+        let saved = super::super::list_sessions_from_db(&db).unwrap();
+        assert_eq!(saved.len(), 1, "the kept session lands in the Log");
+        assert_eq!(saved[0].1.duration_secs, 120);
+        assert_eq!(saved[0].1.start_iso, "2026-05-13T10:00:00");
+        assert_eq!(db.get_session_in_progress().unwrap(), Some(next), "the new one is tracked");
+    }
+
+    #[test]
+    fn a_discard_leaves_a_kept_session() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_session_in_progress(&sample(120)).unwrap();
+        let other = SessionInProgress { start_iso: "2026-05-14T08:00:00".into(), ..sample(0) };
+        db.clear_session_in_progress(&other.start_iso).unwrap();
+        assert!(!db.hold_ended_session(&other).unwrap());
+        assert_eq!(db.get_session_in_progress().unwrap(), Some(sample(120)), "another session's Discard or 0 s end keeps it");
+        db.clear_session_in_progress(&sample(120).start_iso).unwrap();
+        assert_eq!(db.get_session_in_progress().unwrap(), None, "its own Discard clears it");
+        db.set_session_in_progress(&sample(120)).unwrap();
+        let ended = SessionInProgress { start_iso: other.start_iso.clone(), ..sample(300) };
+        assert!(db.hold_ended_session(&ended).unwrap(), "an ended session's hold saves it first and says so");
+    }
+
+    #[test]
     fn set_twice_upserts_overwriting_the_first_row() {
         // The CHECK (id = 1) keeps the row singleton; the UPSERT
         // overwrites rather than failing. Critical because the
@@ -311,7 +357,7 @@ mod tests {
     fn clear_drops_the_row() {
         let db = Database::open_in_memory().unwrap();
         db.set_session_in_progress(&sample(60)).unwrap();
-        db.clear_session_in_progress().unwrap();
+        db.clear_session_in_progress("2026-05-13T10:00:00").unwrap();
         assert_eq!(db.get_session_in_progress().unwrap(), None);
     }
 
@@ -320,7 +366,7 @@ mod tests {
         // Called by the shell unconditionally on save/discard, so it
         // must not panic / error when the row is already absent.
         let db = Database::open_in_memory().unwrap();
-        db.clear_session_in_progress()
+        db.clear_session_in_progress("2026-05-13T10:00:00")
             .expect("clear on empty is a no-op");
     }
 
@@ -363,7 +409,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.set_session_in_progress(&sample(60)).unwrap();
         let before = db.pending_events().unwrap().len();
-        db.clear_session_in_progress().unwrap();
+        db.clear_session_in_progress("2026-05-13T10:00:00").unwrap();
         let after = db.pending_events().unwrap().len();
         assert_eq!(before, after,
             "clear_session_in_progress must not append to events");
@@ -381,7 +427,7 @@ mod tests {
         let _ = db.get_session_in_progress().unwrap();
         db.set_session_in_progress(&sample(120)).unwrap();
         let _ = db.get_session_in_progress().unwrap();
-        db.clear_session_in_progress().unwrap();
+        db.clear_session_in_progress("2026-05-13T10:00:00").unwrap();
         assert!(db.pending_events().unwrap().is_empty(),
             "no event must be emitted across the full lifecycle");
     }
@@ -645,7 +691,7 @@ mod tests {
         // next launch must not resurrect the session.
         let db = Database::open_in_memory().unwrap();
         db.hold_ended_session(&sample(300)).unwrap();
-        db.clear_session_in_progress().unwrap();
+        db.clear_session_in_progress("2026-05-13T10:00:00").unwrap();
         assert_eq!(db.finalize_session_in_progress().unwrap(), None);
         assert!(crate::db::list_sessions_from_db(&db).unwrap().is_empty());
     }

@@ -49,3 +49,16 @@ fn call_bool(app: &AndroidApp, method: &str, value: bool) {
         meditate_core::log("screen", &format!("{method}({value}) FAILED: {e:?}"));
     }
 }
+
+/// Close the app's screen (the database error page's Quit).
+pub fn finish(app: &AndroidApp) {
+    let result = crate::jni_call::with_env(app, |env, activity| {
+        env.call_method(activity, "finish", "()V", &[])?;
+        Ok(())
+    });
+    if let Err(e) = result {
+        // Quit must never do nothing: end the process instead.
+        meditate_core::log("screen", &format!("finish FAILED: {e:?}"));
+        std::process::exit(0);
+    }
+}

@@ -285,6 +285,36 @@ mod tests {
         assert!(method(code, "    fn reset_mode(").contains("emit_by_name::<()>(\"timer-stopped\""));
     }
 
+    /// A time zone change mid-session gave the same session another
+    /// start text: Save missed its snapshot and the next start saved
+    /// it a second time (#548). The text is made once, at Start.
+    #[test]
+    fn a_session_keeps_the_start_text_of_its_start() {
+        let imp = read("src/timer/imp.rs");
+        let code = imp.split("#[cfg(test)]\nmod tests").next().unwrap();
+        assert_eq!(code.matches("unix_to_local_iso(").count(), 1, "made once");
+        assert!(body_of(code, "    fn on_start(&self) {").contains("*self.session_start_iso.borrow_mut() = meditate_core::time::unix_to_local_iso(unix_now());"));
+        assert!(body_of(code, "    fn write_in_progress_snapshot(").contains("start_iso: self.session_start_iso.borrow().clone(),"), "the snapshot");
+        assert!(body_of(code, "    fn reset_mode(").contains("self.clear_in_progress_snapshot(&start_iso);"), "Discard");
+        let save = body_of(code, "    fn on_save(&self, auto: bool) {");
+        assert!(save.contains("meditate_core::db::Session::started(\n            self.session_start_iso.borrow().clone(),"), "Save");
+        assert!(!code.contains("session_start_time"), "no second start to make it from");
+    }
+
+    /// The heartbeat ran on into the Done screen: one firing between
+    /// Save's write and its return to Setup wrote the saved session's
+    /// row back, and the next Start saved it a second time. A kept
+    /// session a snapshot saved first didn't show in a built Log.
+    #[test]
+    fn an_ended_session_stops_its_heartbeat_and_shows_a_saved_kept_one() {
+        let imp = read("src/timer/imp.rs");
+        let code = imp.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let ended = body_of(code, "    fn session_ended(&self) {");
+        assert!(ended.find("self.cancel_snapshot_tick();") < ended.find("self.write_in_progress_snapshot("), "stopped, then held");
+        assert!(ended.contains("self.cancel_snapshot_tick();"));
+        assert!(body_of(code, "    fn write_in_progress_snapshot(").contains("Some(Ok(true)) => app.data_changed(Refresh::SESSIONS),"));
+    }
+
     /// Two screens and two taps ended a session (#6): the running
     /// page now saves and discards itself, with the note, drawn from
     /// core's button set, and the label comes from Setup.

@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 /// Where this build keeps a bundled bell, by uuid: the file
-/// `extract_and_seed` writes into `sounds_dir`. `None` for a uuid
+/// `extract` writes into `sounds_dir`. `None` for a uuid
 /// this build doesn't ship. Playback finds bundled bells here,
 /// never through the row's stored `file_path` (sync can leave the
 /// desktop's GResource path there).
@@ -31,39 +31,28 @@ const BYTES: &[(&str, &[u8])] = &[
     ("woodblock.ogg", include_bytes!("../assets/sounds/woodblock.ogg")),
 ];
 
-/// Extract every bundled OGG to `<data_dir>/sounds/` and seed the
-/// `bell_sounds` table with their absolute paths.
-///
-/// Extraction is idempotent and runs on every startup (a file is
-/// rewritten only when missing or its size differs from the
-/// embedded copy), so the audio always exists on disk even though
-/// `seed_bundled_bell_sounds` itself is one-shot
-/// (`BELLS_SEEDED_KEY`). The data dir is process-stable, so the
-/// once-seeded absolute paths stay valid across runs.
-///
-/// Failures are logged, never fatal: a missing bell sound must
-/// not stop the app from opening (the chooser just shows fewer
-/// rows / a Missing affordance).
-pub fn extract_and_seed(db: &meditate_core::Database, data_dir: &Path) {
+/// Extract every bundled OGG to `<data_dir>/sounds/`, before core's
+/// startup seeds the bells with these paths. Runs on every start (a
+/// file is rewritten only when missing or its size differs), so the
+/// audio exists even though the seed is one-shot. `false` when a
+/// write failed (startup then says a default is missing; the next
+/// start tries again).
+pub fn extract(data_dir: &Path) -> bool {
     let dir = data_dir.join("sounds");
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        meditate_core::log(
-            "sounds.extract",
-            &format!("create_dir_all {dir:?} FAILED: {e:?}"),
-        );
-        return;
+        meditate_core::log("sounds.extract", &format!("create_dir_all {dir:?} FAILED: {e:?}"));
+        return false;
     }
-
+    let mut all = true;
     for (file, bytes) in BYTES {
         let p = dir.join(file);
         let up_to_date = std::fs::metadata(&p).is_ok_and(|m| m.len() == bytes.len() as u64);
         if !up_to_date {
             if let Err(e) = std::fs::write(&p, bytes) {
                 meditate_core::log("sounds.extract", &format!("write {p:?} FAILED: {e:?}"));
+                all = false;
             }
         }
     }
-    if let Err(e) = db.seed_bundled_bell_sounds(|file| dir.join(file).to_string_lossy().into_owned()) {
-        meditate_core::log("sounds.seed", &format!("seed_bundled_bell_sounds FAILED: {e:?}"));
-    }
+    all
 }

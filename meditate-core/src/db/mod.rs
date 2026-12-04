@@ -34,7 +34,7 @@ use std::time::Duration;
 /// How long an app write waits for another connection's write lock.
 const APP_BUSY_TIMEOUT: Duration = Duration::from_secs(1);
 /// The sync worker runs off the UI thread and can afford to wait.
-const SYNC_BUSY_TIMEOUT: Duration = Duration::from_secs(8);
+pub(crate) const SYNC_BUSY_TIMEOUT: Duration = Duration::from_secs(8);
 
 mod bell_sounds;
 mod box_breath_phases;
@@ -52,6 +52,7 @@ mod order_key;
 mod presets;
 mod schema;
 mod seeds;
+pub(crate) use seeds::NON_AUDIO_SEEDS;
 mod session_in_progress;
 mod sessions;
 mod starred_order;
@@ -248,9 +249,8 @@ impl Database {
     /// state and no WAL pragmas (a no-op on `:memory:`). Used by
     /// every unit test in the workspace as the standard fixture.
     ///
-    /// Like `open`, the caller still has to drive the seeds
-    /// (`seed_all_non_audio`, `seed_bundled_bell_sounds`) —
-    /// `Database::open*` does the schema only.
+    /// Like `open`, it does the schema only; the apps' seeds run in
+    /// `startup::open_for_app`.
     ///
     /// # Example
     ///
@@ -276,15 +276,13 @@ impl Database {
     ///   `DbError::SchemaVersionTooNew` (downgrade guard).
     /// - WAL is on; `synchronous=NORMAL`; `foreign_keys=ON`;
     ///   `busy_timeout` 1 s (`open_for_sync`: 8 s).
-    /// - The integrity check is `check_integrity`, run once at app
-    ///   start (it reads every page).
+    /// - The integrity check is `startup::integrity_ok`, run beside
+    ///   the app at each start (it reads every page).
     /// - Reads + writes are immediately safe.
     ///
     /// Seed data (default labels, presets, vibration patterns,
-    /// bell sounds) is NOT inserted here — the caller drives those
-    /// via `seed_all_non_audio` + `seed_bundled_bell_sounds` after
-    /// open returns, the latter with each app's paths (a GResource
-    /// on Linux, an extracted file on the phone).
+    /// bell sounds) is NOT inserted here: the apps open through
+    /// `startup::open_for_app`, which seeds.
     ///
     /// Not thread-safe: a `Database` value wraps a single rusqlite
     /// `Connection`; callers needing cross-thread access wrap the
@@ -346,17 +344,6 @@ impl Database {
         Self::init(conn)
     }
 
-    /// Check the file for damage, once at app start: it reads every
-    /// page. The first problem goes to the log; the app opens anyway,
-    /// since refusing would lock the user out without a way back.
-    pub fn check_integrity(&self) {
-        match self.conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)) {
-            Ok(ok) if ok == "ok" => {}
-            Ok(problem) => crate::diag::log("db.integrity_check", &format!("failed: {problem}")),
-            Err(e) => crate::diag::log("db.integrity_check", &format!("couldn't run: {e}")),
-        }
-    }
-
     /// Change how long a write waits for another connection's lock.
     #[cfg(test)]
     pub(crate) fn set_busy_timeout(&self, timeout: Duration) -> Result<()> {
@@ -389,14 +376,13 @@ impl Database {
         // existing rows or constraint declarations parsed under the
         // OFF state. A future refactor that reorders these will
         // silently disable FK checks.
-        conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+        //
         // 16 MB page cache (default is ~2 MB). On the Librem 5 with
         // 3 GB RAM this is negligible; in exchange the events index
         // stays resident across a sync pull's storm of `INSERT OR
         // IGNORE` + `recompute_*` round-trips. Negative values are
         // SQLite's "size in KiB" convention.
-        conn.execute_batch("PRAGMA cache_size=-16000;")?;
-        conn.execute_batch(&schema())?;
+        conn.execute_batch(&format!("PRAGMA foreign_keys=ON; PRAGMA cache_size=-16000; {}", schema()))?;
         schema::add_missing_columns(&conn)?;
         // Stamp the current version. `execute_batch` is required because
         // PRAGMA values aren't bindable via params.

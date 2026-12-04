@@ -256,7 +256,7 @@ mod tests {
         };
         db.set_session_in_progress(&snapshot).unwrap();
         db.hold_ended_session(&snapshot).unwrap();
-        db.clear_session_in_progress().unwrap();
+        db.clear_session_in_progress(&snapshot.start_iso).unwrap();
         assert!(!watch.take_new());
     }
 

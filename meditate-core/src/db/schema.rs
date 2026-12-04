@@ -54,13 +54,11 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
 
 /// Add any `ADDED_COLUMNS` the database lacks. Idempotent.
 pub(super) fn add_missing_columns(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type = 'table'")?;
+    let columns: std::collections::HashSet<(String, String)> =
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
     for (table, column, definition) in ADDED_COLUMNS {
-        let present: bool = conn.query_row(
-            &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
-            [column],
-            |row| row.get::<_, i64>(0).map(|n| n > 0),
-        )?;
-        if !present {
+        if !columns.contains(&(table.to_string(), column.to_string())) {
             conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
         }
     }

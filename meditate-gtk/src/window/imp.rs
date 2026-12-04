@@ -73,7 +73,6 @@ impl ObjectImpl for MeditateWindow {
         self.wire_timer_signals();
         self.wire_log_signals();
         self.wire_sync_status();
-        self.setup_help_overlay();
         self.setup_window_actions();
         self.bind_settings();
         super::select_number_on_click_with_dialogs(self.obj().upcast_ref());
@@ -82,14 +81,19 @@ impl ObjectImpl for MeditateWindow {
         // compiler versions.  Set it explicitly here so we bypass that.
         self.view_stack.page(&*self.stats_view).set_icon_name(Some("chart-bar-symbolic"));
 
-        // Refresh streak and pre-warm the stats/log views once the
-        // window is mapped. Each step yields
+        // Refresh streak, pre-warm the stats/log views and parse the
+        // shortcuts window once the window is mapped. Each step yields
         // back to the frame clock before the next runs, so the compositor
         // can commit frames in between and touch input stays responsive.
         // Previously all of them ran inside one idle callback — ~290 ms of
         // Rust work on the main thread blocking frame 2 on Librem 5.
+        // On the first map only: later, the views refresh when shown.
         let obj = self.obj();
-        obj.connect_map(|window| {
+        let first = std::cell::Cell::new(true);
+        obj.connect_map(move |window| {
+            if !first.replace(false) {
+                return;
+            }
             let weak = window.downgrade();
             // `idle_add_local_once` runs at GLib's DEFAULT_IDLE priority —
             // strictly lower than the frame-clock, so the future doesn't
@@ -105,6 +109,12 @@ impl ObjectImpl for MeditateWindow {
                     // between each refresh step instead of batching them.
                     let yield_frame = || glib::timeout_future(Duration::from_millis(16));
 
+                    // First, so Ctrl+? works right after the first frame.
+                    if let Some(w) = weak.upgrade() {
+                        w.imp().setup_help_overlay();
+                    }
+                    yield_frame().await;
+
                     if let Some(w) = weak.upgrade() {
                         w.imp().timer_view.refresh_streak();
                     }
@@ -117,6 +127,11 @@ impl ObjectImpl for MeditateWindow {
 
                     if let Some(w) = weak.upgrade() {
                         w.imp().log_view.refresh();
+                    }
+                    yield_frame().await;
+
+                    if let Some(app) = weak.upgrade().and_then(|w| w.application()).and_downcast::<crate::application::MeditateApplication>() {
+                        app.imp().check_file_beside_the_app();
                     }
                 });
             });

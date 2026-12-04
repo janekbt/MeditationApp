@@ -9,7 +9,7 @@
 //! activity's classloader (`loadClass`, dotted name).
 //!
 //! `play` plays a bundled OGG by absolute file path (the path
-//! `sounds::extract_and_seed` wrote into `bell_sounds`); `stop`
+//! `sounds::extract` wrote into `bell_sounds`); `stop`
 //! halts any in-flight playback (preview Stop / supersede).
 //!
 //! Module is `#[cfg(target_os = "android")]`-gated everywhere;

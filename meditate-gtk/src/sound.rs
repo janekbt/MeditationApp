@@ -629,7 +629,9 @@ mod tests {
     #[test]
     fn every_bundled_bell_has_a_built_in_resource() {
         let dir = tempfile::tempdir().unwrap();
-        let db = crate::db::open(&dir.path().join("t.db")).unwrap();
+        let db = meditate_core::startup::open_for_app(&dir.path().join("t.db"), crate::db::resource_path, true, dir.path(), dir.path())
+            .unwrap_or_else(|_| panic!("open"))
+            .db;
         let bundled: Vec<_> = db
             .list_bell_sounds()
             .unwrap()

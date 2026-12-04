@@ -328,7 +328,9 @@ pub fn parse_clock_format(raw: &str) -> ClockFormat {
 #[derive(Debug, Clone)]
 #[cfg_attr(test, derive(Default, PartialEq, Eq))]
 pub struct Started {
-    pub unix_start: i64,
+    /// The local start text, made once: a time zone change mid-session
+    /// must not give the same session another one.
+    pub start_iso: String,
     pub guided_file: Option<meditate_core::db::GuidedFileUuid>,
     pub guided_name: Option<String>,
     pub local_file: Option<i64>,
@@ -338,8 +340,8 @@ impl Started {
     /// The row Save writes for `session` once it ended: Start's time
     /// and file, never the Guided tab's selection at Save.
     pub fn record(&self, session: &Session, note: Option<String>, label_id: Option<i64>) -> meditate_core::db::Session {
-        meditate_core::db::Session::from_unix(
-            self.unix_start,
+        meditate_core::db::Session::started(
+            self.start_iso.clone(),
             i64::try_from(session.final_duration_secs().unwrap_or(0)).unwrap_or(i64::MAX),
             label_id,
             note,
@@ -1804,7 +1806,8 @@ mod tests {
         // start closes it too, except a guided import still transcoding.
         let back = &lib[lib.find("ui.on_back_pressed(").unwrap()..];
         let first = back.find("if ").unwrap();
-        assert!(back[first..].starts_with("if ui.get_modal() != Modal::None {\n                dismiss_modal(&ui);"));
+        let dialog = &back[first..first + back[first..].find("\n            }\n").unwrap()];
+        assert!(dialog.starts_with("if ui.get_modal() != Modal::None {") && dialog.ends_with("dismiss_modal(&ui);\n                return;"));
         assert!(body("fn close_transient_overlays(").contains("dismiss_modal(ui);"));
         let dismiss = body("fn dismiss_modal(");
         assert!(dismiss.contains("if ui.get_name_dialog_busy() {\n            return;"));
@@ -2094,6 +2097,17 @@ mod tests {
             "msgid \"{0} +/-{1}\"\nmsgstr \"",
             "msgid \"{0}, +{1}\"\nmsgstr \"",
             "msgid \"{0} +/-{1}, +{2}\"\nmsgstr \"",
+            // Startup: the notices, the damage dialog, the open-failure page.
+            "msgid \"Some defaults couldn't be created. Meditate tries again at the next start.\"\nmsgstr \"",
+            "msgid \"The session from before the crash couldn't be saved. Meditate tries again at the next start.\"\nmsgstr \"",
+            "msgid \"Database damaged\"\nmsgstr \"",
+            "msgid \"Meditate found damage in its database file. Export your sessions now as a backup.\"\nmsgstr \"",
+            "msgid \"Export\"\nmsgstr \"",
+            "msgid \"Database is newer than this app\"\nmsgstr \"",
+            "msgid \"The local database (version {}) was written by a newer build than this one (version {}). Install a matching version.\"\nmsgstr \"",
+            "msgid \"Couldn't open database\"\nmsgstr \"",
+            "msgid \"An unexpected error prevented opening the local database. Diagnostics shows the details.\"\nmsgstr \"",
+            "msgid \"Quit\"\nmsgstr \"",
         ];
         for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
             let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
@@ -2242,7 +2256,8 @@ mod tests {
         // shows no text when rebuilt.
         assert!(slint.contains("DialogFrame {\n        visible: root.filter-sheet-open;"));
         // Name dialogs (#415), and Custom Time, Preparation Time and Daily Goal.
-        assert_eq!(slint.matches(" ConfirmDialog {").count(), 13);
+        // And the damaged-database dialog.
+        assert_eq!(slint.matches(" ConfirmDialog {").count(), 14);
     }
 
     /// Custom Time closed silently at 0:00 (#475); Daily Goal was a
@@ -2335,8 +2350,15 @@ mod tests {
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let at = lib.find("fn open_database(").unwrap();
         let open = &lib[at..at + lib[at..].find("\n}\n").unwrap()];
-        assert!(open.contains("meditate_core::audio_files::remove_orphan_files(&db, &dir.join(\"sounds\"), &dir.join(\"guided\"))"));
+        // Core's startup sweeps the leftover files of these folders.
+        assert!(open.contains("meditate_core::startup::open_for_app(") && open.contains("&sounds_dir,\n        &dir.join(\"guided\"),"));
         assert!(open.contains("crate::app::remove_stale_import_files(&dir);"));
+        // A screen rebuild finds the database open and only rescues: no
+        // sweep under a running sync or import (#424, #435).
+        let rebuild = &open[open.find("if let Some(db) = DATABASE.get() {").expect("rebuild branch")..];
+        let rebuild = &rebuild[..rebuild.find("\n    }\n").unwrap()];
+        assert!(rebuild.contains("meditate_core::startup::rescue(") && rebuild.contains("return Startup {"));
+        assert!(open.find("DATABASE.get()") < open.find("open_for_app(") && open.find("DATABASE.get()") < open.find("remove_stale_import_files("));
 
         // No tempfile crate here: a scratch folder of our own.
         let dir = std::env::temp_dir().join(format!("meditate-stale-imports-{}", std::process::id()));
@@ -3022,7 +3044,8 @@ mod tests {
         let at = code.find("fn refresh_after_pull(").unwrap();
         let pull = &code[at..at + code[at..].find("\n}\n").unwrap()];
         assert!(pull.contains("load_setup_for_mode(ui, mode, timer_session_secs)"), "a pull reloads Setup");
-        assert_eq!(code.matches("load_setup_for_mode(&ui, ").count(), 2, "mode switch and startup");
+        assert_eq!(code.matches("load_setup_for_mode(&ui, ").count(), 1, "the mode switch, which startup goes through too (#419)");
+        assert!(code.contains("    select_mode(&ui, remembered.unwrap_or(current_mode.get()));"));
     }
 
     /// Every bridge loads its Kotlin class the same way.
@@ -4405,7 +4428,7 @@ mod tests {
         // `a_failed_save_keeps_the_session_and_says_so`.
         let exits = ["let discard = Rc::new(move || {"];
         let clears: Vec<usize> = code
-            .match_indices("clear_session_in_progress_snapshot();")
+            .match_indices("clear_session_in_progress_snapshot(&state.borrow());")
             .map(|(i, _)| i)
             .collect();
         assert_eq!(clears.len(), exits.len(), "one clear per Done-screen exit");
@@ -4444,9 +4467,15 @@ mod tests {
             assert_eq!(body.matches("lock_db()").count(), 1, "{writer} locks once");
             assert!(body.find("lock_db()") < body.find("session_in_progress_snapshot(&db, state, now)"), "{writer}");
         }
-        // Clearing locks again, so the hold lets go first.
+        // A session kept from a crash, saved by the first heartbeat or
+        // the hold, shows in a Log and Stats already built.
+        assert!(body("fn write_session_in_progress_snapshot(").contains("snapshot_written(db.set_session_in_progress(&snapshot), \"set\");"));
+        assert!(body("fn hold_ended_session_snapshot(").contains("snapshot_written(db.hold_ended_session(&snapshot), \"hold\");"));
+        assert!(body("fn snapshot_written(").contains("Ok(true) => mark_pulled(meditate_core::db::Refresh::SESSIONS),"));
+        // A hold with no session of its own clears nothing (a session
+        // kept from a crash waits to be saved).
         let hold = body("fn hold_ended_session_snapshot(");
-        assert!(hold.contains("drop(db);\n        clear_session_in_progress_snapshot();"));
+        assert!(!hold.contains("clear_session_in_progress"));
     }
 
     /// A row's stored `file_path` is the path on the device that created
@@ -4784,10 +4813,32 @@ mod tests {
     }
 
     #[test]
+    fn a_session_keeps_the_start_text_of_its_start() {
+        // A time zone change mid-session gives the same instant another
+        // local text: Save, every snapshot and Discard use Start's.
+        let at = Duration::from_secs;
+        let started = Started { start_iso: "2026-05-13T10:00:00".into(), ..Started::default() };
+        let shape = SessionShape::Guided { duration_secs: 60, count_up_display: false };
+        let mut state = AppState::default();
+        state.start_session(SessionSettings { shape, ..Default::default() }, started, Duration::ZERO);
+        state.enter_overtime(at(60));
+        state.finish_overtime();
+        let (started, session) = state.ended().expect("ended");
+        assert_eq!(started.record(session, None, None).start_iso, "2026-05-13T10:00:00");
+        // ui.rs is Android-only: the snapshot and Discard read the same text.
+        let ui = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui.rs")).unwrap();
+        let code = ui.split("#[cfg(test)]\nmod tests").next().unwrap();
+        assert!(code.contains("start_iso: meditate_core::time::unix_to_local_iso(meditate_core::time::unix_now()),"), "made once, at Start");
+        assert!(!code.contains("started.unix_start"), "no start time to make it from again");
+        assert!(code.contains("start_iso: started.start_iso.clone(),"), "the snapshot");
+        assert!(code.contains("db.clear_session_in_progress(&started.start_iso)"), "Discard");
+    }
+
+    #[test]
     fn a_session_keeps_the_file_it_started_with() {
         let at = Duration::from_secs;
         let a = Started {
-            unix_start: 1_700_000_000,
+            start_iso: "2023-11-14T23:13:20".into(),
             guided_file: Some(meditate_core::db::GuidedFileUuid::new("file-a")),
             guided_name: Some("A".into()),
             local_file: Some(7),
@@ -4807,7 +4858,7 @@ mod tests {
         let row = started.record(session, None, None);
         assert_eq!(row.guided_file_uuid.as_ref().map(|u| u.as_str()), Some("file-a"));
         assert_eq!(row.guided_file_name.as_deref(), Some("A"));
-        assert_eq!((row.start_unix(), row.duration_secs, row.mode), (1_700_000_000, 60, meditate_core::SessionMode::Guided));
+        assert_eq!((row.start_iso.as_str(), row.duration_secs, row.mode), ("2023-11-14T23:13:20", 60, meditate_core::SessionMode::Guided));
         // An Open-File pick: its title, no library file.
         let open = Started { guided_file: None, guided_name: Some("pick".into()), ..a };
         let row = open.record(session, None, None);
@@ -5392,7 +5443,7 @@ mod tests {
         let discard = &code[at..at + code[at..].find("\n        });").unwrap()];
         let stop = discard.find("ui.invoke_stop_tap();").expect("a running session is ended first");
         assert!(discard[..stop].contains("is_active()"));
-        assert!(stop < discard.find("clear_session_in_progress_snapshot();").unwrap());
+        assert!(stop < discard.find("clear_session_in_progress_snapshot(&state.borrow());").unwrap());
         assert!(!discard.contains("finalize_session("), "nothing is saved");
         // A note asks first, and Cancel leaves the session as it was.
         let tap = handler(&code, "discard_tap");
@@ -6032,7 +6083,7 @@ mod tests {
         let say = ui_fn(&code, "fn say_unreadable(");
         assert!(say.contains("ui.get_snackbar_text() == text"), "not again while it shows");
         assert!(say.contains("saying.replace(true)"), "one at a time, per kind");
-        assert!(say.contains("show_notice_when_free(ui.as_weak(), text, Duration::ZERO, due)"), "waits for a free snackbar");
+        assert!(say.contains("show_notice_when_free(text, Duration::ZERO, 4, due)"), "waits for a free snackbar");
         let due = ui_fn(&code, "fn names_still_unreadable(");
         let freed = due.find("NAMES_SAYING.set(false);").expect("free again once due, not on a timer");
         let healed = due.find("refresh_bell_rows(ui);").expect("readable again: the names, not a false alarm");

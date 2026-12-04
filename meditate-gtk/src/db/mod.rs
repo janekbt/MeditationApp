@@ -3,7 +3,6 @@
 //! `Session` shim, and the shared toast path.
 
 use gtk::prelude::*;
-use std::path::Path;
 
 use meditate_core::db::{DbError, Result};
 pub use meditate_core::Database;
@@ -206,7 +205,7 @@ pub fn bundled_bell_resource(uuid: &str) -> Option<String> {
 }
 
 /// A bundled file's GResource path: what the seed stores and playback finds.
-fn resource_path(file: &str) -> String {
+pub fn resource_path(file: &str) -> String {
     format!("{BUNDLED_RESOURCE_DIR}{file}")
 }
 
@@ -280,20 +279,6 @@ fn session_from_core(id: i64, core: &meditate_core::db::Session) -> Session {
     }
 }
 
-/// Open (or create) the database at `path` and seed it. Core's own
-/// `Database::open` would skip the bundled bells.
-pub fn open(path: &Path) -> Result<Database> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| DbError::Decode(format!("mkdir {}: {e}", parent.display())))?;
-    }
-    let db = Database::open(path)?;
-    db.check_integrity();
-    db.seed_bundled_bell_sounds(resource_path)?;
-    db.seed_all_non_audio()?;
-    Ok(db)
-}
-
 pub fn create_session(db: &Database, data: &SessionData) -> Result<Session> {
     let core = session_data_to_core(data);
     let id = db.insert_session(&core)?;
@@ -303,8 +288,8 @@ pub fn create_session(db: &Database, data: &SessionData) -> Result<Session> {
 /// Save a just-ended session and drop its recovery snapshot in
 /// one write, counting the play of its Local Folder file (see
 /// core's `insert_session_counting_local_play`).
-pub fn save_ended_session(db: &Database, data: &SessionData, local_file_id: Option<i64>) -> Result<Session> {
-    let (id, stored) = db.insert_session_counting_local_play(&session_data_to_core(data), local_file_id)?;
+pub fn save_ended_session(db: &Database, session: &meditate_core::db::Session, local_file_id: Option<i64>) -> Result<Session> {
+    let (id, stored) = db.insert_session_counting_local_play(session, local_file_id)?;
     Ok(session_from_core(id, &stored))
 }
 
@@ -386,16 +371,16 @@ mod tests {
         assert_eq!(clash_text(&E::EmptyName), None);
     }
 
-    /// The bundled bells are seeded only by `db::open`; core's own opener skips them.
+    /// The app opens through core's startup with the bells' GResource paths; core's plain opener skips the seeds.
     #[test]
     fn the_app_opens_its_database_with_the_bundled_bells() {
         let sources = production_sources();
         let callers: Vec<_> = sources.iter()
-            .filter(|(p, s)| !p.ends_with("db/mod.rs") && s.contains("Database::open("))
+            .filter(|(_, s)| s.contains("Database::open("))
             .map(|(p, _)| p.clone())
             .collect();
         assert!(callers.is_empty(), "core's opener used directly: {callers:?}");
-        assert!(file(&sources, "application.rs").contains("db::open(&db_path)"));
+        assert!(file(&sources, "application.rs").contains("open_for_app(&db_path, crate::db::resource_path, true,"));
     }
 
     /// Every production file under `src/`, cut at its test module.
