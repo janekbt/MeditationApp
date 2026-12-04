@@ -302,6 +302,29 @@ export struct LogCardItem {
     color-index: int,
 }
 
+// A text that wraps and may break a word too long for its space, so a
+// name without spaces never pushes its row's buttons out.
+component WrapText inherits Text {
+    wrap: word-wrap;
+    min-width: 0px;
+}
+
+// A list row: 64 px at least, it grows with its wrapping text. A list
+// measures its rows unwrapped, so the height comes from the layout at
+// the row's own width. The use-site children go into the layout.
+component ListRow inherits Rectangle {
+    in property <length> end-padding: 16px;
+    height: max(64px, layout.preferred-height);
+    layout := HorizontalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        padding-left: 16px;
+        padding-right: root.end-padding;
+        spacing: 12px;
+        @children
+    }
+}
+
 // The compiler builds only the rows on screen of a `for` inside an
 // element named ListView with these lengths; Material 1.0's ListView
 // lacks the `content-*` ones Slint 1.18 asks for, and a bare Flickable
@@ -926,14 +949,12 @@ component DurationRow inherits Rectangle {
         spacing: 12px;
         alignment: stretch;
 
-        Text {
+        WrapText {
             text: root.label;
             font-size: 16px;
             color: MaterialPalette.on-surface;
             vertical-alignment: center;
             horizontal-stretch: 1;
-            wrap: word-wrap;
-            min-width: 0px;
         }
         Text {
             text: root.value-text;
@@ -953,66 +974,49 @@ component DurationRow inherits Rectangle {
 // Adw.SwitchRow analogue — title + subtitle on the left, suffix
 // Switch on the right. Mirrors `stopwatch_mode_row` shape in the
 // .blp (title "Stopwatch Mode", subtitle "Count up from zero").
-// Background is transparent because the parent BoxedList owns the
-// rounded surface, mirroring GTK's boxed-list pattern.
-component SwitchRow inherits Rectangle {
+component SwitchRow inherits ListRow {
     in property <string> title;
     in property <string> subtitle;
     in-out property <bool> checked;
     in property <bool> enabled: true;
     callback toggled(bool);
 
-    height: max(64px, sr-layout.preferred-height);
-    background: transparent;
     // Greyed out like DurationRow.
     opacity: root.enabled ? 1.0 : MaterialPalette.disable-opacity;
 
-    sr-layout := HorizontalLayout {
-        padding-top: 8px;
-        padding-bottom: 8px;
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 12px;
-        alignment: stretch;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
 
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-
-            Text {
-                text: root.title;
-                wrap: word-wrap;
-                min-width: 0px;
-                font-size: 16px;
-                color: MaterialPalette.on-surface;
-            }
-            if root.subtitle != "" : Text {
-                text: root.subtitle;
-                wrap: word-wrap;
-                min-width: 0px;
-                font-size: 12px;
-                color: MaterialPalette.on-surface-variant;
-            }
+        WrapText {
+            text: root.title;
+            font-size: 16px;
+            color: MaterialPalette.on-surface;
         }
-        // Material's stock Switch dimensions are 52×32. The fixed-
-        // size Rectangle wrapper is what stops the HorizontalLayout
-        // from stretching the Switch vertically to fill the 64-px
-        // row — without the wrapper, the Switch grows to row
-        // height and the indicator ball balloons (since the inner
-        // geometry is proportional to `self.height`). VerticalLayout
-        // alignment: center keeps the toggle centered in the row.
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 52px;
-                height: 32px;
-                Switch {
-                    min-width: 52px;
-                    min-height: 32px;
-                    checked <=> root.checked;
-                    enabled: root.enabled;
-                    checked-state-changed(value) => { root.toggled(value); }
-                }
+        if root.subtitle != "" : WrapText {
+            text: root.subtitle;
+            font-size: 12px;
+            color: MaterialPalette.on-surface-variant;
+        }
+    }
+    // Material's stock Switch dimensions are 52×32. The fixed-
+    // size Rectangle wrapper is what stops the HorizontalLayout
+    // from stretching the Switch vertically to fill the 64-px
+    // row — without the wrapper, the Switch grows to row
+    // height and the indicator ball balloons (since the inner
+    // geometry is proportional to `self.height`). VerticalLayout
+    // alignment: center keeps the toggle centered in the row.
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 52px;
+            height: 32px;
+            Switch {
+                min-width: 52px;
+                min-height: 32px;
+                checked <=> root.checked;
+                enabled: root.enabled;
+                checked-state-changed(value) => { root.toggled(value); }
             }
         }
     }
@@ -1233,17 +1237,13 @@ component ChooserRow inherits Rectangle {
             alignment: center;
             horizontal-stretch: 1;
 
-            Text {
+            WrapText {
                 text: root.title;
-                wrap: word-wrap;
-                min-width: 0px;
                 font-size: 14px;
                 color: MaterialPalette.on-surface;
             }
-            if root.subtitle != "" : Text {
+            if root.subtitle != "" : WrapText {
                 text: root.subtitle;
-                wrap: word-wrap;
-                min-width: 0px;
                 font-size: 12px;
                 color: MaterialPalette.on-surface-variant;
             }
@@ -1293,52 +1293,11 @@ component ExpanderRow inherits Rectangle {
     VerticalLayout {
         spacing: 0;
 
-        // Header row — same metrics as SwitchRow.
-        Rectangle {
-            height: max(64px, er-layout.preferred-height);
-            background: transparent;
-
-            er-layout := HorizontalLayout {
-                padding-top: 8px;
-                padding-bottom: 8px;
-                padding-left: 16px;
-                padding-right: 16px;
-                spacing: 12px;
-                alignment: stretch;
-
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-
-                    Text {
-                        text: root.title;
-                        wrap: word-wrap;
-                        min-width: 0px;
-                        font-size: 16px;
-                        color: MaterialPalette.on-surface;
-                    }
-                    if root.subtitle != "" : Text {
-                        text: root.subtitle;
-                        wrap: word-wrap;
-                        min-width: 0px;
-                        font-size: 12px;
-                        color: MaterialPalette.on-surface-variant;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 52px;
-                        height: 32px;
-                        Switch {
-                            min-width: 52px;
-                            min-height: 32px;
-                            checked <=> root.active;
-                            checked-state-changed(value) => { root.toggled(value); }
-                        }
-                    }
-                }
-            }
+        SwitchRow {
+            title: root.title;
+            subtitle: root.subtitle;
+            checked <=> root.active;
+            toggled(value) => { root.toggled(value); }
         }
 
         // Hair-line divider — height is a plain `reveal * 1px`
@@ -1409,54 +1368,12 @@ component ExpanderGroup inherits Rectangle {
     VerticalLayout {
         spacing: 0;
 
-        // Header — identical metrics to ExpanderRow's header.
-        Rectangle {
-            height: max(64px, eg-layout.preferred-height);
-            background: transparent;
-
-            eg-layout := HorizontalLayout {
-                padding-top: 8px;
-                padding-bottom: 8px;
-                padding-left: 16px;
-                padding-right: 16px;
-                spacing: 12px;
-                alignment: stretch;
-
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-
-                    Text {
-                        text: root.title;
-                        wrap: word-wrap;
-                        min-width: 0px;
-                        font-size: 16px;
-                        color: MaterialPalette.on-surface;
-                        opacity: root.enabled ? 1.0 : 0.38;
-                    }
-                    if root.subtitle != "" : Text {
-                        text: root.subtitle;
-                        wrap: word-wrap;
-                        min-width: 0px;
-                        font-size: 12px;
-                        color: MaterialPalette.on-surface-variant;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 52px;
-                        height: 32px;
-                        Switch {
-                            min-width: 52px;
-                            min-height: 32px;
-                            enabled: root.enabled;
-                            checked <=> root.active;
-                            checked-state-changed(value) => { root.toggled(value); }
-                        }
-                    }
-                }
-            }
+        SwitchRow {
+            title: root.title;
+            subtitle: root.subtitle;
+            enabled: root.enabled;
+            checked <=> root.active;
+            toggled(value) => { root.toggled(value); }
         }
 
         // Header→body hair-line — plain `reveal * 1px` binding,
@@ -1594,10 +1511,8 @@ component PageHeader inherits HorizontalLayout {
             clicked => { root.back(); }
         }
     }
-    Text {
+    WrapText {
         text: root.title;
-        wrap: word-wrap;
-        min-width: 0px;
         font-size: 18px;
         color: MaterialPalette.on-surface;
         vertical-alignment: center;
@@ -1670,13 +1585,11 @@ component DialogFrame inherits Rectangle {
             padding: 24px;
             spacing: 16px;
 
-            Text {
+            WrapText {
                 text: root.title;
                 font-size: 22px;
                 horizontal-alignment: center;
                 color: MaterialPalette.on-surface;
-                wrap: word-wrap;
-                min-width: 0px;
             }
             @children
         }
@@ -1703,13 +1616,11 @@ component ConfirmDialog inherits DialogFrame {
     }
     // Delete Sound's name, a time dialog's fields.
     @children
-    if root.body != "" : Text {
+    if root.body != "" : WrapText {
         text: root.body;
         font-size: 14px;
         horizontal-alignment: center;
         color: MaterialPalette.on-surface-variant;
-        wrap: word-wrap;
-        min-width: 0px;
     }
 
     if !root.stacked : HorizontalLayout {
@@ -1871,19 +1782,15 @@ component StepperRow inherits Rectangle {
             spacing: 2px;
             horizontal-stretch: 1;
 
-            Text {
+            WrapText {
                 text: root.label;
                 font-size: 16px;
                 color: MaterialPalette.on-surface;
-                wrap: word-wrap;
-                min-width: 0px;
             }
-            if root.subtitle != "": Text {
+            if root.subtitle != "": WrapText {
                 text: root.subtitle;
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
-                wrap: word-wrap;
-                min-width: 0px;
             }
         }
         VerticalLayout {
@@ -2417,11 +2324,9 @@ component TimeButton inherits Rectangle {
             horizontal-alignment: root.alignment;
             color: MaterialPalette.on-surface;
         }
-        Text {
+        WrapText {
             text: @tr("Hours · Minutes");
             font-size: 12px;
-            wrap: word-wrap;
-            min-width: 0px;
             horizontal-alignment: root.alignment;
             color: MaterialPalette.on-surface-variant;
         }
@@ -3780,13 +3685,11 @@ export component MainWindow inherits Window {
                             padding-bottom: 3.5px;
                             padding-left: 12px;
                             padding-right: 12px;
-                            Text {
+                            WrapText {
                                 text: root.streak-text.to-uppercase();
                                 font-size: 14px;
                                 font-weight: 700;
                                 letter-spacing: 1px;
-                                wrap: word-wrap;
-                                min-width: 0px;
                                 horizontal-alignment: center;
                                 color: MaterialPalette.primary;
                             }
@@ -3858,8 +3761,7 @@ export component MainWindow inherits Window {
                         }
 
                         Rectangle {
-                            // Grows when a long name wraps (like GTK's rows).
-                            height: max(64px, preset-row-layout.preferred-height);
+                            height: preset-row.height;
                             background: item.selected ? MaterialPalette.secondary-container
                                 : preset-row-touch.has-hover ? MaterialPalette.surface-container-high
                                 : transparent;
@@ -3881,14 +3783,7 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            preset-row-layout := HorizontalLayout {
-                                padding-top: 8px;
-                                padding-bottom: 8px;
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                spacing: 12px;
-                                alignment: stretch;
-
+                            preset-row := ListRow {
                                 DragHandle {
                                     data: root.preset-drag-data(item.uuid);
                                     changed dragging => {
@@ -3900,19 +3795,15 @@ export component MainWindow inherits Window {
                                     alignment: center;
                                     horizontal-stretch: 1;
 
-                                    Text {
+                                    WrapText {
                                         text: item.name;
-                                        wrap: word-wrap;
-                                        min-width: 0px;
                                         font-size: 16px;
                                         color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface;
                                     }
-                                    if item.subtitle != "" : Text {
+                                    if item.subtitle != "" : WrapText {
                                         text: item.subtitle;
                                         font-size: 12px;
                                         color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface-variant;
-                                        wrap: word-wrap;
-                                        min-width: 0px;
                                     }
                                 }
                             }
@@ -3957,36 +3848,23 @@ export component MainWindow inherits Window {
                     horizontal-alignment: left;
                 }
                 BoxedList {
-                    Rectangle {
-                        height: max(64px, cf-layout.preferred-height);
-                        cf-layout := HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 12px;
-                            alignment: stretch;
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                Text {
-                                    text: root.guided-name != ""
-                                        ? root.guided-name
-                                        : @tr("No file selected");
-                                    font-size: 16px;
-                                    color: MaterialPalette.on-surface;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
-                                }
-                                Text {
-                                    text: root.guided-subtitle != ""
-                                        ? root.guided-subtitle
-                                        : @tr("Tap Open File or pick from list below");
-                                    font-size: 13px;
-                                    color: MaterialPalette.on-surface-variant;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
-                                }
+                    ListRow {
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            WrapText {
+                                text: root.guided-name != ""
+                                    ? root.guided-name
+                                    : @tr("No file selected");
+                                font-size: 16px;
+                                color: MaterialPalette.on-surface;
+                            }
+                            WrapText {
+                                text: root.guided-subtitle != ""
+                                    ? root.guided-subtitle
+                                    : @tr("Tap Open File or pick from list below");
+                                font-size: 13px;
+                                color: MaterialPalette.on-surface-variant;
                             }
                         }
                     }
@@ -4027,7 +3905,7 @@ export component MainWindow inherits Window {
                             background: MaterialPalette.outline-variant;
                         }
                         Rectangle {
-                            height: max(64px, gf-layout.preferred-height);
+                            height: gf-row.height;
                             background: item.missing
                                 ? MaterialPalette.error-container
                                 : gf-touch.has-hover
@@ -4044,13 +3922,8 @@ export component MainWindow inherits Window {
                                     root.guided-file-tap(item.uuid);
                                 }
                             }
-                            gf-layout := HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: item.missing ? 4px : 16px;
-                                padding-top: 8px;
-                                padding-bottom: 8px;
-                                spacing: 12px;
-                                alignment: stretch;
+                            gf-row := ListRow {
+                                end-padding: item.missing ? 4px : 16px;
                                 DragHandle {
                                     data: root.preset-drag-data(item.uuid);
                                     changed dragging => {
@@ -4069,24 +3942,20 @@ export component MainWindow inherits Window {
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 1;
-                                    Text {
+                                    WrapText {
                                         text: item.name;
                                         font-size: 16px;
                                         color: item.missing
                                             ? MaterialPalette.on-error-container
                                             : MaterialPalette.on-surface;
-                                        wrap: word-wrap;
-                                        min-width: 0px;
                                     }
-                                    Text {
+                                    WrapText {
                                         text: item.subtitle;
                                         font-size: 12px;
                                         font-weight: item.missing ? 700 : 400;
                                         color: item.missing
                                             ? MaterialPalette.on-error-container
                                             : MaterialPalette.on-surface-variant;
-                                        wrap: word-wrap;
-                                        min-width: 0px;
                                     }
                                 }
                                 // The selected file, as the choosers mark theirs (#189).
@@ -4114,32 +3983,19 @@ export component MainWindow inherits Window {
                 // Empty state — same dim two-line row GTK shows
                 // inside the group when no file is starred yet.
                 if root.guided-files.length == 0 : BoxedList {
-                    Rectangle {
-                        height: max(64px, ns-layout.preferred-height);
-                        ns-layout := HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 12px;
-                            alignment: stretch;
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                Text {
-                                    text: @tr("No starred files");
-                                    font-size: 16px;
-                                    color: MaterialPalette.on-surface-variant;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
-                                }
-                                Text {
-                                    text: @tr("Tap Open File then Import File, or star a file in Manage Imports");
-                                    font-size: 13px;
-                                    color: MaterialPalette.on-surface-variant;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
-                                }
+                    ListRow {
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            WrapText {
+                                text: @tr("No starred files");
+                                font-size: 16px;
+                                color: MaterialPalette.on-surface-variant;
+                            }
+                            WrapText {
+                                text: @tr("Tap Open File then Import File, or star a file in Manage Imports");
+                                font-size: 13px;
+                                color: MaterialPalette.on-surface-variant;
                             }
                         }
                     }
@@ -4245,21 +4101,17 @@ export component MainWindow inherits Window {
             padding-top: root.status-bar-inset + root.header-bar-height;
             padding-bottom: root.nav-bar-height + root.bottom-bar-inset;
 
-            Text {
+            WrapText {
                 text: root.filter-has-active ? @tr("No Matching Sessions") : @tr("No Sessions Yet");
                 font-size: 22px;
                 horizontal-alignment: center;
                 color: MaterialPalette.on-surface;
-                wrap: word-wrap;
-                min-width: 0px;
             }
-            Text {
+            WrapText {
                 text: root.filter-has-active ? @tr("Try changing your filters.") : @tr("Start meditating to see your sessions here.");
                 font-size: 14px;
                 horizontal-alignment: center;
                 color: MaterialPalette.on-surface-variant;
-                wrap: word-wrap;
-                min-width: 0px;
             }
         }
 
@@ -4282,7 +4134,7 @@ export component MainWindow inherits Window {
                 if row.kind == LogRowKind.header : HorizontalLayout {
                     height: self.preferred-height;
                     spacing: 8px;
-                    Text {
+                    WrapText {
                         text: row.date-display;
                         font-size: 16px;
                         font-weight: 700;
@@ -4291,18 +4143,14 @@ export component MainWindow inherits Window {
                         max-width: max(0px, (parent.width - 8px) / 2);
                         vertical-alignment: center;
                         horizontal-alignment: left;
-                        wrap: word-wrap;
-                        min-width: 0px;
                     }
-                    Text {
+                    WrapText {
                         text: row.caption;
                         font-size: 12px;
                         color: MaterialPalette.on-surface-variant;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         horizontal-alignment: left;
-                        wrap: word-wrap;
-                        min-width: 0px;
                     }
                 }
 
@@ -4413,10 +4261,8 @@ export component MainWindow inherits Window {
                                                 background: card.label-color;
                                             }
                                         }
-                                        Text {
+                                        WrapText {
                                             text: row.card.label-name;
-                                            wrap: word-wrap;
-                                            min-width: 0px;
                                             font-size: 12px;
                                             font-weight: 600;
                                             color: card.label-color;
@@ -4426,10 +4272,8 @@ export component MainWindow inherits Window {
                             }
                             // Guided library file, mirroring
                             // GTK's dimmed caption line.
-                            if row.card.guided-name != "" : Text {
+                            if row.card.guided-name != "" : WrapText {
                                 text: row.card.guided-name;
-                                wrap: word-wrap;
-                                min-width: 0px;
                                 font-size: 12px;
                                 color: MaterialPalette.on-surface-variant;
                                 horizontal-alignment: left;
@@ -4443,7 +4287,7 @@ export component MainWindow inherits Window {
                             // word-wrap`; the card's
                             // 84 px floor keeps short notes
                             // visually balanced.
-                            Text {
+                            WrapText {
                                 text: row.card.note != ""
                                     ? row.card.note
                                     : @tr("No note added");
@@ -4452,8 +4296,6 @@ export component MainWindow inherits Window {
                                     ? MaterialPalette.on-surface
                                     : MaterialPalette.on-surface-variant;
                                 horizontal-alignment: left;
-                                wrap: word-wrap;
-                                min-width: 0px;
                             }
                         }
 
@@ -4555,22 +4397,18 @@ export component MainWindow inherits Window {
                             color: MaterialPalette.on-surface-variant;
                             horizontal-alignment: left;
                         }
-                        Text {
+                        WrapText {
                             text: root.stat-goal-progress;
                             font-size: 20px;
                             font-weight: 700;
                             color: MaterialPalette.on-surface;
                             horizontal-alignment: left;
-                            wrap: word-wrap;
-                            min-width: 0px;
                         }
-                        Text {
+                        WrapText {
                             text: root.stat-goal-sub;
                             font-size: 12px;
                             color: MaterialPalette.on-surface-variant;
                             horizontal-alignment: left;
-                            wrap: word-wrap;
-                            min-width: 0px;
                         }
                     }
                 }
@@ -4717,13 +4555,11 @@ export component MainWindow inherits Window {
                                             : MaterialPalette.on-surface;
                                         horizontal-alignment: left;
                                     }
-                                    Text {
+                                    WrapText {
                                         text: row.body;
                                         font-size: 13px;
                                         color: MaterialPalette.on-surface-variant;
                                         horizontal-alignment: left;
-                                        wrap: word-wrap;
-                                        min-width: 0px;
                                     }
                                 }
                             }
@@ -4989,22 +4825,18 @@ export component MainWindow inherits Window {
                                     spacing: 2px;
                                     horizontal-stretch: 1;
 
-                                    Text {
+                                    WrapText {
                                         text: row.name;
                                         font-size: 15px;
                                         font-weight: 700;
                                         color: MaterialPalette.on-surface;
                                         horizontal-alignment: left;
-                                        wrap: word-wrap;
-                                        min-width: 0px;
                                     }
-                                    Text {
+                                    WrapText {
                                         text: row.subtitle;
                                         font-size: 13px;
                                         color: MaterialPalette.on-surface-variant;
                                         horizontal-alignment: left;
-                                        wrap: word-wrap;
-                                        min-width: 0px;
                                     }
                                 }
                             }
@@ -5919,7 +5751,7 @@ export component MainWindow inherits Window {
                     }
 
                     Rectangle {
-                        height: max(64px, ib-row-layout.preferred-height);
+                        height: ib-row.height;
                         background: ib-row-touch.has-hover
                             ? MaterialPalette.surface-container-high
                             : transparent;
@@ -5934,31 +5766,21 @@ export component MainWindow inherits Window {
                             clicked => { root.interval-bell-edit(item.uuid); }
                         }
 
-                        ib-row-layout := HorizontalLayout {
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            padding-left: 16px;
-                            padding-right: 8px;
-                            spacing: 12px;
-                            alignment: stretch;
-
+                        ib-row := ListRow {
+                            end-padding: 8px;
                             VerticalLayout {
                                 alignment: center;
                                 horizontal-stretch: 1;
 
-                                Text {
+                                WrapText {
                                     text: item.title;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
                                     font-size: 16px;
                                     color: item.sensitive
                                         ? MaterialPalette.on-surface
                                         : MaterialPalette.on-surface-variant;
                                 }
-                                if item.sound != "" : Text {
+                                if item.sound != "" : WrapText {
                                     text: item.sound;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
                                     font-size: 12px;
                                     color: MaterialPalette.on-surface-variant;
                                 }
@@ -6274,13 +6096,11 @@ export component MainWindow inherits Window {
                     visible: root.end-note;
                     height: root.end-note ? self.preferred-height : 0px;
                     spacing: 6px;
-                    Text {
+                    WrapText {
                         text: @tr("Note (optional)");
                         font-size: 12px;
                         color: #ffffffaa;
                         horizontal-alignment: left;
-                        wrap: word-wrap;
-                        min-width: 0px;
                     }
                     running-note := NoteField {
                         dark: true;
@@ -6471,10 +6291,8 @@ export component MainWindow inherits Window {
                             spacing: 12px;
                             alignment: stretch;
 
-                            Text {
+                            WrapText {
                                 text: item.name;
-                                wrap: word-wrap;
-                                min-width: 0px;
                                 font-size: 16px;
                                 color: MaterialPalette.on-surface;
                                 vertical-alignment: center;
@@ -6772,10 +6590,8 @@ export component MainWindow inherits Window {
                             spacing: 12px;
                             alignment: stretch;
 
-                            Text {
+                            WrapText {
                                 text: item.name;
-                                wrap: word-wrap;
-                                min-width: 0px;
                                 font-size: 16px;
                                 color: MaterialPalette.on-surface;
                                 vertical-alignment: center;
@@ -6930,10 +6746,8 @@ export component MainWindow inherits Window {
                             spacing: 12px;
                             alignment: stretch;
 
-                            Text {
+                            WrapText {
                                 text: item.name;
-                                wrap: word-wrap;
-                                min-width: 0px;
                                 font-size: 16px;
                                 color: MaterialPalette.on-surface;
                                 vertical-alignment: center;
@@ -7091,14 +6905,12 @@ export component MainWindow inherits Window {
                 }
                 if root.ve-name-taken : Rectangle {
                     height: ve-name-hint.preferred-height + 8px;
-                    ve-name-hint := Text {
+                    ve-name-hint := WrapText {
                         x: 16px;
                         width: parent.width - 32px;
                         text: @tr("This name is already in use");
                         font-size: 12px;
                         color: MaterialPalette.error;
-                        wrap: word-wrap;
-                        min-width: 0px;
                     }
                 }
 
@@ -7416,8 +7228,7 @@ export component MainWindow inherits Window {
                     }
 
                     Rectangle {
-                        // Grows when a long name wraps (like GTK's rows).
-                        height: max(64px, pc-row-layout.preferred-height);
+                        height: pc-row.height;
                         background: pc-row-touch.has-hover
                             && root.preset-chooser-save-mode
                             ? MaterialPalette.surface-container-high
@@ -7455,14 +7266,7 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        pc-row-layout := HorizontalLayout {
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 12px;
-                            alignment: stretch;
-
+                        pc-row := ListRow {
                             // Star prefix (Manage mode) — LEFT of
                             // the title + vertically centred, like
                             // GTK's `add_prefix(star_button)`.
@@ -7503,17 +7307,13 @@ export component MainWindow inherits Window {
                             VerticalLayout {
                                 alignment: center;
                                 horizontal-stretch: 1;
-                                Text {
+                                WrapText {
                                     text: item.name;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
                                     font-size: 16px;
                                     color: MaterialPalette.on-surface;
                                 }
-                                if item.subtitle != "" : Text {
+                                if item.subtitle != "" : WrapText {
                                     text: item.subtitle;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
                                     font-size: 12px;
                                     color: MaterialPalette.on-surface-variant;
                                 }
@@ -7688,22 +7488,14 @@ export component MainWindow inherits Window {
                     }
 
                     Rectangle {
-                        // Grows when a long name wraps (like GTK's rows).
-                        height: max(64px, gm-row-layout.preferred-height);
+                        height: gm-row.height;
                         opacity: root.guided-manage-drag-index == idx ? 0.4 : 1.0;
                         RowDrop {
                             index: idx;
                             drag-index <=> root.guided-manage-drag-index;
                             moved(data) => { root.guided-manage-move(root.preset-drag-uuid(data), idx); }
                         }
-                        gm-row-layout := HorizontalLayout {
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 12px;
-                            alignment: stretch;
-
+                        gm-row := ListRow {
                             DragHandle {
                                 data: root.preset-drag-data(item.uuid);
                                 changed dragging => {
@@ -7740,14 +7532,12 @@ export component MainWindow inherits Window {
                             VerticalLayout {
                                 alignment: center;
                                 horizontal-stretch: 1;
-                                Text {
+                                WrapText {
                                     text: item.name;
                                     font-size: 16px;
                                     color: MaterialPalette.on-surface;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
                                 }
-                                if item.subtitle != "" : Text {
+                                if item.subtitle != "" : WrapText {
                                     text: item.subtitle;
                                     font-size: 12px;
                                     color: MaterialPalette.on-surface-variant;
@@ -7835,20 +7625,16 @@ export component MainWindow inherits Window {
                         colorize: MaterialPalette.outline-variant;
                     }
                 }
-                Text {
+                WrapText {
                     text: @tr("No local folder");
                     font-size: 24px;
                     horizontal-alignment: center;
-                    wrap: word-wrap;
-                    min-width: 0px;
                     color: MaterialPalette.on-surface;
                 }
-                Text {
+                WrapText {
                     text: @tr("Choose a folder of guided meditations. Meditate plays the files where they are and doesn't copy them. They stay on this phone and don't sync.");
                     font-size: 15px;
                     horizontal-alignment: center;
-                    wrap: word-wrap;
-                    min-width: 0px;
                     color: MaterialPalette.on-surface-variant;
                 }
                 HorizontalLayout {
@@ -7883,11 +7669,9 @@ export component MainWindow inherits Window {
                             title: root.local-title;
                             back => { root.local-back(); }
                         }
-                        if root.local-path != "" : Text {
+                        if root.local-path != "" : WrapText {
                             text: root.local-path;
                             font-size: 13px;
-                            wrap: word-wrap;
-                            min-width: 0px;
                             color: MaterialPalette.on-surface-variant;
                         }
                     }
@@ -7929,12 +7713,10 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         padding: 12px;
                         spacing: 8px;
-                        Text {
+                        WrapText {
                             text: @tr("Folder not reachable");
                             horizontal-stretch: 1;
                             vertical-alignment: center;
-                            wrap: word-wrap;
-                            min-width: 0px;
                             color: MaterialPalette.on-error-container;
                         }
                         TextButton {
@@ -7945,38 +7727,27 @@ export component MainWindow inherits Window {
                 }
 
                 if root.local-top : BoxedList {
-                    Rectangle {
-                        height: max(64px, lt-layout.preferred-height);
-                        lt-layout := HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 8px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 12px;
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                Text {
-                                    text: @tr("Folder");
-                                    font-size: 16px;
-                                    color: MaterialPalette.on-surface;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
-                                }
-                                Text {
-                                    text: root.local-folder-line;
-                                    font-size: 13px;
-                                    wrap: word-wrap;
-                                    min-width: 0px;
-                                    color: MaterialPalette.on-surface-variant;
-                                }
+                    ListRow {
+                        end-padding: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            WrapText {
+                                text: @tr("Folder");
+                                font-size: 16px;
+                                color: MaterialPalette.on-surface;
                             }
-                            VerticalLayout {
-                                alignment: center;
-                                TextButton {
-                                    text: @tr("Change");
-                                    clicked => { root.local-choose(); }
-                                }
+                            WrapText {
+                                text: root.local-folder-line;
+                                font-size: 13px;
+                                color: MaterialPalette.on-surface-variant;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            TextButton {
+                                text: @tr("Change");
+                                clicked => { root.local-choose(); }
                             }
                         }
                     }
@@ -8000,10 +7771,8 @@ export component MainWindow inherits Window {
                     selected(idx) => { root.local-sort-changed(idx); }
                 }
 
-                if root.local-rows.length == 0 : Text {
+                if root.local-rows.length == 0 : WrapText {
                     text: @tr("No audio files in this folder");
-                    wrap: word-wrap;
-                    min-width: 0px;
                     color: MaterialPalette.on-surface-variant;
                 }
 
@@ -8015,19 +7784,15 @@ export component MainWindow inherits Window {
                             background: MaterialPalette.outline-variant;
                         }
                         Rectangle {
-                            height: max(64px, lr-layout.preferred-height);
+                            height: lr-row.height;
                             background: lr-touch.has-hover
                                 ? MaterialPalette.surface-container-high
                                 : transparent;
                             lr-touch := TouchArea {
                                 clicked => { root.local-row-tap(row.is-folder, row.key); }
                             }
-                            lr-layout := HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: row.is-folder ? 12px : 4px;
-                                padding-top: 8px;
-                                padding-bottom: 8px;
-                                spacing: 14px;
+                            lr-row := ListRow {
+                                end-padding: row.is-folder ? 12px : 4px;
                                 if row.is-folder : VerticalLayout {
                                     alignment: center;
                                     Image {
@@ -8040,18 +7805,14 @@ export component MainWindow inherits Window {
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 1;
-                                    Text {
+                                    WrapText {
                                         text: row.title;
                                         font-size: 16px;
-                                        wrap: word-wrap;
-                                        min-width: 0px;
                                         color: MaterialPalette.on-surface;
                                     }
-                                    Text {
+                                    WrapText {
                                         text: row.subtitle;
                                         font-size: 13px;
-                                        wrap: word-wrap;
-                                        min-width: 0px;
                                         color: MaterialPalette.on-surface-variant;
                                     }
                                 }
@@ -8131,21 +7892,17 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.primary;
                 horizontal-alignment: left;
             }
-            Text {
+            WrapText {
                 text: @tr("Sync sessions, labels, and preferences between your devices via your own Nextcloud server.");
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
-                wrap: word-wrap;
-                min-width: 0px;
             }
-            Text {
+            WrapText {
                 text: @tr("Use the WebDAV address from Files > Files settings, and an app password from Personal settings > Security.");
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
-                wrap: word-wrap;
-                min-width: 0px;
             }
 
             TextField {
@@ -8165,13 +7922,11 @@ export component MainWindow inherits Window {
                 text <=> root.prefs-password;
             }
 
-            Text {
+            WrapText {
                 text: @tr("Stores URL and username locally; password goes to the Android Keystore. Leave the password blank to keep the stored one.");
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
-                wrap: word-wrap;
-                min-width: 0px;
             }
 
             HorizontalLayout {
@@ -8200,13 +7955,11 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.primary;
                 horizontal-alignment: left;
             }
-            Text {
+            WrapText {
                 text: @tr("Minutes per day: drives the ring on the Stats tab.");
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
-                wrap: word-wrap;
-                min-width: 0px;
             }
             BoxedList {
                 DurationRow {
@@ -8226,13 +7979,11 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.primary;
                 horizontal-alignment: left;
             }
-            Text {
+            WrapText {
                 text: @tr("If you have trouble with bells not playing, you can turn this option on. Bells then play on the alarm channel, which is the most reliable option.");
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
-                wrap: word-wrap;
-                min-width: 0px;
             }
             BoxedList {
                 SwitchRow {
@@ -8249,13 +8000,11 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.primary;
                 horizontal-alignment: left;
             }
-            Text {
+            WrapText {
                 text: @tr("Bluetooth devices fall asleep after 30 to 60 seconds of silence. Waking up, they swallow the start of a bell, short bells even entirely. The lead-in wakes them first with a soft noise; each device needs a different time for this. Wait 30 to 60 seconds before each test:\nNo bell: increase the length.\nNoise, then bell: decrease the length.\nOnly the bell: just right.");
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
-                wrap: word-wrap;
-                min-width: 0px;
             }
             BoxedList {
                 SwitchRow {
@@ -8304,13 +8053,11 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.primary;
                 horizontal-alignment: left;
             }
-            Text {
+            WrapText {
                 text: @tr("Export your session log to a CSV file, or restore from one.");
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
-                wrap: word-wrap;
-                min-width: 0px;
             }
             BoxedList {
                 DurationRow {
@@ -8354,13 +8101,11 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.primary;
                 horizontal-alignment: left;
             }
-            Text {
+            WrapText {
                 text: @tr("Accent colour: tinting for buttons, rings, and highlights.");
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
-                wrap: word-wrap;
-                min-width: 0px;
             }
             BoxedList {
                 Rectangle {
@@ -8409,13 +8154,11 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.primary;
                 horizontal-alignment: left;
             }
-            Text {
+            WrapText {
                 text: @tr("Turn the phone face down to pause, face up to continue. Shaking it finishes and saves the session. Each recognised gesture vibrates briefly. Only for meditation sitting or lying down: movement, as in walking meditation, sets it off.");
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
-                wrap: word-wrap;
-                min-width: 0px;
             }
             BoxedList {
                 SwitchRow {
@@ -8529,15 +8272,13 @@ export component MainWindow inherits Window {
 
                 diag-flick := Flickable {
                     content-height: diag-body.preferred-height + 24px;
-                    diag-body := Text {
+                    diag-body := WrapText {
                         x: 12px;
                         y: 12px;
                         width: parent.width - 24px;
                         text: root.diag-text;
                         font-size: 11px;
                         color: MaterialPalette.on-surface-variant;
-                        wrap: word-wrap;
-                        min-width: 0px;
                     }
                 }
             }
@@ -8583,15 +8324,13 @@ export component MainWindow inherits Window {
             spacing: 4px;
             alignment: stretch;
 
-            Text {
+            WrapText {
                 text: root.snackbar-text;
                 font-size: 14px;
                 color: MaterialPalette.inverse-on-surface;
                 vertical-alignment: center;
                 horizontal-alignment: left;
                 horizontal-stretch: 1;
-                wrap: word-wrap;
-                min-width: 0px;
             }
 
             if root.snackbar-action != "" : VerticalLayout {
@@ -8612,13 +8351,11 @@ export component MainWindow inherits Window {
         destructive: true;
         cancel => { root.modal = Modal.none; }
         confirm => { root.bell-delete-confirm(); }
-        Text {
+        WrapText {
             text: root.bell-delete-name;
             font-size: 16px;
             horizontal-alignment: center;
             color: MaterialPalette.on-surface;
-            wrap: word-wrap;
-            min-width: 0px;
         }
     }
 
@@ -8696,13 +8433,11 @@ export component MainWindow inherits Window {
         }
 
         // "Importing: <name> (m:ss)" on an import.
-        if root.name-dialog-subtitle != "" : Text {
+        if root.name-dialog-subtitle != "" : WrapText {
             text: root.name-dialog-subtitle;
             font-size: 13px;
             horizontal-alignment: center;
             color: MaterialPalette.on-surface-variant;
-            wrap: word-wrap;
-            min-width: 0px;
         }
 
         VerticalLayout {
@@ -8718,12 +8453,10 @@ export component MainWindow inherits Window {
                 enabled: !root.name-dialog-busy;
                 edited(text) => { root.name-dialog-changed(text); }
             }
-            if root.name-dialog-taken || root.name-dialog-failed : Text {
+            if root.name-dialog-taken || root.name-dialog-failed : WrapText {
                 text: root.name-dialog-taken ? @tr("This name is already in use") : Tr.save-failed();
                 font-size: 12px;
                 color: MaterialPalette.error;
-                wrap: word-wrap;
-                min-width: 0px;
             }
         }
 
@@ -8834,12 +8567,10 @@ export component MainWindow inherits Window {
         title: @tr("Remote data appears wiped");
         cancel => { root.modal = Modal.none; }
 
-        Text {
+        WrapText {
             text: @tr("The Nextcloud folder no longer contains any of the batches this device previously synced. Has the Meditate folder been deleted on the server?\n\nChoose how to recover:");
             font-size: 14px;
             color: MaterialPalette.on-surface-variant;
-            wrap: word-wrap;
-            min-width: 0px;
         }
 
         // Stacked, right-aligned: side by side they ran off the
@@ -8886,13 +8617,11 @@ export component MainWindow inherits Window {
         if root.sync-status-body != "" : Flickable {
             height: min(sync-status-text.preferred-height, 240px);
             content-height: sync-status-text.preferred-height;
-            sync-status-text := Text {
+            sync-status-text := WrapText {
                 width: parent.width;
                 text: root.sync-status-body;
                 font-size: 14px;
                 color: MaterialPalette.on-surface-variant;
-                wrap: word-wrap;
-                min-width: 0px;
             }
         }
 
@@ -8963,21 +8692,17 @@ export component MainWindow inherits Window {
         // prompt returns after the next sync.
         cancel => { root.modal = Modal.none; }
 
-        Text {
+        WrapText {
             text: Tr.conflict-body(
                 root.conflict-suffixed-name,
                 root.conflict-base-name);
             font-size: 14px;
             color: MaterialPalette.on-surface-variant;
-            wrap: word-wrap;
-            min-width: 0px;
         }
-        Text {
+        WrapText {
             text: Tr.conflict-count(root.conflict-session-count);
             font-size: 14px;
             color: MaterialPalette.on-surface-variant;
-            wrap: word-wrap;
-            min-width: 0px;
         }
 
         HorizontalLayout {
