@@ -286,47 +286,39 @@ impl StatsView {
     /// formatting stay here.
     fn render_insight(&self, key: meditate_core::insights::InsightKey) {
         use crate::i18n::{gettext, ngettext};
-        use meditate_core::insights::{HourBucket, InsightKey};
+        use meditate_core::insights::{HourBucket, InsightKey, StreakNote, Trend};
         let glyph = key.glyph();
         let accent = key.is_accent();
         let (title, body) = match &key {
-            InsightKey::CurrentStreak { days, is_record, best } => {
-                let body = if *is_record {
-                    ngettext("1 day, new record", "{n} days, new record", *days )
+            InsightKey::CurrentStreak { days, note } => {
+                let body = match note {
+                    StreakNote::Record => ngettext("1 day, new record", "{n} days, new record", *days)
+                        .replace("{n}", &days.to_string()),
+                    StreakNote::BestWas(best) => ngettext("1 day · best was {best}", "{n} days · best was {best}", *days)
                         .replace("{n}", &days.to_string())
-                } else if *best > *days {
-                    ngettext(
-                        "1 day · best was {best}",
-                        "{n} days · best was {best}",
-                        *days ,
-                    )
-                        .replace("{n}", &days.to_string())
-                        .replace("{best}", &best.to_string())
-                } else {
-                    gettext("1 day · keep going")
+                        .replace("{best}", &best.to_string()),
+                    StreakNote::KeepGoing => gettext("1 day · keep going"),
                 };
                 (gettext("Current streak"), body)
             }
-            InsightKey::WeekOverWeek { pct, this_secs, last_secs } => {
-                let template = if *pct >= 0 {
-                    gettext("{pct}% up vs last week ({this} vs {last})")
-                } else {
-                    gettext("{pct}% down vs last week ({this} vs {last})")
+            InsightKey::WeekOverWeek { trend, pct, this_secs, last_secs } => {
+                let template = match trend {
+                    Trend::Up => gettext("{pct}% up vs last week ({this} vs {last})"),
+                    Trend::Down => gettext("{pct}% down vs last week ({this} vs {last})"),
                 };
                 let body = template
-                    .replace("{pct}", &pct.abs().to_string())
+                    .replace("{pct}", &pct.to_string())
                     .replace("{this}", &format_hm_secs(*this_secs))
                     .replace("{last}", &format_hm_secs(*last_secs));
                 (gettext("This week's practice"), body)
             }
-            InsightKey::ThirtyDayTrend { pct, this_secs, last_secs } => {
-                let title = if *pct >= 0 {
-                    gettext("Practising more")
-                } else {
-                    gettext("Practising less")
+            InsightKey::ThirtyDayTrend { trend, pct, this_secs, last_secs } => {
+                let title = match trend {
+                    Trend::Up => gettext("Practising more"),
+                    Trend::Down => gettext("Practising less"),
                 };
                 let body = gettext("{pct}% vs the 30 days before ({this} vs {last})")
-                    .replace("{pct}", &format!("{pct:+}"))
+                    .replace("{pct}", &format!("{}{pct}", trend.sign()))
                     .replace("{this}", &format_hm_secs(*this_secs))
                     .replace("{last}", &format_hm_secs(*last_secs));
                 (title, body)
@@ -479,17 +471,13 @@ impl StatsView {
 
     fn reload_mini_stats(&self, page: &meditate_core::insights::StatsPage) {
         let (streak, total, sessions) = (page.input.best_streak, page.total_secs, page.input.session_count);
-        self.mini_streak_value.set_label(
-            &if streak == 0 {
-                "–".to_string()
-            } else {
-                crate::format::days_text(streak)
-            }
-        );
+        use meditate_core::format::{mini_stat_value, MiniStatValue, NO_DATA};
+        self.mini_streak_value.set_label(&match mini_stat_value(streak.into()) {
+            MiniStatValue::NoData => NO_DATA.to_string(),
+            MiniStatValue::Value(_) => crate::format::days_text(streak),
+        });
         self.mini_total_value.set_label(&format_hm_compact(total));
-        self.mini_sessions_value.set_label(
-            &meditate_core::format::mini_stat_or_dash(sessions),
-        );
+        self.mini_sessions_value.set_label(&mini_stat_value(sessions).text(crate::format::thousands_separator()));
     }
 
     fn reload_label_totals(&self, totals: Vec<(String, i64, i64)>) {

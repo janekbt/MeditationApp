@@ -351,7 +351,7 @@ fn bell_title(bell: &IntervalBell) -> String {
     let key = meditate_core::bells::bell_title_key(bell);
     let (BellTitleKey::Every { time, .. } | BellTitleKey::At { time } | BellTitleKey::BeforeEnd { time }) = key;
     let (n, count) = (time.number().to_string(), time.number());
-    let mut title = match (key, time.unit) {
+    let title = match (key, time.unit) {
         (BellTitleKey::Every { .. }, Min) =>
             ngettext("Every 1 min", "Every {n} min", count).replace("{n}", &n),
         (BellTitleKey::Every { .. }, Sec) =>
@@ -365,15 +365,17 @@ fn bell_title(bell: &IntervalBell) -> String {
         (BellTitleKey::BeforeEnd { .. }, Sec) =>
             ngettext("1 s before end", "{n} s before end", count).replace("{n}", &n),
     };
-    if let BellTitleKey::Every { jitter, step, .. } = key {
-        if let Some(j) = jitter {
-            title.push_str(&format!(" ±{}", bell_time_text(j)));
-        }
-        if let Some(s) = step {
-            title.push_str(&format!(", +{}", bell_time_text(s)));
-        }
-    }
-    title
+    let BellTitleKey::Every { jitter, step, .. } = key else { return title };
+    let template = match (jitter, step) {
+        (None, None) => return title,
+        (Some(_), None) => gettext("{every} ±{jitter}"),
+        (None, Some(_)) => gettext("{every}, +{step}"),
+        (Some(_), Some(_)) => gettext("{every} ±{jitter}, +{step}"),
+    };
+    template
+        .replace("{jitter}", &jitter.map(bell_time_text).unwrap_or_default())
+        .replace("{step}", &step.map(bell_time_text).unwrap_or_default())
+        .replace("{every}", &title)
 }
 
 /// "5 min" or "30 s".
@@ -847,6 +849,7 @@ mod tests {
             "Every 120 s ±1 min, +5 s"
         );
         assert_eq!(bell_title(&b(IntervalBellKind::Interval, s(45), NONE, NONE)), "Every 45 s");
+        assert_eq!(bell_title(&b(IntervalBellKind::Interval, m(9), NONE, s(30))), "Every 9 min, +30 s");
         assert_eq!(bell_title(&b(IntervalBellKind::Interval, m(9), s(30), NONE)), "Every 9 min ±30 s");
     }
 

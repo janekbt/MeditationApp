@@ -132,6 +132,7 @@ mod imp {
 
         fn startup(&self) {
             self.parent_startup();
+            crate::format::read_clock_format();
 
             // Open (or create) the SQLite database in the user data directory.
             let db_path = glib::user_data_dir()

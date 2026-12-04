@@ -322,7 +322,7 @@ fn build_card(
         .halign(gtk::Align::Start)
         .build();
     let time_label = gtk::Label::builder()
-        .label(format_time_of_day(session.start_time))
+        .label(meditate_core::format::time_of_day_text(session.start_time, crate::format::clock_format()))
         .css_classes(["log-time", "numeric"])
         .halign(gtk::Align::Start)
         .build();
@@ -527,10 +527,6 @@ fn date_group_display(unix_secs: i64) -> String {
             crate::format::short_date(&dt, kind == DateGroupKey::EarlierYearOther)
         }
     }
-}
-
-fn format_time_of_day(unix_secs: i64) -> String {
-    meditate_core::format::format_time_of_day(unix_secs)
 }
 
 fn section_caption_text(count: u32, total_secs: i64) -> String {
@@ -842,6 +838,16 @@ impl LogView {
             .build();
         time_group.add(&date_row);
         time_group.add(&time_hours_spin);
+        // The hour runs 0 to 23 and reads like the Log's times: "2 PM".
+        // Text it can't read keeps the hour.
+        time_hours_spin.connect_output(|spin| {
+            spin.set_text(&crate::format::clock_format().hour_text(spin.value() as u8));
+            true
+        });
+        time_hours_spin.connect_input(|spin| {
+            let hour = crate::format::clock_format().parse_hour(&spin.text(), spin.value() as u8);
+            Some(Ok(hour.map_or(spin.value(), f64::from)))
+        });
         time_group.add(&time_minutes_spin);
 
         let label_group = adw::PreferencesGroup::new();
@@ -1000,6 +1006,9 @@ impl LogView {
                 ) else {
                     return;
                 };
+                // Text still being typed counts.
+                time_hours_spin.update();
+                time_minutes_spin.update();
                 let cal_date = calendar.date();
                 let start_time = chrono::NaiveDate::from_ymd_opt(
                     cal_date.year(), cal_date.month() as u32, cal_date.day_of_month() as u32,

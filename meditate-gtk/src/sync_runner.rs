@@ -60,8 +60,7 @@ mod tests {
     #[test]
     fn a_missing_password_shows_in_the_status() {
         let src = read("src/window/imp.rs");
-        assert!(src.contains("SyncIndicatorState::NeedsPassword => {"));
-        assert!(src.contains("gettext(\"No password saved\")"));
+        assert!(src.contains("SyncIndicatorState::NeedsPassword => (gettext(\"No password saved\"), String::new()),"));
     }
 
     /// Save kept an empty password field even with nothing stored for a

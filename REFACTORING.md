@@ -44,7 +44,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); guided-choice (#480, #372's guided delete, #531, batch II); local-folder-job (#371, #481, #439, #532, batch JJ, bug #391) | JJ |
 | [x] | P8. Sync core | done: sync-redesign, sync-files, sync-requests (#254, #255, #258, #261, bugs #263 and #268, batch Q) | W, Q |
 | [x] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part), count-and-minutes (#295, #296), log-sections (#329, #236, #496, the grouping half of #433), log-writes (#334, #335), log-filter (#330), log-feed (#457, the Log half of #398), stats-chart (#456) | T |
-| [ ] | P10. Typed texts and values | done: typed-codes (#222, #431); open: #301, #482 | T |
+| [x] | P10. Typed texts and values | done: typed-codes (#222, #431), typed-texts (#301, #482) | T |
 | [ ] | P11. Startup | #228, #336, #419, #483 | bugs #246, #490, #351 |
 | [ ] | P12. Android screens (Slint) | #453, #454, #546, #458, #459, #460, #461, #464, #467, #469, #471, #404, #417 | GG, T, LL |
 | [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #438, #441, #442 | FF, KK |
@@ -235,12 +235,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: `labels.rs:24-27` (`label_active_from_db` is `read_bool(db, key, mode == Guided)` by hand); `goal.rs:35-40` (also never clamps to `DAILY_GOAL_MAX`); `format.rs:633-646` (`prep_plan_from_db`/`parse_prep_secs`, repeated by gtk `timer/imp.rs:3249-3254` and android `ui.rs:3765-3769`); `settings_keys.rs:19-131`, ten per-mode key functions with the same three-arm match, and seven distinctness tests (391-570) where one test over all keys would also catch cross-family collisions; `set_last_mode` (302-307) and `guided::remember_guided` (47-54) share "write `sync_state` only if changed".
 - Fix: the existing readers everywhere; a `prep_secs_from_db`; one key table per suffix; `Database::set_sync_state` skips equal values itself. Related: #281 (key constants for the bell family).
 
-#### #301 One decision, a different output per app
-- Related: #482 (insights, streak dash, sync tone).
-- `mini_stat_or_dash` (GTK) and `mini_stat_value` (Android) (`format.rs:430-444`): Android groups digits, GTK doesn't. `format_time_of_day` (GTK, 24 h only) and `time_of_day_key` (Android, follows the 12/24 h setting) (674-692).
-- `InsightKey::glyph` (`insights.rs:135-152`) says it keeps the icons portable, but Android has its own `insight_icon` (`ui.rs`, a Slint `InsightIcon`).
-- Fix: GTK renders the typed keys and the string helpers go; `is_savable_name(s, taken) -> bool`; say in the glyph doc it is GTK-only.
-
 #### #302 The diagnostics log
 - Where: `diag.rs:168-187` reads the whole log into one `String` per line on every start, even when no trim is needed, and writes 2000 lines unbuffered when it trims; `log` (100-109) makes five or six write calls per line.
 - Fix: `read_to_string`, find the start of the last 2000 lines, one `write_all` (fixes #307); `format!` the line and one `write_all`.
@@ -335,7 +329,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `window/imp.rs:673-682`: the running page prunes the stack with a hard-coded tag list (`"setup-session" | "setup-bells" | "interval-bells"`); mark the pages where they are built.
 - Box Breath: each frame computes `phase_at` twice and sets three labels with `gettext` even when unchanged (411-463, 497-534); the pattern is kept twice (`pattern_cell`, `pattern_for_tick`, 407-409, 493); the stopwatch target is computed twice (355, 526).
 - The bell ring's 250 ms timer keeps running unmapped and after Stop (`fn bell_ring`'s `refresh`).
-- Stats: `cells_built` (47) is `contrib_cells.is_empty()`; the heatmap formats five class names per cell per reload; a `while first_child` loop on `chart_container` where `remove_all()` exists; the progress clamped twice; the best-streak dash by hand (also Android, see #301). (The month list, `max_snap`, `chart_h` and the insight and label loops went in stats-reads.)
+- Stats: `cells_built` (47) is `contrib_cells.is_empty()`; the heatmap formats five class names per cell per reload; a `while first_child` loop on `chart_container` where `remove_all()` exists; the progress clamped twice. (The month list, `max_snap`, `chart_h` and the insight and label loops went in stats-reads.)
 - "Sync Now" (`window/imp.rs:726-729`, Android `ui.rs:9734`) clears refused uploads then syncs in both apps: one core `retry_now()` returning `Result`.
 - The Stats icon is set in code (80-82) and in `window.blp:144`; `switcher_bar` is an unread template child; `imp::add_toast` vs `toast_overlay` directly (1052, `mod.rs:27`); `ObjectSubclassIsExt` imported inside 17 methods; `gdk::Display::default()` twice (`application.rs:209, 217`).
 - Pass-throughs to core: `log/imp.rs:650, 677`, `stats/imp.rs:582`, `db/mod.rs:377`.
@@ -450,12 +444,12 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Fix: a page enum or back stack, as `Modal` already is.
 
 #### #405 Smaller ones
-- Related: #482 (the preset subtitle as typed parts); the `local:` key is core `GuidedPick::key` since guided-choice (2026-11-28).
+- The `local:` key is core `GuidedPick::key` since guided-choice (2026-11-28).
 - Related: #58 (the dead `let _` lines, listed earlier), #85 (`validate_label_name`, `bell_name_taken`).
 - Dead: `let _ = current_mode.get();` (5241), `let _ = weak.clone();` (5421, 5460, 5518, 5595, 5624, and past 5627), with `weak` captured only for it (5410, 5511).
 - Misplaced docs: `try_widget_deep_link`'s on `close_modal` (885-905), "Snapshot of an in-flight session" alone (582-586), `present_guided_import_dialog`'s on `insert_bell_sound_import` (1613-1617), `delete_label_impact_text`'s on `check_label_conflicts` (3301-3306). Stale: "is_syncing is hard-false" (1929-1938), "i18n isn't wired" (2008-2013), "persistence lands when settings wiring arrives" (4296-4298), "Timer keeps its value in-memory only" (4305-4307), "Guided still gated .. phase 5" (4459-4461), the i18n comment above the clock code (4234-4240).
 - `current_mode` (78 uses) mirrors `ui.setup-mode`, and the action tap reads both (4463, 4524): check whether the cell can go.
-- `ticked_pattern_uuid` copied inline (4151-4156); `push_session_length_to_ui` copied (4441-4445); `refresh_setup_label_name` copied (2791-2796); the `hm(secs)` closure three times (2152, 2340, 2401); `ClockFormat::parse` twice (4247, 4257); `Local::now().date_naive()` (3558-3565) for `today_local()`; `bell_name_taken` is `bell_sound_name_taken(n, "")` (1660, 4104).
+- `ticked_pattern_uuid` copied inline (4151-4156); `push_session_length_to_ui` copied (4441-4445); `refresh_setup_label_name` copied (2791-2796); the `hm(secs)` closure three times (2152, 2340, 2401); `Local::now().date_naive()` (3558-3565) for `today_local()`; `bell_name_taken` is `bell_sound_name_taken(n, "")` (1660, 4104).
 - `type Slot<T>` (1607) exists but about 14 places spell out `Rc<RefCell<Option<..>>>`; `Rc<RefCell<Vec<(i64, Session)>>>` 11 times; redundant braces (4308-4312 and others); `now_since_epoch` (500-514) is a misnamed wrapper of `boot_time_now`; `presets_supported` (681) a pass-through.
 - For slice 18: `preset_subtitle` (725-778) repeats GTK's label lookup and pattern text; the chart's month parse from ISO strings (2285-2288) is GTK's `stats/imp.rs:709`.
 
@@ -513,7 +507,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `day_header` (212-221) converts "now" per section; `local_date` uses `.earliest()` where core uses `.single()`. (The grouping went to core's `log_days` in log-sections.)
 - `tree_folder_name` (929-950) is a third percent-decoder (core `sync/webdav.rs:440`) guessing a name Kotlin could write from `DocumentFile.fromTreeUri(..).name`.
 - `remove_stale_import_files` (955-964) hard-codes the three prefixes of `guided.rs:37-44` and Kotlin; a subfolder per run wiped at startup would need none (#435).
-- `month_day_count` (247-257) where chrono has `num_days_in_month()`; `arc_param` is a closure called once (1157-1168); `group_digits` overflows on `i64::MIN` (432, `unsigned_abs`).
+- `month_day_count` (247-257) where chrono has `num_days_in_month()`; `arc_param` is a closure called once (1157-1168).
 - `void_tap` computes `media_status` for every code (136-149); `media_tap`/`void_tap` allocate a Vec for a `contains`.
 - Stale docs: the module header (9-11: auto-finalise, no Add time), `Guided` "placeholder until phase 5" (29-31), `Active` holding Overtime transiently (456-461), `is_active` "Running OR Paused" (570-574), `stop` and a Done screen (642-649), "four-state" `AppState`, "Restart" in `toggle` (601).
 
@@ -634,10 +628,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 ### Slice 18: across apps, logic in both shells that belongs in core (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high, asked for places where the apps decide the same thing differently); every item re-checked against the code. `gtk` is `meditate-gtk/src/`, `android` is `meditate-android/src/`. Only items earlier slices didn't have, or a deeper form of one. Ordered by gain.
-
-#### #482 Composed texts as typed parts
-- Where: core hands typed keys, and each app rebuilds the same composition around them. Preset subtitle: gtk `preset_subtitle.rs:22-69` and android `ui.rs:725-778` line for line (order, the `in-hold-out-hold` text, the label lookup, the bell count, the " · " join). Interval bell title: gtk `bells.rs:383-421` and android `ui.rs:3989-4020`, the jitter and step suffix glued as `" ±"`, `", +"`, so translators can't reorder it. Import question: gtk `preferences.rs:751-774`, android `ui.rs:10149-10168`. Stats insights: the streak choice (record, best was, keep going) and up or down from `pct >= 0` in gtk `stats/imp.rs:298-337` and android `ui.rs:2398-2440`, a third time for the icon (2370-2385); the "keep going" arm relies on `is_record` meaning one day. The streak tile's dash by hand (gtk `stats/imp.rs:517-522`, android `ui.rs:2052-2057`) next to `mini_stat_or_dash`. The sync tone: `OkNoTs` is neutral in GTK (`window/imp.rs:812-848`) and a primary check on Android (`ui.rs:1950-1964`); both compute `now - ts` before `synced_ago_key`.
-- Fix: core returns ordered parts (the pattern `session_summary` already uses), `StreakNote` and `Trend` in `InsightKey`, a streak `MiniStatValue`, `SyncIndicatorState::tone()`; each app maps leaves to text, one translatable template per sentence. About 150 lines written twice. Related: #405 (its slice 18 note), #301.
 
 #### #483 Startup in core
 - Where: open, seed non-audio rows, seed the bundled bells, `finalize_session_in_progress` with its Undo toast, `remove_orphan_files` and the log lines are written in gtk `application.rs:137-197` with `db/mod.rs:405-420` and android `ui.rs:10479-10584`. They drift: a failed seed fails the whole open on Linux and is only logged on Android (#490); the seed order differs.

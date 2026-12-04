@@ -28,9 +28,9 @@ pub enum SyncIndicatorState {
     /// At least one sync succeeded. `ts` is the Unix timestamp of
     /// the last success — fed to `synced_ago_key` for the tooltip.
     OkWithTs(i64),
-    /// Account configured, but no sync has completed yet. Shown in
-    /// neutral foreground to avoid a blank period between
-    /// "save credentials" and "first sync".
+    /// Account configured, but no sync has completed yet: neutral
+    /// sync arrows, so there is no blank between saving the account
+    /// and the first sync.
     OkNoTs,
     /// Sync works, but these audio files weren't synced (not uploaded,
     /// or too large to download); automatic syncs skip them until the
@@ -183,9 +183,51 @@ pub fn status_buttons(state: &SyncIndicatorState) -> &'static [StatusButton] {
     }
 }
 
+/// What the sync symbol shows; each app draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncTone {
+    Hidden,
+    /// A sync runs: the spinner.
+    Busy,
+    Warning,
+    /// The last sync succeeded: the check.
+    Success,
+    /// Set up, no sync finished yet: neutral sync arrows, no check.
+    Waiting,
+}
+
+impl SyncIndicatorState {
+    pub fn tone(&self) -> SyncTone {
+        match self {
+            Self::Hidden => SyncTone::Hidden,
+            Self::Syncing => SyncTone::Busy,
+            Self::Error { .. } | Self::NotSynced(_) | Self::NeedsPassword => SyncTone::Warning,
+            Self::OkWithTs(_) => SyncTone::Success,
+            Self::OkNoTs => SyncTone::Waiting,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sync_symbol_claims_success_only_after_a_sync() {
+        use SyncIndicatorState as S;
+        let refusal = crate::sync::uploads::SyncRefusal::ServerFull;
+        for (state, tone) in [
+            (S::Hidden, SyncTone::Hidden),
+            (S::Syncing, SyncTone::Busy),
+            (S::Error { reason: None, data_lost: false }, SyncTone::Warning),
+            (S::NotSynced(vec![NotSynced { name: "a.ogg".into(), reason: refusal }]), SyncTone::Warning),
+            (S::NeedsPassword, SyncTone::Warning),
+            (S::OkWithTs(1), SyncTone::Success),
+            (S::OkNoTs, SyncTone::Waiting),
+        ] {
+            assert_eq!(state.tone(), tone, "{state:?}");
+        }
+    }
 
     #[test]
     fn refused_uploads_show_by_name_until_retried() {

@@ -37,15 +37,17 @@ object MeditateAbout {
         java.util.Locale.getDefault().toLanguageTag() ?: "en"
 
     /// "24" when the system uses 24-hour time, else
-    /// "12|<AM>|<PM>" with the locale's day-period markers —
-    /// the Rust side renders log-card times accordingly.
+    /// "12|<AM>|<PM>|<pattern>" with the locale's day-period markers
+    /// and its 12-hour pattern ("h:mm a", "ah:mm"), which says where
+    /// the marker goes; the Rust side renders times accordingly.
     @JvmStatic
     fun timeFormat(context: Context): String = try {
         if (android.text.format.DateFormat.is24HourFormat(context)) {
             "24"
         } else {
             val sym = java.text.DateFormatSymbols.getInstance()
-            "12|" + sym.amPmStrings[0] + "|" + sym.amPmStrings[1]
+            val pattern = android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "hma")
+            "12|" + sym.amPmStrings[0] + "|" + sym.amPmStrings[1] + "|" + pattern
         }
     } catch (e: Exception) {
         Log.w(TAG, "timeFormat failed: $e")

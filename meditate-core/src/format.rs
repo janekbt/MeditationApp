@@ -8,7 +8,7 @@
 //!     below are the i18n-clean route for anything that has
 //!     translatable copy.
 //!   - **Typed translatable keys** (`HmKey`, `StreakKey`,
-//!     `SyncedAgoKey`, `BellTitleKey`, `TimingKey`,
+//!     `SyncedAgoKey`, `BellTitleKey`, `PresetSubtitlePart`,
 //!     `DateGroupKey`, …) — every helper that produces user-visible
 //!     text returns a typed enum capturing every choice the shell
 //!     needs to render; the shell maps each variant to its
@@ -360,14 +360,7 @@ pub fn log_edit_duration_secs(original_secs: Option<u32>, hours: i64, minutes: i
     (secs > 0).then_some(secs)
 }
 
-/// Mini-stat value display: render zero as an en-dash (typographic
-/// "no data" marker), otherwise the integer as a string. Used by
-/// the Stats view's mini-stat tiles where an empty week shouldn't
-/// read as a flat "0".
-/// Typed mini-stat tile value so shells can render locale digit
-/// grouping (and, later, an accessible "no data" instead of the
-/// dash glyph). `mini_stat_or_dash` remains the plain fallback
-/// renderer (GTK uses it today).
+/// A Stats tile's count: nothing to count shows a dash, not a flat "0".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MiniStatValue {
     NoData,
@@ -382,12 +375,34 @@ pub fn mini_stat_value(n: i64) -> MiniStatValue {
     }
 }
 
-pub fn mini_stat_or_dash(value: i64) -> String {
-    if value == 0 {
-        "–".to_string()
-    } else {
-        value.to_string()
+/// What a Stats tile shows when there is nothing to count.
+pub const NO_DATA: &str = "–";
+
+impl MiniStatValue {
+    /// The dash, or the count grouped with the locale's separator `sep`.
+    pub fn text(self, sep: &str) -> String {
+        match self {
+            Self::NoData => NO_DATA.into(),
+            Self::Value(n) => group_digits(n, sep),
+        }
     }
+}
+
+/// Group an integer's digits with the locale separator
+/// ("2875" → "2.875" for de). Empty separator = no grouping.
+pub fn group_digits(n: i64, sep: &str) -> String {
+    let raw = n.unsigned_abs().to_string();
+    let mut out = String::with_capacity(raw.len() + 4);
+    if n < 0 {
+        out.push('-');
+    }
+    for (i, c) in raw.chars().enumerate() {
+        if i > 0 && (raw.len() - i) % 3 == 0 {
+            out.push_str(sep);
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// "Synced N ago" granularity bucket. Step boundaries: under a
@@ -420,88 +435,37 @@ pub fn synced_ago_key(secs_ago: i64) -> SyncedAgoKey {
     }
 }
 
-/// What the box-breath running session ends on after one cycle wrap:
-/// keep going as a stopwatch, or stop when a target duration is hit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoxBreathAfter {
-    Stopwatch,
-    Duration { mins: u32 },
-}
-
-/// Timing-part decision for the preset-row subtitle. The shell renders
-/// each variant via its translator + the parameters carried alongside.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimingKey {
-    Stopwatch,
-    Duration {
-        mins: u32,
-    },
-    BoxBreath {
-        inhale_secs: u32,
-        hold_full_secs: u32,
-        exhale_secs: u32,
-        hold_empty_secs: u32,
-        after: BoxBreathAfter,
-    },
-}
-
-/// Structural decomposition of a preset-row subtitle. Caller stitches
-/// the localized timing chip + the resolved label name (looked up by
-/// `label_uuid` against the caller's name table) + the localized
-/// bells chip with its own separator (the GTK shell uses
-/// `" · "`).
+/// One part of a preset row's subtitle, in the order shown; the apps
+/// translate each and join them with " · ".
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PresetSubtitleParts {
-    pub timing: TimingKey,
-    /// `Some(uuid)` when the preset has the label expander enabled
-    /// AND a label UUID pinned. The shell looks up the name from its
-    /// own label table; resolution failures (uuid missing from the
-    /// table, e.g. label was deleted) collapse to no label part in
-    /// the rendered subtitle.
-    pub label_uuid: Option<crate::db::LabelUuid>,
-    /// Bells that ring; 0 shows no chip.
-    pub bells: usize,
+pub enum PresetSubtitlePart {
+    Stopwatch,
+    Minutes(u32),
+    /// The Box Breath phase lengths, "4-7-8-0".
+    Breath(String),
+    Label(String),
+    /// Bells that ring; never 0.
+    Bells(usize),
 }
 
-/// Decompose the preset's `config_json` blob into the structural
-/// decisions the shell needs to render the row's subtitle. Returns
-/// `None` on JSON parse failure (the row is corrupt, the GTK shell
-/// renders an empty subtitle in that case).
-pub fn preset_subtitle_parts(config_json: &str) -> Option<PresetSubtitleParts> {
+/// A preset row's subtitle: the timing, the label if it still exists
+/// in `label_names` (uuid to name), the bells that ring. `None` when
+/// the preset can't be read.
+pub fn preset_subtitle(config_json: &str, label_names: &std::collections::HashMap<String, String>) -> Option<Vec<PresetSubtitlePart>> {
     use crate::preset_config::{PresetConfig, PresetTiming};
+    use PresetSubtitlePart::*;
     let cfg = PresetConfig::from_json(config_json).ok()?;
-
-    let timing = match cfg.timing {
-        PresetTiming::Timer { stopwatch: true, .. } => TimingKey::Stopwatch,
-        PresetTiming::Timer { stopwatch: false, duration_secs } => TimingKey::Duration {
-            mins: duration_secs / 60,
-        },
-        PresetTiming::BoxBreath {
-            stopwatch,
-            inhale_secs,
-            hold_full_secs,
-            exhale_secs,
-            hold_empty_secs,
-            duration_secs,
-        } => TimingKey::BoxBreath {
-            inhale_secs,
-            hold_full_secs,
-            exhale_secs,
-            hold_empty_secs,
-            after: if stopwatch {
-                BoxBreathAfter::Stopwatch
-            } else {
-                BoxBreathAfter::Duration { mins: duration_secs / 60 }
-            },
-        },
+    let length = |stopwatch: bool, secs: u32| if stopwatch { Stopwatch } else { Minutes(secs / 60) };
+    let mut parts = match cfg.timing {
+        PresetTiming::Timer { stopwatch, duration_secs } => vec![length(stopwatch, duration_secs)],
+        PresetTiming::BoxBreath { stopwatch, inhale_secs, hold_full_secs, exhale_secs, hold_empty_secs, duration_secs } => vec![
+            Breath(format!("{inhale_secs}-{hold_full_secs}-{exhale_secs}-{hold_empty_secs}")),
+            length(stopwatch, duration_secs),
+        ],
     };
-
-    let label_uuid = if cfg.label.enabled {
-        cfg.label.uuid.clone()
-    } else {
-        None
-    };
-
+    if let Some(name) = cfg.label.uuid.as_ref().filter(|_| cfg.label.enabled).and_then(|u| label_names.get(u.as_str())) {
+        parts.push(Label(name.clone()));
+    }
     // Only bells that ring count; Box Breath rings no interval bells.
     let bells = match cfg.timing {
         PresetTiming::Timer { stopwatch, duration_secs } if cfg.interval_bells.enabled => {
@@ -517,12 +481,10 @@ pub fn preset_subtitle_parts(config_json: &str) -> Option<PresetSubtitleParts> {
         }
         _ => 0,
     };
-
-    Some(PresetSubtitleParts {
-        timing,
-        label_uuid,
-        bells,
-    })
+    if bells > 0 {
+        parts.push(Bells(bells));
+    }
+    Some(parts)
 }
 
 /// Bounds + default for the preparation-time silence in seconds.
@@ -590,20 +552,15 @@ pub fn date_group_key(unix_secs: i64) -> String {
         .unwrap_or_default()
 }
 
-/// Local `HH:MM` of a unix timestamp. 24-hour, locale-independent
-/// (no AM/PM); shells that want 12-hour rendering should derive it
-/// from their native datetime formatter.
-/// Local wall-clock time of day as a typed key, so each shell can
-/// render the user's clock convention (Android honours the system
-/// 12/24-hour setting; GTK currently renders 24-hour via
-/// `format_time_of_day`). `None` on out-of-range timestamps.
+/// Local wall-clock time of day, which each app shows in the
+/// device's clock convention. `None` on out-of-range timestamps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeOfDayKey {
     pub hour: u8,
     pub minute: u8,
 }
 
-pub fn time_of_day_key(unix_secs: i64) -> Option<TimeOfDayKey> {
+fn time_of_day_key(unix_secs: i64) -> Option<TimeOfDayKey> {
     use chrono::{TimeZone, Timelike};
     chrono::Local
         .timestamp_opt(unix_secs, 0)
@@ -614,13 +571,111 @@ pub fn time_of_day_key(unix_secs: i64) -> Option<TimeOfDayKey> {
         })
 }
 
-pub fn format_time_of_day(unix_secs: i64) -> String {
-    use chrono::TimeZone;
-    chrono::Local
-        .timestamp_opt(unix_secs, 0)
-        .single()
-        .map(|dt| dt.format("%H:%M").to_string())
-        .unwrap_or_default()
+/// The device's clock convention, with its locale's AM and PM markers
+/// and where its language puts them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClockFormat {
+    H24,
+    H12 { am: String, pm: String, marker: MarkerAt },
+}
+
+/// Where a 12-hour time puts AM or PM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerAt {
+    /// "2:05 PM"
+    After,
+    /// "오후 2:05", or Chinese as glibc writes it
+    Before,
+    /// "下午2:05", Chinese as Android writes it
+    BeforeTight,
+}
+
+impl MarkerAt {
+    /// From the platform's 12-hour pattern, where `token` stands for the
+    /// marker: glibc's "%p %I时%M分" with "%p", ICU's "ah:mm" with "a".
+    pub fn from_pattern(pattern: &str, token: &str) -> Self {
+        match pattern.trim_start().strip_prefix(token) {
+            None => Self::After,
+            Some(rest) if rest.starts_with(char::is_whitespace) => Self::Before,
+            Some(_) => Self::BeforeTight,
+        }
+    }
+}
+
+/// An hour 0 to 23 on a 12-hour clock: 1 to 12 (0 and 12 read 12).
+fn to_twelve_hour(hour: u8) -> u8 {
+    match hour % 12 { 0 => 12, h => h }
+}
+
+/// A 12-hour clock's hour and half back to an hour 0 to 23.
+fn from_twelve_hour(h12: u8, pm: bool) -> u8 {
+    h12 % 12 + if pm { 12 } else { 0 }
+}
+
+impl ClockFormat {
+    /// A 12-hour clock with the locale's markers, "AM" and "PM" where
+    /// the locale has none (German).
+    pub fn twelve_hour(am: &str, pm: &str, marker: MarkerAt) -> Self {
+        let or = |m: &str, default: &str| if m.is_empty() { default } else { m }.to_string();
+        Self::H12 { am: or(am, "AM"), pm: or(pm, "PM"), marker }
+    }
+
+    /// An hour 0 to 23 as the Hour field shows it: "14", or "2 PM".
+    pub fn hour_text(&self, hour: u8) -> String {
+        self.clock_text(hour, None)
+    }
+
+    /// "14" or "14:05"; under a 12-hour clock "2 PM" or "2:05 PM",
+    /// with AM or PM where the language puts it.
+    fn clock_text(&self, hour: u8, minute: Option<u8>) -> String {
+        let Self::H12 { am, pm, marker } = self else {
+            return minute.map_or(hour.to_string(), |m| format!("{hour:02}:{m:02}"));
+        };
+        let h12 = to_twelve_hour(hour);
+        let time = minute.map_or(h12.to_string(), |m| format!("{h12}:{m:02}"));
+        let mark = if hour >= 12 { pm } else { am };
+        match marker {
+            MarkerAt::After => format!("{time} {mark}"),
+            MarkerAt::Before => format!("{mark} {time}"),
+            MarkerAt::BeforeTight => format!("{mark}{time}"),
+        }
+    }
+
+    /// The hour 0 to 23 typed into the Hour field: "14", "2 PM", or a
+    /// bare "2", which keeps `current`'s half of the day. `None` when
+    /// it isn't an hour.
+    pub fn parse_hour(&self, text: &str, current: u8) -> Option<u8> {
+        let text = text.trim().to_lowercase();
+        let Self::H12 { am, pm, .. } = self else {
+            return text.parse().ok().filter(|h| *h < 24);
+        };
+        let (am, pm) = (am.to_lowercase(), pm.to_lowercase());
+        let half = if text.contains(&pm) { Some(true) } else if text.contains(&am) { Some(false) } else { None };
+        let number = match half {
+            Some(is_pm) => text.replacen(if is_pm { &pm } else { &am }, "", 1),
+            None => text,
+        };
+        let n: u8 = number.trim().parse().ok()?;
+        match (half, n) {
+            (Some(is_pm), 1..=12) => Some(from_twelve_hour(n, is_pm)),
+            (None, 1..=12) => Some(from_twelve_hour(n, current >= 12)),
+            (None, 0 | 13..=23) => Some(n),
+            _ => None,
+        }
+    }
+}
+
+/// A timestamp's local time of day in the clock convention; empty
+/// when out of range.
+pub fn time_of_day_text(unix_secs: i64, fmt: &ClockFormat) -> String {
+    time_of_day_key(unix_secs).map(|k| k.text(fmt)).unwrap_or_default()
+}
+
+impl TimeOfDayKey {
+    /// "14:05", or "2:05 PM" under a 12-hour clock.
+    pub fn text(&self, fmt: &ClockFormat) -> String {
+        fmt.clock_text(self.hour, Some(self.minute))
+    }
 }
 
 /// Section-header classification for a log row's local date. The
@@ -841,10 +896,22 @@ mod tests {
     }
 
     #[test]
-    fn mini_stat_or_dash_renders_zero_as_endash() {
-        assert_eq!(mini_stat_or_dash(0), "–");
-        assert_eq!(mini_stat_or_dash(1), "1");
-        assert_eq!(mini_stat_or_dash(42), "42");
+    fn an_empty_tile_shows_a_dash() {
+        assert_eq!(mini_stat_value(0).text("."), "–");
+        assert_eq!(mini_stat_value(42).text("."), "42");
+        assert_eq!(mini_stat_value(2875).text("."), "2.875");
+    }
+
+    #[test]
+    fn digits_group_by_the_given_separator() {
+        assert_eq!(group_digits(0, "."), "0");
+        assert_eq!(group_digits(999, "."), "999");
+        assert_eq!(group_digits(1000, "."), "1.000");
+        assert_eq!(group_digits(2875, "."), "2.875");
+        assert_eq!(group_digits(1234567, " "), "1 234 567");
+        assert_eq!(group_digits(-1000, "."), "-1.000");
+        // Empty separator = no grouping.
+        assert_eq!(group_digits(123456, ""), "123456");
     }
 
     #[test]
@@ -928,7 +995,7 @@ mod tests {
         assert_ne!(a, b, "kinds must produce different log lines");
     }
 
-    // ── preset_subtitle_parts ─────────────────────────────────────────
+    // ── preset_subtitle ───────────────────────────────────────────────
 
     use crate::preset_config::{
         PresetBoxBreathCues, PresetConfig, PresetEndBell, PresetIntervalBell,
@@ -981,83 +1048,73 @@ mod tests {
         }
     }
 
-    #[test]
-    fn preset_subtitle_parts_returns_none_for_corrupt_json() {
-        assert!(preset_subtitle_parts("not json").is_none());
-        assert!(preset_subtitle_parts("").is_none());
+    /// The parts of a subtitle without label names to look up.
+    fn parts(json: &str) -> Vec<PresetSubtitlePart> {
+        preset_subtitle(json, &std::collections::HashMap::new()).unwrap()
+    }
+
+    /// How many bells the subtitle names.
+    fn bells(cfg: &PresetConfig) -> usize {
+        parts(&cfg_to_json(cfg)).iter().find_map(|p| match p {
+            PresetSubtitlePart::Bells(n) => Some(*n),
+            _ => None,
+        }).unwrap_or(0)
     }
 
     #[test]
-    fn preset_subtitle_parts_timer_stopwatch() {
-        let json = cfg_to_json(&timer_cfg(true, 600));
-        let parts = preset_subtitle_parts(&json).unwrap();
-        assert_eq!(parts.timing, TimingKey::Stopwatch);
-        assert_eq!(parts.label_uuid, None);
-        assert_eq!(parts.bells, 0);
+    fn preset_subtitle_returns_none_for_corrupt_json() {
+        let names = std::collections::HashMap::new();
+        assert!(preset_subtitle("not json", &names).is_none());
+        assert!(preset_subtitle("", &names).is_none());
     }
 
     #[test]
-    fn preset_subtitle_parts_timer_duration_in_minutes() {
-        // 600 s = 10 min — duration arrives in minutes.
-        let json = cfg_to_json(&timer_cfg(false, 600));
-        let parts = preset_subtitle_parts(&json).unwrap();
-        assert_eq!(parts.timing, TimingKey::Duration { mins: 10 });
-    }
-
-    #[test]
-    fn preset_subtitle_parts_box_breath_stopwatch_carries_phase_durations() {
-        let json = cfg_to_json(&box_breath_cfg(true, 0, 4, 4, 4, 4));
-        let parts = preset_subtitle_parts(&json).unwrap();
-        assert_eq!(
-            parts.timing,
-            TimingKey::BoxBreath {
-                inhale_secs: 4,
-                hold_full_secs: 4,
-                exhale_secs: 4,
-                hold_empty_secs: 4,
-                after: BoxBreathAfter::Stopwatch,
-            }
-        );
-    }
-
-    #[test]
-    fn preset_subtitle_parts_box_breath_duration_carries_minutes() {
-        // 4-7-8-0 with a 10-min cap.
-        let json = cfg_to_json(&box_breath_cfg(false, 600, 4, 7, 8, 0));
-        let parts = preset_subtitle_parts(&json).unwrap();
-        assert_eq!(
-            parts.timing,
-            TimingKey::BoxBreath {
-                inhale_secs: 4,
-                hold_full_secs: 7,
-                exhale_secs: 8,
-                hold_empty_secs: 0,
-                after: BoxBreathAfter::Duration { mins: 10 },
-            }
-        );
-    }
-
-    #[test]
-    fn preset_subtitle_parts_label_uuid_set_only_when_enabled_and_present() {
+    fn preset_subtitle_lists_its_parts_in_order() {
+        use PresetSubtitlePart::*;
+        let names = std::collections::HashMap::from([("u-1".to_string(), "Walking".to_string())]);
+        let ring = PresetIntervalBell {
+            kind: crate::db::IntervalBellKind::FixedFromStart,
+            time: crate::bells::BellTime::new(2, crate::bells::TimeUnit::Min),
+            jitter: crate::bells::BellTime::ZERO,
+            step: crate::bells::BellTime::ZERO,
+            sound_uuid: "s".into(),
+            enabled: true,
+            signal_mode: crate::bells::SignalMode::Both,
+            vibration_pattern_uuid: crate::db::VibrationPatternUuid::default(),
+            volume: Default::default(),
+            uuid: Default::default(),
+        };
         let mut cfg = timer_cfg(false, 600);
-        // Disabled → None even if uuid is filled in.
-        cfg.label = PresetLabel { enabled: false, uuid: Some("u-1".into()) };
-        let json = cfg_to_json(&cfg);
-        assert_eq!(preset_subtitle_parts(&json).unwrap().label_uuid, None);
-
-        // Enabled + uuid → Some.
         cfg.label = PresetLabel { enabled: true, uuid: Some("u-1".into()) };
-        let json = cfg_to_json(&cfg);
+        cfg.interval_bells = PresetIntervalBells { enabled: true, bells: vec![ring.clone(), ring] };
         assert_eq!(
-            preset_subtitle_parts(&json).unwrap().label_uuid,
-            Some(crate::db::LabelUuid::new("u-1"))
+            preset_subtitle(&cfg_to_json(&cfg), &names),
+            Some(vec![Minutes(10), Label("Walking".into()), Bells(2)]),
         );
+        let mut breath = box_breath_cfg(false, 600, 4, 7, 8, 0);
+        breath.label = cfg.label.clone();
+        assert_eq!(
+            preset_subtitle(&cfg_to_json(&breath), &names),
+            Some(vec![Breath("4-7-8-0".into()), Minutes(10), Label("Walking".into())]),
+        );
+        assert_eq!(parts(&cfg_to_json(&box_breath_cfg(true, 0, 4, 4, 4, 4))), vec![Breath("4-4-4-4".into()), Stopwatch]);
+        assert_eq!(parts(&cfg_to_json(&timer_cfg(true, 600))), vec![Stopwatch]);
+    }
 
-        // Enabled but no uuid → None (mode-default fallback is the
-        // shell's job; subtitle just shows nothing).
-        cfg.label = PresetLabel { enabled: true, uuid: None };
-        let json = cfg_to_json(&cfg);
-        assert_eq!(preset_subtitle_parts(&json).unwrap().label_uuid, None);
+    #[test]
+    fn preset_subtitle_skips_a_deleted_label() {
+        let names = std::collections::HashMap::from([("u-1".to_string(), "Walking".to_string())]);
+        let mut cfg = timer_cfg(false, 600);
+        let only_time = Some(vec![PresetSubtitlePart::Minutes(10)]);
+        // A label that no longer exists, one switched off, none chosen.
+        for label in [
+            PresetLabel { enabled: true, uuid: Some("gone".into()) },
+            PresetLabel { enabled: false, uuid: Some("u-1".into()) },
+            PresetLabel { enabled: true, uuid: None },
+        ] {
+            cfg.label = label;
+            assert_eq!(preset_subtitle(&cfg_to_json(&cfg), &names), only_time);
+        }
     }
 
     /// A preset counts only what rings at its length and under its signal setting.
@@ -1081,11 +1138,11 @@ mod tests {
             enabled: true,
             bells: vec![fixed(5, crate::bells::SignalMode::Both), fixed(15, crate::bells::SignalMode::Both), fixed(20, crate::bells::SignalMode::Both), fixed(6, crate::bells::SignalMode::Sound)],
         };
-        assert_eq!(preset_subtitle_parts(&cfg_to_json(&cfg)).unwrap().bells, 1);
+        assert_eq!(bells(&cfg), 1);
     }
 
     #[test]
-    fn preset_subtitle_parts_counts_the_bells_that_ring() {
+    fn preset_subtitle_counts_the_bells_that_ring() {
         let one_bell = PresetIntervalBell {
             kind: crate::db::IntervalBellKind::Interval,
             time: crate::bells::BellTime::new(5, crate::bells::TimeUnit::Min),
@@ -1102,24 +1159,20 @@ mod tests {
         let mut cfg = timer_cfg(false, 600);
         // Disabled → no chip.
         cfg.interval_bells = PresetIntervalBells { enabled: false, bells: vec![one_bell.clone()] };
-        let json = cfg_to_json(&cfg);
-        assert_eq!(preset_subtitle_parts(&json).unwrap().bells, 0);
+        assert_eq!(bells(&cfg), 0);
 
         // Enabled but empty → no chip.
         cfg.interval_bells = PresetIntervalBells { enabled: true, bells: vec![] };
-        let json = cfg_to_json(&cfg);
-        assert_eq!(preset_subtitle_parts(&json).unwrap().bells, 0);
+        assert_eq!(bells(&cfg), 0);
 
         cfg.interval_bells = PresetIntervalBells { enabled: true, bells: vec![one_bell.clone()] };
-        let json = cfg_to_json(&cfg);
-        assert_eq!(preset_subtitle_parts(&json).unwrap().bells, 1);
+        assert_eq!(bells(&cfg), 1);
 
         cfg.interval_bells = PresetIntervalBells {
             enabled: true,
             bells: vec![one_bell.clone(), one_bell.clone(), one_bell.clone()],
         };
-        let json = cfg_to_json(&cfg);
-        assert_eq!(preset_subtitle_parts(&json).unwrap().bells, 3);
+        assert_eq!(bells(&cfg), 3);
 
         // Only bells that ring count: not a switched-off one, not a
         // "before end" one under the stopwatch, none in Box Breath.
@@ -1129,14 +1182,13 @@ mod tests {
             enabled: true,
             bells: vec![one_bell.clone(), one_bell.clone(), off, before_end],
         };
-        let count = |cfg: &PresetConfig| preset_subtitle_parts(&cfg_to_json(cfg)).unwrap().bells;
-        assert_eq!(count(&cfg), 3);
+        assert_eq!(bells(&cfg), 3);
         cfg.timing = PresetTiming::Timer { stopwatch: true, duration_secs: 600 };
-        assert_eq!(count(&cfg), 2);
+        assert_eq!(bells(&cfg), 2);
         cfg.timing = PresetTiming::BoxBreath {
             stopwatch: false, inhale_secs: 4, hold_full_secs: 4, exhale_secs: 4, hold_empty_secs: 4, duration_secs: 600,
         };
-        assert_eq!(count(&cfg), 0);
+        assert_eq!(bells(&cfg), 0);
     }
 
     #[test]
@@ -1422,24 +1474,62 @@ mod tests {
     }
 
     #[test]
-    fn time_of_day_key_matches_the_string_formatter() {
-        let k = time_of_day_key(1_744_891_200).unwrap();
-        assert_eq!(
-            format!("{:02}:{:02}", k.hour, k.minute),
-            format_time_of_day(1_744_891_200),
-        );
+    fn time_of_day_follows_the_clock_format() {
+        let k = |hour, minute| TimeOfDayKey { hour, minute };
+        assert_eq!(k(0, 5).text(&ClockFormat::H24), "00:05");
+        assert_eq!(k(14, 5).text(&ClockFormat::H24), "14:05");
+        let h12 = ClockFormat::H12 { am: "AM".into(), pm: "PM".into(), marker: MarkerAt::After };
+        assert_eq!(k(0, 5).text(&h12), "12:05 AM");
+        assert_eq!(k(11, 59).text(&h12), "11:59 AM");
+        assert_eq!(k(12, 0).text(&h12), "12:00 PM");
+        assert_eq!(k(14, 5).text(&h12), "2:05 PM");
+        assert_eq!(k(23, 45).text(&h12), "11:45 PM");
     }
 
     #[test]
-    fn format_time_of_day_renders_local_hh_mm() {
-        let s = format_time_of_day(1_744_891_200);
-        assert_eq!(s.len(), 5);
-        assert_eq!(&s[2..3], ":");
-        // 24-hour HH range.
-        let hh: u32 = s[..2].parse().unwrap();
-        let mm: u32 = s[3..].parse().unwrap();
-        assert!(hh < 24);
-        assert!(mm < 60);
+    fn the_marker_goes_where_the_language_puts_it() {
+        assert_eq!(MarkerAt::from_pattern("%I:%M:%S %p", "%p"), MarkerAt::After);
+        assert_eq!(MarkerAt::from_pattern("", "%p"), MarkerAt::After);
+        assert_eq!(MarkerAt::from_pattern("%p %I时%M分%S秒", "%p"), MarkerAt::Before);
+        assert_eq!(MarkerAt::from_pattern("h:mm a", "a"), MarkerAt::After);
+        assert_eq!(MarkerAt::from_pattern("a h:mm", "a"), MarkerAt::Before);
+        assert_eq!(MarkerAt::from_pattern("ah:mm", "a"), MarkerAt::BeforeTight);
+        assert_eq!(MarkerAt::from_pattern("a\u{202f}h:mm", "a"), MarkerAt::Before);
+        let at = |marker, am: &str, pm: &str| TimeOfDayKey { hour: 14, minute: 5 }.text(&ClockFormat::H12 { am: am.into(), pm: pm.into(), marker });
+        assert_eq!(at(MarkerAt::After, "AM", "PM"), "2:05 PM");
+        assert_eq!(at(MarkerAt::Before, "오전", "오후"), "오후 2:05");
+        assert_eq!(at(MarkerAt::BeforeTight, "上午", "下午"), "下午2:05");
+        // A locale without markers (German) shows AM and PM.
+        assert_eq!(TimeOfDayKey { hour: 14, minute: 5 }.text(&ClockFormat::twelve_hour("", "", MarkerAt::After)), "2:05 PM");
+        assert_eq!(ClockFormat::twelve_hour("上午", "下午", MarkerAt::BeforeTight), ClockFormat::H12 { am: "上午".into(), pm: "下午".into(), marker: MarkerAt::BeforeTight });
+    }
+
+
+    #[test]
+    fn the_hour_field_reads_and_types_in_the_clock_format() {
+        let h12 = ClockFormat::twelve_hour("AM", "PM", MarkerAt::After);
+        let texts: Vec<String> = [0, 1, 11, 12, 13, 14, 23].iter().map(|&h| h12.hour_text(h)).collect();
+        assert_eq!(texts, ["12 AM", "1 AM", "11 AM", "12 PM", "1 PM", "2 PM", "11 PM"]);
+        assert_eq!(ClockFormat::twelve_hour("上午", "下午", MarkerAt::BeforeTight).hour_text(14), "下午2");
+        assert_eq!(ClockFormat::H24.hour_text(14), "14");
+        // Every hour reads back as itself.
+        for fmt in [h12.clone(), ClockFormat::H24] {
+            for hour in 0..24 {
+                assert_eq!(fmt.parse_hour(&fmt.hour_text(hour), 0), Some(hour));
+            }
+        }
+        // Typed: a marker in any case, or a bare number in the current half.
+        assert_eq!(h12.parse_hour("2 pm", 9), Some(14));
+        assert_eq!(h12.parse_hour("12am", 15), Some(0));
+        assert_eq!(h12.parse_hour("2", 15), Some(14));
+        assert_eq!(h12.parse_hour("2", 9), Some(2));
+        assert_eq!(h12.parse_hour("12", 15), Some(12));
+        assert_eq!(h12.parse_hour("12", 9), Some(0));
+        assert_eq!(h12.parse_hour("14", 9), Some(14), "a 24-hour number still works");
+        assert_eq!(h12.parse_hour("noon", 9), None);
+        assert_eq!(h12.parse_hour("13 PM", 9), None);
+        assert_eq!(ClockFormat::H24.parse_hour("7", 15), Some(7));
+        assert_eq!(ClockFormat::H24.parse_hour("24", 15), None);
     }
 
     #[test]

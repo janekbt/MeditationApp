@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 13:20+0100\n"
+"POT-Creation-Date: 2026-12-04 16:10+0100\n"
 "PO-Revision-Date: 2026-04-20 18:32+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: Simplified Chinese\n"
@@ -16,11 +16,11 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-#: src/application.rs:241
+#: src/application.rs:242
 msgid "Database is newer than this app"
 msgstr "数据库版本比本应用更新"
 
-#: src/application.rs:243
+#: src/application.rs:244
 #, rust-format
 msgid ""
 "The local database (version {db}) was written by a newer build than this one "
@@ -30,32 +30,32 @@ msgstr ""
 "本地数据库（版本 {db}）由比当前版本（版本 {build}）更新的构建写入。请安装匹配"
 "的版本，或将该文件移至别处以重新开始。"
 
-#: src/application.rs:252
+#: src/application.rs:253
 msgid "Couldn't open database"
 msgstr "无法打开数据库"
 
-#: src/application.rs:254
+#: src/application.rs:255
 msgid ""
 "An unexpected error prevented opening the local database. Check the "
 "diagnostics log in About → Troubleshooting for details."
 msgstr ""
 "意外错误导致无法打开本地数据库。详情请查看“关于 → 故障排除”中的诊断日志。"
 
-#: src/application.rs:274
+#: src/application.rs:275
 msgid "Open Data Folder"
 msgstr "打开数据文件夹"
 
-#: src/application.rs:282 data/ui/shortcuts.ui:42
+#: src/application.rs:283 data/ui/shortcuts.ui:42
 msgid "Quit"
 msgstr "退出"
 
-#: src/application.rs:294 data/ui/window.blp:20 data/ui/window.blp:32
+#: src/application.rs:295 data/ui/window.blp:20 data/ui/window.blp:32
 #: data/io.github.janekbt.Meditate.desktop.in:2
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:7
 msgid "Meditate"
 msgstr "Meditate"
 
-#: src/application.rs:392
+#: src/application.rs:393
 #, rust-format
 msgid "Recovered 1 min session"
 msgid_plural "Recovered {n} min session"
@@ -89,7 +89,7 @@ msgstr "此铃声将不再在会话期间响起。"
 #: src/name_dialog.rs:154 src/preferences.rs:647 src/preferences.rs:720
 #: src/presets.rs:480 src/presets.rs:529 src/recovery_dialog.rs:42
 #: src/recovery_dialog.rs:99 src/sounds.rs:429 src/sounds.rs:753
-#: src/timer/imp.rs:1880 src/timer/imp.rs:3518 src/vibration_editor.rs:139
+#: src/timer/imp.rs:1880 src/timer/imp.rs:3517 src/vibration_editor.rs:139
 #: src/vibrations.rs:411
 msgid "Cancel"
 msgstr "取消"
@@ -143,95 +143,110 @@ msgid "1 s before end"
 msgid_plural "{n} s before end"
 msgstr[0] "结束前 {n} 秒"
 
-#: src/bells.rs:382
+#: src/bells.rs:371
+#, rust-format
+msgid "{every} ±{jitter}"
+msgstr "{every} ±{jitter}"
+
+#: src/bells.rs:372
+#, rust-format
+msgid "{every}, +{step}"
+msgstr "{every}，+{step}"
+
+#: src/bells.rs:373
+#, rust-format
+msgid "{every} ±{jitter}, +{step}"
+msgstr "{every} ±{jitter}，+{step}"
+
+#: src/bells.rs:384
 #, rust-format
 msgid "{n} min"
 msgstr "{n} 分钟"
 
-#: src/bells.rs:383
+#: src/bells.rs:385
 #, rust-format
 msgid "{n} s"
 msgstr "{n} 秒"
 
-#: src/bells.rs:397
+#: src/bells.rs:399
 msgid "Missing"
 msgstr "缺失"
 
-#: src/bells.rs:428
+#: src/bells.rs:430
 msgid "Sounds and patterns can't be read"
 msgstr "无法读取声音和模式"
 
-#: src/bells.rs:459
+#: src/bells.rs:461
 msgid "s"
 msgstr "秒"
 
-#: src/bells.rs:459 src/vibration_editor.rs:193 data/ui/timer_view.blp:545
+#: src/bells.rs:461 src/vibration_editor.rs:193 data/ui/timer_view.blp:545
 msgid "Seconds"
 msgstr "秒"
 
 #. Lowercase in source; the .log-unit CSS class renders it uppercase
 #. (HIG forbids all-caps in source text).
-#: src/bells.rs:460 src/log/imp.rs:389
+#: src/bells.rs:462 src/log/imp.rs:320
 msgid "min"
 msgstr "分钟"
 
-#: src/bells.rs:460 src/log/imp.rs:797 src/timer/imp.rs:3492
+#: src/bells.rs:462 src/log/imp.rs:660 src/timer/imp.rs:3491
 msgid "Minutes"
 msgstr "分钟"
 
-#: src/bells.rs:523
+#: src/bells.rs:525
 msgid "Saved as a new bell, your presets keep the old one"
 msgstr "已另存为新铃声，你的预设保留原来的铃声"
 
-#: src/bells.rs:560
+#: src/bells.rs:562
 msgid "Repeating"
 msgstr "重复"
 
-#: src/bells.rs:561
+#: src/bells.rs:563
 msgid "At time from start"
 msgstr "从开始起的时间点"
 
-#: src/bells.rs:562
+#: src/bells.rs:564
 msgid "Before end"
 msgstr "结束前"
 
-#: src/bells.rs:566
+#: src/bells.rs:568
 msgid "Kind"
 msgstr "类型"
 
 #. Time — common to all kinds; its meaning shifts with kind.
-#: src/bells.rs:573
+#: src/bells.rs:575
 msgid "Time"
 msgstr "时间"
 
-#: src/bells.rs:579
+#: src/bells.rs:581
 msgid "Jitter"
 msgstr "随机幅度"
 
-#: src/bells.rs:580
+#: src/bells.rs:582
 msgid "Random shift of each ring"
 msgstr "每次响铃的随机偏移"
 
-#: src/bells.rs:587
+#: src/bells.rs:589
 msgid "Step"
 msgstr "步长"
 
-#: src/bells.rs:588
+#: src/bells.rs:590
 msgid "Added to the gap after each ring"
 msgstr "每次响铃后加到间隔上"
 
 #. Type, Sound, Volume and Pattern: the Setup bells' rows. The
 #. Volume row is wired below once the snapshot exists.
-#: src/bells.rs:597 src/timer/imp.rs:959 data/ui/bell_rows.blp:18
+#: src/bells.rs:599 src/timer/imp.rs:959 data/ui/bell_rows.blp:18
 #: data/ui/timer_view.blp:507
 msgid "Sound"
 msgstr "声音"
 
-#: src/bells.rs:611
+#: src/bells.rs:613
 msgid "Delete Bell"
 msgstr "删除铃声"
 
-#: src/bells.rs:629
+#: src/bells.rs:631
 msgid "Edit Bell"
 msgstr "编辑铃声"
 
@@ -266,13 +281,13 @@ msgstr "删除失败"
 msgid "Undo"
 msgstr "撤销"
 
-#: src/format.rs:21 src/format.rs:28
+#: src/format.rs:22 src/format.rs:29
 #, rust-format
 msgid "{n}m"
 msgid_plural "{n}m"
 msgstr[0] "{n} 分钟"
 
-#: src/format.rs:23 src/format.rs:26
+#: src/format.rs:24 src/format.rs:27
 #, rust-format
 msgid "{n}h"
 msgid_plural "{n}h"
@@ -281,38 +296,38 @@ msgstr[0] "{n} 小时"
 #. Separate composition template so a locale can change
 #. the order or separator (e.g. "{m} {h}" or "{h}-{m}")
 #. without touching the per-unit strings.
-#: src/format.rs:33
+#: src/format.rs:34
 #, rust-format
 msgid "{h} {m}"
 msgstr "{h} {m}"
 
 #. / A number of seconds with the unit, "4s" / "4 с" (Android's msgid).
-#: src/format.rs:42
+#: src/format.rs:43
 #, rust-format
 msgid "{}s"
 msgstr "{}秒"
 
 #. / A number of days with the unit, "5d" / "5 T.".
-#: src/format.rs:47
+#: src/format.rs:48
 #, rust-format
 msgid "{n}d"
 msgid_plural "{n}d"
 msgstr[0] "{n}天"
 
 #. Date with year, as a GLib date format: %b short month, %-d day without padding, %Y year. Put them in your language's order.
-#: src/format.rs:142
+#: src/format.rs:139
 msgid "%b %-d, %Y"
 msgstr "%Y年%b%-d日"
 
 #. Date without year, as a GLib date format: %b short month, %-d day without padding. Put them in your language's order.
-#: src/format.rs:145
+#: src/format.rs:142
 msgid "%b %-d"
 msgstr "%b%-d日"
 
 #. / The date a screen reader speaks for a heatmap cell
 #. / ("Thursday, October 9").
 #. Date a screen reader speaks, as a GLib date format: %A weekday, %B month, %-d day without padding (%-m month number). Put them in your language's order.
-#: src/format.rs:154
+#: src/format.rs:151
 msgid "%A, %B %-d"
 msgstr "%-m月%-d日%A"
 
@@ -361,7 +376,7 @@ msgstr "管理导入"
 msgid "Create new guided file…"
 msgstr "创建新引导文件…"
 
-#: src/guided.rs:511 src/timer/imp.rs:1424 src/timer/imp.rs:2613
+#: src/guided.rs:511 src/timer/imp.rs:1424 src/timer/imp.rs:2612
 msgid "Reading length"
 msgstr "正在读取时长"
 
@@ -497,8 +512,8 @@ msgstr[0] "{n} 个文件无法读取"
 
 #. / "File not found in the local folder" with Refresh, which walks the
 #. / folder as the page's refresh button does.
-#: src/local_folder.rs:102 src/local_folder.rs:271 src/timer/imp.rs:2574
-#: src/timer/imp.rs:2596
+#: src/local_folder.rs:102 src/local_folder.rs:271 src/timer/imp.rs:2573
+#: src/timer/imp.rs:2595
 msgid "File not found in the local folder"
 msgstr "在本地文件夹中找不到该文件"
 
@@ -533,7 +548,7 @@ msgstr[0] "{n} 个文件"
 msgid "{n}%"
 msgstr "{n}%"
 
-#: src/local_folder.rs:234 src/timer/imp.rs:2583
+#: src/local_folder.rs:234 src/timer/imp.rs:2582
 msgid "Unstar"
 msgstr "取消星标"
 
@@ -605,116 +620,108 @@ msgstr "排序方式"
 msgid "No audio files in this folder"
 msgstr "此文件夹中没有音频文件"
 
-#: src/log/imp.rs:296
+#: src/log/imp.rs:225
 msgid "All labels"
 msgstr "所有标签"
 
-#: src/log/imp.rs:437
+#: src/log/imp.rs:368
 msgid "No note added"
 msgstr "无笔记"
 
-#: src/log/imp.rs:479
+#: src/log/imp.rs:410
 msgid "Delete Session"
 msgstr "删除会话"
 
-#: src/log/imp.rs:597
+#: src/log/imp.rs:521
 msgid "Today"
 msgstr "今天"
 
-#: src/log/imp.rs:598
+#: src/log/imp.rs:522
 msgid "Yesterday"
 msgstr "昨天"
 
-#: src/log/imp.rs:613
+#: src/log/imp.rs:537
 #, rust-format
 msgid "1 session"
 msgid_plural "{n} sessions"
 msgstr[0] "{n} 个会话"
 
-#: src/log/imp.rs:634
+#: src/log/imp.rs:555
 #, rust-format
 msgid "Session deleted"
 msgid_plural "{n} sessions deleted"
 msgstr[0] "已删除 {n} 个会话"
 
-#: src/log/imp.rs:784 src/timer/imp.rs:3485
+#: src/log/imp.rs:647 src/timer/imp.rs:3484
 msgid "Hours"
 msgstr "小时"
 
-#: src/log/imp.rs:817
+#: src/log/imp.rs:680
 msgid "Date"
 msgstr "日期"
 
-#: src/log/imp.rs:834
+#: src/log/imp.rs:697
 msgid "Pick a Date"
 msgstr "选择日期"
 
-#: src/log/imp.rs:859
+#: src/log/imp.rs:722
 msgid "Hour"
 msgstr "时"
 
-#: src/log/imp.rs:864
+#: src/log/imp.rs:727
 msgid "Minute"
 msgstr "分"
 
-#: src/log/imp.rs:878 data/ui/timer_view.blp:409
+#: src/log/imp.rs:741 data/ui/timer_view.blp:409
 msgid "Selected"
 msgstr "已选择"
 
-#: src/log/imp.rs:893 data/ui/timer_view.blp:403 data/ui/window.blp:107
+#: src/log/imp.rs:756 data/ui/timer_view.blp:403 data/ui/window.blp:107
 msgid "Label"
 msgstr "标签"
 
-#: src/log/imp.rs:894 data/ui/timer_view.blp:404
+#: src/log/imp.rs:757 data/ui/timer_view.blp:404
 msgid "Tag this session"
 msgstr "为此会话加标签"
 
-#: src/log/imp.rs:952 src/window/imp.rs:523
+#: src/log/imp.rs:815 src/window/imp.rs:523
 msgid "Note (optional)"
 msgstr "笔记（可选）"
 
-#: src/log/imp.rs:972 src/timer/imp.rs:3431 src/vibration_editor.rs:192
+#: src/log/imp.rs:835 src/timer/imp.rs:3430 src/vibration_editor.rs:192
 #: data/ui/timer_view.blp:42 data/ui/timer_view.blp:385
 #: data/ui/timer_view.blp:544
 msgid "Duration"
 msgstr "时长"
 
-#: src/log/imp.rs:978
+#: src/log/imp.rs:841
 msgid "Start time"
 msgstr "开始时间"
 
-#: src/log/imp.rs:1007
+#: src/log/imp.rs:879
 msgid "_Cancel"
 msgstr "取消(_C)"
 
-#: src/log/imp.rs:1011 src/preferences.rs:373
+#: src/log/imp.rs:883 src/preferences.rs:373
 msgid "_Save"
 msgstr "保存(_S)"
 
-#: src/log/imp.rs:1011
+#: src/log/imp.rs:883
 msgid "_Add"
 msgstr "添加(_A)"
 
-#: src/log/imp.rs:1055 src/log/imp.rs:1062
+#: src/log/imp.rs:927 src/log/imp.rs:934
 msgid "Edit Session"
 msgstr "编辑会话"
 
-#: src/log/imp.rs:1055 src/log/imp.rs:1062 data/ui/log_view.blp:18
+#: src/log/imp.rs:927 src/log/imp.rs:934 data/ui/log_view.blp:18
 #: data/ui/window.blp:117
 msgid "Add Session"
 msgstr "添加会话"
 
-#: src/log/imp.rs:1083 src/timer/imp.rs:2945
+#: src/log/imp.rs:955 src/timer/imp.rs:2944
 msgid "(none, pick one)"
 msgstr "（无，请选择）"
-
-#: src/log/imp.rs:1182 src/timer/imp.rs:1819
-msgid "Couldn't save session: storage error"
-msgstr "无法保存会话：存储错误"
-
-#: src/log/imp.rs:1187 src/timer/imp.rs:1830
-msgid "Couldn't save session: storage unavailable"
-msgstr "无法保存会话：存储不可用"
 
 #: src/name_dialog.rs:18
 msgid "This name is already in use"
@@ -1012,7 +1019,7 @@ msgstr[0] "已删除 {n} 个会话"
 msgid "Delete failed: {error}"
 msgstr "删除失败：{error}"
 
-#: src/preferences.rs:705 src/preferences.rs:766
+#: src/preferences.rs:705 src/preferences.rs:764
 #, rust-format
 msgid "Import failed: {error}"
 msgstr "导入失败：{error}"
@@ -1025,43 +1032,43 @@ msgstr "部分行无法读取"
 msgid "Import the Rest"
 msgstr "导入其余部分"
 
-#: src/preferences.rs:734
+#: src/preferences.rs:738
 #, rust-format
 msgid "Line {line}: the start time can't be read."
 msgstr "第 {line} 行：无法读取开始时间。"
 
-#: src/preferences.rs:735
+#: src/preferences.rs:739
 #, rust-format
 msgid "Line {line}: the duration can't be read."
 msgstr "第 {line} 行：无法读取时长。"
 
-#: src/preferences.rs:742
+#: src/preferences.rs:743
 #, rust-format
 msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
 msgstr[0] "另有 {n} 行也无法读取。"
 
-#: src/preferences.rs:751
+#: src/preferences.rs:748
 msgid "Nothing in this file can be imported."
 msgstr "此文件中没有可导入的内容。"
 
-#: src/preferences.rs:760
+#: src/preferences.rs:758
 #, rust-format
 msgid "Imported 1 session"
 msgid_plural "Imported {n} sessions"
 msgstr[0] "已导入 {n} 个会话"
 
-#: src/preset_subtitle.rs:28
+#: src/preset_subtitle.rs:18 src/timer/imp.rs:3180
+msgid "Stopwatch"
+msgstr "秒表"
+
+#: src/preset_subtitle.rs:19
 #, rust-format
 msgid "1 min"
 msgid_plural "{n} min"
 msgstr[0] "{n} 分钟"
 
-#: src/preset_subtitle.rs:33 src/preset_subtitle.rs:46 src/timer/imp.rs:3181
-msgid "Stopwatch"
-msgstr "秒表"
-
-#: src/preset_subtitle.rs:57
+#: src/preset_subtitle.rs:21
 #, rust-format
 msgid "1 bell"
 msgid_plural "{n} bells"
@@ -1290,135 +1297,135 @@ msgid "1 day, new record"
 msgid_plural "{n} days, new record"
 msgstr[0] "{n} 天，新纪录"
 
-#: src/stats/imp.rs:299
+#: src/stats/imp.rs:297
 #, rust-format
 msgid "1 day · best was {best}"
 msgid_plural "{n} days · best was {best}"
 msgstr[0] "{n} 天 · 最佳纪录 {best}"
 
-#: src/stats/imp.rs:306
+#: src/stats/imp.rs:300
 msgid "1 day · keep going"
 msgstr "1 天 · 继续保持"
 
-#: src/stats/imp.rs:308
+#: src/stats/imp.rs:302
 msgid "Current streak"
 msgstr "当前连续天数"
 
-#: src/stats/imp.rs:312
+#: src/stats/imp.rs:306
 #, rust-format
 msgid "{pct}% up vs last week ({this} vs {last})"
 msgstr "较上周增加 {pct}%（{this} vs {last}）"
 
-#: src/stats/imp.rs:314
+#: src/stats/imp.rs:307
 #, rust-format
 msgid "{pct}% down vs last week ({this} vs {last})"
 msgstr "较上周减少 {pct}%（{this} vs {last}）"
 
-#: src/stats/imp.rs:320
+#: src/stats/imp.rs:313
 msgid "This week's practice"
 msgstr "本周练习"
 
-#: src/stats/imp.rs:324
+#: src/stats/imp.rs:317
 msgid "Practising more"
 msgstr "练习增多"
 
-#: src/stats/imp.rs:326
+#: src/stats/imp.rs:318
 msgid "Practising less"
 msgstr "练习减少"
 
-#: src/stats/imp.rs:328
+#: src/stats/imp.rs:320
 #, rust-format
 msgid "{pct}% vs the 30 days before ({this} vs {last})"
 msgstr "较前 30 天变化 {pct}%（{this} vs {last}）"
 
-#: src/stats/imp.rs:336
+#: src/stats/imp.rs:328
 #, rust-format
 msgid "{pct}% of sessions are in the morning"
 msgstr "{pct}% 的会话在上午进行"
 
-#: src/stats/imp.rs:337
+#: src/stats/imp.rs:329
 #, rust-format
 msgid "{pct}% of sessions are in the afternoon"
 msgstr "{pct}% 的会话在下午进行"
 
-#: src/stats/imp.rs:338
+#: src/stats/imp.rs:330
 #, rust-format
 msgid "{pct}% of sessions are in the evening"
 msgstr "{pct}% 的会话在晚上进行"
 
-#: src/stats/imp.rs:340
+#: src/stats/imp.rs:332
 msgid "Preferred time"
 msgstr "偏好时段"
 
-#: src/stats/imp.rs:343
+#: src/stats/imp.rs:335
 #, rust-format
 msgid "About {duration}"
 msgstr "约 {duration}"
 
-#: src/stats/imp.rs:345
+#: src/stats/imp.rs:337
 msgid "Typical session"
 msgstr "典型时长"
 
-#: src/stats/imp.rs:351
+#: src/stats/imp.rs:343
 #, rust-format
 msgid "{duration} on {date}"
 msgstr "{duration}（{date}）"
 
-#: src/stats/imp.rs:356
+#: src/stats/imp.rs:348
 msgid "Longest session"
 msgstr "最长会话"
 
-#: src/stats/imp.rs:360
+#: src/stats/imp.rs:352
 #, rust-format
 msgid "1 session to your {target}th"
 msgid_plural "{n} sessions to your {target}th"
 msgstr[0] "距第 {target} 个会话还差 {n} 个"
 
-#: src/stats/imp.rs:366
+#: src/stats/imp.rs:358
 msgid "Next milestone"
 msgstr "下一里程碑"
 
-#: src/stats/imp.rs:369
+#: src/stats/imp.rs:361
 #, rust-format
 msgid "{duration} average over last 7 days"
 msgstr "过去 7 天平均 {duration}"
 
-#: src/stats/imp.rs:371
+#: src/stats/imp.rs:363
 msgid "Daily rhythm"
 msgstr "每日节奏"
 
-#: src/stats/imp.rs:374
+#: src/stats/imp.rs:366
 msgid "No sessions yet"
 msgstr "暂无会话"
 
-#: src/stats/imp.rs:375
+#: src/stats/imp.rs:367
 msgid "Complete a meditation to start seeing insights here"
 msgstr "完成一次冥想后，这里将显示分析"
 
-#: src/stats/imp.rs:415 data/ui/stats_view.blp:182
+#: src/stats/imp.rs:407 data/ui/stats_view.blp:182
 msgid "Minutes / Day"
 msgstr "分钟 / 天"
 
-#: src/stats/imp.rs:416
+#: src/stats/imp.rs:408
 msgid "Minutes / Week"
 msgstr "分钟 / 周"
 
-#: src/stats/imp.rs:417
+#: src/stats/imp.rs:409
 msgid "Minutes / Month"
 msgstr "分钟 / 月"
 
-#: src/stats/imp.rs:506
+#: src/stats/imp.rs:494
 #, rust-format
 msgid "{duration} · 1 session"
 msgid_plural "{duration} · {n} sessions"
 msgstr[0] "{duration} · {n} 个会话"
 
-#: src/stats/imp.rs:682
+#: src/stats/imp.rs:670
 #, rust-format
 msgid "{date}: goal exceeded, {mins} minutes"
 msgstr "{date}：超额达成目标，{mins} 分钟"
 
-#: src/stats/imp.rs:684
+#: src/stats/imp.rs:672
 #, rust-format
 msgid "{date}: {mins} minutes"
 msgstr "{date}：{mins} 分钟"
@@ -1481,6 +1488,14 @@ msgstr "冥想完成"
 msgid "Session: {duration}"
 msgstr "会话：{duration}"
 
+#: src/timer/imp.rs:1819
+msgid "Couldn't save session: storage error"
+msgstr "无法保存会话：存储错误"
+
+#: src/timer/imp.rs:1830
+msgid "Couldn't save session: storage unavailable"
+msgstr "无法保存会话：存储不可用"
+
 #: src/timer/imp.rs:1845
 msgid "Session saved"
 msgstr "会话已保存"
@@ -1497,66 +1512,66 @@ msgstr "您的笔记将会丢失。"
 msgid "Discard"
 msgstr "放弃"
 
-#: src/timer/imp.rs:2184
+#: src/timer/imp.rs:2183
 msgid "Start your streak today"
 msgstr "今天开始连续打卡"
 
-#: src/timer/imp.rs:2186
+#: src/timer/imp.rs:2185
 #, rust-format
 msgid "1 day streak"
 msgid_plural "{n} day streak"
 msgstr[0] "连续 {n} 天"
 
-#: src/timer/imp.rs:2369
+#: src/timer/imp.rs:2368
 msgid "Tap Save Settings to create your first preset"
 msgstr "点按“保存设置”创建你的第一个预设"
 
-#: src/timer/imp.rs:2456
+#: src/timer/imp.rs:2455
 msgid "No starred files"
 msgstr "没有已收藏的文件"
 
-#: src/timer/imp.rs:2458
+#: src/timer/imp.rs:2457
 msgid "Tap Open File then Import File, or star a file in Manage Imports"
 msgstr "点按“打开文件”，再点按“导入文件”，或在“管理导入”中为文件加星标"
 
-#: src/timer/imp.rs:2558
+#: src/timer/imp.rs:2557
 msgid "not found"
 msgstr "找不到"
 
-#: src/timer/imp.rs:2562
+#: src/timer/imp.rs:2561
 msgid "Local file"
 msgstr "本地文件"
 
-#: src/timer/imp.rs:2618 src/timer/imp.rs:2619
+#: src/timer/imp.rs:2617 src/timer/imp.rs:2618
 msgid "Local folder"
 msgstr "本地文件夹"
 
-#: src/timer/imp.rs:2632 data/ui/timer_view.blp:246
+#: src/timer/imp.rs:2631 data/ui/timer_view.blp:246
 msgid "No file selected"
 msgstr "未选择文件"
 
-#: src/timer/imp.rs:2634 data/ui/timer_view.blp:247
+#: src/timer/imp.rs:2633 data/ui/timer_view.blp:247
 msgid "Tap Open File or pick from list below"
 msgstr "点按“打开文件”或从下方列表选择"
 
-#: src/timer/imp.rs:2642
+#: src/timer/imp.rs:2641
 msgid "Open New File"
 msgstr "打开新文件"
 
-#: src/timer/imp.rs:2644 data/ui/timer_view.blp:263
+#: src/timer/imp.rs:2643 data/ui/timer_view.blp:263
 msgid "Open File"
 msgstr "打开文件"
 
-#: src/timer/imp.rs:2804
+#: src/timer/imp.rs:2803
 msgid "This preset can't be read"
 msgstr "无法读取此预设"
 
-#: src/timer/imp.rs:2833
+#: src/timer/imp.rs:2832
 #, rust-format
 msgid "'{name}' applied"
 msgstr "已应用“{name}”"
 
-#: src/timer/imp.rs:2947
+#: src/timer/imp.rs:2946
 msgid "Off"
 msgstr "关闭"
 
@@ -1565,80 +1580,80 @@ msgstr "关闭"
 #. / position it anywhere in the localised string. Core returns the
 #. / formatted MM:SS via `format_time`; the shell owns word order via
 #. / this gettext template.
-#: src/timer/imp.rs:3173
+#: src/timer/imp.rs:3172
 #, rust-format
 msgid "+ {time} and Save"
 msgstr "+ {time} 并保存"
 
-#: src/timer/imp.rs:3183 data/ui/timer_view.blp:431
+#: src/timer/imp.rs:3182 data/ui/timer_view.blp:431
 msgid "Auto-Finish"
 msgstr "自动结束"
 
-#: src/timer/imp.rs:3190
+#: src/timer/imp.rs:3189
 msgid "No bells"
 msgstr "无铃声"
 
-#: src/timer/imp.rs:3193 data/ui/timer_view.blp:532
+#: src/timer/imp.rs:3192 data/ui/timer_view.blp:532
 msgid "Starting Bell"
 msgstr "起始铃"
 
-#: src/timer/imp.rs:3194
+#: src/timer/imp.rs:3193
 #, rust-format
 msgid "1 interval bell"
 msgid_plural "{n} interval bells"
 msgstr[0] "{n} 个间隔铃"
 
-#: src/timer/imp.rs:3196 data/ui/timer_view.blp:577
+#: src/timer/imp.rs:3195 data/ui/timer_view.blp:577
 msgid "End Bell"
 msgstr "结束铃"
 
-#: src/timer/imp.rs:3197 data/ui/timer_view.blp:607
+#: src/timer/imp.rs:3196 data/ui/timer_view.blp:607
 msgid "Cues during phases"
 msgstr "各阶段的提示音"
 
-#: src/timer/imp.rs:3207
+#: src/timer/imp.rs:3206
 msgid "None enabled"
 msgstr "未启用"
 
-#: src/timer/imp.rs:3208
+#: src/timer/imp.rs:3207
 #, rust-format
 msgid "1 enabled"
 msgid_plural "{n} enabled"
 msgstr[0] "已启用 {n} 个"
 
-#: src/timer/imp.rs:3231 data/ui/timer_view.blp:613
+#: src/timer/imp.rs:3230 data/ui/timer_view.blp:613
 msgid "Inhale"
 msgstr "吸气"
 
-#: src/timer/imp.rs:3232
+#: src/timer/imp.rs:3231
 msgid "Hold (full)"
 msgstr "屏息（吸气后）"
 
-#: src/timer/imp.rs:3233 data/ui/timer_view.blp:625
+#: src/timer/imp.rs:3232 data/ui/timer_view.blp:625
 msgid "Exhale"
 msgstr "呼气"
 
-#: src/timer/imp.rs:3234
+#: src/timer/imp.rs:3233
 msgid "Hold (empty)"
 msgstr "屏息（呼气后）"
 
-#: src/timer/imp.rs:3296
+#: src/timer/imp.rs:3295
 msgid "Decrease"
 msgstr "减少"
 
-#: src/timer/imp.rs:3307
+#: src/timer/imp.rs:3306
 msgid "Increase"
 msgstr "增加"
 
-#: src/timer/imp.rs:3512
+#: src/timer/imp.rs:3511
 msgid "Custom Time"
 msgstr "自定义时间"
 
-#: src/timer/imp.rs:3513
+#: src/timer/imp.rs:3512
 msgid "Hours : Minutes"
 msgstr "小时 : 分钟"
 
-#: src/timer/imp.rs:3519
+#: src/timer/imp.rs:3518
 msgid "Set"
 msgstr "设置"
 
@@ -1739,125 +1754,125 @@ msgstr "屏息"
 msgid "Breathe out"
 msgstr "呼气"
 
-#: src/window/imp.rs:811
+#: src/window/imp.rs:812
 msgid "Syncing with Nextcloud…"
 msgstr "正在与 Nextcloud 同步…"
 
-#: src/window/imp.rs:815
+#: src/window/imp.rs:814
 msgid "Last sync failed"
 msgstr "上次同步失败"
 
-#: src/window/imp.rs:820
+#: src/window/imp.rs:818
 msgid "Some files weren't synced"
 msgstr "部分文件未同步"
 
-#: src/window/imp.rs:824
+#: src/window/imp.rs:820
 msgid "No password saved"
 msgstr "未保存密码"
 
-#: src/window/imp.rs:833
+#: src/window/imp.rs:822
 msgid "Sync configured (waiting for first run)"
 msgstr "同步已配置（等待首次运行）"
 
-#: src/window/imp.rs:863
+#: src/window/imp.rs:851
 msgid "Network error"
 msgstr "网络错误"
 
-#: src/window/imp.rs:864
+#: src/window/imp.rs:852
 msgid "Authentication failed"
 msgstr "认证失败"
 
-#: src/window/imp.rs:865
+#: src/window/imp.rs:853
 msgid "Server error"
 msgstr "服务器错误"
 
-#: src/window/imp.rs:867
+#: src/window/imp.rs:855
 #, rust-format
 msgid "Server error ({status})"
 msgstr "服务器错误（{status}）"
 
-#: src/window/imp.rs:869
+#: src/window/imp.rs:857
 msgid "The server redirected the address"
 msgstr "服务器重定向了该地址"
 
-#: src/window/imp.rs:870
+#: src/window/imp.rs:858
 msgid "The server's reply can't be read"
 msgstr "无法读取服务器的回复"
 
-#: src/window/imp.rs:871
+#: src/window/imp.rs:859
 msgid "Local database error"
 msgstr "本地数据库错误"
 
-#: src/window/imp.rs:872
+#: src/window/imp.rs:860
 msgid "A file couldn't be saved on this device"
 msgstr "无法在此设备上保存文件"
 
-#: src/window/imp.rs:873
+#: src/window/imp.rs:861
 msgid "Not a WebDAV folder"
 msgstr "不是 WebDAV 文件夹"
 
-#: src/window/imp.rs:874
+#: src/window/imp.rs:862
 msgid "The password couldn't be read"
 msgstr "无法读取密码"
 
-#: src/window/imp.rs:901
+#: src/window/imp.rs:889
 #, rust-format
 msgid "{name}: too large to sync"
 msgstr "{name}：太大，无法同步"
 
-#: src/window/imp.rs:902
+#: src/window/imp.rs:890
 #, rust-format
 msgid "{name}: too large for the server"
 msgstr "{name}：对服务器来说太大"
 
-#: src/window/imp.rs:903
+#: src/window/imp.rs:891
 #, rust-format
 msgid "{name}: the server is full"
 msgstr "{name}：服务器空间已满"
 
-#: src/window/imp.rs:904
+#: src/window/imp.rs:892
 #, rust-format
 msgid "{name}: too large to download"
 msgstr "{name}：太大，无法下载"
 
-#: src/window/imp.rs:905
+#: src/window/imp.rs:893
 #, rust-format
 msgid "{name}: can't be read on this device"
 msgstr "{name}：无法在此设备上读取"
 
-#: src/window/imp.rs:906
+#: src/window/imp.rs:894
 #, rust-format
 msgid "{name}: couldn't be saved on this device"
 msgstr "{name}：无法保存到此设备"
 
-#: src/window/imp.rs:908
+#: src/window/imp.rs:896
 #, rust-format
 msgid "{name}: refused by the server ({status})"
 msgstr "{name}：被服务器拒绝（{status}）"
 
-#: src/window/imp.rs:919
+#: src/window/imp.rs:907
 msgid "Synced just now"
 msgstr "刚刚同步"
 
-#: src/window/imp.rs:921
+#: src/window/imp.rs:909
 #, rust-format
 msgid "Synced 1 minute ago"
 msgid_plural "Synced {n} minutes ago"
 msgstr[0] "{n} 分钟前已同步"
 
-#: src/window/imp.rs:924
+#: src/window/imp.rs:912
 #, rust-format
 msgid "Synced 1 hour ago"
 msgid_plural "Synced {n} hours ago"
 msgstr[0] "{n} 小时前已同步"
 
-#: src/window/imp.rs:927
+#: src/window/imp.rs:915
 #, rust-format
 msgid "Synced 1 day ago"
 msgid_plural "Synced {n} days ago"
 msgstr[0] "{n} 天前已同步"
 
-#: src/window/imp.rs:1256
+#: src/window/imp.rs:1224
 #, rust-format
 msgid "{rung} of {total}"
 msgstr "{rung}/{total}"
@@ -2824,6 +2839,9 @@ msgstr "自适应布局最窄支持 360 像素；强调色和无障碍功能符�
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:280
 msgid "Initial release."
 msgstr "首个版本。"
+
+#~ msgid "AM or PM"
+#~ msgstr "上午或下午"
 
 #, rust-format
 #~ msgid "{date}: no sessions"

@@ -212,6 +212,29 @@ pub struct ImportQuestion {
     pub can_import: bool,
 }
 
+/// One sentence of the import question, in the order asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportSentence {
+    /// The first unreadable line and what in it.
+    Line { line: usize, what: Unreadable },
+    /// How many more lines can't be read.
+    More(usize),
+    NothingImportable,
+}
+
+impl ImportQuestion {
+    pub fn sentences(&self) -> Vec<ImportSentence> {
+        let mut out = vec![ImportSentence::Line { line: self.line, what: self.what }];
+        if self.more > 0 {
+            out.push(ImportSentence::More(self.more));
+        }
+        if !self.can_import {
+            out.push(ImportSentence::NothingImportable);
+        }
+        out
+    }
+}
+
 impl ParsedImport {
     /// `None` when every line was read: import without asking.
     pub fn question(&self) -> Option<ImportQuestion> {
@@ -773,6 +796,14 @@ mod tests {
         let none = "start_time_unix,duration_secs,mode,label,note\nx,600,timer,,\n";
         let p = parse_csv(write_csv(none).path()).unwrap();
         assert_eq!(p.question().map(|q| q.can_import), Some(false));
+    }
+
+    #[test]
+    fn the_import_question_lists_its_sentences_in_order() {
+        use ImportSentence::*;
+        let q = |more, can_import| ImportQuestion { line: 3, what: Unreadable::StartTime, more, can_import }.sentences();
+        assert_eq!(q(2, false), vec![Line { line: 3, what: Unreadable::StartTime }, More(2), NothingImportable]);
+        assert_eq!(q(0, true), vec![Line { line: 3, what: Unreadable::StartTime }]);
     }
 
     #[test]

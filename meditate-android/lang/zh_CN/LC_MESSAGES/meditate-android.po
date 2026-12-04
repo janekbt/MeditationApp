@@ -1123,6 +1123,15 @@ msgstr "{0} 分钟"
 msgid "{0} s"
 msgstr "{0} 秒"
 
+msgid "{0} +/-{1}"
+msgstr "{0} +/-{1}"
+
+msgid "{0}, +{1}"
+msgstr "{0}，+{1}"
+
+msgid "{0} +/-{1}, +{2}"
+msgstr "{0} +/-{1}，+{2}"
+
 msgid "s"
 msgstr "秒"
 

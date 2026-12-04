@@ -729,28 +729,26 @@ where F: FnOnce(&std::path::Path) -> Result<meditate_core::data_io::ParsedImport
 }
 
 fn import_question_text(question: &meditate_core::data_io::ImportQuestion) -> String {
-    use meditate_core::data_io::Unreadable;
-    let mut text = match question.what {
-        Unreadable::StartTime => gettext("Line {line}: the start time can't be read."),
-        Unreadable::Duration => gettext("Line {line}: the duration can't be read."),
-    }
-    .replace("{line}", &question.line.to_string());
-    if question.more > 0 {
-        text.push(' ');
-        text.push_str(
-            &ngettext(
+    use meditate_core::data_io::{ImportSentence, Unreadable};
+    let sentences: Vec<String> = question
+        .sentences()
+        .into_iter()
+        .map(|sentence| match sentence {
+            ImportSentence::Line { line, what } => match what {
+                Unreadable::StartTime => gettext("Line {line}: the start time can't be read."),
+                Unreadable::Duration => gettext("Line {line}: the duration can't be read."),
+            }
+            .replace("{line}", &line.to_string()),
+            ImportSentence::More(n) => ngettext(
                 "{n} more line can't be read either.",
                 "{n} more lines can't be read either.",
-                question.more as u32,
+                n as u32,
             )
-            .replace("{n}", &question.more.to_string()),
-        );
-    }
-    if !question.can_import {
-        text.push(' ');
-        text.push_str(&gettext("Nothing in this file can be imported."));
-    }
-    text
+            .replace("{n}", &n.to_string()),
+            ImportSentence::NothingImportable => gettext("Nothing in this file can be imported."),
+        })
+        .collect();
+    sentences.join(" ")
 }
 
 fn write_import(app: &MeditateApplication, dialog: &adw::PreferencesDialog, parsed: &meditate_core::data_io::ParsedImport) {

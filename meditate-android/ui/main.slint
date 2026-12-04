@@ -217,9 +217,13 @@ export global Tr {
     public pure function bell-at-n-s(n: int) -> string { return @tr("At {n} s" | "At {n} s" % n); }
     public pure function bell-n-min-before-end(n: int) -> string { return @tr("{n} min before end" | "{n} min before end" % n); }
     public pure function bell-n-s-before-end(n: int) -> string { return @tr("{n} s before end" | "{n} s before end" % n); }
-    // A jitter or step in a bell title: "+/-{0}" and ", +{0}" around it.
+    // A jitter or step in a bell title, "5 min" or "30 s".
     public pure function bell-n-min(n: int) -> string { return @tr("{0} min", n); }
     public pure function bell-n-s(n: int) -> string { return @tr("{0} s", n); }
+    // A recurring bell's title with its jitter, step or both, one sentence each.
+    public pure function bell-jitter(every: string, jitter: string) -> string { return @tr("{0} +/-{1}", every, jitter); }
+    public pure function bell-step(every: string, step: string) -> string { return @tr("{0}, +{1}", every, step); }
+    public pure function bell-jitter-step(every: string, jitter: string, step: string) -> string { return @tr("{0} +/-{1}, +{2}", every, jitter, step); }
     // Rust-set titles + log-feed strings
     // Units (GTK's msgids, so its translations carry over). The pair
     // keeps both units, as the Edit Session row always showed them.
@@ -3342,18 +3346,12 @@ export component MainWindow inherits Window {
     // `sync_status_btn` at `meditate-gtk/data/ui/window.blp:58`
     // + `refresh_sync_status` at
     // `meditate-gtk/src/window/imp.rs:630`. State is derived
-    // Rust-side via `meditate_core::sync::indicator::
-    // state_from_db`:
+    // Rust-side from core's `SyncIndicatorState::tone()`:
     //   0 = Hidden  → not rendered (no Nextcloud account)
-    //   1 = Syncing → indeterminate CircularProgressIndicator
-    //   2 = Error   → warning glyph, error tint
-    //   3 = Ok      → check glyph, primary tint
-    // On Android the sync loop itself lands in Phase 7, so the
-    // realistic state today is Hidden — this wires the surface
-    // so Phase 7 only has to make sync actually run. The tap is
-    // a no-op placeholder until then (GTK's `action_for`
-    // targets — recovery dialog / prefs / retry — don't exist
-    // on Android yet).
+    //   1 = Busy    → indeterminate CircularProgressIndicator
+    //   2 = Warning → warning glyph, error tint
+    //   3 = Success → check glyph, primary tint
+    //   4 = Waiting → sync arrows, neutral (no sync finished yet)
     in property <int> sync-indicator-state: 0;
     in property <string> sync-indicator-tooltip: "";
     // The status dialog: its text, and which buttons it shows.
@@ -3369,7 +3367,7 @@ export component MainWindow inherits Window {
     // S-2+ layer the goal hero / insights / charts / heatmap
     // above it. Rust formats each value (best-streak as "Nd",
     // total via the HmKey renderer, sessions via
-    // `mini_stat_or_dash`) and pushes the display strings here.
+    // `render_mini_stat`) and pushes the display strings here.
     // Mirrors GTK's `reload_mini_stats` at
     // `meditate-gtk/src/stats/imp.rs:533`.
     in property <string> stat-streak: "–";
@@ -5144,6 +5142,13 @@ export component MainWindow inherits Window {
                         if root.sync-indicator-state == 3 : Image {
                             source: Icons.check;
                             colorize: MaterialPalette.primary;
+                            width: 22px;
+                            height: 22px;
+                        }
+                        // Set up, no sync finished yet: no check before a success.
+                        if root.sync-indicator-state == 4 : Image {
+                            source: @image-url("assets/sync.svg");
+                            colorize: MaterialPalette.on-surface-variant;
                             width: 22px;
                             height: 22px;
                         }

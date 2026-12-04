@@ -634,59 +634,26 @@ fn list_starred_presets_for_mode(
         .collect()
 }
 
-/// Compose a preset-row subtitle — the Android mirror of GTK's
-/// `crate::preset_subtitle::preset_subtitle`. The structural
-/// decomposition is core's (`format::preset_subtitle_parts`);
-/// this stitches the parts with " · " through the Tr catalogue
-/// (typed-keys pattern — core decides, the shell renders). Empty
-/// string on unparseable config_json (matches GTK).
+/// A preset row's subtitle: core's parts, translated, joined with " · ".
+/// Like GTK's `preset_subtitle`; empty when the preset can't be read.
 fn preset_subtitle(
     ui: &MainWindow,
     config_json: &str,
     label_names: &std::collections::HashMap<String, String>,
 ) -> String {
-    use meditate_core::format::{
-        BoxBreathAfter, TimingKey,
-    };
-    let Some(parts) = meditate_core::format::preset_subtitle_parts(config_json)
-    else {
-        return String::new();
-    };
+    use meditate_core::format::PresetSubtitlePart;
     let tr = ui.global::<Tr>();
-    let mins = |m: u32| tr.invoke_n_min(m as i32).to_string();
-    let mut out: Vec<String> = Vec::new();
-    match parts.timing {
-        TimingKey::Stopwatch => {
-            out.push(tr.invoke_stopwatch().to_string())
-        }
-        TimingKey::Duration { mins: m } => out.push(mins(m)),
-        TimingKey::BoxBreath {
-            inhale_secs,
-            hold_full_secs,
-            exhale_secs,
-            hold_empty_secs,
-            after,
-        } => {
-            out.push(format!(
-                "{inhale_secs}-{hold_full_secs}-{exhale_secs}-{hold_empty_secs}"
-            ));
-            match after {
-                BoxBreathAfter::Stopwatch => {
-                    out.push(tr.invoke_stopwatch().to_string())
-                }
-                BoxBreathAfter::Duration { mins: m } => out.push(mins(m)),
-            }
-        }
-    }
-    if let Some(uuid) = parts.label_uuid.as_ref() {
-        if let Some(name) = label_names.get(uuid.as_str()) {
-            out.push(name.clone());
-        }
-    }
-    if parts.bells > 0 {
-        out.push(tr.invoke_n_bells(parts.bells as i32).to_string());
-    }
-    out.join(" · ")
+    let parts = meditate_core::format::preset_subtitle(config_json, label_names).unwrap_or_default();
+    let texts: Vec<String> = parts
+        .into_iter()
+        .map(|part| match part {
+            PresetSubtitlePart::Stopwatch => tr.invoke_stopwatch().into(),
+            PresetSubtitlePart::Minutes(m) => tr.invoke_n_min(m as i32).into(),
+            PresetSubtitlePart::Breath(text) | PresetSubtitlePart::Label(text) => text,
+            PresetSubtitlePart::Bells(n) => tr.invoke_n_bells(n as i32).into(),
+        })
+        .collect();
+    texts.join(" · ")
 }
 
 /// Push the active mode's starred presets into the Setup
@@ -1705,21 +1672,28 @@ fn refresh_sync_indicator(ui: &MainWindow) {
     let tr = ui.global::<Tr>();
     let state = state_from_db(&db, syncing);
     let buttons = status_buttons(&state);
-    let (icon, title, body) = match &state {
-        SyncIndicatorState::Hidden => (0, String::new(), String::new()),
-        SyncIndicatorState::Syncing => (1, tr.invoke_syncing().to_string(), String::new()),
+    let (title, body) = match &state {
+        SyncIndicatorState::Hidden => (String::new(), String::new()),
+        SyncIndicatorState::Syncing => (tr.invoke_syncing().to_string(), String::new()),
         SyncIndicatorState::Error { reason, .. } => (
-            2,
             tr.invoke_sync_failed().to_string(),
             reason.map(|r| failure_reason_text(ui, r)).unwrap_or_default(),
         ),
         SyncIndicatorState::NotSynced(files) => {
             let lines: Vec<String> = files.iter().map(|f| not_synced_line(ui, f)).collect();
-            (2, tr.invoke_not_synced().to_string(), lines.join("\n"))
+            (tr.invoke_not_synced().to_string(), lines.join("\n"))
         }
-        SyncIndicatorState::NeedsPassword => (2, tr.invoke_sync_needs_password().to_string(), String::new()),
-        SyncIndicatorState::OkWithTs(ts) => (3, sync_ago_text(ui, *ts), String::new()),
-        SyncIndicatorState::OkNoTs => (3, tr.invoke_sync_waiting_first().to_string(), String::new()),
+        SyncIndicatorState::NeedsPassword => (tr.invoke_sync_needs_password().to_string(), String::new()),
+        SyncIndicatorState::OkWithTs(ts) => (sync_ago_text(ui, *ts), String::new()),
+        SyncIndicatorState::OkNoTs => (tr.invoke_sync_waiting_first().to_string(), String::new()),
+    };
+    use meditate_core::sync::indicator::SyncTone;
+    let icon = match state.tone() {
+        SyncTone::Hidden => 0,
+        SyncTone::Busy => 1,
+        SyncTone::Warning => 2,
+        SyncTone::Success => 3,
+        SyncTone::Waiting => 4,
     };
     ui.set_sync_indicator_state(icon);
     ui.set_sync_indicator_tooltip(title.into());
@@ -1816,13 +1790,11 @@ fn stats_page(db: &meditate_core::Database, now: i64, shown: i32) -> meditate_co
 
 fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: i32) {
     let (streak, total, count) = (page.input.best_streak, page.total_secs, page.input.session_count);
-    ui.set_stat_streak(
-        if streak == 0 {
-            "–".into()
-        } else {
-            ui.global::<Tr>().invoke_n_days(i32::try_from(streak).unwrap_or(i32::MAX))
-        },
-    );
+    use meditate_core::format::{mini_stat_value, MiniStatValue, NO_DATA};
+    ui.set_stat_streak(match mini_stat_value(streak.into()) {
+        MiniStatValue::NoData => NO_DATA.into(),
+        MiniStatValue::Value(_) => ui.global::<Tr>().invoke_n_days(i32::try_from(streak).unwrap_or(i32::MAX)),
+    });
     ui.set_stat_total(
         render_hm(ui, meditate_core::format::hm_compact_key(total))
         .into(),
@@ -2028,13 +2000,13 @@ fn render_chart(ui: &MainWindow, data: &[(chrono::NaiveDate, i64)], shown: i32) 
 /// tofus on the FP5's font); a trend picks up or down by its sign, as
 /// GTK's glyph does.
 fn insight_icon(key: &meditate_core::insights::InsightKey) -> InsightIcon {
-    use meditate_core::insights::InsightKey;
+    use meditate_core::insights::{InsightKey, Trend};
     match key {
         InsightKey::CurrentStreak { .. } => InsightIcon::Streak,
-        InsightKey::WeekOverWeek { pct, .. }
-        | InsightKey::ThirtyDayTrend { pct, .. } => {
-            if *pct >= 0 { InsightIcon::TrendUp } else { InsightIcon::TrendDown }
-        }
+        InsightKey::WeekOverWeek { trend, .. } | InsightKey::ThirtyDayTrend { trend, .. } => match trend {
+            Trend::Up => InsightIcon::TrendUp,
+            Trend::Down => InsightIcon::TrendDown,
+        },
         InsightKey::PreferredTime { .. } => InsightIcon::PreferredTime,
         InsightKey::TypicalSession { .. } => InsightIcon::TypicalSession,
         InsightKey::LongestSession { .. } => InsightIcon::LongestSession,
@@ -2056,53 +2028,37 @@ fn render_insight(
     ui: &MainWindow,
     key: &meditate_core::insights::InsightKey,
 ) -> (String, String) {
-    use meditate_core::insights::{HourBucket, InsightKey};
+    use meditate_core::insights::{HourBucket, InsightKey, StreakNote, Trend};
     let tr = ui.global::<Tr>();
     let hm = |secs: i64| {
         render_hm(ui, meditate_core::format::hm_secs_key(secs))
     };
     match key {
-        InsightKey::CurrentStreak { days, is_record, best } => {
-            let body = if *is_record {
-                tr.invoke_ins_streak_record(*days as i32).to_string()
-            } else if *best > *days {
-                tr.invoke_ins_streak_best(*days as i32, *best as i32)
-                    .to_string()
-            } else {
-                tr.invoke_ins_streak_keep_going().to_string()
+        InsightKey::CurrentStreak { days, note } => {
+            let body = match note {
+                StreakNote::Record => tr.invoke_ins_streak_record(*days as i32),
+                StreakNote::BestWas(best) => tr.invoke_ins_streak_best(*days as i32, *best as i32),
+                StreakNote::KeepGoing => tr.invoke_ins_streak_keep_going(),
             };
-            (tr.invoke_ins_streak_title().to_string(), body)
+            (tr.invoke_ins_streak_title().to_string(), body.to_string())
         }
-        InsightKey::WeekOverWeek { pct, this_secs, last_secs } => {
-            let body = if *pct >= 0 {
-                tr.invoke_ins_week_up(
-                    *pct,
-                    hm(*this_secs).into(),
-                    hm(*last_secs).into(),
-                )
-            } else {
-                tr.invoke_ins_week_down(
-                    pct.abs(),
-                    hm(*this_secs).into(),
-                    hm(*last_secs).into(),
-                )
+        InsightKey::WeekOverWeek { trend, pct, this_secs, last_secs } => {
+            let (this, last, pct) = (hm(*this_secs).into(), hm(*last_secs).into(), *pct as i32);
+            let body = match trend {
+                Trend::Up => tr.invoke_ins_week_up(pct, this, last),
+                Trend::Down => tr.invoke_ins_week_down(pct, this, last),
             };
             (tr.invoke_ins_week_title().to_string(), body.to_string())
         }
-        InsightKey::ThirtyDayTrend { pct, this_secs, last_secs } => {
-            let title = if *pct >= 0 {
-                tr.invoke_ins_trend_more()
-            } else {
-                tr.invoke_ins_trend_less()
+        InsightKey::ThirtyDayTrend { trend, pct, this_secs, last_secs } => {
+            let title = match trend {
+                Trend::Up => tr.invoke_ins_trend_more(),
+                Trend::Down => tr.invoke_ins_trend_less(),
             };
             (
                 title.to_string(),
-                tr.invoke_ins_trend_body(
-                    format!("{pct:+}").into(),
-                    hm(*this_secs).into(),
-                    hm(*last_secs).into(),
-                )
-                .to_string(),
+                tr.invoke_ins_trend_body(format!("{}{pct}", trend.sign()).into(), hm(*this_secs).into(), hm(*last_secs).into())
+                    .to_string(),
             )
         }
         InsightKey::PreferredTime { bucket, pct } => {
@@ -2365,11 +2321,11 @@ fn reload_log_names() {
 /// System clock convention, cached per `android_main` run (a
 /// changed system setting is picked up on the next app start —
 /// Mutex not OnceLock so an activity recreate refreshes it).
-static CLOCK_FORMAT: std::sync::Mutex<Option<app::ClockFormat>> =
+static CLOCK_FORMAT: std::sync::Mutex<Option<meditate_core::format::ClockFormat>> =
     std::sync::Mutex::new(None);
 
-fn clock_format() -> app::ClockFormat {
-    CLOCK_FORMAT.lock().ok().and_then(|g| g.clone()).unwrap_or(app::ClockFormat::H24)
+fn clock_format() -> meditate_core::format::ClockFormat {
+    CLOCK_FORMAT.lock().ok().and_then(|g| g.clone()).unwrap_or(meditate_core::format::ClockFormat::H24)
 }
 
 /// Locale first weekday (1 = Mon … 7 = Sun), cached like CLOCK_FORMAT.
@@ -2400,21 +2356,10 @@ fn locale_date(d: chrono::NaiveDate, skeleton: &str, fallback: &str) -> String {
 static GROUPING_SEPARATOR: std::sync::Mutex<Option<String>> =
     std::sync::Mutex::new(None);
 
-/// Mini-stat tile render: locale-grouped number, or the dash
-/// for no-data (the SR-friendly variant is a listed follow-up
-/// with the a11y cluster).
+/// A Stats tile's count: the dash, or the number grouped by locale.
 fn render_mini_stat(n: i64) -> String {
-    match meditate_core::format::mini_stat_value(n) {
-        meditate_core::format::MiniStatValue::NoData => "–".into(),
-        meditate_core::format::MiniStatValue::Value(v) => {
-            let sep = GROUPING_SEPARATOR
-                .lock()
-                .ok()
-                .and_then(|g| g.clone())
-                .unwrap_or_default();
-            app::group_digits(v, &sep)
-        }
-    }
+    let sep = GROUPING_SEPARATOR.lock().ok().and_then(|g| g.clone()).unwrap_or_default();
+    meditate_core::format::mini_stat_value(n).text(&sep)
 }
 
 /// Date-section header text for the Log feed: "Today" /
@@ -3431,12 +3376,9 @@ fn set_ie_times(
     ui.set_ie_step_unit(unit);
 }
 
-/// Render an interval bell's summary title through the Tr
-/// catalogue. The bucket decision lives in core
-/// (`meditate_core::bells::bell_title_key`); GTK uses "±" but
-/// the FP5 Android-15 font's symbol coverage is unreliable, so
-/// Android uses ASCII "+/-" (see the no-Unicode-glyphs rule).
-/// Mirrors GTK's `bell_title` at `meditate-gtk/src/bells.rs`.
+/// An interval bell's title through the Tr catalogue, from core's
+/// `bell_title_key`, like GTK's `bell_title`. "+/-" where GTK has "±":
+/// the phone's font lacks the sign.
 fn render_bell_title(
     ui: &MainWindow,
     bell: &meditate_core::db::IntervalBell,
@@ -3446,27 +3388,25 @@ fn render_bell_title(
     let key = meditate_core::bells::bell_title_key(bell);
     let (BellTitleKey::Every { time, .. } | BellTitleKey::At { time } | BellTitleKey::BeforeEnd { time }) = key;
     let n = time.number() as i32;
-    let mut title: String = match (key, time.unit == Min) {
+    let title = match (key, time.unit == Min) {
         (BellTitleKey::Every { .. }, true) => tr.invoke_bell_every_n_min(n),
         (BellTitleKey::Every { .. }, false) => tr.invoke_bell_every_n_s(n),
         (BellTitleKey::At { .. }, true) => tr.invoke_bell_at_n_min(n),
         (BellTitleKey::At { .. }, false) => tr.invoke_bell_at_n_s(n),
         (BellTitleKey::BeforeEnd { .. }, true) => tr.invoke_bell_n_min_before_end(n),
         (BellTitleKey::BeforeEnd { .. }, false) => tr.invoke_bell_n_s_before_end(n),
-    }
-    .into();
-    let text = |t: meditate_core::bells::BellTime| -> String {
-        if t.unit == Min { tr.invoke_bell_n_min(t.number() as i32) } else { tr.invoke_bell_n_s(t.number() as i32) }.into()
     };
-    if let BellTitleKey::Every { jitter, step, .. } = key {
-        if let Some(j) = jitter {
-            title.push_str(&format!(" +/-{}", text(j)));
-        }
-        if let Some(s) = step {
-            title.push_str(&format!(", +{}", text(s)));
-        }
+    let text = |t: meditate_core::bells::BellTime| {
+        if t.unit == Min { tr.invoke_bell_n_min(t.number() as i32) } else { tr.invoke_bell_n_s(t.number() as i32) }
+    };
+    let BellTitleKey::Every { jitter, step, .. } = key else { return title.into() };
+    match (jitter.map(text), step.map(text)) {
+        (None, None) => title,
+        (Some(j), None) => tr.invoke_bell_jitter(title, j),
+        (None, Some(s)) => tr.invoke_bell_step(title, s),
+        (Some(j), Some(s)) => tr.invoke_bell_jitter_step(title, j, s),
     }
-    title
+    .into()
 }
 
 /// Fill the Interval Bells library list (read-only, B-5c-1).
@@ -3657,9 +3597,10 @@ fn build_ui() -> MainWindow {
     // AM/PM markers) and the digit-grouping separator BEFORE the
     // setup passes below render the log feed + stats strings.
     if let Some(app) = android_app() {
-        let raw = about::time_format(app);
+        let clock = app::parse_clock_format(&about::time_format(app));
+        ui.set_clock_24h(clock == meditate_core::format::ClockFormat::H24);
         if let Ok(mut g) = CLOCK_FORMAT.lock() {
-            *g = Some(app::ClockFormat::parse(&raw));
+            *g = Some(clock);
         }
         if let Ok(mut g) = GROUPING_SEPARATOR.lock() {
             *g = Some(about::grouping_separator(app));
@@ -3669,12 +3610,11 @@ fn build_ui() -> MainWindow {
                 about::first_day_of_week(app),
             ));
         }
-        ui.set_clock_24h(app::ClockFormat::parse(&raw) == app::ClockFormat::H24);
     }
     // The Edit Session time row reads like the Log's times.
     ui.on_render_time(|hour, minute| {
         let key = meditate_core::format::TimeOfDayKey { hour: hour as u8, minute: minute as u8 };
-        app::render_time_of_day(key, &clock_format()).into()
+        key.text(&clock_format()).into()
     });
     if let Some(app) = android_app() {
         // Without the regional step, pt-BR/zh-CN users fell back
@@ -8615,23 +8555,19 @@ fn write_import(ui: &MainWindow, parsed: &meditate_core::data_io::ParsedImport) 
 }
 
 fn import_question_text(ui: &MainWindow, question: &meditate_core::data_io::ImportQuestion) -> String {
-    use meditate_core::data_io::Unreadable;
+    use meditate_core::data_io::{ImportSentence, Unreadable};
     let tr = ui.global::<Tr>();
-    let line = question.line as i32;
-    let mut text = match question.what {
-        Unreadable::StartTime => tr.invoke_import_line_start(line),
-        Unreadable::Duration => tr.invoke_import_line_duration(line),
-    }
-    .to_string();
-    if question.more > 0 {
-        text.push(' ');
-        text.push_str(&tr.invoke_import_more(question.more as i32));
-    }
-    if !question.can_import {
-        text.push(' ');
-        text.push_str(&tr.invoke_import_nothing());
-    }
-    text
+    let sentences: Vec<String> = question
+        .sentences()
+        .into_iter()
+        .map(|sentence| match sentence {
+            ImportSentence::Line { line, what: Unreadable::StartTime } => tr.invoke_import_line_start(line as i32),
+            ImportSentence::Line { line, what: Unreadable::Duration } => tr.invoke_import_line_duration(line as i32),
+            ImportSentence::More(n) => tr.invoke_import_more(n as i32),
+            ImportSentence::NothingImportable => tr.invoke_import_nothing(),
+        }.into())
+        .collect();
+    sentences.join(" ")
 }
 
 /// Make an Undo that can no longer be taken final.

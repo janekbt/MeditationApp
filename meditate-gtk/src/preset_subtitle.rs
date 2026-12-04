@@ -1,60 +1,25 @@
-//! gtk-shell side of the preset-row subtitle. The structural
-//! decomposition lives in `meditate_core::format::preset_subtitle_parts`;
-//! this module maps the typed parts onto gettext-translated strings
-//! at the i18n boundary. Both the Setup view's home-page starred list
-//! and the standalone preset chooser render the same subtitle, so the
-//! helper lives at crate level instead of inside `timer::imp`.
+//! A preset row's subtitle, shared by Setup's starred list and the
+//! preset chooser. Core picks the parts; this translates them.
 
 use std::collections::HashMap;
 
 use meditate_core::db::Preset;
-use meditate_core::format::{
-    preset_subtitle_parts, BoxBreathAfter, TimingKey,
-};
+use meditate_core::format::PresetSubtitlePart;
 
 use crate::i18n::{gettext, ngettext};
 
-/// Compose the preset-row subtitle as
-/// "<timing> · <label name> · <bells>" (parts joined with " · ").
-/// `label_names` is a pre-resolved uuid → name map (the caller does
-/// one DB roundtrip per rebuild instead of one per row). Returns an
-/// empty string when the preset's `config_json` is unparseable.
+/// "<timing> · <label name> · <bells>"; `label_names` maps label uuid
+/// to name. Empty when the preset can't be read.
 pub fn preset_subtitle(p: &Preset, label_names: &HashMap<String, String>) -> String {
-    let Some(parts) = preset_subtitle_parts(&p.config_json) else {
-        return String::new();
-    };
-
-    let render_duration = |mins: u32| {
-        ngettext("1 min", "{n} min", mins).replace("{n}", &mins.to_string())
-    };
-
-    let mut out: Vec<String> = Vec::new();
-    match parts.timing {
-        TimingKey::Stopwatch => out.push(gettext("Stopwatch")),
-        TimingKey::Duration { mins } => out.push(render_duration(mins)),
-        TimingKey::BoxBreath {
-            inhale_secs,
-            hold_full_secs,
-            exhale_secs,
-            hold_empty_secs,
-            after,
-        } => {
-            out.push(format!(
-                "{inhale_secs}-{hold_full_secs}-{exhale_secs}-{hold_empty_secs}",
-            ));
-            match after {
-                BoxBreathAfter::Stopwatch => out.push(gettext("Stopwatch")),
-                BoxBreathAfter::Duration { mins } => out.push(render_duration(mins)),
-            }
-        }
-    }
-    if let Some(uuid) = parts.label_uuid.as_ref() {
-        if let Some(name) = label_names.get(uuid.as_str()) {
-            out.push(name.clone());
-        }
-    }
-    if parts.bells > 0 {
-        out.push(ngettext("1 bell", "{n} bells", parts.bells as u32).replace("{n}", &parts.bells.to_string()));
-    }
-    out.join(" · ")
+    let parts = meditate_core::format::preset_subtitle(&p.config_json, label_names).unwrap_or_default();
+    let texts: Vec<String> = parts
+        .into_iter()
+        .map(|part| match part {
+            PresetSubtitlePart::Stopwatch => gettext("Stopwatch"),
+            PresetSubtitlePart::Minutes(m) => ngettext("1 min", "{n} min", m).replace("{n}", &m.to_string()),
+            PresetSubtitlePart::Breath(text) | PresetSubtitlePart::Label(text) => text,
+            PresetSubtitlePart::Bells(n) => ngettext("1 bell", "{n} bells", n as u32).replace("{n}", &n.to_string()),
+        })
+        .collect();
+    texts.join(" · ")
 }

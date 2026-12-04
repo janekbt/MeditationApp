@@ -142,25 +142,22 @@ fn read_page(
 /// template + interpolates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InsightKey {
-    /// `is_record` = current streak matches or exceeds best AND
-    /// is > 1 day (a single-day streak isn't a record worth
-    /// celebrating, even if it equals the best).
     CurrentStreak {
         days: u32,
-        is_record: bool,
-        best: u32,
+        note: StreakNote,
     },
-    /// Up if pct >= 0, down otherwise. Always shows the
-    /// percentage's absolute value alongside the icon.
+    /// `pct` is the size of the change, `trend` its direction.
     WeekOverWeek {
-        pct: i32,
+        trend: Trend,
+        pct: u32,
         this_secs: i64,
         last_secs: i64,
     },
     /// Same shape for the last 30 days against the 30 before —
     /// distinct variant so the shell can use a longer-horizon title.
     ThirtyDayTrend {
-        pct: i32,
+        trend: Trend,
+        pct: u32,
         this_secs: i64,
         last_secs: i64,
     },
@@ -189,16 +186,50 @@ pub enum InsightKey {
     NoData,
 }
 
+/// What the streak card adds to the day count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreakNote {
+    /// More than one day, and at least the best streak.
+    Record,
+    /// The best streak is longer.
+    BestWas(u32),
+    /// A one-day streak that is also the best.
+    KeepGoing,
+}
+
+/// A change's direction: the same counts as up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trend {
+    Up,
+    Down,
+}
+
+impl Trend {
+    /// The sign before a change's size, "+12" or "-12".
+    pub fn sign(self) -> char {
+        match self {
+            Trend::Up => '+',
+            Trend::Down => '-',
+        }
+    }
+}
+
+/// The direction and size in percent of `this` against `last` (> 0).
+fn trend(this: i64, last: i64) -> (Trend, u32) {
+    let pct = ((this - last) as f64 / last as f64 * 100.0).round() as i64;
+    (if pct >= 0 { Trend::Up } else { Trend::Down }, pct.unsigned_abs().try_into().unwrap_or(u32::MAX))
+}
+
 impl InsightKey {
-    /// Single-character glyph the shell uses as the card's icon. The
-    /// mapping is portable so Android renders the same icons; only
-    /// the up/down trend arrows vary with the variant's own data.
+    /// Single-character glyph Linux uses as the card's icon; the
+    /// phone's font lacks these, so Android draws its own icons.
     pub fn glyph(&self) -> &'static str {
         match self {
             InsightKey::CurrentStreak { .. } => "●",
-            InsightKey::WeekOverWeek { pct, .. } | InsightKey::ThirtyDayTrend { pct, .. } => {
-                if *pct >= 0 { "↗" } else { "↘" }
-            }
+            InsightKey::WeekOverWeek { trend, .. } | InsightKey::ThirtyDayTrend { trend, .. } => match trend {
+                Trend::Up => "↗",
+                Trend::Down => "↘",
+            },
             InsightKey::PreferredTime { .. } => "◔",
             InsightKey::TypicalSession { .. } => "≈",
             InsightKey::LongestSession { .. } => "◆",
@@ -214,7 +245,7 @@ impl InsightKey {
     /// session today. Trend / threshold cards stay neutral.
     pub fn is_accent(&self) -> bool {
         match self {
-            InsightKey::CurrentStreak { is_record, .. } => *is_record,
+            InsightKey::CurrentStreak { note, .. } => *note == StreakNote::Record,
             InsightKey::LongestSession { .. } => true,
             _ => false,
         }
@@ -233,21 +264,24 @@ pub fn compute(input: &InsightInput, now_unix: i64, week_start_dow: i32) -> Vec<
 
     // 1. Current streak.
     if input.current_streak > 0 {
-        let is_record = input.current_streak >= input.best_streak && input.current_streak > 1;
-        out.push(InsightKey::CurrentStreak {
-            days: input.current_streak,
-            is_record,
-            best: input.best_streak,
-        });
+        let (days, best) = (input.current_streak, input.best_streak);
+        let note = if days > 1 && days >= best {
+            StreakNote::Record
+        } else if best > days {
+            StreakNote::BestWas(best)
+        } else {
+            StreakNote::KeepGoing
+        };
+        out.push(InsightKey::CurrentStreak { days, note });
     }
 
     // 2. Week-over-week (only when last week has data).
     let (this_week, last_week) =
         date_math::week_over_week(&input.daily_totals, now_unix, week_start_dow);
     if last_week > 0 {
-        let delta = this_week - last_week;
-        let pct = (delta as f64 / last_week as f64 * 100.0).round() as i32;
+        let (trend, pct) = trend(this_week, last_week);
         out.push(InsightKey::WeekOverWeek {
+            trend,
             pct,
             this_secs: this_week,
             last_secs: last_week,
@@ -256,9 +290,9 @@ pub fn compute(input: &InsightInput, now_unix: i64, week_start_dow: i32) -> Vec<
 
     // 3. 30-day trend (only when the 30 days before have data).
     if input.prev_30_secs > 0 {
-        let delta = input.last_30_secs - input.prev_30_secs;
-        let pct = (delta as f64 / input.prev_30_secs as f64 * 100.0).round() as i32;
+        let (trend, pct) = trend(input.last_30_secs, input.prev_30_secs);
         out.push(InsightKey::ThirtyDayTrend {
+            trend,
             pct,
             this_secs: input.last_30_secs,
             last_secs: input.prev_30_secs,
@@ -460,28 +494,32 @@ mod tests {
     }
 
     #[test]
-    fn current_streak_one_day_is_not_a_record() {
-        let mut input = baseline();
-        input.current_streak = 1;
-        input.best_streak = 5;
-        let out = compute(&input, 1_700_000_000, 1);
-        assert!(out.contains(&InsightKey::CurrentStreak {
-            days: 1,
-            is_record: false,
-            best: 5
-        }));
+    fn the_streak_card_names_record_best_or_keep_going() {
+        let note = |current, best| {
+            let mut input = baseline();
+            input.current_streak = current;
+            input.best_streak = best;
+            match compute(&input, 1_700_000_000, 1)[0] {
+                InsightKey::CurrentStreak { days, note } if days == current => note,
+                ref other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(note(5, 5), StreakNote::Record);
+        assert_eq!(note(3, 7), StreakNote::BestWas(7));
+        assert_eq!(note(1, 7), StreakNote::BestWas(7));
+        assert_eq!(note(1, 1), StreakNote::KeepGoing);
     }
 
     #[test]
-    fn current_streak_matches_best_marks_record() {
+    fn a_trend_of_zero_counts_as_up() {
+        assert_eq!(trend(600, 600), (Trend::Up, 0));
+        assert_eq!(trend(1120, 1000), (Trend::Up, 12));
+        assert_eq!(trend(880, 1000), (Trend::Down, 12));
+        assert_eq!((Trend::Up.sign(), Trend::Down.sign()), ('+', '-'));
         let mut input = baseline();
-        input.current_streak = 7;
-        input.best_streak = 7;
-        let out = compute(&input, 1_700_000_000, 1);
-        assert!(out.contains(&InsightKey::CurrentStreak {
-            days: 7,
-            is_record: true,
-            best: 7,
+        (input.last_30_secs, input.prev_30_secs) = (880, 1000);
+        assert!(compute(&input, 1_700_000_000, 1).contains(&InsightKey::ThirtyDayTrend {
+            trend: Trend::Down, pct: 12, this_secs: 880, last_secs: 1000,
         }));
     }
 
@@ -623,21 +661,21 @@ mod tests {
     }
 
     #[test]
-    fn glyph_per_variant_is_stable_or_pct_signed() {
+    fn glyph_per_variant_is_stable_or_follows_the_trend() {
         assert_eq!(
-            InsightKey::CurrentStreak { days: 1, is_record: false, best: 1 }.glyph(),
+            InsightKey::CurrentStreak { days: 1, note: StreakNote::KeepGoing }.glyph(),
             "●"
         );
         assert_eq!(
-            InsightKey::WeekOverWeek { pct: 12, this_secs: 0, last_secs: 0 }.glyph(),
+            InsightKey::WeekOverWeek { trend: Trend::Up, pct: 12, this_secs: 0, last_secs: 0 }.glyph(),
             "↗"
         );
         assert_eq!(
-            InsightKey::WeekOverWeek { pct: -3, this_secs: 0, last_secs: 0 }.glyph(),
+            InsightKey::WeekOverWeek { trend: Trend::Down, pct: 3, this_secs: 0, last_secs: 0 }.glyph(),
             "↘"
         );
         assert_eq!(
-            InsightKey::ThirtyDayTrend { pct: 0, this_secs: 0, last_secs: 0 }.glyph(),
+            InsightKey::ThirtyDayTrend { trend: Trend::Up, pct: 0, this_secs: 0, last_secs: 0 }.glyph(),
             "↗"
         );
         assert_eq!(InsightKey::PreferredTime { bucket: HourBucket::Morning, pct: 50 }.glyph(), "◔");
@@ -650,11 +688,11 @@ mod tests {
 
     #[test]
     fn is_accent_only_for_streak_record_and_longest_session() {
-        assert!(InsightKey::CurrentStreak { days: 7, is_record: true, best: 7 }.is_accent());
-        assert!(!InsightKey::CurrentStreak { days: 3, is_record: false, best: 7 }.is_accent());
+        assert!(InsightKey::CurrentStreak { days: 7, note: StreakNote::Record }.is_accent());
+        assert!(!InsightKey::CurrentStreak { days: 3, note: StreakNote::BestWas(7) }.is_accent());
         assert!(InsightKey::LongestSession { duration_secs: 1, start_unix: 0, with_year: false }.is_accent());
         // Every other variant is neutral.
-        assert!(!InsightKey::WeekOverWeek { pct: 0, this_secs: 0, last_secs: 0 }.is_accent());
+        assert!(!InsightKey::WeekOverWeek { trend: Trend::Up, pct: 0, this_secs: 0, last_secs: 0 }.is_accent());
         assert!(!InsightKey::DailyRhythm { avg_secs: 600 }.is_accent());
         assert!(!InsightKey::NoData.is_accent());
     }

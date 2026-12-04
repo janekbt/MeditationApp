@@ -7,6 +7,8 @@
 //! the i64-secs / i64-mins conversion that call sites use.
 
 use crate::i18n::{gettext, ngettext};
+use gtk::glib;
+use gtk::prelude::*;
 use meditate_core::format::HmKey;
 
 /// Render a core `HmKey` into the user-visible "1h 4m" / "–" /
@@ -150,9 +152,100 @@ pub fn heatmap_date(dt: &glib::DateTime) -> String {
     dt.format(&pattern).map(|s| s.to_string()).unwrap_or_default()
 }
 
+/// The desktop's clock convention from its `clock-format` setting:
+/// 12 hours only for "12h". `am`/`pm` are the locale's markers and
+/// `pattern` its 12-hour pattern, which says where they go.
+pub fn clock_format_from(setting: Option<&str>, am: &str, pm: &str, pattern: &str) -> meditate_core::format::ClockFormat {
+    use meditate_core::format::{ClockFormat, MarkerAt};
+    match setting {
+        Some("12h") => ClockFormat::twelve_hour(am, pm, MarkerAt::from_pattern(pattern, "%p")),
+        _ => ClockFormat::H24,
+    }
+}
+
+static CLOCK: std::sync::OnceLock<meditate_core::format::ClockFormat> = std::sync::OnceLock::new();
+
+/// Read the desktop's clock convention once per start, without
+/// blocking: a slow portal (just after login) never stalls the window.
+// ponytail: a change of the setting shows after a restart; listen to
+// the portal's SettingChanged if that matters.
+pub fn read_clock_format() {
+    glib::MainContext::default().spawn_local(async {
+        let setting = read_portal_setting("org.gnome.desktop.interface", "clock-format").await;
+        let clock = clock_format_from(setting.as_deref(), &langinfo(libc::AM_STR), &langinfo(libc::PM_STR), &langinfo(libc::T_FMT_AMPM));
+        let twelve = clock != meditate_core::format::ClockFormat::H24;
+        let _ = CLOCK.set(clock);
+        // Log rows built before the answer show 24 h: build them again.
+        if let Some(app) = crate::application::MeditateApplication::get().filter(|_| twelve) {
+            app.data_changed(meditate_core::db::Refresh::LOG);
+        }
+    });
+}
+
+/// The desktop's clock convention; 24 hours until it has been read.
+pub fn clock_format() -> &'static meditate_core::format::ClockFormat {
+    CLOCK.get().unwrap_or(&meditate_core::format::ClockFormat::H24)
+}
+
+/// The locale's digit group separator ("." in German), "" for none.
+pub fn thousands_separator() -> &'static str {
+    static SEP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SEP.get_or_init(|| langinfo(libc::THOUSEP))
+}
+
+fn langinfo(item: libc::nl_item) -> String {
+    // SAFETY: nl_langinfo returns a valid C string for any item; it is
+    // copied before another locale call can change it.
+    unsafe { std::ffi::CStr::from_ptr(libc::nl_langinfo(item)).to_string_lossy().into_owned() }
+}
+
+/// A desktop setting through the settings portal, which also answers
+/// inside the Flatpak. `None` without a portal or an answer in 5 s.
+async fn read_portal_setting(namespace: &str, key: &str) -> Option<String> {
+    use gtk::gio;
+    let bus = gio::bus_get_future(gio::BusType::Session).await.ok()?;
+    let call = |method: &'static str| {
+        bus.call_future(
+            Some("org.freedesktop.portal.Desktop"),
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+            method,
+            Some(&(namespace, key).to_variant()),
+            glib::VariantTy::new("(v)").ok(),
+            gio::DBusCallFlags::NONE,
+            5000,
+        )
+    };
+    // `ReadOne` came with portal 1.17; older ones only have `Read`,
+    // whose value comes wrapped once more.
+    match call("ReadOne").await {
+        Ok(reply) => reply.child_value(0).as_variant()?.get::<String>(),
+        Err(e) if e.matches(gio::DBusError::UnknownMethod) => {
+            call("Read").await.ok()?.child_value(0).as_variant()?.as_variant()?.get::<String>()
+        }
+        Err(_) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_desktop_clock_setting_picks_the_hours() {
+        use meditate_core::format::ClockFormat;
+        use meditate_core::format::MarkerAt;
+        let h12 = |am: &str, pm: &str, marker| ClockFormat::H12 { am: am.into(), pm: pm.into(), marker };
+        let us = "%I:%M:%S %p";
+        assert_eq!(clock_format_from(Some("12h"), "am", "pm", us), h12("am", "pm", MarkerAt::After));
+        // A locale without markers (German) shows AM and PM.
+        assert_eq!(clock_format_from(Some("12h"), "", "", ""), h12("AM", "PM", MarkerAt::After));
+        // Chinese puts the marker first.
+        assert_eq!(clock_format_from(Some("12h"), "上午", "下午", "%p %I时%M分%S秒"), h12("上午", "下午", MarkerAt::Before));
+        assert_eq!(clock_format_from(Some("24h"), "AM", "PM", us), ClockFormat::H24);
+        assert_eq!(clock_format_from(Some("other"), "AM", "PM", us), ClockFormat::H24);
+        assert_eq!(clock_format_from(None, "AM", "PM", us), ClockFormat::H24);
+    }
 
     // Month and weekday names come from the test's LC_TIME; the
     // padding and the order are what the patterns decide.

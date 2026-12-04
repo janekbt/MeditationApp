@@ -7,7 +7,7 @@
 // transition goes to core's `Session`, which owns the phases, pause,
 // overtime and the end.
 
-use meditate_core::format::format_time;
+use meditate_core::format::{format_time, ClockFormat, MarkerAt};
 use meditate_core::session::{Effect, RingKey, Session, SessionSettings, UiState};
 use std::cell::Cell;
 use std::time::Duration;
@@ -311,70 +311,15 @@ pub fn chip_index<T: PartialEq>(order: &[T], value: T) -> i32 {
     order.iter().position(|v| *v == value).map_or(0, |i| i as i32)
 }
 
-/// System clock convention for rendering times of day — parsed
-/// from `MeditateAbout.timeFormat` ("24" or "12|AM|PM").
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClockFormat {
-    H24,
-    H12 { am: String, pm: String },
-}
-
-impl ClockFormat {
-    pub fn parse(raw: &str) -> Self {
-        let mut it = raw.split('|');
-        match (it.next(), it.next(), it.next()) {
-            (Some("12"), Some(am), Some(pm)) => Self::H12 {
-                am: am.to_string(),
-                pm: pm.to_string(),
-            },
-            _ => Self::H24,
+/// The phone's clock convention from `MeditateAbout.timeFormat`
+/// ("24" or "12|AM|PM|<12-hour pattern>"); anything else is 24-hour.
+pub fn parse_clock_format(raw: &str) -> ClockFormat {
+    let mut it = raw.split('|');
+    match (it.next(), it.next(), it.next()) {
+        (Some("12"), Some(am), Some(pm)) => {
+            ClockFormat::twelve_hour(am, pm, MarkerAt::from_pattern(it.next().unwrap_or_default(), "a"))
         }
-    }
-}
-
-/// Render a local time of day per the system clock convention.
-/// 12-hour follows the platform's own wrapping: 0 → 12 AM,
-/// 12 → 12 PM, 13 → 1 PM.
-pub fn render_time_of_day(
-    key: meditate_core::format::TimeOfDayKey,
-    fmt: &ClockFormat,
-) -> String {
-    match fmt {
-        ClockFormat::H24 => {
-            format!("{:02}:{:02}", key.hour, key.minute)
-        }
-        ClockFormat::H12 { am, pm } => {
-            let marker = if key.hour < 12 { am } else { pm };
-            let h12 = match key.hour % 12 {
-                0 => 12,
-                h => h,
-            };
-            format!("{}:{:02} {}", h12, key.minute, marker)
-        }
-    }
-}
-
-/// Group an integer's digits with the locale separator
-/// ("2875" → "2.875" for de). Empty separator = no grouping.
-pub fn group_digits(n: i64, sep: &str) -> String {
-    let raw = n.abs().to_string();
-    let grouped = if sep.is_empty() || raw.len() <= 3 {
-        raw
-    } else {
-        let bytes = raw.as_bytes();
-        let mut out = String::with_capacity(raw.len() + 4);
-        for (i, b) in bytes.iter().enumerate() {
-            if i > 0 && (bytes.len() - i) % 3 == 0 {
-                out.push_str(sep);
-            }
-            out.push(*b as char);
-        }
-        out
-    };
-    if n < 0 {
-        format!("-{grouped}")
-    } else {
-        grouped
+        _ => ClockFormat::H24,
     }
 }
 
@@ -986,9 +931,7 @@ pub fn group_log_sessions(
         LogCardItemData {
             id: *rowid as i32,
             minutes: meditate_core::format::log_card_minutes(s.duration_secs.into()) as i32,
-            time_of_day: meditate_core::format::time_of_day_key(start_unix)
-                .map(|key| render_time_of_day(key, clock))
-                .unwrap_or_default(),
+            time_of_day: meditate_core::format::time_of_day_text(start_unix, clock),
             label_name,
             guided_name: meditate_core::db::guided_file_name_for(
                 s.guided_file_uuid.as_ref().map(|u| u.as_str()),
@@ -1169,7 +1112,7 @@ mod log_feed_tests {
     #[test]
     fn log_card_time_follows_the_clock_format() {
         let rows = [(2, session("2026-03-11T21:05:00", 600)), (1, session("2026-03-11T09:05:00", 600))];
-        let h12 = ClockFormat::H12 { am: "AM".into(), pm: "PM".into() };
+        let h12 = ClockFormat::H12 { am: "AM".into(), pm: "PM".into(), marker: MarkerAt::After };
         let times = |clock: &ClockFormat| -> Vec<String> {
             group(&rows, &[], clock)[0]
                 .items
@@ -2147,6 +2090,10 @@ mod tests {
             "msgid \"{}s\"\nmsgstr \"",
             "msgid \"Replace '{}'s saved configuration with the current settings?\"\nmsgstr \"",
             "msgid \"'{}' will be removed from this device and any synced peers.\"\nmsgstr \"",
+            // An interval bell's title, one sentence per case.
+            "msgid \"{0} +/-{1}\"\nmsgstr \"",
+            "msgid \"{0}, +{1}\"\nmsgstr \"",
+            "msgid \"{0} +/-{1}, +{2}\"\nmsgstr \"",
         ];
         for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
             let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
@@ -2453,7 +2400,7 @@ mod tests {
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         let runner = std::fs::read_to_string(root.join("src/sync_runner.rs")).unwrap();
-        assert!(lib.contains("SyncIndicatorState::NeedsPassword => (2, tr.invoke_sync_needs_password()"));
+        assert!(lib.contains("SyncIndicatorState::NeedsPassword => (tr.invoke_sync_needs_password()"));
         assert!(slint.contains("@tr(\"No password saved\")"));
         assert!(runner.contains("meditate_core::sync::runner::run_attempt("));
     }
@@ -5960,50 +5907,23 @@ mod tests {
 
     #[test]
     fn clock_format_parses_both_conventions() {
-        assert_eq!(ClockFormat::parse("24"), ClockFormat::H24);
+        assert_eq!(parse_clock_format("24"), ClockFormat::H24);
         assert_eq!(
-            ClockFormat::parse("12|AM|PM"),
-            ClockFormat::H12 { am: "AM".into(), pm: "PM".into() },
+            parse_clock_format("12|AM|PM|h:mm a"),
+            ClockFormat::H12 { am: "AM".into(), pm: "PM".into(), marker: MarkerAt::After },
+        );
+        assert_eq!(
+            parse_clock_format("12|上午|下午|ah:mm"),
+            ClockFormat::H12 { am: "上午".into(), pm: "下午".into(), marker: MarkerAt::BeforeTight },
+        );
+        // From an app that sent no pattern yet: after the time.
+        assert_eq!(
+            parse_clock_format("12|AM|PM"),
+            ClockFormat::H12 { am: "AM".into(), pm: "PM".into(), marker: MarkerAt::After },
         );
         // Garbage falls back to 24-hour.
-        assert_eq!(ClockFormat::parse(""), ClockFormat::H24);
-        assert_eq!(ClockFormat::parse("12|onlyone"), ClockFormat::H24);
-    }
-
-    #[test]
-    fn render_time_of_day_24h() {
-        let k = |h, m| meditate_core::format::TimeOfDayKey {
-            hour: h,
-            minute: m,
-        };
-        assert_eq!(render_time_of_day(k(0, 5), &ClockFormat::H24), "00:05");
-        assert_eq!(render_time_of_day(k(13, 7), &ClockFormat::H24), "13:07");
-    }
-
-    #[test]
-    fn render_time_of_day_12h_wraps_like_the_platform() {
-        let fmt = ClockFormat::H12 { am: "AM".into(), pm: "PM".into() };
-        let k = |h, m| meditate_core::format::TimeOfDayKey {
-            hour: h,
-            minute: m,
-        };
-        assert_eq!(render_time_of_day(k(0, 5), &fmt), "12:05 AM");
-        assert_eq!(render_time_of_day(k(11, 59), &fmt), "11:59 AM");
-        assert_eq!(render_time_of_day(k(12, 0), &fmt), "12:00 PM");
-        assert_eq!(render_time_of_day(k(13, 7), &fmt), "1:07 PM");
-        assert_eq!(render_time_of_day(k(23, 45), &fmt), "11:45 PM");
-    }
-
-    #[test]
-    fn group_digits_inserts_separators_every_three() {
-        assert_eq!(group_digits(0, "."), "0");
-        assert_eq!(group_digits(999, "."), "999");
-        assert_eq!(group_digits(1000, "."), "1.000");
-        assert_eq!(group_digits(2875, "."), "2.875");
-        assert_eq!(group_digits(1234567, " "), "1 234 567");
-        assert_eq!(group_digits(-1000, "."), "-1.000");
-        // Empty separator = no grouping (JNI fallback).
-        assert_eq!(group_digits(123456, ""), "123456");
+        assert_eq!(parse_clock_format(""), ClockFormat::H24);
+        assert_eq!(parse_clock_format("12|onlyone"), ClockFormat::H24);
     }
 
     /// ui.rs without its tests, and one `ui.on_<name>(` handler of it.

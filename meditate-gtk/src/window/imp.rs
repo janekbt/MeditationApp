@@ -776,7 +776,7 @@ impl MeditateWindow {
     /// few in-memory SQLite reads + an atomic load. Safe to call on
     /// every timer tick (every 2s) without measurable load.
     pub fn refresh_sync_status(&self) {
-        use meditate_core::sync::indicator::SyncIndicatorState;
+        use meditate_core::sync::indicator::{SyncIndicatorState, SyncTone};
         let Some(app) = self.obj().application()
             .and_then(|a| a.downcast::<crate::application::MeditateApplication>().ok())
         else { return; };
@@ -792,45 +792,34 @@ impl MeditateWindow {
         btn.remove_css_class("success");
         btn.remove_css_class("warning");
 
-        let buttons = status_buttons(&state);
-        let (title, body) = match &state {
-            SyncIndicatorState::Hidden => {
-                // No account: hide the indicator. Nothing useful for
-                // the user to see or click on.
+        match state.tone() {
+            SyncTone::Hidden => {
                 btn.set_visible(false);
                 spinner.set_spinning(false);
-                (String::new(), String::new())
             }
-            SyncIndicatorState::Syncing => {
+            SyncTone::Busy => {
                 btn.set_visible(true);
-                // Animated Spinner is the only visual that
-                // distinguishes "actively syncing" from "idle".
                 spinner.set_spinning(true);
                 stack.set_visible_child_name("syncing");
-                (gettext("Syncing with Nextcloud…"), String::new())
             }
+            SyncTone::Warning => self.show_idle_icon("dialog-warning-symbolic", "warning"),
+            SyncTone::Success => self.show_idle_icon("object-select-symbolic", "success"),
+            SyncTone::Waiting => self.show_idle_icon("meditate-sync-symbolic", ""),
+        }
+        let buttons = status_buttons(&state);
+        let (title, body) = match &state {
+            SyncIndicatorState::Hidden => (String::new(), String::new()),
+            SyncIndicatorState::Syncing => (gettext("Syncing with Nextcloud…"), String::new()),
             SyncIndicatorState::Error { reason, .. } => {
-                self.show_idle_icon("dialog-warning-symbolic", "warning");
                 (gettext("Last sync failed"), reason.map(failure_reason_text).unwrap_or_default())
             }
             SyncIndicatorState::NotSynced(files) => {
-                self.show_idle_icon("dialog-warning-symbolic", "warning");
                 let lines: Vec<String> = files.iter().map(not_synced_line).collect();
                 (gettext("Some files weren't synced"), lines.join("\n"))
             }
-            SyncIndicatorState::NeedsPassword => {
-                self.show_idle_icon("dialog-warning-symbolic", "warning");
-                (gettext("No password saved"), String::new())
-            }
-            SyncIndicatorState::OkWithTs(ts) => {
-                self.show_idle_icon("object-select-symbolic", "success");
-                (format_synced_ago(*ts), String::new())
-            }
-            SyncIndicatorState::OkNoTs => {
-                // Neutral until the first sync.
-                self.show_idle_icon("object-select-symbolic", "");
-                (gettext("Sync configured (waiting for first run)"), String::new())
-            }
+            SyncIndicatorState::NeedsPassword => (gettext("No password saved"), String::new()),
+            SyncIndicatorState::OkWithTs(ts) => (format_synced_ago(*ts), String::new()),
+            SyncIndicatorState::OkNoTs => (gettext("Sync configured (waiting for first run)"), String::new()),
         };
         btn.set_tooltip_text((!title.is_empty()).then_some(title.as_str()));
         self.sync_status_title.set_label(&title);
