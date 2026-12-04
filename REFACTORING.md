@@ -46,7 +46,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part), count-and-minutes (#295, #296), log-sections (#329, #236, #496, the grouping half of #433), log-writes (#334, #335), log-filter (#330), log-feed (#457, the Log half of #398), stats-chart (#456) | T |
 | [ ] | P10. Typed texts and values | #301, #482, #431, #222 | T |
 | [ ] | P11. Startup | #228, #336, #419, #483 | bugs #246, #490, #351 |
-| [ ] | P12. Android screens (Slint) | #453, #454, #458, #459, #460, #461, #464, #467, #469, #471, #404, #417 | GG, T, LL |
+| [ ] | P12. Android screens (Slint) | #453, #454, #546, #458, #459, #460, #461, #464, #467, #469, #471, #404, #417 | GG, T, LL |
 | [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #438, #441, #442 | FF, KK |
 | [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323, #340 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
@@ -572,6 +572,12 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: `changed ve-duration-tenths` / `changed ve-points` (3266-3276) bridge the steppers to Rust, saying StepperRow has "no change callback"; it has `edited()` (1746), used at 1954 and 8671. So each Rust `set_ve_duration_tenths`/`set_ve_points` (`ui.rs` 7302-7308, 7385, 7454) echoes back: the curve is rebuilt twice on open, `on_ve_points_changed` needs its `row_count() != n` guard (7470) only for the echo, and Save fires both callbacks again by hand (7355-7356).
 - StepperRow's -/+ call `clear-focus()` then `commit-text()` (1828-1829, 1867-1868), and the deferred `changed has-focus` commits again (1858); `commit-text` and `changed value` both call `sync-text`.
 - Fix: `edited => ..` on the two steppers, drop the two `changed` handlers, the guard and Save's calls; Rust resamples itself where it clamps. One commit per tap. Related: #420.
+
+#### #546 The vibration editor's curve could stretch like the Stats chart
+- Added 2026-12-04 by Janek's choice (an exception to "the list only shrinks"), from stats-chart.
+- Where: `ve-plot-size` and the `ve_plot_size` `Rc<Cell>` cloned into seven handlers (`ui.rs` 5482, 6004-6298) exist only so `ve_rebuild_curve` builds the paths in plot pixels; the drag callbacks pass the size themselves.
+- Hard part: the curve and dots sit 14 px (`VE_PLOT_PAD`) inside the plot, while Bar mode tiles the full width and closes at the full height, so one fixed viewbox doesn't fit both; the dots are placed by Slint and must stay on the curve.
+- Fix: Paths with a fixed viewbox and `fit: fill` (as the Stats chart since stats-chart), each in a Slint rectangle matching its coordinates (inset by the pad for Line, full width for Bar), and the area with the line's `stroke-width` so their fit insets match; drop the size report and the Cell. Check Line, Bar and dragging on the emulator.
 
 #### #458 The session ring redraws every frame
 - Where: `BellRingView` (596-601) animates `shown-filled` over 200 ms, and Rust sets `ring-filled` every 200 ms tick (`ui.rs` 482, 538), so the animation never ends while a session runs: continuous frame redraws, each re-tessellating the arc `Path`, for a glide of under a pixel per second on a 20-minute session (worse with Keep Screen Awake).
