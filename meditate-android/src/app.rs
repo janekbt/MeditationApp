@@ -940,6 +940,34 @@ impl Notice {
     }
 }
 
+/// A line through `points` and its area closed down to `baseline`, as
+/// SVG path commands. Empty when there are no points.
+pub fn polyline_paths(points: impl IntoIterator<Item = (f64, f64)>, baseline: f64) -> (String, String) {
+    use std::fmt::Write;
+    let (mut line, mut area, mut last_x) = (String::new(), String::new(), None);
+    for (x, y) in points {
+        if last_x.is_none() {
+            let _ = write!(line, "M {x:.2} {y:.2}");
+            let _ = write!(area, "M {x:.2} {baseline:.2} L {x:.2} {y:.2}");
+        } else {
+            let _ = write!(line, " L {x:.2} {y:.2}");
+            let _ = write!(area, " L {x:.2} {y:.2}");
+        }
+        last_x = Some(x);
+    }
+    if let Some(x) = last_x {
+        let _ = write!(area, " L {x:.2} {baseline:.2} Z");
+    }
+    (line, area)
+}
+
+/// The chart's line and area in a 1000 x 100 viewbox, which the Path
+/// stretches over the plot: each point at its bar slot's centre.
+pub fn chart_paths(bars: &[f32]) -> (String, String) {
+    let n = bars.len() as f64;
+    polyline_paths(bars.iter().enumerate().map(|(i, r)| ((i as f64 + 0.5) / n * 1000.0, 100.0 - f64::from(r.clamp(0.0, 1.0)) * 100.0)), 100.0)
+}
+
 pub struct LogCardItemData {
     pub id: i32,
     pub minutes: i32,
@@ -5973,6 +6001,51 @@ mod tests {
         let at = code.find(&sig).unwrap_or_else(|| panic!("missing {sig}"));
         let end = code[at + 1..].find("ui.on_").map_or(code.len(), |e| at + 1 + e);
         &code[at..end]
+    }
+
+    #[test]
+    fn chart_paths_fill_a_fixed_viewbox() {
+        let (line, area) = chart_paths(&[0.0, 1.0]);
+        assert_eq!(line, "M 250.00 100.00 L 750.00 0.00");
+        assert_eq!(area, "M 250.00 100.00 L 250.00 100.00 L 750.00 0.00 L 750.00 100.00 Z");
+        assert_eq!(chart_paths(&[]), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn the_chart_redraws_from_what_it_shows() {
+        let slint = slint_code();
+        for gone in ["chart-kind-changed", "changed stat-chart-kind", "stat-plot-"] {
+            assert!(!slint.contains(gone), "{gone}");
+        }
+        let kind = slint.find("current-index <=> root.stat-chart-kind;").unwrap();
+        let toggle = &slint[kind..kind + slint[kind..].find("HorizontalLayout {").expect("the plot after the toggle")];
+        assert!(!toggle.contains("index-changed"), "the toggle reaches no Rust: {toggle}");
+        // Slint stretches the 1000 x 100 paths over the plot, so a new size
+        // needs no Rust.
+        for cmd in ["root.stat-chart-area-cmd;", "root.stat-chart-line-cmd;"] {
+            let at = slint.find(&format!("commands: {cmd}")).unwrap();
+            let path = &slint[slint[..at].rfind(": Path {").unwrap()..at];
+            assert!(path.contains("viewbox-width: 1000;") && path.contains("viewbox-height: 100;") && path.contains("fit: fill;"), "{path}");
+        }
+        // The fit insets a Path by its stroke width: the area gets the
+        // line's, so the two meet.
+        let area = slint.find("commands: root.stat-chart-area-cmd;").unwrap();
+        assert!(slint[area..area + slint[area..].find('}').unwrap()].contains("stroke-width: 2px;"));
+        let code = ui_code();
+        assert!(!code.contains("on_chart_kind_changed") && !code.contains("stat_plot"));
+        assert!(ui_fn(&code, "fn render_chart(").contains("app::chart_paths(&bars)"));
+    }
+
+    #[test]
+    fn the_heatmap_is_one_list_changed_in_place() {
+        let slint = slint_code();
+        assert!(slint.contains("in property <[ContribCellData]> stat-contrib-cells: [];"));
+        assert!(!slint.contains("ContribCol") && !slint.contains("icon-id"));
+        assert_eq!(slint.matches("pure function level-color(level: int) -> color").count(), 1);
+        assert_eq!(slint.matches("root.level-color(").count(), 2, "cells and legend");
+        assert!(slint.contains("export enum InsightIcon {") && slint.contains("icon: InsightIcon,"));
+        let show = ui_fn(&ui_code(), "fn show_stats(").to_string();
+        assert!(show.contains("app::put_rows(ui.get_stat_contrib_cells(), cells, |m| ui.set_stat_contrib_cells(m));"));
     }
 
     #[test]

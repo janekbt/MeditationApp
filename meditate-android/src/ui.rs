@@ -1860,13 +1860,13 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
         .into_iter()
         .map(|k| {
             let accent = k.is_accent();
-            let icon_id = insight_icon_id(&k);
+            let icon = insight_icon(&k);
             let (title, body) = render_insight(ui, &k);
             InsightRow {
                 title: title.into(),
                 body: body.into(),
                 accent,
-                icon_id,
+                icon,
             }
         })
         .collect();
@@ -1889,25 +1889,18 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
             .collect();
     app::put_rows(ui.get_stat_label_totals(), label_rows, |m| ui.set_stat_label_totals(m));
 
-    // Contribution heatmap (S-6). 91 cells column-major from
-    // core; chunk into 13 week-columns of 7. Mirrors GTK's
-    // `reload_contrib_grid`.
-    let cols: Vec<ContribCol> = page.heatmap
-        .chunks(7)
-        .map(|week| {
-            let cells: Vec<ContribCellData> = week
-                .iter()
-                .map(|c| ContribCellData { level: c.level as i32, future: c.is_future, today: c.is_today })
-                .collect();
-            ContribCol { cells: std::rc::Rc::new(slint::VecModel::from(cells)).into() }
-        })
+    // Contribution heatmap (S-6): 91 cells, 13 weeks of 7, column-major
+    // from core. Mirrors GTK's `reload_contrib_grid`.
+    let cells: Vec<ContribCellData> = page.heatmap
+        .iter()
+        .map(|c| ContribCellData { level: c.level as i32, future: c.is_future, today: c.is_today })
         .collect();
     // Range caption: oldest-cell month – current month.
     let range = match (page.heatmap.first(), page.heatmap.iter().find(|c| c.is_today)) {
         (Some(first), Some(today)) => format!("{} – {}", locale_date(first.date, "MMM", "%b"), locale_date(today.date, "MMM", "%b")),
         _ => String::new(),
     };
-    ui.set_stat_contrib_cols(std::rc::Rc::new(slint::VecModel::from(cols)).into());
+    app::put_rows(ui.get_stat_contrib_cells(), cells, |m| ui.set_stat_contrib_cells(m));
     ui.set_stat_contrib_range(range.into());
 
     render_chart(ui, &page.chart, shown);
@@ -1976,7 +1969,7 @@ thread_local! {
     static SHOWN_PERIOD: Cell<Option<i32>> = const { Cell::new(None) };
 }
 
-/// The chart alone, on a period, Bars/Line or size change. A failed
+/// The chart alone, on a period change. A failed
 /// read puts the period back to the one the bars show.
 fn refresh_chart(ui: &MainWindow) {
     let shown = ui.get_stat_chart_period();
@@ -2003,47 +1996,6 @@ fn render_chart(ui: &MainWindow, data: &[(chrono::NaiveDate, i64)], shown: i32) 
         .collect();
     app::put_rows(ui.get_stat_chart_labels(), labels, |m| ui.set_stat_chart_labels(m));
 
-    // Line + area SVG paths (S-5b) in the plot's own pixel
-    // coords (BF-1): the Slint Path viewbox is pinned to the
-    // element size, because a fixed 1000×100 viewbox gets
-    // aspect-fit into the ~3:1 plot and renders as a squashed
-    // centered band (the mis-registration the vibration editor
-    // documents). Size arrives via `stat-plot-size` → the
-    // stat-plot-w/h props; before the first report, fall back
-    // to the layout's design size so an early refresh still
-    // draws something sane. Geometry mirrors GTK's Cairo line
-    // path at `meditate-gtk/src/stats/imp.rs:646`: point
-    // x = slot-centre, y inverted from the height ratio; the
-    // area is the same polyline closed down to the baseline.
-    // Empty when there's no point (Path then draws nothing).
-    let n = bars.len();
-    let (line_cmd, area_cmd) = if n == 0 {
-        (String::new(), String::new())
-    } else {
-        let reported_w = ui.get_stat_plot_w();
-        let reported_h = ui.get_stat_plot_h();
-        let (vbw, vbh) = if reported_w >= 1.0 && reported_h >= 1.0 {
-            (reported_w, reported_h)
-        } else {
-            (320.0, 120.0)
-        };
-        let px = |i: usize| (i as f32 + 0.5) / n as f32 * vbw;
-        let py = |r: f32| vbh - r.clamp(0.0, 1.0) * vbh;
-        let mut line = String::new();
-        let mut area = format!("M {:.2} {:.2}", px(0), vbh);
-        for (i, ratio) in bars.iter().enumerate() {
-            let (x, y) = (px(i), py(*ratio));
-            if i == 0 {
-                line.push_str(&format!("M {x:.2} {y:.2}"));
-            } else {
-                line.push_str(&format!(" L {x:.2} {y:.2}"));
-            }
-            area.push_str(&format!(" L {x:.2} {y:.2}"));
-        }
-        area.push_str(&format!(" L {:.2} {:.2} Z", px(n - 1), vbh));
-        (line, area)
-    };
-
     let hm = |secs: i64| {
         render_hm(ui, meditate_core::format::hm_secs_key(secs))
     };
@@ -2059,31 +2011,29 @@ fn render_chart(ui: &MainWindow, data: &[(chrono::NaiveDate, i64)], shown: i32) 
     );
     ui.set_stat_chart_ymax(hm(ticks.max).into());
     ui.set_stat_chart_ymid(hm(ticks.mid).into());
-    ui.set_stat_chart_line_cmd(line_cmd.into());
-    ui.set_stat_chart_area_cmd(area_cmd.into());
+    let (line, area) = app::chart_paths(&bars);
+    ui.set_stat_chart_line_cmd(line.into());
+    ui.set_stat_chart_area_cmd(area.into());
     app::put_rows(ui.get_stat_chart_bars(), bars, |m| ui.set_stat_chart_bars(m));
 }
 
-/// Bundled-SVG selector for an insight row, replacing GTK's
-/// per-variant glyph (which tofus on the FP5 Android-15 font —
-/// see [[feedback_android_no_unicode_glyphs]]). Trend variants
-/// pick the up/down icon by sign, matching GTK's "↑"/"↓" glyph
-/// switch at `meditate-core/src/insights.rs:104`. IDs are
-/// decoded to `@image-url`s in main.slint's InsightRow.
-fn insight_icon_id(key: &meditate_core::insights::InsightKey) -> i32 {
+/// An insight row's icon, a bundled SVG in place of GTK's glyph (which
+/// tofus on the FP5's font); a trend picks up or down by its sign, as
+/// GTK's glyph does.
+fn insight_icon(key: &meditate_core::insights::InsightKey) -> InsightIcon {
     use meditate_core::insights::InsightKey;
     match key {
-        InsightKey::CurrentStreak { .. } => 0,
+        InsightKey::CurrentStreak { .. } => InsightIcon::Streak,
         InsightKey::WeekOverWeek { pct, .. }
         | InsightKey::ThirtyDayTrend { pct, .. } => {
-            if *pct >= 0 { 1 } else { 2 }
+            if *pct >= 0 { InsightIcon::TrendUp } else { InsightIcon::TrendDown }
         }
-        InsightKey::PreferredTime { .. } => 3,
-        InsightKey::TypicalSession { .. } => 4,
-        InsightKey::LongestSession { .. } => 5,
-        InsightKey::NextMilestone { .. } => 6,
-        InsightKey::DailyRhythm { .. } => 7,
-        InsightKey::NoData => 8,
+        InsightKey::PreferredTime { .. } => InsightIcon::PreferredTime,
+        InsightKey::TypicalSession { .. } => InsightIcon::TypicalSession,
+        InsightKey::LongestSession { .. } => InsightIcon::LongestSession,
+        InsightKey::NextMilestone { .. } => InsightIcon::Milestone,
+        InsightKey::DailyRhythm { .. } => InsightIcon::DailyRhythm,
+        InsightKey::NoData => InsightIcon::NoData,
     }
 }
 
@@ -5937,24 +5887,19 @@ fn build_ui() -> MainWindow {
         let px = |i: usize| {
             pad + meditate_core::vibration::point_x_fraction(i, n) * iw
         };
-        let mut line = String::new();
-        let mut area = String::new();
-        if ui.get_ve_chart_kind() == 0 {
+        let (line, area) = if ui.get_ve_chart_kind() == 0 {
             // Bar: sample-and-hold. ONE closed stepped polygon
             // (baseline → up at x=0 → stair profile holding each
             // level until the midpoint to its neighbour → down at
             // x=w → close), filled solid. NO separate stroke
-            // (`line` stays empty): a 2px outline over the same
+            // (`line` empty): a 2px outline over the same
             // shape left a white hairline where its AA met the
             // fill on the tall first/last edges — and GTK bar
             // mode is just filled rects anyway. Cells tile [0, w].
             let xs: Vec<f64> = (0..n).map(px).collect();
             let ys: Vec<f64> = v.iter().map(|&val| py(val)).collect();
             let mid = |i: usize| (xs[i] + xs[i + 1]) / 2.0;
-            area.push_str(&format!(
-                "M {:.2} {:.2} L {:.2} {:.2}",
-                0.0, h, 0.0, ys[0]
-            ));
+            let mut area = format!("M 0.00 {h:.2} L 0.00 {:.2}", ys[0]);
             for i in 0..n {
                 let xr = if i == n - 1 { w } else { mid(i) };
                 area.push_str(&format!(" L {xr:.2} {:.2}", ys[i]));
@@ -5967,21 +5912,10 @@ fn build_ui() -> MainWindow {
                 }
             }
             area.push_str(&format!(" L {w:.2} {h:.2} Z"));
+            (String::new(), area)
         } else {
-            // Line: polyline through the points; area = same,
-            // closed down to the baseline.
-            area.push_str(&format!("M {:.2} {:.2}", px(0), h));
-            for (i, &val) in v.iter().enumerate() {
-                let (x, y) = (px(i), py(val));
-                if i == 0 {
-                    line.push_str(&format!("M {x:.2} {y:.2}"));
-                } else {
-                    line.push_str(&format!(" L {x:.2} {y:.2}"));
-                }
-                area.push_str(&format!(" L {x:.2} {y:.2}"));
-            }
-            area.push_str(&format!(" L {:.2} {:.2} Z", px(n - 1), h));
-        }
+            app::polyline_paths(v.iter().enumerate().map(|(i, &val)| (px(i), py(val))), h)
+        };
         ui.set_ve_curve_cmd(line.into());
         ui.set_ve_area_cmd(area.into());
 
@@ -8298,42 +8232,12 @@ fn build_ui() -> MainWindow {
         });
     }
 
-    // Plot-size report (BF-1): stash the pixel size in the
-    // in-out props and rebuild the line/area commands so they
-    // always match the pinned viewbox. Fires at init + resize
-    // (rotation, window resize).
-    {
-        let weak = ui.as_weak();
-        ui.on_stat_plot_size(move |w, h| {
-            if let Some(ui) = weak.upgrade() {
-                ui.set_stat_plot_w(w);
-                ui.set_stat_plot_h(h);
-                refresh_chart(&ui);
-            }
-        });
-    }
-
     // Chart period toggle (S-5a). Recompute just the chart —
     // mirrors GTK's `period_toggle_group` notify → `reload_chart`
     // (the other stats sections don't depend on the period).
     {
         let weak = ui.as_weak();
         ui.on_chart_period_changed(move |_idx| {
-            {
-                let Some(ui) = weak.upgrade() else { return; };
-                refresh_chart(&ui);
-            }
-        });
-    }
-
-    // Chart Bars/Line toggle (S-5b). The data is identical
-    // between modes — `refresh_chart` always builds both the
-    // bar ratios and the line/area path strings — so a kind
-    // switch just needs a recompute (the Slint `if` picks the
-    // right renderer off `stat-chart-kind`).
-    {
-        let weak = ui.as_weak();
-        ui.on_chart_kind_changed(move |_idx| {
             {
                 let Some(ui) = weak.upgrade() else { return; };
                 refresh_chart(&ui);

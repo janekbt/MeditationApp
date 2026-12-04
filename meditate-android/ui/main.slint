@@ -438,29 +438,18 @@ export struct IntervalBellRow {
     sensitive: bool,
 }
 
-// One Stats "Insights" row. Rust runs
-// `meditate_core::insights::compute` and maps each typed
-// `InsightKey` to a rendered title + body (inline English —
-// i18n shell-deferred), mirroring GTK's `render_insight` at
-// `meditate-gtk/src/stats/imp.rs:317`. `accent` tints the
-// title with the primary colour (GTK uses an accent CSS
-// class on record-streak / longest-session). GTK also draws
-// a leading glyph per variant; those are box-drawing /
-// symbol code points the FP5 Android-15 font doesn't carry
-// (tofu), so the Android rows are title + body only.
-// GTK draws a leading glyph per insight variant
-// (`InsightKey::glyph()` — box-drawing / symbol code points).
-// Those tofu on the FP5 Android-15 font, so the Android rows
-// use bundled SVGs instead, selected by `icon-id`:
-//   0 streak (bolt)        1 trend-up      2 trend-down
-//   3 preferred-time(clock) 4 typical(timer) 5 longest(star)
-//   6 milestone(flag)      7 daily-rhythm(calendar)
-//   8 no-data(bar chart)
+// An insight row's icon: a bundled SVG in place of GTK's per-variant
+// glyph, which tofus on the FP5's font.
+export enum InsightIcon { streak, trend-up, trend-down, preferred-time, typical-session, longest-session, milestone, daily-rhythm, no-data }
+
+// One Stats "Insights" row: core's `InsightKey` rendered to title and
+// body, as GTK's `render_insight` (`meditate-gtk/src/stats/imp.rs:317`).
+// `accent` tints the icon and title with the primary colour.
 export struct InsightRow {
     title: string,
     body: string,
     accent: bool,
-    icon-id: int,
+    icon: InsightIcon,
 }
 
 // One Stats "By label" row. Rust runs
@@ -501,13 +490,6 @@ export struct ContribCellData {
     level: int,
     future: bool,
     today: bool,
-}
-
-// One column (week) of the heatmap — 7 cells, top-to-bottom
-// from the locale's first weekday. Rust emits 13 of these in
-// column-major order.
-export struct ContribCol {
-    cells: [ContribCellData],
 }
 
 // The drop target of a reorderable row, with the line where the
@@ -3226,9 +3208,8 @@ export component MainWindow inherits Window {
     // Plot pixel size → Rust builds the Path commands in these
     // exact pixel coords and the Path viewbox is pinned to the
     // same size (scale factor 1), so the curve and the handle
-    // dots (which use plot px directly) coincide. Slint Path
-    // viewbox scaling does NOT preserve the dots' aspect ratio,
-    // so a fixed 1000x100 viewbox mis-registers the two.
+    // dots (which use plot px directly) coincide; Rust needs the
+    // size anyway to map a touch to a point.
     callback ve-plot-size(float, float);
     callback vibration-editor-preview-toggle();
     callback vibration-editor-cancel();
@@ -3497,13 +3478,22 @@ export component MainWindow inherits Window {
     // `label_totals_section.set_visible(false)`.
     in property <[LabelTotalRow]> stat-label-totals: [];
 
-    // Contribution heatmap (S-6). 13 week-columns × 7 days,
+    // Contribution heatmap (S-6). 91 cells, 13 week-columns × 7 days,
     // column-major. `stat-contrib-range` is the "May – Aug"
     // caption (oldest cell month – current month). Mirrors
     // GTK's `reload_contrib_grid` at
     // `meditate-gtk/src/stats/imp.rs:191`.
-    in property <[ContribCol]> stat-contrib-cols: [];
+    in property <[ContribCellData]> stat-contrib-cells: [];
     in property <string> stat-contrib-range: "";
+    // A heatmap level's colour (0..4): the primary at rising alpha,
+    // level 0 a faint surface tint (GTK uses a HIG green scale).
+    pure function level-color(level: int) -> color {
+        level == 1 ? MaterialPalette.primary.with-alpha(0.30) :
+        level == 2 ? MaterialPalette.primary.with-alpha(0.52) :
+        level == 3 ? MaterialPalette.primary.with-alpha(0.76) :
+        level == 4 ? MaterialPalette.primary :
+        MaterialPalette.on-surface.with-alpha(0.08)
+    }
 
     // Chart (S-5a). `stat-chart-period` is the active segment
     // (0 Week / 1 Month / 2 3-Months / 3 Year), kept in sync
@@ -3526,25 +3516,13 @@ export component MainWindow inherits Window {
     callback chart-period-changed(int);
 
     // Bars/Line toggle (S-5b). `stat-chart-kind` (0 bars /
-    // 1 line) binds the kind SegmentedButton; Rust pre-builds
-    // the SVG `commands` for the stroked line and the closed
-    // area-fill against a 1000×100 viewbox (same geometry as
-    // GTK's Cairo line path at
-    // `meditate-gtk/src/stats/imp.rs:646`). Empty strings when
-    // there's no data — Path then draws nothing.
-    in-out property <int> stat-chart-kind: 0;
+    // 1 line) binds the kind SegmentedButton, which switches the
+    // renderer alone; Rust keeps the SVG `commands` for the line
+    // and its closed area built either way. Empty strings when
+    // there's no data: Path then draws nothing.
+    property <int> stat-chart-kind: 0;
     in property <string> stat-chart-line-cmd: "";
-    // Plot pixel size (BF-1): the Path viewbox is pinned to the
-    // element size and Rust builds the line/area commands in the
-    // SAME pixel coords — a fixed 1000×100 viewbox gets aspect-
-    // fit into the ~3:1 plot and renders as a squashed band (the
-    // exact mis-registration the vibration editor documents on
-    // `ve-plot-size`). Written back by Rust from stat-plot-size.
-    in-out property <float> stat-plot-w: 0.0;
-    in-out property <float> stat-plot-h: 0.0;
-    callback stat-plot-size(float, float);
     in property <string> stat-chart-area-cmd: "";
-    callback chart-kind-changed(int);
 
     // Has-Notes filter (L-5b). `filter-notes-only` is the live
     // flag Rust reads into the Log filter. `filter-notes-toggled`
@@ -4551,13 +4529,10 @@ export component MainWindow inherits Window {
                 // Contribution heatmap (S-6). Eyebrow + range
                 // caption, the 13×7 grid, then a Less→More
                 // legend. Mirrors GTK's `contrib_grid` block at
-                // `meditate-gtk/data/ui/stats_view.blp:71`. Each
-                // cell colour ramps with `level` (0..4) — GTK
-                // uses a HIG green scale; Android uses the
-                // Material primary at increasing alpha. Level 0
-                // is a faint surface tint; future days reuse it
-                // dimmed; today gets a primary ring.
-                if root.stat-contrib-cols.length > 0 : VerticalLayout {
+                // `meditate-gtk/data/ui/stats_view.blp:71`. Cells
+                // take `level-color`; future days are dimmed, today
+                // gets a primary ring.
+                if root.stat-contrib-cells.length > 0 : VerticalLayout {
                     spacing: 8px;
 
                     HorizontalLayout {
@@ -4580,27 +4555,20 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    HorizontalLayout {
-                        spacing: 3px;
-                        alignment: stretch;
-
-                        for col in root.stat-contrib-cols : VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 3px;
-
-                            for cell in col.cells : Rectangle {
-                                height: self.width;
-                                border-radius: 2px;
-                                opacity: cell.future ? 0.3 : 1.0;
-                                background:
-                                    cell.level == 1 ? MaterialPalette.primary.with-alpha(0.30) :
-                                    cell.level == 2 ? MaterialPalette.primary.with-alpha(0.52) :
-                                    cell.level == 3 ? MaterialPalette.primary.with-alpha(0.76) :
-                                    cell.level == 4 ? MaterialPalette.primary :
-                                    MaterialPalette.on-surface.with-alpha(0.08);
-                                border-width: cell.today ? 1.5px : 0px;
-                                border-color: MaterialPalette.primary;
-                            }
+                    // 13 columns of 7, 3 px apart, square cells.
+                    Rectangle {
+                        property <length> cell: (self.width - 12 * 3px) / 13;
+                        height: 7 * self.cell + 6 * 3px;
+                        for c[i] in root.stat-contrib-cells : Rectangle {
+                            x: floor(i / 7) * (parent.cell + 3px);
+                            y: mod(i, 7) * (parent.cell + 3px);
+                            width: parent.cell;
+                            height: parent.cell;
+                            border-radius: 2px;
+                            opacity: c.future ? 0.3 : 1.0;
+                            background: root.level-color(c.level);
+                            border-width: c.today ? 1.5px : 0px;
+                            border-color: MaterialPalette.primary;
                         }
                     }
 
@@ -4619,12 +4587,7 @@ export component MainWindow inherits Window {
                             width: 11px;
                             height: 11px;
                             border-radius: 2px;
-                            background:
-                                lvl == 1 ? MaterialPalette.primary.with-alpha(0.30) :
-                                lvl == 2 ? MaterialPalette.primary.with-alpha(0.52) :
-                                lvl == 3 ? MaterialPalette.primary.with-alpha(0.76) :
-                                lvl == 4 ? MaterialPalette.primary :
-                                MaterialPalette.on-surface.with-alpha(0.08);
+                            background: root.level-color(lvl);
                         }
                         Text {
                             text: @tr("More");
@@ -4679,14 +4642,14 @@ export component MainWindow inherits Window {
                                             ? MaterialPalette.primary
                                             : MaterialPalette.on-surface-variant;
                                         source:
-                                            row.icon-id == 0 ? @image-url("assets/bolt.svg") :
-                                            row.icon-id == 1 ? @image-url("assets/trending_up.svg") :
-                                            row.icon-id == 2 ? @image-url("assets/trending_down.svg") :
-                                            row.icon-id == 3 ? Icons.schedule :
-                                            row.icon-id == 4 ? @image-url("assets/timer.svg") :
-                                            row.icon-id == 5 ? @image-url("assets/star.svg") :
-                                            row.icon-id == 6 ? @image-url("assets/flag.svg") :
-                                            row.icon-id == 7 ? Icons.calendar-today :
+                                            row.icon == InsightIcon.streak ? @image-url("assets/bolt.svg") :
+                                            row.icon == InsightIcon.trend-up ? @image-url("assets/trending_up.svg") :
+                                            row.icon == InsightIcon.trend-down ? @image-url("assets/trending_down.svg") :
+                                            row.icon == InsightIcon.preferred-time ? Icons.schedule :
+                                            row.icon == InsightIcon.typical-session ? @image-url("assets/timer.svg") :
+                                            row.icon == InsightIcon.longest-session ? @image-url("assets/star.svg") :
+                                            row.icon == InsightIcon.milestone ? @image-url("assets/flag.svg") :
+                                            row.icon == InsightIcon.daily-rhythm ? Icons.calendar-today :
                                             @image-url("assets/bar_chart.svg");
                                     }
                                 }
@@ -4768,9 +4731,6 @@ export component MainWindow inherits Window {
                                         { text: @tr("Bars") },
                                         { text: @tr("Line") },
                                     ];
-                                    index-changed(idx) => {
-                                        root.chart-kind-changed(idx);
-                                    }
                                 }
                             }
 
@@ -4815,26 +4775,6 @@ export component MainWindow inherits Window {
                                     Rectangle {
                                         height: 120px;
 
-                                        // Report pixel size so Rust
-                                        // builds the line/area Path
-                                        // in matching coords (init +
-                                        // on resize) — VE pattern.
-                                        init => {
-                                            root.stat-plot-size(
-                                                self.width / 1px,
-                                                self.height / 1px);
-                                        }
-                                        changed width => {
-                                            root.stat-plot-size(
-                                                self.width / 1px,
-                                                self.height / 1px);
-                                        }
-                                        changed height => {
-                                            root.stat-plot-size(
-                                                self.width / 1px,
-                                                self.height / 1px);
-                                        }
-
                                         // Bars (kind 0).
                                         if root.stat-chart-kind == 0 : HorizontalLayout {
                                             spacing: 2px;
@@ -4855,10 +4795,9 @@ export component MainWindow inherits Window {
 
                                         // Line + area fill (kind 1).
                                         // Rust builds the SVG
-                                        // commands in the plot's own
-                                        // pixel coords; the viewbox
-                                        // is pinned to the element
-                                        // size (BF-1, VE pattern).
+                                        // commands in a 1000 x 100
+                                        // viewbox, stretched over the
+                                        // plot (the stroke stays 2 px).
                                         // Mirrors GTK's Cairo line
                                         // path at `stats/imp.rs:646`
                                         // (area at 0.18 alpha, 2 px
@@ -4866,16 +4805,21 @@ export component MainWindow inherits Window {
                                         if root.stat-chart-kind == 1 : Path {
                                             width: 100%;
                                             height: 100%;
-                                            viewbox-width: parent.width / 1px;
-                                            viewbox-height: parent.height / 1px;
+                                            viewbox-width: 1000;
+                                            viewbox-height: 100;
+                                            fit: fill;
                                             commands: root.stat-chart-area-cmd;
                                             fill: MaterialPalette.primary.with-alpha(0.18);
+                                            // No stroke drawn; the fit insets
+                                            // it as the line, so they meet.
+                                            stroke-width: 2px;
                                         }
                                         if root.stat-chart-kind == 1 : Path {
                                             width: 100%;
                                             height: 100%;
-                                            viewbox-width: parent.width / 1px;
-                                            viewbox-height: parent.height / 1px;
+                                            viewbox-width: 1000;
+                                            viewbox-height: 100;
+                                            fit: fill;
                                             commands: root.stat-chart-line-cmd;
                                             stroke: MaterialPalette.primary;
                                             stroke-width: 2px;
@@ -7176,8 +7120,8 @@ export component MainWindow inherits Window {
             } // Flickable (ve-top)
 
             // Chart card — interactive curve (V-3). Rust builds
-            // the area/line path commands (1000x100 viewbox, same
-            // technique as the stats chart) and owns the
+            // the area/line path commands in the plot's pixels
+            // (`ve-plot-size`) and owns the
             // intensities model; the handle dots render straight
             // off it; the top TouchArea reports raw pixel coords
             // and Rust does the core pick / snap on every move.
