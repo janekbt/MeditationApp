@@ -2208,7 +2208,7 @@ mod tests {
         assert!(header.contains("icon: Icons.arrow-back;") && header.contains("icon: Icons.close;"));
         assert!(header.contains("tooltip: @tr(\"Cancel\");"), "TalkBack still says Cancel");
         // "Muster bearbeiten" pushed Save off the screen.
-        assert!(header.contains("wrap: word-wrap;") && header.contains("min-width: 0;"), "a long title can't push Save away");
+        assert!(header.contains("wrap: word-wrap;") && header.contains("min-width: 0px;"), "a long title can't push Save away");
         for back in ["labels-back", "interval-bells-back", "bell-chooser-back", "pattern-chooser-back",
             "preset-chooser-back", "guided-manage-back", "preferences-back", "diag-back", "local-back"] {
             assert!(slint.contains(&format!("back => {{ root.{back}(); }}")), "{back}");
@@ -3565,14 +3565,15 @@ mod tests {
         for list in [
             "root.presets-list", "root.preset-chooser-items", "root.label-items",
             "root.bell-chooser-items", "root.pattern-chooser-items", "root.guided-manage-items",
+            "root.guided-files",
         ] {
             let at = slint.find(&format!("in {list} : VerticalLayout {{")).unwrap_or_else(|| panic!("{list}"));
-            let row = &slint[at..at + 6500];
+            let end = slint[at..].find(" in root.").map_or(slint.len(), |e| at + e);
+            let row = &slint[at..end];
             let name = row.find("text: item.name;").unwrap_or_else(|| panic!("{list}: name"));
             let text = &row[name..name + row[name..].find('}').unwrap()];
             assert!(text.contains("wrap: word-wrap;"), "{list}: the name wraps");
-            let height = row.find("height: max(").unwrap_or_else(|| panic!("{list}: row grows"));
-            assert!(height < name, "{list}: on the row itself");
+            let height = row[..name].rfind(" height: max(").unwrap_or_else(|| panic!("{list}: row grows"));
             assert!(row[height..name].contains("preferred-height)"), "{list}");
         }
         // The Log card's label name: the card already grows with it.
@@ -5513,6 +5514,13 @@ mod tests {
         &slint[at..end]
     }
 
+    /// Where the `{ ... }` element that holds the source at `at` opens,
+    /// and the element (no nested braces).
+    fn element(slint: &str, at: usize) -> (usize, &str) {
+        let open = slint[..at].rfind('{').unwrap();
+        (open, &slint[open..at + slint[at..].find('}').unwrap()])
+    }
+
     /// The ring jumped five times a second while Box Breath's dot glides.
     #[test]
     fn the_ring_glides_between_ticks() {
@@ -5571,6 +5579,88 @@ mod tests {
         // The media control's label and line: Slint's name, Kotlin's code.
         assert!(ui.contains("ui.global::<Tr>().invoke_end_button(end_kind(button), ui.get_overtime_add_label())"));
         assert!(ui.contains("format!(\"\\n{}\\t{label}\", button.code())"));
+    }
+
+    /// #462: Slint can't run on the host, so the layout is read. A Text
+    /// that neither wraps nor grows is cut at 360 px, or ends in "…".
+    #[test]
+    fn the_guided_rows_and_log_headers_wrap() {
+        // Flattened, without `//` comments.
+        let code = slint_code().lines().map(|l| l.split("//").next().unwrap()).collect::<Vec<_>>().join("\n");
+        let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        let at = |anchor: &str| code.find(anchor).unwrap_or_else(|| panic!("{anchor}"));
+        let block = |anchor: &str| element(&code, at(anchor)).1.to_string();
+        for anchor in [
+            "? root.guided-name",
+            "@tr(\"Tap Open File or pick from list below\");",
+            "@tr(\"No starred files\");",
+            "@tr(\"Folder\");",
+            "text: item.subtitle; font-size: 12px; color: item.selected",
+            "@tr(\"Tap Open File then Import File, or star a file in Manage Imports\");",
+            "text: row.date-display;",
+            "text: row.caption;",
+            "@tr(\"No Matching Sessions\") : @tr(\"No Sessions Yet\");",
+        ] {
+            assert!(block(anchor).contains("wrap: word-wrap;"), "{anchor} wraps");
+        }
+        // When they wrap, the date takes at most half the row, so the
+        // caption is never squeezed to a thin column, and both line up.
+        let date = block("text: row.date-display;");
+        assert!(date.contains("max-width:") && date.contains("vertical-alignment: center;"), "{date}");
+        let caption = block("text: row.caption;");
+        assert!(caption.contains("horizontal-stretch: 1;") && caption.contains("vertical-alignment: center;"), "{caption}");
+        // The current-file, empty-starred and Local Folder rows keep 64 px as
+        // a floor and grow with their layout (a `min-height` row stayed 64 px:
+        // Russian lost a line). Slint ids are unique, so the names pin the rows.
+        // The Log list measures its rows unwrapped, so its card and day header
+        // take their height from their layout at their own width too.
+        for (height, layout) in [
+            ("max(64px, cf-layout.preferred-height)", "cf-layout"),
+            ("max(64px, ns-layout.preferred-height)", "ns-layout"),
+            ("max(64px, lt-layout.preferred-height)", "lt-layout"),
+            ("max(64px, lr-layout.preferred-height)", "lr-layout"),
+            ("max(84px, card-layout.preferred-height)", "card-layout"),
+        ] {
+            let named = code.find(&format!("{layout} := HorizontalLayout {{")).unwrap_or_else(|| panic!("{layout}"));
+            let own = code[..named].rfind(" height: ").unwrap();
+            assert!(code[own..named].starts_with(&format!(" height: {height};")), "{layout}: the row grows with its layout");
+        }
+        assert!(code.contains("LogRowKind.header : HorizontalLayout { height: self.preferred-height;"), "the day header grows");
+    }
+
+    /// A wrapping Text keeps its longest word as its minimum width, so one
+    /// word without spaces (a file, folder, label or sound name) widened its
+    /// row and pushed the row's buttons out. `min-width: 0px` lets Slint
+    /// break inside the word instead: every wrapping Text but the ones that
+    /// share a row with equal stretch and show only translated words or
+    /// numbers (side-by-side buttons, the Stats tiles), which would then
+    /// break mid-word where a space was free.
+    #[test]
+    fn every_wrapping_text_can_break_a_word() {
+        let slint = slint_code();
+        // The WrapButton label (side-by-side buttons) and the Stats tiles.
+        let exempt = ["label := Text { text: root.text;", "text: cell.value;", "text: cell.caption;"];
+        let (mut checked, mut skipped, mut kept) = (0, vec![], vec![0; exempt.len()]);
+        for (at, _) in slint.match_indices("wrap: word-wrap;") {
+            let (open, text) = element(&slint, at);
+            let head = slint[slint[..open].rfind('\n').unwrap()..open].trim().to_string();
+            let flat = format!("{head} {}", text.split_whitespace().collect::<Vec<_>>().join(" "));
+            assert!(!text.contains("overflow: elide"), "{head}: wraps, not cut");
+            let breaks = text.contains("min-width: 0px;");
+            if !head.ends_with("Text") {
+                skipped.push(head);
+            } else if let Some(i) = exempt.iter().position(|e| flat.contains(e)) {
+                assert!(!breaks, "{head}: keeps its words whole beside its equal neighbours");
+                kept[i] += 1;
+            } else {
+                assert!(breaks, "{head}: {text}");
+                checked += 1;
+            }
+        }
+        // The note's TextInput fills its row; nothing else may slip past.
+        assert_eq!(skipped, ["input := TextInput"]);
+        assert_eq!(kept, vec![1; exempt.len()], "each exception is one Text");
+        assert!(checked > 70, "{checked}");
     }
 
     #[test]

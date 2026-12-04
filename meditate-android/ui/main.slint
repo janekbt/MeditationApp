@@ -933,6 +933,7 @@ component DurationRow inherits Rectangle {
             vertical-alignment: center;
             horizontal-stretch: 1;
             wrap: word-wrap;
+            min-width: 0px;
         }
         Text {
             text: root.value-text;
@@ -981,12 +982,14 @@ component SwitchRow inherits Rectangle {
             Text {
                 text: root.title;
                 wrap: word-wrap;
+                min-width: 0px;
                 font-size: 16px;
                 color: MaterialPalette.on-surface;
             }
             if root.subtitle != "" : Text {
                 text: root.subtitle;
                 wrap: word-wrap;
+                min-width: 0px;
                 font-size: 12px;
                 color: MaterialPalette.on-surface-variant;
             }
@@ -1233,12 +1236,14 @@ component ChooserRow inherits Rectangle {
             Text {
                 text: root.title;
                 wrap: word-wrap;
+                min-width: 0px;
                 font-size: 14px;
                 color: MaterialPalette.on-surface;
             }
             if root.subtitle != "" : Text {
                 text: root.subtitle;
                 wrap: word-wrap;
+                min-width: 0px;
                 font-size: 12px;
                 color: MaterialPalette.on-surface-variant;
             }
@@ -1308,12 +1313,14 @@ component ExpanderRow inherits Rectangle {
                     Text {
                         text: root.title;
                         wrap: word-wrap;
+                        min-width: 0px;
                         font-size: 16px;
                         color: MaterialPalette.on-surface;
                     }
                     if root.subtitle != "" : Text {
                         text: root.subtitle;
                         wrap: word-wrap;
+                        min-width: 0px;
                         font-size: 12px;
                         color: MaterialPalette.on-surface-variant;
                     }
@@ -1422,6 +1429,7 @@ component ExpanderGroup inherits Rectangle {
                     Text {
                         text: root.title;
                         wrap: word-wrap;
+                        min-width: 0px;
                         font-size: 16px;
                         color: MaterialPalette.on-surface;
                         opacity: root.enabled ? 1.0 : 0.38;
@@ -1429,6 +1437,7 @@ component ExpanderGroup inherits Rectangle {
                     if root.subtitle != "" : Text {
                         text: root.subtitle;
                         wrap: word-wrap;
+                        min-width: 0px;
                         font-size: 12px;
                         color: MaterialPalette.on-surface-variant;
                     }
@@ -1588,7 +1597,7 @@ component PageHeader inherits HorizontalLayout {
     Text {
         text: root.title;
         wrap: word-wrap;
-        min-width: 0;
+        min-width: 0px;
         font-size: 18px;
         color: MaterialPalette.on-surface;
         vertical-alignment: center;
@@ -1667,6 +1676,7 @@ component DialogFrame inherits Rectangle {
                 horizontal-alignment: center;
                 color: MaterialPalette.on-surface;
                 wrap: word-wrap;
+                min-width: 0px;
             }
             @children
         }
@@ -1699,6 +1709,7 @@ component ConfirmDialog inherits DialogFrame {
         horizontal-alignment: center;
         color: MaterialPalette.on-surface-variant;
         wrap: word-wrap;
+        min-width: 0px;
     }
 
     if !root.stacked : HorizontalLayout {
@@ -1865,12 +1876,14 @@ component StepperRow inherits Rectangle {
                 font-size: 16px;
                 color: MaterialPalette.on-surface;
                 wrap: word-wrap;
+                min-width: 0px;
             }
             if root.subtitle != "": Text {
                 text: root.subtitle;
                 font-size: 13px;
                 color: MaterialPalette.on-surface-variant;
                 wrap: word-wrap;
+                min-width: 0px;
             }
         }
         VerticalLayout {
@@ -2408,6 +2421,7 @@ component TimeButton inherits Rectangle {
             text: @tr("Hours · Minutes");
             font-size: 12px;
             wrap: word-wrap;
+            min-width: 0px;
             horizontal-alignment: root.alignment;
             color: MaterialPalette.on-surface-variant;
         }
@@ -3772,6 +3786,7 @@ export component MainWindow inherits Window {
                                 font-weight: 700;
                                 letter-spacing: 1px;
                                 wrap: word-wrap;
+                                min-width: 0px;
                                 horizontal-alignment: center;
                                 color: MaterialPalette.primary;
                             }
@@ -3888,6 +3903,7 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: item.name;
                                         wrap: word-wrap;
+                                        min-width: 0px;
                                         font-size: 16px;
                                         color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface;
                                     }
@@ -3895,6 +3911,8 @@ export component MainWindow inherits Window {
                                         text: item.subtitle;
                                         font-size: 12px;
                                         color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface-variant;
+                                        wrap: word-wrap;
+                                        min-width: 0px;
                                     }
                                 }
                             }
@@ -3940,10 +3958,12 @@ export component MainWindow inherits Window {
                 }
                 BoxedList {
                     Rectangle {
-                        height: 64px;
-                        HorizontalLayout {
+                        height: max(64px, cf-layout.preferred-height);
+                        cf-layout := HorizontalLayout {
                             padding-left: 16px;
                             padding-right: 16px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
                             spacing: 12px;
                             alignment: stretch;
                             VerticalLayout {
@@ -3955,7 +3975,8 @@ export component MainWindow inherits Window {
                                         : @tr("No file selected");
                                     font-size: 16px;
                                     color: MaterialPalette.on-surface;
-                                    overflow: elide;
+                                    wrap: word-wrap;
+                                    min-width: 0px;
                                 }
                                 Text {
                                     text: root.guided-subtitle != ""
@@ -3964,6 +3985,7 @@ export component MainWindow inherits Window {
                                     font-size: 13px;
                                     color: MaterialPalette.on-surface-variant;
                                     wrap: word-wrap;
+                                    min-width: 0px;
                                 }
                             }
                         }
@@ -4005,7 +4027,7 @@ export component MainWindow inherits Window {
                             background: MaterialPalette.outline-variant;
                         }
                         Rectangle {
-                            min-height: 64px;
+                            height: max(64px, gf-layout.preferred-height);
                             background: item.missing
                                 ? MaterialPalette.error-container
                                 : gf-touch.has-hover
@@ -4022,7 +4044,7 @@ export component MainWindow inherits Window {
                                     root.guided-file-tap(item.uuid);
                                 }
                             }
-                            HorizontalLayout {
+                            gf-layout := HorizontalLayout {
                                 padding-left: 16px;
                                 padding-right: item.missing ? 4px : 16px;
                                 padding-top: 8px;
@@ -4054,6 +4076,7 @@ export component MainWindow inherits Window {
                                             ? MaterialPalette.on-error-container
                                             : MaterialPalette.on-surface;
                                         wrap: word-wrap;
+                                        min-width: 0px;
                                     }
                                     Text {
                                         text: item.subtitle;
@@ -4063,6 +4086,7 @@ export component MainWindow inherits Window {
                                             ? MaterialPalette.on-error-container
                                             : MaterialPalette.on-surface-variant;
                                         wrap: word-wrap;
+                                        min-width: 0px;
                                     }
                                 }
                                 // The selected file, as the choosers mark theirs (#189).
@@ -4091,10 +4115,12 @@ export component MainWindow inherits Window {
                 // inside the group when no file is starred yet.
                 if root.guided-files.length == 0 : BoxedList {
                     Rectangle {
-                        height: 64px;
-                        HorizontalLayout {
+                        height: max(64px, ns-layout.preferred-height);
+                        ns-layout := HorizontalLayout {
                             padding-left: 16px;
                             padding-right: 16px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
                             spacing: 12px;
                             alignment: stretch;
                             VerticalLayout {
@@ -4104,12 +4130,15 @@ export component MainWindow inherits Window {
                                     text: @tr("No starred files");
                                     font-size: 16px;
                                     color: MaterialPalette.on-surface-variant;
+                                    wrap: word-wrap;
+                                    min-width: 0px;
                                 }
                                 Text {
                                     text: @tr("Tap Open File then Import File, or star a file in Manage Imports");
                                     font-size: 13px;
                                     color: MaterialPalette.on-surface-variant;
-                                    overflow: elide;
+                                    wrap: word-wrap;
+                                    min-width: 0px;
                                 }
                             }
                         }
@@ -4221,6 +4250,8 @@ export component MainWindow inherits Window {
                 font-size: 22px;
                 horizontal-alignment: center;
                 color: MaterialPalette.on-surface;
+                wrap: word-wrap;
+                min-width: 0px;
             }
             Text {
                 text: root.filter-has-active ? @tr("Try changing your filters.") : @tr("Start meditating to see your sessions here.");
@@ -4228,6 +4259,7 @@ export component MainWindow inherits Window {
                 horizontal-alignment: center;
                 color: MaterialPalette.on-surface-variant;
                 wrap: word-wrap;
+                min-width: 0px;
             }
         }
 
@@ -4246,14 +4278,21 @@ export component MainWindow inherits Window {
                 padding-bottom: idx == root.log-rows.length - 1 ? root.nav-bar-height + root.bottom-bar-inset + 12px : 0;
 
                 // Date header, GTK's `build_section_frame` header.
+                // Its height from the layout at its width, as the card's.
                 if row.kind == LogRowKind.header : HorizontalLayout {
+                    height: self.preferred-height;
                     spacing: 8px;
                     Text {
                         text: row.date-display;
                         font-size: 16px;
                         font-weight: 700;
                         color: MaterialPalette.on-surface;
+                        // Wrapping, the caption keeps at least half the row.
+                        max-width: max(0px, (parent.width - 8px) / 2);
+                        vertical-alignment: center;
                         horizontal-alignment: left;
+                        wrap: word-wrap;
+                        min-width: 0px;
                     }
                     Text {
                         text: row.caption;
@@ -4262,18 +4301,21 @@ export component MainWindow inherits Window {
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         horizontal-alignment: left;
+                        wrap: word-wrap;
+                        min-width: 0px;
                     }
                 }
 
-                // A session card. Height grows with content
-                // (`min-height: 84px` keeps a sane floor).
+                // A session card.
                 if row.kind == LogRowKind.card : card := Rectangle {
                     property <color> label-color:
                         row.card.color-index < 0 ? MaterialPalette.on-surface.with-alpha(0.15) :
                         Palette.color-scheme == ColorScheme.dark ? root.label-palette-dark[row.card.color-index] :
                         root.label-palette-light[row.card.color-index];
 
-                    min-height: 84px;
+                    // Its height from the layout at the card's own width: the
+                    // list measures rows unwrapped, a wrapped name pushed the note out.
+                    height: max(84px, card-layout.preferred-height);
                     border-radius: 12px;
                     background: MaterialPalette.surface-container;
 
@@ -4290,7 +4332,7 @@ export component MainWindow inherits Window {
                         clicked => { root.card-tap(row.card.id); }
                     }
 
-                    HorizontalLayout {
+                    card-layout := HorizontalLayout {
                         padding-left: 6px; // stripe inset like GTK's margin_start(6)
                         padding-right: 16px;
                         padding-top: 12px;
@@ -4374,6 +4416,7 @@ export component MainWindow inherits Window {
                                         Text {
                                             text: row.card.label-name;
                                             wrap: word-wrap;
+                                            min-width: 0px;
                                             font-size: 12px;
                                             font-weight: 600;
                                             color: card.label-color;
@@ -4386,6 +4429,7 @@ export component MainWindow inherits Window {
                             if row.card.guided-name != "" : Text {
                                 text: row.card.guided-name;
                                 wrap: word-wrap;
+                                min-width: 0px;
                                 font-size: 12px;
                                 color: MaterialPalette.on-surface-variant;
                                 horizontal-alignment: left;
@@ -4397,7 +4441,7 @@ export component MainWindow inherits Window {
                             // multi-line elide. The Text
                             // grows naturally with `wrap:
                             // word-wrap`; the card's
-                            // min-height keeps short notes
+                            // 84 px floor keeps short notes
                             // visually balanced.
                             Text {
                                 text: row.card.note != ""
@@ -4409,6 +4453,7 @@ export component MainWindow inherits Window {
                                     : MaterialPalette.on-surface-variant;
                                 horizontal-alignment: left;
                                 wrap: word-wrap;
+                                min-width: 0px;
                             }
                         }
 
@@ -4517,6 +4562,7 @@ export component MainWindow inherits Window {
                             color: MaterialPalette.on-surface;
                             horizontal-alignment: left;
                             wrap: word-wrap;
+                            min-width: 0px;
                         }
                         Text {
                             text: root.stat-goal-sub;
@@ -4524,6 +4570,7 @@ export component MainWindow inherits Window {
                             color: MaterialPalette.on-surface-variant;
                             horizontal-alignment: left;
                             wrap: word-wrap;
+                            min-width: 0px;
                         }
                     }
                 }
@@ -4676,6 +4723,7 @@ export component MainWindow inherits Window {
                                         color: MaterialPalette.on-surface-variant;
                                         horizontal-alignment: left;
                                         wrap: word-wrap;
+                                        min-width: 0px;
                                     }
                                 }
                             }
@@ -4948,6 +4996,7 @@ export component MainWindow inherits Window {
                                         color: MaterialPalette.on-surface;
                                         horizontal-alignment: left;
                                         wrap: word-wrap;
+                                        min-width: 0px;
                                     }
                                     Text {
                                         text: row.subtitle;
@@ -4955,6 +5004,7 @@ export component MainWindow inherits Window {
                                         color: MaterialPalette.on-surface-variant;
                                         horizontal-alignment: left;
                                         wrap: word-wrap;
+                                        min-width: 0px;
                                     }
                                 }
                             }
@@ -5899,6 +5949,7 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: item.title;
                                     wrap: word-wrap;
+                                    min-width: 0px;
                                     font-size: 16px;
                                     color: item.sensitive
                                         ? MaterialPalette.on-surface
@@ -5907,6 +5958,7 @@ export component MainWindow inherits Window {
                                 if item.sound != "" : Text {
                                     text: item.sound;
                                     wrap: word-wrap;
+                                    min-width: 0px;
                                     font-size: 12px;
                                     color: MaterialPalette.on-surface-variant;
                                 }
@@ -6228,6 +6280,7 @@ export component MainWindow inherits Window {
                         color: #ffffffaa;
                         horizontal-alignment: left;
                         wrap: word-wrap;
+                        min-width: 0px;
                     }
                     running-note := NoteField {
                         dark: true;
@@ -6421,6 +6474,7 @@ export component MainWindow inherits Window {
                             Text {
                                 text: item.name;
                                 wrap: word-wrap;
+                                min-width: 0px;
                                 font-size: 16px;
                                 color: MaterialPalette.on-surface;
                                 vertical-alignment: center;
@@ -6721,6 +6775,7 @@ export component MainWindow inherits Window {
                             Text {
                                 text: item.name;
                                 wrap: word-wrap;
+                                min-width: 0px;
                                 font-size: 16px;
                                 color: MaterialPalette.on-surface;
                                 vertical-alignment: center;
@@ -6878,6 +6933,7 @@ export component MainWindow inherits Window {
                             Text {
                                 text: item.name;
                                 wrap: word-wrap;
+                                min-width: 0px;
                                 font-size: 16px;
                                 color: MaterialPalette.on-surface;
                                 vertical-alignment: center;
@@ -7042,6 +7098,7 @@ export component MainWindow inherits Window {
                         font-size: 12px;
                         color: MaterialPalette.error;
                         wrap: word-wrap;
+                        min-width: 0px;
                     }
                 }
 
@@ -7449,12 +7506,14 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: item.name;
                                     wrap: word-wrap;
+                                    min-width: 0px;
                                     font-size: 16px;
                                     color: MaterialPalette.on-surface;
                                 }
                                 if item.subtitle != "" : Text {
                                     text: item.subtitle;
                                     wrap: word-wrap;
+                                    min-width: 0px;
                                     font-size: 12px;
                                     color: MaterialPalette.on-surface-variant;
                                 }
@@ -7686,6 +7745,7 @@ export component MainWindow inherits Window {
                                     font-size: 16px;
                                     color: MaterialPalette.on-surface;
                                     wrap: word-wrap;
+                                    min-width: 0px;
                                 }
                                 if item.subtitle != "" : Text {
                                     text: item.subtitle;
@@ -7780,6 +7840,7 @@ export component MainWindow inherits Window {
                     font-size: 24px;
                     horizontal-alignment: center;
                     wrap: word-wrap;
+                    min-width: 0px;
                     color: MaterialPalette.on-surface;
                 }
                 Text {
@@ -7787,6 +7848,7 @@ export component MainWindow inherits Window {
                     font-size: 15px;
                     horizontal-alignment: center;
                     wrap: word-wrap;
+                    min-width: 0px;
                     color: MaterialPalette.on-surface-variant;
                 }
                 HorizontalLayout {
@@ -7825,6 +7887,7 @@ export component MainWindow inherits Window {
                             text: root.local-path;
                             font-size: 13px;
                             wrap: word-wrap;
+                            min-width: 0px;
                             color: MaterialPalette.on-surface-variant;
                         }
                     }
@@ -7871,6 +7934,7 @@ export component MainWindow inherits Window {
                             horizontal-stretch: 1;
                             vertical-alignment: center;
                             wrap: word-wrap;
+                            min-width: 0px;
                             color: MaterialPalette.on-error-container;
                         }
                         TextButton {
@@ -7882,8 +7946,8 @@ export component MainWindow inherits Window {
 
                 if root.local-top : BoxedList {
                     Rectangle {
-                        min-height: 64px;
-                        HorizontalLayout {
+                        height: max(64px, lt-layout.preferred-height);
+                        lt-layout := HorizontalLayout {
                             padding-left: 16px;
                             padding-right: 8px;
                             padding-top: 8px;
@@ -7896,11 +7960,14 @@ export component MainWindow inherits Window {
                                     text: @tr("Folder");
                                     font-size: 16px;
                                     color: MaterialPalette.on-surface;
+                                    wrap: word-wrap;
+                                    min-width: 0px;
                                 }
                                 Text {
                                     text: root.local-folder-line;
                                     font-size: 13px;
                                     wrap: word-wrap;
+                                    min-width: 0px;
                                     color: MaterialPalette.on-surface-variant;
                                 }
                             }
@@ -7936,6 +8003,7 @@ export component MainWindow inherits Window {
                 if root.local-rows.length == 0 : Text {
                     text: @tr("No audio files in this folder");
                     wrap: word-wrap;
+                    min-width: 0px;
                     color: MaterialPalette.on-surface-variant;
                 }
 
@@ -7947,14 +8015,14 @@ export component MainWindow inherits Window {
                             background: MaterialPalette.outline-variant;
                         }
                         Rectangle {
-                            min-height: 64px;
+                            height: max(64px, lr-layout.preferred-height);
                             background: lr-touch.has-hover
                                 ? MaterialPalette.surface-container-high
                                 : transparent;
                             lr-touch := TouchArea {
                                 clicked => { root.local-row-tap(row.is-folder, row.key); }
                             }
-                            HorizontalLayout {
+                            lr-layout := HorizontalLayout {
                                 padding-left: 16px;
                                 padding-right: row.is-folder ? 12px : 4px;
                                 padding-top: 8px;
@@ -7976,12 +8044,14 @@ export component MainWindow inherits Window {
                                         text: row.title;
                                         font-size: 16px;
                                         wrap: word-wrap;
+                                        min-width: 0px;
                                         color: MaterialPalette.on-surface;
                                     }
                                     Text {
                                         text: row.subtitle;
                                         font-size: 13px;
                                         wrap: word-wrap;
+                                        min-width: 0px;
                                         color: MaterialPalette.on-surface-variant;
                                     }
                                 }
@@ -8067,6 +8137,7 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
                 wrap: word-wrap;
+                min-width: 0px;
             }
             Text {
                 text: @tr("Use the WebDAV address from Files > Files settings, and an app password from Personal settings > Security.");
@@ -8074,6 +8145,7 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
                 wrap: word-wrap;
+                min-width: 0px;
             }
 
             TextField {
@@ -8099,6 +8171,7 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
                 wrap: word-wrap;
+                min-width: 0px;
             }
 
             HorizontalLayout {
@@ -8133,6 +8206,7 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
                 wrap: word-wrap;
+                min-width: 0px;
             }
             BoxedList {
                 DurationRow {
@@ -8158,6 +8232,7 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
                 wrap: word-wrap;
+                min-width: 0px;
             }
             BoxedList {
                 SwitchRow {
@@ -8180,6 +8255,7 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
                 wrap: word-wrap;
+                min-width: 0px;
             }
             BoxedList {
                 SwitchRow {
@@ -8234,6 +8310,7 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
                 wrap: word-wrap;
+                min-width: 0px;
             }
             BoxedList {
                 DurationRow {
@@ -8283,6 +8360,7 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
                 wrap: word-wrap;
+                min-width: 0px;
             }
             BoxedList {
                 Rectangle {
@@ -8337,6 +8415,7 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.on-surface-variant;
                 horizontal-alignment: left;
                 wrap: word-wrap;
+                min-width: 0px;
             }
             BoxedList {
                 SwitchRow {
@@ -8458,6 +8537,7 @@ export component MainWindow inherits Window {
                         font-size: 11px;
                         color: MaterialPalette.on-surface-variant;
                         wrap: word-wrap;
+                        min-width: 0px;
                     }
                 }
             }
@@ -8511,6 +8591,7 @@ export component MainWindow inherits Window {
                 horizontal-alignment: left;
                 horizontal-stretch: 1;
                 wrap: word-wrap;
+                min-width: 0px;
             }
 
             if root.snackbar-action != "" : VerticalLayout {
@@ -8537,6 +8618,7 @@ export component MainWindow inherits Window {
             horizontal-alignment: center;
             color: MaterialPalette.on-surface;
             wrap: word-wrap;
+            min-width: 0px;
         }
     }
 
@@ -8620,6 +8702,7 @@ export component MainWindow inherits Window {
             horizontal-alignment: center;
             color: MaterialPalette.on-surface-variant;
             wrap: word-wrap;
+            min-width: 0px;
         }
 
         VerticalLayout {
@@ -8640,6 +8723,7 @@ export component MainWindow inherits Window {
                 font-size: 12px;
                 color: MaterialPalette.error;
                 wrap: word-wrap;
+                min-width: 0px;
             }
         }
 
@@ -8755,6 +8839,7 @@ export component MainWindow inherits Window {
             font-size: 14px;
             color: MaterialPalette.on-surface-variant;
             wrap: word-wrap;
+            min-width: 0px;
         }
 
         // Stacked, right-aligned: side by side they ran off the
@@ -8807,6 +8892,7 @@ export component MainWindow inherits Window {
                 font-size: 14px;
                 color: MaterialPalette.on-surface-variant;
                 wrap: word-wrap;
+                min-width: 0px;
             }
         }
 
@@ -8884,12 +8970,14 @@ export component MainWindow inherits Window {
             font-size: 14px;
             color: MaterialPalette.on-surface-variant;
             wrap: word-wrap;
+            min-width: 0px;
         }
         Text {
             text: Tr.conflict-count(root.conflict-session-count);
             font-size: 14px;
             color: MaterialPalette.on-surface-variant;
             wrap: word-wrap;
+            min-width: 0px;
         }
 
         HorizontalLayout {

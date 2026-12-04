@@ -26,7 +26,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
 | [ ] | KK. Android screen recreate and widget (manifest: ask first) | #406, #424, #435, #445, #449, #450 | rotation, recreate and widget taps |
-| [ ] | T. Text that doesn't fit | #159, #434, #452, #462, #463, #436 | information the user can't see |
+| [ ] | T. Text that doesn't fit | #159, #434, #452, #463, #436 (done: #462 in guided-log-wrap) | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #517, #477, #511, #147 | controls some users can't reach |
 | [ ] | MM. Linux small ones | #348, #492, #350, #393, #529, #530 | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
@@ -337,15 +337,10 @@ What breaks when Android rebuilds the screen, and the home-screen widget. #445 n
 - Fix what the first run lists: wrap, give the slot room, or shorten the translation; never "…". Changing how buttons are arranged (stacking them, moving them) is the last resort and needs Janek's yes each time (2026-10-18).
 
 ### #434 Long Log notes end in "…", a glyph the phone's font lacks
-- `truncate_note_for_card` (1113-1122) cuts notes over 120 characters and appends "…"; the test (1280-1284) pins it. On the FP5 the card ends in a box. Against both Android text rules. GTK cuts the same notes with `lines: 2; ellipsize: end`. Decide whether a card preview may be cut (then elide in Slint, #433) or must show in full. Same class: #452 (widget), #462 (Setup and the Log). The comment at main.slint 4402-4411 describes a clip wrapper that does not exist (#461).
+- `truncate_note_for_card` (1113-1122) cuts notes over 120 characters and appends "…"; the test (1280-1284) pins it. On the FP5 the card ends in a box. Against both Android text rules. GTK cuts the same notes with `lines: 2; ellipsize: end`. Decide whether a card preview may be cut (then elide in Slint, #433) or must show in full. Same class: #452 (widget).
 
 ### #452 Widget rows cut long names with "…"
-- `res/layout/widget_item.xml:22-23, 31-32` (`maxLines="1"`, `ellipsize="end"`). A long preset name or a German subtitle is cut on the home screen. Same class as #434, #462.
-
-### #462 Setup and the Log cut text with "…"
-- Where: `overflow: elide` at the Guided current file name and the empty-starred hint (Setup); the Log section date has no wrap. (The Stats page's goal line, chart labels, tile values and BY LABEL rows show in full since stats-reads, 2026-11-29.)
-- Scenario: Guided with no starred file on a 360 px phone shows "Tap Open File then Import File, or st..." in every language, and never says where to star; a long file name ends in a box on the FP5. Widths are estimates from font size, not measured.
-- Fix: wrap each; the current-file row's fixed `height: 64px` becomes a minimum so a wrapping subtitle fits. Same class: #434, #452.
+- `res/layout/widget_item.xml:22-23, 31-32` (`maxLines="1"`, `ellipsize="end"`). A long preset name or a German subtitle is cut on the home screen. Same class as #434.
 
 ### #463 The bell volume reveal can clip its own content (plausible)
 - RevealVolume opens to a hand-summed `full-height: 105px` (2090) instead of measuring; a translation that wraps "Volume", or a bigger system font, is cut at the bottom. Fixed by #453's measured `Reveal`.

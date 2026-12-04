@@ -355,3 +355,11 @@ While a preset of the mode can't be read, editing an interval bell SHALL put the
 - **WHEN** a Timer preset can't be read and the user changes an interval bell's time
 - **THEN** the list holds the old bell, switched off and unchanged, and the edited one as a new bell
 - **TEST** `meditate-core/src/preset_config.rs::an_unreadable_preset_keeps_every_bell`
+
+### Requirement: The phone's preset subtitle shows in full
+The Android Setup preset list SHALL wrap a preset's subtitle (timing, label, bells) instead of cutting it.
+
+#### Scenario: A long label in Russian
+- **WHEN** the phone is in Russian and a preset's subtitle, with a long label name, is wider than its row at 360 px
+- **THEN** the subtitle wraps onto more lines instead of being cut
+- **TEST** `meditate-android/src/app.rs::the_guided_rows_and_log_headers_wrap`
