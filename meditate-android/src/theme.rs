@@ -109,6 +109,14 @@ pub fn stored_value(accent: Accent) -> String {
     }
 }
 
+/// The English key an accent is named by (`Tr.accent-name`).
+pub fn accent_key(accent: Accent) -> &'static str {
+    match accent {
+        Accent::System => "System",
+        Accent::Fixed(i) => ACCENTS[i].0,
+    }
+}
+
 /// The picker's circles, in order.
 pub fn accent_row(has_system: bool) -> Vec<Accent> {
     has_system

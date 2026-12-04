@@ -10,6 +10,15 @@ msgstr ""
 msgid "1 day · keep going"
 msgstr "1 dag · ga zo door"
 
+msgid "Amber"
+msgstr "Amber"
+
+msgid "Back"
+msgstr "Terug"
+
+msgid "Blue"
+msgstr "Blauw"
+
 msgid "Cancel"
 msgstr "Annuleren"
 
@@ -67,6 +76,9 @@ msgstr "Exporteer je sessielogboek naar een CSV-bestand, of herstel het."
 msgid "Filter Sessions"
 msgstr "Sessies filteren"
 
+msgid "Green"
+msgstr "Groen"
+
 msgid "Has Notes"
 msgstr "Met notities"
 
@@ -109,6 +121,9 @@ msgstr "Logboek"
 msgid "Longest session"
 msgstr "Langste sessie"
 
+msgid "Main Menu"
+msgstr "Hoofdmenu"
+
 msgid "Meditate"
 msgstr "Meditate"
 
@@ -148,6 +163,12 @@ msgstr "Voorkeuren"
 msgid "Preferred time"
 msgstr "Voorkeurstijd"
 
+msgid "Purple"
+msgstr "Paars"
+
+msgid "Rose"
+msgstr "Roze"
+
 msgid "Save"
 msgstr "Opslaan"
 
@@ -168,6 +189,12 @@ msgstr "Statistieken"
 
 msgid "Stop"
 msgstr "Stoppen"
+
+msgid "System colours"
+msgstr "Systeemkleuren"
+
+msgid "Teal"
+msgstr "Blauwgroen"
 
 msgid "This file has no audio track"
 msgstr "Dit bestand heeft geen audiospoor"
@@ -270,8 +297,8 @@ msgstr "Sluiten"
 msgid "Connection OK"
 msgstr "Verbinding in orde"
 
-msgid "Converting… {}%"
-msgstr "Converteren… {}%"
+msgid "Converting {}%"
+msgstr "Converteren {}%"
 
 msgid "Copy"
 msgstr "Kopiëren"
@@ -285,17 +312,17 @@ msgstr "Label aanmaken"
 msgid "Create Preset"
 msgstr "Voorinstelling aanmaken"
 
-msgid "Create interval bell…"
-msgstr "Intervalbel aanmaken…"
+msgid "Create interval bell"
+msgstr "Intervalbel aanmaken"
 
-msgid "Create new guided file…"
-msgstr "Nieuw begeleid bestand aanmaken…"
+msgid "Create new guided file"
+msgstr "Nieuw begeleid bestand aanmaken"
 
-msgid "Create new label…"
-msgstr "Nieuw label aanmaken…"
+msgid "Create new label"
+msgstr "Nieuw label aanmaken"
 
-msgid "Create new preset…"
-msgstr "Nieuwe voorinstelling aanmaken…"
+msgid "Create new preset"
+msgstr "Nieuwe voorinstelling aanmaken"
 
 msgid "Create pattern"
 msgstr "Patroon aanmaken"
@@ -384,8 +411,8 @@ msgstr "Begeleid bestand importeren"
 msgid "Import failed, see Diagnostics"
 msgstr "Importeren mislukt, zie Diagnostiek"
 
-msgid "Import sound…"
-msgstr "Geluid importeren…"
+msgid "Import sound"
+msgstr "Geluid importeren"
 
 msgid "Importing: {} ({})"
 msgstr "Importeren: {} ({})"
@@ -597,8 +624,8 @@ msgstr "Synchronisatie-instellingen opgeslagen"
 msgid "Synced just now"
 msgstr "Zojuist gesynchroniseerd"
 
-msgid "Syncing with Nextcloud…"
-msgstr "Synchroniseren met Nextcloud…"
+msgid "Syncing with Nextcloud"
+msgstr "Synchroniseren met Nextcloud"
 
 msgid "Tag this session"
 msgstr "Label deze sessie"
@@ -612,8 +639,8 @@ msgstr "Tik op Bestand openen en dan Bestand importeren, of geef een bestand een
 msgid "Test connection"
 msgstr "Verbinding testen"
 
-msgid "Testing…"
-msgstr "Testen…"
+msgid "Testing"
+msgstr "Testen"
 
 msgid "The Nextcloud folder no longer contains any of the batches this device previously synced. Has the Meditate folder been deleted on the server?\n\nChoose how to recover:"
 msgstr "De Nextcloud-map bevat geen van de eerder door dit apparaat gesynchroniseerde batches meer. Is de map Meditate op de server verwijderd?\n\nKies hoe je wilt herstellen:"

@@ -10,6 +10,15 @@ msgstr ""
 msgid "1 day · keep going"
 msgstr "1 dia · continue assim"
 
+msgid "Amber"
+msgstr "Âmbar"
+
+msgid "Back"
+msgstr "Voltar"
+
+msgid "Blue"
+msgstr "Azul"
+
 msgid "Cancel"
 msgstr "Cancelar"
 
@@ -67,6 +76,9 @@ msgstr "Exporte seu histórico de sessões para um arquivo CSV, ou restaure de u
 msgid "Filter Sessions"
 msgstr "Filtrar sessões"
 
+msgid "Green"
+msgstr "Verde"
+
 msgid "Has Notes"
 msgstr "Com anotações"
 
@@ -109,6 +121,9 @@ msgstr "Histórico"
 msgid "Longest session"
 msgstr "Sessão mais longa"
 
+msgid "Main Menu"
+msgstr "Menu principal"
+
 msgid "Meditate"
 msgstr "Meditate"
 
@@ -148,6 +163,12 @@ msgstr "Preferências"
 msgid "Preferred time"
 msgstr "Horário preferido"
 
+msgid "Purple"
+msgstr "Roxo"
+
+msgid "Rose"
+msgstr "Rosa"
+
 msgid "Save"
 msgstr "Salvar"
 
@@ -168,6 +189,12 @@ msgstr "Estatísticas"
 
 msgid "Stop"
 msgstr "Parar"
+
+msgid "System colours"
+msgstr "Cores do sistema"
+
+msgid "Teal"
+msgstr "Verde-azulado"
 
 msgid "This file has no audio track"
 msgstr "Este arquivo não tem faixa de áudio"
@@ -270,8 +297,8 @@ msgstr "Fechar"
 msgid "Connection OK"
 msgstr "Conexão OK"
 
-msgid "Converting… {}%"
-msgstr "Convertendo… {}%"
+msgid "Converting {}%"
+msgstr "Convertendo {}%"
 
 msgid "Copy"
 msgstr "Copiar"
@@ -285,17 +312,17 @@ msgstr "Criar rótulo"
 msgid "Create Preset"
 msgstr "Criar predefinição"
 
-msgid "Create interval bell…"
-msgstr "Criar sino de intervalo…"
+msgid "Create interval bell"
+msgstr "Criar sino de intervalo"
 
-msgid "Create new guided file…"
-msgstr "Criar novo arquivo guiado…"
+msgid "Create new guided file"
+msgstr "Criar novo arquivo guiado"
 
-msgid "Create new label…"
-msgstr "Criar novo rótulo…"
+msgid "Create new label"
+msgstr "Criar novo rótulo"
 
-msgid "Create new preset…"
-msgstr "Criar nova predefinição…"
+msgid "Create new preset"
+msgstr "Criar nova predefinição"
 
 msgid "Create pattern"
 msgstr "Criar padrão"
@@ -384,8 +411,8 @@ msgstr "Importar arquivo guiado"
 msgid "Import failed, see Diagnostics"
 msgstr "Falha na importação, veja Diagnóstico"
 
-msgid "Import sound…"
-msgstr "Importar som…"
+msgid "Import sound"
+msgstr "Importar som"
 
 msgid "Importing: {} ({})"
 msgstr "Importando: {} ({})"
@@ -597,8 +624,8 @@ msgstr "Configurações de sincronização salvas"
 msgid "Synced just now"
 msgstr "Sincronizado agora mesmo"
 
-msgid "Syncing with Nextcloud…"
-msgstr "Sincronizando com o Nextcloud…"
+msgid "Syncing with Nextcloud"
+msgstr "Sincronizando com o Nextcloud"
 
 msgid "Tag this session"
 msgstr "Rotule esta sessão"
@@ -612,8 +639,8 @@ msgstr "Toque em Abrir arquivo e depois em Importar arquivo, ou marque um arquiv
 msgid "Test connection"
 msgstr "Testar conexão"
 
-msgid "Testing…"
-msgstr "Testando…"
+msgid "Testing"
+msgstr "Testando"
 
 msgid "The Nextcloud folder no longer contains any of the batches this device previously synced. Has the Meditate folder been deleted on the server?\n\nChoose how to recover:"
 msgstr "A pasta do Nextcloud não contém mais nenhum dos lotes que este dispositivo sincronizou. A pasta Meditate foi excluída do servidor?\n\nEscolha como recuperar:"

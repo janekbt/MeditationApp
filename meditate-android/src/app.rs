@@ -1919,8 +1919,8 @@ mod tests {
         for day in ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] {
             ids.push(format!("msgctxt \"One-letter abbrev for {day}\"\nmsgid \""));
         }
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+        for lang in LANGS {
+            let po = po(lang);
             for id in &ids {
                 let at = po.find(id.as_str()).unwrap_or_else(|| panic!("{lang}: {id}"));
                 let rest = &po[at + id.len()..];
@@ -1943,19 +1943,20 @@ mod tests {
         // The trend compares rolling 30-day windows, and says so.
         assert!(slint.contains("@tr(\"{}% vs the 30 days before ({} vs {})\""));
         assert!(!slint.contains("vs last month"));
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+        for lang in LANGS {
+            let po = po(lang);
             let id = "msgid \"{}% vs the 30 days before ({} vs {})\"\nmsgstr \"";
             let at = po.find(id).unwrap_or_else(|| panic!("{lang}: trend"));
             assert!(!po[at + id.len()..].starts_with('"'), "{lang}: trend translated");
         }
         // "3 Monate" pushed Material's padded segments past the card.
         let period = slint.find("current-index <=> root.stat-chart-period;").unwrap();
-        assert!(slint[..period].trim_end().ends_with("ModeToggle {"), "the period toggle fits the card");
+        let toggle = block(&slint, slint[..period].rfind("ModeToggle {").unwrap());
+        assert!(toggle.contains("current-index <=> root.stat-chart-period;") && !toggle.contains("equal-width: false;"), "the period toggle fits the card");
         assert!(slint.contains("@tr(\"Start your streak today\")"));
         assert!(slint.contains("@tr(\"1 day streak\" | \"{n} day streak\" % n)"));
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+        for lang in LANGS {
+            let po = po(lang);
             for id in ["msgid \"Start your streak today\"\nmsgstr \"", "msgid \"1 day streak\"\nmsgid_plural \"{n} day streak\"\nmsgstr[0] \""] {
                 let at = po.find(id).unwrap_or_else(|| panic!("{lang}: {id}"));
                 assert!(!po[at + id.len()..].starts_with('"'), "{lang}: {id} translated");
@@ -2023,7 +2024,6 @@ mod tests {
         assert!(push < wipe, "the primary action comes first");
         let kind = slint.find("current-index <=> root.ie-kind;").unwrap();
         assert!(slint[kind - 500..kind].contains("DropDownMenu {\n                        label: @tr(\"Kind\");"), "Kind is a dropdown, like GTK");
-        let po = |l: &str| std::fs::read_to_string(root.join(format!("lang/{l}/LC_MESSAGES/meditate-android.po"))).unwrap();
         let ru = po("ru");
         assert!(ru.contains("msgid \"Discard\"\nmsgstr \"Удалить\""));
         assert!(ru.contains("msgid \"Discard Session?\"\nmsgstr \"Удалить сессию?\""));
@@ -2049,9 +2049,9 @@ mod tests {
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         let item = &slint[slint.find("export struct PresetItem {").unwrap()..];
         assert!(item[..item.find('}').unwrap()].contains("    selected: bool,"));
-        assert!(slint.contains("background: item.selected ? MaterialPalette.secondary-container"));
+        assert!(slint.contains("fill: item.selected ? MaterialPalette.secondary-container : transparent;"));
         assert!(slint.contains("color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface;"));
-        assert!(slint.contains("accessible-checked: item.selected;"));
+        assert!(slint.contains("checkable: true;\n                            selected: item.selected;"));
         let starred = &lib[lib.find("fn list_starred_presets_for_mode(").unwrap()..];
         assert!(starred[..starred.find("\n}\n").unwrap()].contains("meditate_core::preset_config::active_presets(&db, mode, &starred)"));
         let watch = lib.find("if local_watch.as_mut().is_some_and(|w| w.take_new()) {").unwrap();
@@ -2109,8 +2109,8 @@ mod tests {
             "msgid \"An unexpected error prevented opening the local database. Diagnostics shows the details.\"\nmsgstr \"",
             "msgid \"Quit\"\nmsgstr \"",
         ];
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+        for lang in LANGS {
+            let po = po(lang);
             for id in ids {
                 let at = po.find(id).unwrap_or_else(|| panic!("{lang}: {id}"));
                 assert!(!po[at + id.len()..].starts_with('"'), "{lang}: {id} translated");
@@ -2127,8 +2127,8 @@ mod tests {
             assert!(slint.contains(tr), "main.slint: {tr}");
         }
         let ids = ["msgid \"No bells\"\nmsgstr \"", "msgid \"{n} interval bell\"\nmsgid_plural \"{n} interval bells\"\nmsgstr[0] \""];
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+        for lang in LANGS {
+            let po = po(lang);
             for id in ids {
                 let at = po.find(id).unwrap_or_else(|| panic!("{lang}: {id}"));
                 assert!(!po[at + id.len()..].starts_with('"'), "{lang}: {id} translated");
@@ -2147,8 +2147,8 @@ mod tests {
             assert!(slint.contains(&format!("@tr(\"{text}\")")), "main.slint: {text}");
         }
         let ids = texts.map(|t| format!("msgid \"{t}\"\nmsgstr \""));
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+        for lang in LANGS {
+            let po = po(lang);
             for id in &ids {
                 let at = po.find(id.as_str()).unwrap_or_else(|| panic!("{lang}: {id}"));
                 assert!(!po[at + id.len()..].starts_with('"'), "{lang}: {id} translated");
@@ -2165,9 +2165,9 @@ mod tests {
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         let at = slint.find("component PageHeader inherits HorizontalLayout {").unwrap();
         let header = &slint[at..at + slint[at..].find("\n}\n").unwrap()];
-        assert_eq!(slint.matches("icon: Icons.arrow-back;").count(), 1, "only inside PageHeader");
-        assert!(header.contains("icon: Icons.arrow-back;") && header.contains("icon: Icons.close;"));
-        assert!(header.contains("tooltip: @tr(\"Cancel\");"), "TalkBack still says Cancel");
+        assert_eq!(slint.matches("Icons.arrow-back").count(), 1, "only inside PageHeader");
+        assert!(header.contains("icon: root.action-text == \"\" ? Icons.arrow-back : Icons.close;"));
+        assert!(header.contains("tooltip: root.action-text == \"\" ? @tr(\"Back\") : @tr(\"Cancel\");"), "TalkBack says Back or Cancel");
         // "Muster bearbeiten" pushed Save off the screen.
         assert!(header.contains("WrapText {"), "a long title can't push Save away");
         for back in ["labels-back", "interval-bells-back", "bell-chooser-back", "pattern-chooser-back",
@@ -2300,7 +2300,7 @@ mod tests {
         assert_eq!(spin.matches("\"0\" + ").count(), 1);
         assert!(spin.contains("input.text = root.padded(root.value);") && spin.contains("text: root.padded(root.shown);"));
         let pale = component(&slint, "PaleNumber");
-        assert!(pale.contains("color: MaterialPalette.on-surface.with-alpha(0.38);") && pale.contains("accessible-role: none;"));
+        assert!(pale.contains("color: MaterialPalette.on-surface.with-alpha(MaterialPalette.disable-opacity);") && pale.contains("accessible-role: none;"));
         assert!(spin.contains("init => { root.sync-text(); }"), "the number shows as the dialog opens");
         assert!(goal.contains("min-value: root.goal-min-mins;") && goal.contains("max-value: root.goal-max-mins;"));
         assert!(goal.contains("root.prefs-goal-mins = root.goal-dialog-mins;"));
@@ -2393,8 +2393,8 @@ mod tests {
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         assert!(slint.contains(&format!("@tr(\"{text}\"")), "{text} in main.slint");
         let id = format!("msgid \"{text}\"\nmsgstr \"");
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+        for lang in LANGS {
+            let po = po(lang);
             let at = po.find(&id).unwrap_or_else(|| panic!("{lang}: {text}"));
             assert!(!po[at + id.len()..].starts_with('"'), "{lang}: {text} translated");
         }
@@ -2554,8 +2554,8 @@ mod tests {
         ] {
             assert!(body.contains(step), "{step}");
         }
-        for tap in ["ui.on_stop_tap(end_tap(", "ui.on_save_end_tap(end_tap(", "ui.on_add_tap(end_tap("] {
-            assert!(code.contains(tap), "{tap}");
+        for end in ["|s| s.stop(now_since_epoch())", "|s| s.save_end(now_since_epoch())", "|s| s.add_overtime(now_since_epoch())"] {
+            assert!(code.contains(&format!("apply(&ui, &state, {end})")), "{end} goes through apply");
         }
     }
 
@@ -2592,12 +2592,11 @@ mod tests {
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(slint.contains("in property <[SoundChoice]> pattern-chooser-items: [];"));
         assert!(!slint.contains("NameChoice"));
-        let rows = slint.find("for item[idx] in root.pattern-chooser-items").unwrap();
-        let row = &slint[rows..rows + slint[rows..].find("} // Flickable (pc-scroll)").unwrap()];
-        assert!(row.contains("if item.deletable : IconButton {"));
-        // Empty on bundled rows, so it must not take width from the name.
-        assert!(row.contains("HorizontalLayout {\n                                spacing: 0px;\n                                alignment: center;\n                                horizontal-stretch: 0;"));
-        assert!(row.contains("root.pattern-delete-tap(item.uuid);"));
+        let row = block(&slint, slint.find("for item in root.pattern-chooser-items : LibraryRow {").unwrap());
+        assert!(row.contains("has-delete: item.deletable;"));
+        assert!(row.contains("delete => { root.pattern-delete-tap(item.uuid); }"));
+        // Without Delete on bundled rows, the buttons must not take width from the name.
+        assert!(component(&slint, "LibraryButtons").contains("horizontal-stretch: 0;"));
         let dialog = slint.find("if root.modal == Modal.pattern-delete : ConfirmDialog {").unwrap();
         let dialog = &slint[dialog..dialog + 400];
         assert!(dialog.contains("@tr(\"Delete Pattern?\")"));
@@ -2611,8 +2610,8 @@ mod tests {
         let at = lib.find("U::PatternDelete(p) => {").unwrap();
         assert!(lib[at..at + 500].contains("db.restore_vibration_pattern(&p)"));
 
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+        for lang in LANGS {
+            let po = po(lang);
             assert!(po.contains("msgid \"Delete Pattern?\""), "{lang}");
         }
     }
@@ -3532,23 +3531,30 @@ mod tests {
     fn long_names_wrap_and_rows_grow() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        for list in [
-            "root.presets-list", "root.preset-chooser-items", "root.label-items",
-            "root.bell-chooser-items", "root.pattern-chooser-items", "root.guided-manage-items",
-            "root.guided-files",
-        ] {
+        for list in ["root.label-items", "root.bell-chooser-items", "root.pattern-chooser-items"] {
+            let at = slint.find(&format!("for item in {list} : LibraryRow {{")).unwrap_or_else(|| panic!("{list}"));
+            assert!(block(&slint, at).contains("title: item.name;"), "{list}");
+        }
+        let lib = component(&slint, "LibraryRow");
+        assert!(wraps(lib, lib.find("text: root.title;").unwrap()), "a library name wraps");
+        assert!(lib.contains("ListRow {") && lib.contains("base-height: 56px;"), "and its row grows");
+        let text = component(&slint, "RowText");
+        assert!(wraps(text, text.find("text: root.title;").unwrap()) && wraps(text, text.find("text: root.subtitle;").unwrap()), "a row's title wraps");
+        for list in ["root.presets-list", "root.preset-chooser-items", "root.guided-manage-items", "root.guided-files"] {
             let at = slint.find(&format!("in {list} : VerticalLayout {{")).unwrap_or_else(|| panic!("{list}"));
             let end = slint[at..].find(" in root.").map_or(slint.len(), |e| at + e);
             let row = &slint[at..end];
-            let name = row.find("text: item.name;").unwrap_or_else(|| panic!("{list}: name"));
-            assert!(wraps(row, name), "{list}: the name wraps");
+            let name = row.find("title: item.name;").or_else(|| row.find("text: item.name;")).unwrap_or_else(|| panic!("{list}: name"));
+            let holder = row[..element(row, name).0].trim_end();
+            assert!(holder.ends_with("WrapText") || holder.ends_with("RowText"), "{list}: the name wraps");
             // A ListRow, or one of the 56 px rows that grow the same way.
             let own = row[..name].rfind(" height: max(").map(|h| row[h..name].contains("preferred-height)"));
             assert!(in_list_row(row, name) || own == Some(true), "{list}: row grows");
         }
         // Manage Imports' subtitle ("Local file · 12:34 · played 3 times") too.
         let manage = slint.find("in root.guided-manage-items : VerticalLayout {").unwrap();
-        assert!(wraps(&slint, manage + slint[manage..].find("text: item.subtitle;").unwrap()), "Manage Imports subtitle wraps");
+        let sub = manage + slint[manage..].find("subtitle: item.subtitle;").unwrap();
+        assert!(slint[..element(&slint, sub).0].trim_end().ends_with("RowText"), "Manage Imports subtitle wraps");
         // The Log card's label name: the card already grows with it.
         let label = slint.find("text: row.card.label-name;").unwrap();
         assert!(wraps(&slint, label), "Log card label wraps");
@@ -3605,8 +3611,8 @@ mod tests {
         assert!(before.contains("jitter-stepper.commit();"));
         assert!(before.contains("step-stepper.commit();"));
 
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+        for lang in LANGS {
+            let po = po(lang);
             for id in ["Jitter", "Random shift of each ring"] {
                 let at = po.find(&format!("msgid \"{id}\"\nmsgstr \"")).unwrap_or_else(|| panic!("{lang}: {id}"));
                 let rest = &po[at..];
@@ -3822,12 +3828,10 @@ mod tests {
         assert!(slint[choice..choice + 300].contains("deletable: bool,"));
         assert!(slint.contains("in property <[SoundChoice]> bell-chooser-items"));
 
-        let rows = slint.find("for item[idx] in root.bell-chooser-items").unwrap();
-        let row = &slint[rows..rows + 6000];
-        let rename = row.find("root.bell-rename-tap(item.uuid, item.name);").expect("rename button");
-        let delete = row.find("root.bell-delete-tap(item.uuid, item.name);").expect("delete button");
-        let gate = row[..delete].rfind("if item.deletable : IconButton {").expect("delete only on custom rows");
-        assert!(rename < gate);
+        let row = block(&slint, slint.find("for item in root.bell-chooser-items : LibraryRow {").unwrap());
+        assert!(row.contains("edit => { root.bell-rename-tap(item.uuid, item.name); }"), "rename button");
+        assert!(row.contains("has-delete: item.deletable;"), "delete only on custom rows");
+        assert!(row.contains("delete => { root.bell-delete-tap(item.uuid, item.name); }"));
 
         // Dialogs, modal over the chooser (declared after it).
         let chooser = slint.find("// ── Bell-sound chooser (overlay").unwrap();
@@ -3858,8 +3862,8 @@ mod tests {
             assert!(body.contains("bell_names_changed(&ui);"), "{handler}");
         }
 
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+        for lang in LANGS {
+            let po = po(lang);
             for id in ["Rename Sound", "Delete Sound?", "Bells that reference this sound will lose their audio."] {
                 let at = po.find(&format!("msgid \"{id}\"\nmsgstr \"")).unwrap_or_else(|| panic!("{lang}: {id}"));
                 assert!(po[at..].lines().nth(1).unwrap() != "msgstr \"\"", "{lang}: {id}");
@@ -3915,11 +3919,9 @@ mod tests {
         // row on Android, never rang, and could not be turned back on.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        assert!(slint.contains("root.interval-bell-toggled(item.uuid, value);"));
         let at = slint.find("root.interval-bell-toggled(item.uuid, value);").unwrap();
-        assert!(slint[at - 500..at].contains("width: 52px;\n                                    height: 32px;"), "fixed-size like the other switches");
-        assert!(slint.contains("checked: item.enabled;"));
-        assert!(slint.contains("enabled: item.sensitive;"));
+        let row = &slint[slint[..at].rfind("ib-row := SwitchRow {").expect("the shared switch row")..at];
+        assert!(row.contains("checked: item.enabled;") && row.contains("enabled: item.sensitive;"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let at = lib.find("fn populate_interval_bells(").unwrap();
         let body = &lib[at..at + lib[at..].find("\n}\n").unwrap()];
@@ -5360,7 +5362,7 @@ mod tests {
         let exp = slint.find("text: @tr(\"Experimental\");").expect("the group");
         let about = slint.find("text: @tr(\"About\");").unwrap();
         let group = &slint[exp..about];
-        assert_eq!(group.matches("font-weight: 700;").count(), 1, "one heading: no group between it and About");
+        assert_eq!(group.matches("SectionHeading {").count(), 1, "only About's own heading: no group between them");
         assert!(slint[..exp].contains("text: @tr(\"Appearance\");"), "after Appearance, right before About");
         assert!(group.contains("@tr(\"Turn the phone face down to pause, face up to continue. Shaking it finishes and saves the session. Each recognised gesture vibrates briefly. Only for meditation sitting or lying down: movement, as in walking meditation, sets it off.\")"));
         assert!(group.contains("title: \"Void-Controls\";"), "a name, never translated");
@@ -5405,7 +5407,7 @@ mod tests {
         let tap = handler(&code, "end_button_tap");
         for (button, does) in [
             ("EndKind::Save", "ui.invoke_save_tap()"),
-            ("EndKind::Add", "ui.invoke_add_tap()"),
+            ("EndKind::Add", "s.add_overtime(now_since_epoch())"),
         ] {
             let at = tap.find(button).unwrap_or_else(|| panic!("{button}"));
             assert!(tap[at..].contains(does), "{button}");
@@ -5441,7 +5443,7 @@ mod tests {
         let code = ui_code();
         let at = code.find("let discard = Rc::new(move || {").unwrap();
         let discard = &code[at..at + code[at..].find("\n        });").unwrap()];
-        let stop = discard.find("ui.invoke_stop_tap();").expect("a running session is ended first");
+        let stop = discard.find("apply(&ui, &state, |s| s.stop(now_since_epoch()));").expect("a running session is ended first");
         assert!(discard[..stop].contains("is_active()"));
         assert!(stop < discard.find("clear_session_in_progress_snapshot(&state.borrow());").unwrap());
         assert!(!discard.contains("finalize_session("), "nothing is saved");
@@ -5531,7 +5533,7 @@ mod tests {
                 '{' if depth > 0 => depth -= 1,
                 '{' => {
                     let head = slint[slint[..i].rfind(['{', '}', ';']).map_or(0, |n| n + 1)..i].trim();
-                    if head.ends_with("ListRow") {
+                    if head.ends_with("ListRow") || head.ends_with("ReorderRow") {
                         return true;
                     }
                     if head.contains("BoxedList") || head.contains(" in root.") || head.starts_with("component ") {
@@ -5613,6 +5615,7 @@ mod tests {
     /// that neither wraps nor grows is cut at 360 px, or ends in "…".
     #[test]
     fn the_guided_rows_and_log_headers_wrap() {
+        // The preset rows' subtitle is a RowText, which wraps (`long_names_wrap_and_rows_grow`).
         // Flattened, without `//` comments.
         let code = slint_code().lines().map(|l| l.split("//").next().unwrap()).collect::<Vec<_>>().join("\n");
         let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -5623,7 +5626,6 @@ mod tests {
             "@tr(\"Tap Open File or pick from list below\");",
             "@tr(\"No starred files\");",
             "@tr(\"Folder\");",
-            "text: item.subtitle; font-size: 12px; color: item.selected",
             "@tr(\"Tap Open File then Import File, or star a file in Manage Imports\");",
             "text: row.date-display;",
             "text: row.caption;",
@@ -5656,15 +5658,15 @@ mod tests {
     fn every_growing_row_is_a_list_row() {
         let slint = slint_code();
         let row = component(&slint, "ListRow");
-        for part in ["height: max(64px, layout.preferred-height);", "padding-top: 8px;", "padding-bottom: 8px;",
+        for part in ["in property <length> base-height: 64px;", "height: max(root.base-height, layout.preferred-height);", "padding-top: 8px;", "padding-bottom: 8px;",
             "padding-left: 16px;", "padding-right: root.end-padding;", "spacing: 12px;", "@children"] {
             assert!(row.contains(part), "{part}");
         }
-        assert_eq!(slint.matches("max(64px,").count(), 1, "no row grows by hand");
+        assert_eq!(slint.matches("max(64px,").count(), 0, "no row grows by hand");
+        assert_eq!(slint.matches("max(56px,").count(), 1, "only ChooserRow, with its own grouped shade");
         assert!(!slint.contains("min-height: 64px;"));
-        assert_eq!(slint.matches("ListRow {").count(), 10, "ten rows, SwitchRow inheriting it; the expander headers are SwitchRows");
-        for row in ["component SwitchRow inherits ListRow {", "preset-row := ListRow {", "gf-row := ListRow {",
-            "ib-row := ListRow {", "pc-row := ListRow {", "gm-row := ListRow {", "lr-row := ListRow {"] {
+        assert_eq!(slint.matches("ListRow {").count(), 9, "SwitchRow, CreateRow, ReorderRow and LibraryRow are ListRows; the expander headers and interval bells SwitchRows");
+        for row in ["component SwitchRow inherits ListRow {", "component CreateRow inherits ListRow {", "    row := ListRow {", "ib-row := SwitchRow {", "lr-row := ListRow {"] {
             assert!(slint.contains(row), "{row}");
         }
     }
@@ -6594,6 +6596,196 @@ mod tests {
         // A name clash never clears up: no second offer.
         let clash = branch.find("DuplicateGuidedFile(").expect("a clash arm");
         assert!(clash < branch.find("Some(app::PendingUndo::GuidedDelete(f))").unwrap());
+    }
+
+    const LANGS: [&str; 9] = ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"];
+
+    fn po(lang: &str) -> String {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap()
+    }
+
+    /// The nine catalogues, read once.
+    fn pos() -> Vec<(&'static str, String)> {
+        LANGS.iter().map(|lang| (*lang, po(lang))).collect()
+    }
+
+    /// The languages in which `id` is missing or empty.
+    fn untranslated(pos: &[(&'static str, String)], id: &str) -> Vec<&'static str> {
+        pos.iter()
+            .filter(|(_, po)| !po.find(&format!("msgid \"{id}\"\nmsgstr \"")).is_some_and(|at| po[at..].lines().nth(1).is_some_and(|l| l != "msgstr \"\"")))
+            .map(|(lang, _)| *lang)
+            .collect()
+    }
+
+    /// The element opened by the `{` at or after `at`, braces balanced.
+    fn block(slint: &str, at: usize) -> &str {
+        let open = at + slint[at..].find('{').unwrap();
+        let mut depth = 0;
+        for (i, c) in slint[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &slint[open..=open + i];
+                    }
+                }
+                _ => {}
+            }
+        }
+        &slint[open..]
+    }
+
+    /// One reveal: a header's body, a sound row, a stepper and the
+    /// volume all slide open through `Reveal`, which measures what it
+    /// holds; the volume's hand-summed height clipped a wrapped title.
+    #[test]
+    fn every_reveal_is_measured() {
+        let slint = slint_code();
+        let reveal = component(&slint, "Reveal");
+        assert!(reveal.contains("animate reveal"));
+        assert_eq!(slint.matches("animate reveal").count(), 1, "only Reveal animates");
+        assert!(reveal.contains("preferred-height"), "measured by its content");
+        assert!(!slint.contains("full-height"), "no hand-summed height");
+        assert!(reveal.contains("visible: root.reveal > 0;"), "closed rows leave the accessibility tree");
+        assert!(component(&slint, "RevealVolume").contains("WrapText {"), "the Volume title wraps");
+        // A closing stepper lets go of its field: the keyboard went on typing into it.
+        assert!(component(&slint, "RevealStepper").contains("changed shown => { if (!root.shown) { stepper.release(); } }"));
+        for name in ["ExpanderRow", "ExpanderGroup", "RevealChooser", "RevealStepper", "RevealVolume"] {
+            let c = component(&slint, name);
+            assert!(c.contains("Reveal {") || c.contains("inherits Reveal"), "{name} uses Reveal");
+        }
+    }
+
+    /// One header with a switch: every Switch sits in SwitchRow, which
+    /// dims its title and subtitle when it can't be used; the Switch greys itself.
+    #[test]
+    fn one_switch_header() {
+        let slint = slint_code();
+        assert_eq!(slint.matches(" Switch {").count(), 1, "one Switch, in SwitchRow");
+        let row = component(&slint, "SwitchRow");
+        assert!(row.contains("MaterialPalette.disable-opacity") && row.contains("dim: root.dim;"));
+        // Title and subtitle dim; the Switch takes no tap and greys itself
+        // (Material's own disabled colours: a second dim nearly hid it).
+        assert_eq!(component(&slint, "RowText").matches("opacity: root.dim;").count(), 2, "title and subtitle");
+        assert!(!row.contains("opacity:"), "nothing dims the Switch a second time");
+        assert!(row.contains("accessible-label: root.title;"), "a switch is named by its row");
+        assert!(row.contains("enabled: root.enabled;"), "a greyed switch takes no tap");
+        let group = component(&slint, "ExpanderGroup");
+        assert!(block(group, group.find("SwitchRow {").unwrap()).contains("enabled: root.enabled;"));
+        let end = slint.find("enabled: root.end-bell-sensitive;").expect("the End Bell greys");
+        assert!(slint[..end].rfind("ExpanderGroup {").is_some_and(|g| end - g < 300));
+        assert!(!slint.contains("0.38"), "no hand-typed disabled alpha");
+        assert!(component(&slint, "ExpanderRow").contains("SwitchRow {"));
+        let ib = block(&slint, slint.find("ib-row := SwitchRow {").expect("interval bells use SwitchRow"));
+        assert!(ib.contains("enabled: item.sensitive;") && ib.contains("root.interval-bell-toggled("));
+        assert!(!slint.contains("component CompactToggle"));
+        assert!(component(&slint, "ModeToggle").contains("in property <bool> equal-width: true;"));
+    }
+
+    /// Every row that creates or imports something is one CreateRow:
+    /// normal text, the plus symbol on the right, no "…" the phone's
+    /// font lacks.
+    #[test]
+    fn every_create_row_is_one_row() {
+        let slint = slint_code();
+        let pos = pos();
+        let row = component(&slint, "CreateRow");
+        assert!(row.contains("inherits ListRow") && row.contains("tappable: true;") && row.contains("name: root.text;"));
+        assert!(row.contains("assets/add.svg"));
+        assert!(row.contains("color: MaterialPalette.on-surface;"), "the normal text colour");
+        assert!(row.contains("accessible-role: none;"), "a screen reader reads it once");
+        assert_eq!(slint.matches("CreateRow {").count(), 6);
+        for id in ["Create interval bell", "Create new label", "Create pattern", "Import sound", "Create new preset", "Create new guided file"] {
+            assert!(slint.contains(&format!("@tr(\"{id}\")")), "{id}");
+            assert_eq!(untranslated(&pos, id), Vec::<&str>::new(), "{id}");
+        }
+        // No "…" in any text: the phone's font lacks it.
+        for (at, _) in slint.match_indices("@tr(\"") {
+            let end = at + slint[at..].find("\")").unwrap_or(0);
+            assert!(!slint[at..end].contains('…'), "{}", &slint[at..end]);
+        }
+        for (lang, po) in &pos {
+            for line in po.lines().filter(|l| !l.starts_with('#')) {
+                assert!(!line.contains('…'), "{lang}: {line}");
+            }
+        }
+        for (at, _) in slint.match_indices("text: \"+\";") {
+            assert!(slint[..at].rfind("TonalButton {").is_some_and(|b| at - b < 80), "a \"+\" text outside a stepper");
+        }
+    }
+
+    /// One row frame: a tappable row shades on hover and, for a screen
+    /// reader, is a button named by its title whose action does what a tap
+    /// does. The choosers of sounds, patterns and labels share LibraryRow;
+    /// every list's Play, Edit and Delete are LibraryButtons.
+    #[test]
+    fn library_lists_share_one_row() {
+        let slint = slint_code();
+        let list_row = component(&slint, "ListRow");
+        for part in ["if root.tappable : Rectangle {", "accessible-role: button;", "accessible-label: root.name;",
+                     "accessible-checked: root.selected;", "accessible-action-default => { root.tapped(); }",
+                     "enabled: root.tappable;"] {
+            assert!(list_row.contains(part), "{part}");
+        }
+        assert_eq!(slint.matches("LibraryRow {").count(), 3);
+        let lib = component(&slint, "LibraryRow");
+        for part in ["tappable: true;", "name: root.title;", "checkable: true;", "selected: root.selected;", "visible: root.selected;"] {
+            assert!(lib.contains(part), "{part}");
+        }
+        assert_eq!(slint.matches("LibraryButtons {").count(), 6, "three choosers, Manage Imports, Manage Presets, interval bells");
+        assert!(!slint.contains("if item.selected"), "one fixed check slot");
+        // The rows a tap picks outside the choosers.
+        for tap in ["root.preset-row-tap(item.uuid)", "root.guided-file-tap(item.uuid)",
+                    "root.preset-chooser-override(item.uuid, item.name)", "root.interval-bell-edit(item.uuid)",
+                    "root.local-row-tap(row.is-folder, row.key)"] {
+            let at = slint.find(&format!("tapped => {{ {tap}; }}")).unwrap_or_else(|| panic!("{tap}"));
+            let row = block(&slint, slint[..at].rfind("Row {").unwrap());
+            assert!(row.contains("tappable: true;") && row.contains("name: "), "{tap}: a named button");
+        }
+        assert!(slint.contains("selected: !item.missing && item.uuid == root.guided-selected-key;"), "the selected starred file");
+    }
+
+    /// The reorderable lists share one row and one drag pair.
+    #[test]
+    fn reorderable_lists_share_one_row() {
+        let slint = slint_code();
+        assert_eq!(slint.matches("ReorderRow {").count(), 4);
+        assert_eq!(slint.matches("can-drop(").count(), 1, "only RowDrop decides a drop");
+        let row = component(&slint, "ReorderRow");
+        assert!(row.contains("moved(data) => { root.moved(Drag.key(data)); }") && row.contains("data: Drag.data(root.key);"));
+        assert!(row.contains("opacity: root.drag-index == root.index ? 0.4 : 1.0;"));
+        // Save Preset is its own list: no handle, no drop, a tap overrides.
+        let save = block(&slint, slint.find("if root.preset-chooser-save-mode : VerticalLayout {").unwrap());
+        assert!(!save.contains("ReorderRow") && save.contains("tappable: true;"));
+        let drag = block(&slint, slint.find("export global Drag {").unwrap());
+        assert!(drag.contains("pure callback data(string) -> data-transfer;") && drag.contains("pure callback key(data-transfer) -> string;"));
+        assert!(ui_code().contains("ui.global::<Drag>().on_key("));
+    }
+
+    /// Every icon button, star and accent swatch carries a name.
+    #[test]
+    fn every_icon_button_has_a_name() {
+        let slint = slint_code();
+        for (at, _) in slint.match_indices("IconButton {") {
+            if slint[..at].ends_with("component ") {
+                continue;
+            }
+            assert!(block(&slint, at).contains("tooltip:"), "an unnamed IconButton at byte {at}");
+        }
+        assert!(!slint.contains("star-touch :="), "stars are IconButtons");
+        assert!(component(&slint, "StarButton").contains("tooltip: root.starred ? @tr(\"Unstar\") : @tr(\"Star\");"));
+        let names = block(&slint, slint.find("public pure function accent-name(").unwrap());
+        for (key, _) in crate::theme::ACCENTS {
+            assert!(names.contains(&format!("key == \"{key}\" ? @tr(\"{key}\")")), "{key} has a translated name");
+        }
+        let at = slint.find("root.accent-picked(i)").unwrap();
+        let swatch = &slint[slint[..at].rfind("for c[i]").unwrap()..at];
+        assert!(swatch.contains("accessible-role: button;") && swatch.contains("accessible-label: Tr.accent-name(c.key);"));
+        let pos = pos();
+        for id in ["Back", "Add Session", "Filter Sessions", "Main Menu", "System colours", "Blue", "Green", "Teal", "Purple", "Rose", "Amber"] {
+            assert_eq!(untranslated(&pos, id), Vec::<&str>::new(), "{id}");
+        }
     }
 }
 

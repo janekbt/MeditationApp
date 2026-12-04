@@ -10,6 +10,15 @@ msgstr ""
 msgid "1 day · keep going"
 msgstr "1 день · продолжайте"
 
+msgid "Amber"
+msgstr "Янтарный"
+
+msgid "Back"
+msgstr "Назад"
+
+msgid "Blue"
+msgstr "Синий"
+
 msgid "Cancel"
 msgstr "Отмена"
 
@@ -67,6 +76,9 @@ msgstr "Экспорт журнала сессий в CSV-файл или вос
 msgid "Filter Sessions"
 msgstr "Фильтр сессий"
 
+msgid "Green"
+msgstr "Зелёный"
+
 msgid "Has Notes"
 msgstr "С заметками"
 
@@ -109,6 +121,9 @@ msgstr "Журнал"
 msgid "Longest session"
 msgstr "Самая длинная сессия"
 
+msgid "Main Menu"
+msgstr "Главное меню"
+
 msgid "Meditate"
 msgstr "Meditate"
 
@@ -148,6 +163,12 @@ msgstr "Параметры"
 msgid "Preferred time"
 msgstr "Любимое время"
 
+msgid "Purple"
+msgstr "Фиолетовый"
+
+msgid "Rose"
+msgstr "Розовый"
+
 msgid "Save"
 msgstr "Сохранить"
 
@@ -168,6 +189,12 @@ msgstr "Статистика"
 
 msgid "Stop"
 msgstr "Остановить"
+
+msgid "System colours"
+msgstr "Системные цвета"
+
+msgid "Teal"
+msgstr "Бирюзовый"
 
 msgid "This file has no audio track"
 msgstr "В этом файле нет звуковой дорожки"
@@ -271,8 +298,8 @@ msgstr "Закрыть"
 msgid "Connection OK"
 msgstr "Соединение установлено"
 
-msgid "Converting… {}%"
-msgstr "Преобразование… {}%"
+msgid "Converting {}%"
+msgstr "Преобразование {}%"
 
 msgid "Copy"
 msgstr "Копировать"
@@ -286,17 +313,17 @@ msgstr "Создать метку"
 msgid "Create Preset"
 msgstr "Создать пресет"
 
-msgid "Create interval bell…"
-msgstr "Создать интервальный колокол…"
+msgid "Create interval bell"
+msgstr "Создать интервальный колокол"
 
-msgid "Create new guided file…"
-msgstr "Создать новый файл медитации…"
+msgid "Create new guided file"
+msgstr "Создать новый файл медитации"
 
-msgid "Create new label…"
-msgstr "Создать новую метку…"
+msgid "Create new label"
+msgstr "Создать новую метку"
 
-msgid "Create new preset…"
-msgstr "Создать новый пресет…"
+msgid "Create new preset"
+msgstr "Создать новый пресет"
 
 msgid "Create pattern"
 msgstr "Создать шаблон"
@@ -385,8 +412,8 @@ msgstr "Импортировать файл медитации"
 msgid "Import failed, see Diagnostics"
 msgstr "Ошибка импорта, см. Диагностику"
 
-msgid "Import sound…"
-msgstr "Импортировать звук…"
+msgid "Import sound"
+msgstr "Импортировать звук"
 
 msgid "Importing: {} ({})"
 msgstr "Импорт: {} ({})"
@@ -598,8 +625,8 @@ msgstr "Настройки синхронизации сохранены"
 msgid "Synced just now"
 msgstr "Синхронизировано только что"
 
-msgid "Syncing with Nextcloud…"
-msgstr "Синхронизация с Nextcloud…"
+msgid "Syncing with Nextcloud"
+msgstr "Синхронизация с Nextcloud"
 
 msgid "Tag this session"
 msgstr "Отметьте эту сессию"
@@ -613,8 +640,8 @@ msgstr "Нажмите «Открыть файл», затем «Импорти�
 msgid "Test connection"
 msgstr "Проверить соединение"
 
-msgid "Testing…"
-msgstr "Проверка…"
+msgid "Testing"
+msgstr "Проверка"
 
 msgid "The Nextcloud folder no longer contains any of the batches this device previously synced. Has the Meditate folder been deleted on the server?\n\nChoose how to recover:"
 msgstr "Папка Nextcloud больше не содержит ни одного из пакетов, синхронизированных этим устройством. Папка Meditate удалена с сервера?\n\nВыберите способ восстановления:"

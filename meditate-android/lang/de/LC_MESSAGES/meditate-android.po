@@ -25,6 +25,9 @@ msgstr "Etwa {}"
 msgid "Accent colour: tinting for buttons, rings, and highlights."
 msgstr "Akzentfarbe – Färbung für Knöpfe, Ringe und Hervorhebungen."
 
+msgid "Amber"
+msgstr "Bernstein"
+
 msgid "App password"
 msgstr "App-Passwort"
 
@@ -36,6 +39,9 @@ msgstr "Anmeldung fehlgeschlagen"
 
 msgid "BY LABEL"
 msgstr "NACH LABEL"
+
+msgid "Back"
+msgstr "Zurück"
 
 msgid "Bar"
 msgstr "Balken"
@@ -49,8 +55,29 @@ msgstr "Klang"
 msgid "Bells"
 msgstr "Glocken"
 
+msgid "Blue"
+msgstr "Blau"
+
+msgid "Green"
+msgstr "Grün"
+
+msgid "Main Menu"
+msgstr "Hauptmenü"
+
 msgid "No bells"
 msgstr "Keine Glocken"
+
+msgid "Purple"
+msgstr "Lila"
+
+msgid "Rose"
+msgstr "Rosa"
+
+msgid "System colours"
+msgstr "Systemfarben"
+
+msgid "Teal"
+msgstr "Petrol"
 
 msgid "{n} interval bell"
 msgid_plural "{n} interval bells"
@@ -93,8 +120,8 @@ msgstr "Schließe eine Meditation ab, um hier Einblicke zu sehen"
 msgid "Connection OK"
 msgstr "Verbindung OK"
 
-msgid "Converting… {}%"
-msgstr "Konvertiere… {}%"
+msgid "Converting {}%"
+msgstr "Konvertierung {}%"
 
 msgid "Copy"
 msgstr "Kopieren"
@@ -111,17 +138,17 @@ msgstr "Label erstellen"
 msgid "Create Preset"
 msgstr "Voreinstellung erstellen"
 
-msgid "Create interval bell…"
-msgstr "Intervallglocke erstellen…"
+msgid "Create interval bell"
+msgstr "Intervallglocke erstellen"
 
-msgid "Create new guided file…"
-msgstr "Neue geführte Meditation…"
+msgid "Create new guided file"
+msgstr "Neue geführte Meditation"
 
-msgid "Create new label…"
-msgstr "Neues Label erstellen…"
+msgid "Create new label"
+msgstr "Neues Label erstellen"
 
-msgid "Create new preset…"
-msgstr "Neue Voreinstellung…"
+msgid "Create new preset"
+msgstr "Neue Voreinstellung"
 
 msgid "Create pattern"
 msgstr "Muster erstellen"
@@ -279,8 +306,8 @@ msgstr "Aus Meditation Assistant importieren"
 msgid "Import from Meditate CSV"
 msgstr "Aus Meditate-CSV importieren"
 
-msgid "Import sound…"
-msgstr "Klang importieren…"
+msgid "Import sound"
+msgstr "Klang importieren"
 
 msgid "Importing: {} ({})"
 msgstr "Importiere: {} ({})"
@@ -573,8 +600,8 @@ msgstr "Sync-Einstellungen gespeichert"
 msgid "Synced just now"
 msgstr "Gerade synchronisiert"
 
-msgid "Syncing with Nextcloud…"
-msgstr "Synchronisiere mit Nextcloud…"
+msgid "Syncing with Nextcloud"
+msgstr "Synchronisierung mit Nextcloud"
 
 msgid "Tag this session"
 msgstr "Sitzung taggen"
@@ -588,8 +615,8 @@ msgstr "Tippe auf „Datei öffnen“, dann „Datei importieren“, oder markie
 msgid "Test connection"
 msgstr "Verbindung testen"
 
-msgid "Testing…"
-msgstr "Teste…"
+msgid "Testing"
+msgstr "Wird getestet"
 
 msgid "The Nextcloud folder no longer contains any of the batches this device previously synced. Has the Meditate folder been deleted on the server?\n\nChoose how to recover:"
 msgstr "Der Nextcloud-Ordner enthält keine der zuvor von diesem Gerät synchronisierten Daten mehr. Wurde der Meditate-Ordner auf dem Server gelöscht?\n\nWie soll wiederhergestellt werden?"

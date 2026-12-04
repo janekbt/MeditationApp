@@ -3830,26 +3830,11 @@ fn build_ui(startup: Startup) -> MainWindow {
         });
     }
 
-    // Stop, Finish and Add end the session the same way; only the
-    // core transition differs. Core's end carries the length to save:
-    // the elapsed time for Stop, the planned length for Finish, the
-    // full elapsed incl. overtime for Add.
-    let end_tap = |end: fn(&mut AppState, Duration) -> Vec<meditate_core::session::Effect>| {
-        let weak = ui.as_weak();
-        let state = state.clone();
-        move || {
-            if let Some(ui) = weak.upgrade() {
-                apply(&ui, &state, |s| end(s, now_since_epoch()));
-            }
-        }
-    };
-    ui.on_stop_tap(end_tap(AppState::stop));
-    ui.on_save_end_tap(end_tap(AppState::save_end));
-    ui.on_add_tap(end_tap(AppState::add_overtime));
-
     // The running page's buttons, by core's code. Save and Add end a
     // live session first (paused: the time so far; overtime: planned
-    // or with the overtime), then save it with the note.
+    // or with the overtime), then save it with the note. Core's end
+    // carries the length to save: the planned length for Finish, the
+    // full elapsed incl. overtime for Add.
     {
         let weak = ui.as_weak();
         let state = state.clone();
@@ -3859,12 +3844,12 @@ fn build_ui(startup: Startup) -> MainWindow {
                 EndKind::Pause | EndKind::Resume => ui.invoke_action_tap(),
                 EndKind::Save => {
                     if state.borrow().is_active() {
-                        ui.invoke_save_end_tap();
+                        apply(&ui, &state, |s| s.save_end(now_since_epoch()));
                     }
                     ui.invoke_save_tap();
                 }
                 EndKind::Add => {
-                    ui.invoke_add_tap();
+                    apply(&ui, &state, |s| s.add_overtime(now_since_epoch()));
                     ui.invoke_save_tap();
                 }
                 EndKind::Discard => ui.invoke_discard_tap(),
@@ -4127,7 +4112,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                         });
                         if result.is_none() {
                             // Still transcoding — feed the
-                            // Converting… button's fill.
+                            // Converting button's fill.
                             if let Some(pct) =
                                 guided::import_progress(app, &uuid)
                             {
@@ -4546,7 +4531,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         });
     }
 
-    // Bell chooser "Import sound…" (BI): flag the bell kind and
+    // Sound chooser "Import sound": flag the bell kind and
     // open the SAF picker on the bell route; the landed pick
     // opens the shared import dialog from the tick poll.
     {
@@ -4875,7 +4860,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             }
         });
     }
-    // Create new guided file… → flag the create intent + open
+    // Create new guided file → flag the create intent + open
     // the picker; the landed pick routes into the import dialog
     // (GTK's create row → pick_file_for_open → import_picked_file).
     {
@@ -5183,9 +5168,9 @@ fn build_ui(startup: Startup) -> MainWindow {
             }
         });
     }
-    // Manage-mode reorder: the dragged row's uuid rides as plain text.
-    ui.on_preset_drag_data(slint::DataTransfer::from);
-    ui.on_preset_drag_uuid(|data| data.plain_text().unwrap_or_default());
+    // A dragged row's key rides as plain text.
+    ui.global::<Drag>().on_data(slint::DataTransfer::from);
+    ui.global::<Drag>().on_key(|data| data.plain_text().unwrap_or_default());
     {
         let weak = ui.as_weak();
         let current_mode = current_mode.clone();
@@ -6771,7 +6756,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         });
     }
 
-    // Synthetic "Create new label…" row tap: the name dialog, empty.
+    // "Create new label" row tap: the name dialog, empty.
     // Creating is choosing (see the name dialog's confirm), as GTK's
     // `labels.rs` create row.
     {
@@ -6943,7 +6928,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             let Some(ui) = weak.upgrade() else { return; };
             let live = state.borrow().is_active();
             if live {
-                ui.invoke_stop_tap();
+                apply(&ui, &state, |s| s.stop(now_since_epoch()));
             }
             stop_active_signals();
             clear_session_in_progress_snapshot(&state.borrow());
@@ -7921,9 +7906,12 @@ fn build_ui(startup: Startup) -> MainWindow {
         let system = android_app().and_then(|app| crate::system_colors::read(app, &baseline));
         let has_system = system.is_some();
         let row = theme::accent_row(has_system);
-        let swatches: Vec<slint::Color> = row
+        let swatches: Vec<AccentSwatch> = row
             .iter()
-            .map(|accent| theme::swatch(&baseline, *accent, system.as_ref()))
+            .map(|accent| AccentSwatch {
+                color: theme::swatch(&baseline, *accent, system.as_ref()),
+                key: theme::accent_key(*accent).into(),
+            })
             .collect();
         ui.set_accent_swatches(
             std::rc::Rc::new(slint::VecModel::from(swatches)).into(),
@@ -7943,13 +7931,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 if !write_global_setting(&ui, "android_accent", &theme::stored_value(accent)) {
                     return;
                 }
-                {
-                    let name = match accent {
-                        theme::Accent::System => "System",
-                        theme::Accent::Fixed(i) => theme::ACCENTS[i].0,
-                    };
-                    meditate_core::log("theme.accent", &format!("set {} ({name})", theme::stored_value(accent)));
-                }
+                meditate_core::log("theme.accent", &format!("set {} ({})", theme::stored_value(accent), theme::accent_key(accent)));
                 ui.set_prefs_accent(i);
                 apply_accent(&ui, &baseline, accent, system.as_ref());
             }

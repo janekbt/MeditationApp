@@ -1,12 +1,6 @@
-// UI translation Phase 1 — Setup + Timer running view. Mirrors the
-// GTK timer setup page (`meditate-gtk/data/ui/timer_view.blp`) +
-// the running page built by `meditate-gtk/src/window/imp.rs::
-// push_time_running_page`. The slide-over transition mirrors
-// `AdwNavigationView`'s push: Setup stays put at x=0 while the
-// Running screen slides over it from the right. Reverse on Stop:
-// Running slides back off to the right, revealing Setup underneath.
-// The Duration row's tap-to-open dialog mirrors
-// `show_custom_time_dialog` in `meditate-gtk/src/timer/imp.rs`.
+// Meditate's Android UI. Each screen mirrors its GTK counterpart (the
+// `.blp` and Rust named at each one); pages slide over the base pages
+// from the right, as `AdwNavigationView` pushes.
 
 import {
     FilledButton, OutlineButton, TextButton, TonalButton,
@@ -16,11 +10,9 @@ import {
     TimePickerPopup, Time,
     DropDownMenu,
     CircularProgressIndicator,
+    HorizontalDivider,
+    MenuItem,
 } from "@material";
-// `MenuItem` (DropDownMenu's `items` element type) isn't
-// re-exported through `material.slint`; pull it from the source
-// module so the Log-filter label dropdown can be typed.
-import { MenuItem } from "../material-1.0/ui/items/menu_item.slint";
 import { BaseButton } from "../material-1.0/ui/components/base_button.slint";
 import { Palette } from "std-widgets.slint";
 // `Date` isn't re-exported through `material.slint` (unlike its
@@ -42,12 +34,6 @@ export enum EndKind { pause, resume, save, add, discard }
 // A volume row's bell, and which row's preview rings (`none`: no row).
 export enum VolumeSlot { none, start, end, interval, inhale, hold-in, exhale, hold-out, lead-in-test }
 
-// ── Tr — Rust-side message catalogue (P8 i18n slice 2) ─────────
-// Every user-visible string COMPOSED IN RUST routes through one
-// of these functions so it rides the same bundled-translation
-// pipeline as the inline @tr() literals. The functions are the
-// "typed keys": Rust passes data, the catalogue owns wording +
-// plural forms. Grouped by surface.
 // The room above the on-screen keyboard, from MainWindow: modal cards
 // center above `bottom` (the keyboard's top, or the window's bottom
 // without one), not above `top` (below the status bar); a card too tall
@@ -70,11 +56,25 @@ export global Hundredths {
     pure callback parse(string) -> int;
 }
 
+// Every text Rust composes goes through one of these, so it is
+// translated like the @tr() literals: Rust passes the data, the
+// catalogue owns the wording and plural forms. Grouped by screen.
 export global Tr {
     // Snackbar / toasts
     public pure function applied(name: string) -> string { return @tr("'{}' applied", name); }
     public pure function deleted(name: string) -> string { return @tr("'{}' deleted", name); }
     public pure function preset-overridden() -> string { return @tr("Preset overridden"); }
+    // An accent swatch's name for TalkBack, from `theme::ACCENTS`' key.
+    public pure function accent-name(key: string) -> string {
+        return key == "System" ? @tr("System colours")
+            : key == "Blue" ? @tr("Blue")
+            : key == "Green" ? @tr("Green")
+            : key == "Teal" ? @tr("Teal")
+            : key == "Purple" ? @tr("Purple")
+            : key == "Rose" ? @tr("Rose")
+            : key == "Amber" ? @tr("Amber")
+            : key;
+    }
     // A length in hundredths of a second, "1.25" (StepperRow `hundredths`).
     public pure function hundredths(value: int) -> string {
         return @tr("decimal number" => "{}.{}", Math.floor(value / 100), (Math.mod(value, 100) < 10 ? "0" : "") + Math.mod(value, 100));
@@ -125,7 +125,7 @@ export global Tr {
     public pure function conn-network() -> string { return @tr("Network error"); }
     public pure function conn-server() -> string { return @tr("Server error"); }
     // Sync indicator tooltips
-    public pure function syncing() -> string { return @tr("Syncing with Nextcloud…"); }
+    public pure function syncing() -> string { return @tr("Syncing with Nextcloud"); }
     public pure function sync-failed() -> string { return @tr("Last sync failed"); }
     public pure function not-synced() -> string { return @tr("Some files weren't synced"); }
     public pure function reason-server(status: int) -> string { return @tr("Server error ({})", status); }
@@ -185,7 +185,7 @@ export global Tr {
     public pure function import-guided-title() -> string { return @tr("Import Guided File"); }
     public pure function import-bell-title() -> string { return @tr("Import Bell Sound"); }
     public pure function importing(name: string, dur: string) -> string { return @tr("Importing: {} ({})", name, dur); }
-    // Running-screen primary action (AppState::primary_action)
+    // The Start button
     public pure function start-session() -> string { return @tr("Start Session"); }
     // A running-page button's label (EndButtonView, the media control).
     public pure function end-button(kind: EndKind, add-label: string) -> string {
@@ -289,6 +289,12 @@ export global Tr {
 //   python3 -m fontTools.subset DejaVuSans.ttf --unicodes=U+25CF
 import "assets/mask-dot.ttf";
 
+// One accent circle in Preferences; `key` names it (`Tr.accent-name`).
+export struct AccentSwatch {
+    color: color,
+    key: string,
+}
+
 // One session card row in the Log feed. Mirrors GTK's
 // `build_card` content (`meditate-gtk/src/log/imp.rs:362`):
 // duration in minutes + time-of-day on the left, label chip +
@@ -315,12 +321,55 @@ component WrapText inherits Text {
     min-width: 0px;
 }
 
-// A list row: 64 px at least, it grows with its wrapping text. A list
-// measures its rows unwrapped, so the height comes from the layout at
-// the row's own width. The use-site children go into the layout.
+// A group's heading above its list (GTK's PreferencesGroup title).
+component SectionHeading inherits WrapText {
+    font-size: 14px;
+    font-weight: 700;
+    color: MaterialPalette.primary;
+    horizontal-alignment: left;
+}
+
+// A small upper-case caption over a Stats card.
+component Eyebrow inherits Text {
+    font-size: 11px;
+    font-weight: 700;
+    color: MaterialPalette.on-surface-variant;
+    horizontal-alignment: left;
+}
+
+// A list row: 64 px at least (`base-height`), it grows with its
+// wrapping text. A list measures its rows unwrapped, so the height comes
+// from the layout at the row's own width. The use-site children go into
+// the layout. A `tappable` row shades on hover and is a button named
+// `name` for a screen reader; `fill` colours it (a selected preset, a
+// missing file).
 component ListRow inherits Rectangle {
     in property <length> end-padding: 16px;
-    height: max(64px, layout.preferred-height);
+    in property <length> base-height: 64px;
+    in property <bool> tappable;
+    in property <string> name;
+    in property <bool> checkable;
+    in property <bool> selected;
+    in property <color> fill: transparent;
+    callback tapped();
+
+    height: max(root.base-height, layout.preferred-height);
+    background: root.fill != transparent ? root.fill
+        : root.tappable && touch.has-hover ? MaterialPalette.surface-container-high
+        : transparent;
+
+    touch := TouchArea {
+        enabled: root.tappable;
+        clicked => { root.tapped(); }
+    }
+    // Slint wants a constant role, so a tappable row carries its own.
+    if root.tappable : Rectangle {
+        accessible-role: button;
+        accessible-label: root.name;
+        accessible-checkable: root.checkable;
+        accessible-checked: root.selected;
+        accessible-action-default => { root.tapped(); }
+    }
     layout := HorizontalLayout {
         padding-top: 8px;
         padding-bottom: 8px;
@@ -328,6 +377,30 @@ component ListRow inherits Rectangle {
         padding-right: root.end-padding;
         spacing: 12px;
         @children
+    }
+}
+
+// A row's title over its optional subtitle, taking the row's free width.
+component RowText inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <color> color: MaterialPalette.on-surface;
+    in property <color> subtitle-color: MaterialPalette.on-surface-variant;
+    in property <float> dim: 1.0;
+
+    alignment: center;
+    horizontal-stretch: 1;
+    WrapText {
+        text: root.title;
+        font-size: 16px;
+        color: root.color;
+        opacity: root.dim;
+    }
+    if root.subtitle != "" : WrapText {
+        text: root.subtitle;
+        font-size: 12px;
+        color: root.subtitle-color;
+        opacity: root.dim;
     }
 }
 
@@ -378,12 +451,6 @@ export struct BbPhaseRow {
     slot: VolumeSlot,
 }
 
-// One row in the bell-sound chooser (B-5a). `uuid` is the
-// `bell_sounds` row key persisted into `starting_bell_sound` /
-// `end_bell_sound`; `selected` check-marks the active pick.
-// Mirrors GTK's `build_sound_row` selection list in
-// `meditate-gtk/src/sounds.rs` (preview Play/Stop is B-4 —
-// this slice is select-only).
 // One bell-sound or pattern chooser row, and whether it can be
 // deleted (your own only; bundled ones stay, like GTK).
 export struct SoundChoice {
@@ -401,10 +468,8 @@ export struct VeXLabel {
     text: string,
 }
 
-// One preset (Phase 6 / P-1). `uuid` is the row identity used
-// for apply / override / rename / delete; `is-starred` drives
-// the home preset list visibility + the Manage star toggle.
-// Mirrors GTK's `Preset` row consumed by `presets.rs`.
+// One preset. `is-starred` puts it in Setup's list and fills the
+// Manage star. Mirrors GTK's `Preset` row in `presets.rs`.
 export struct PresetItem {
     uuid: string,
     name: string,
@@ -414,7 +479,7 @@ export struct PresetItem {
     selected: bool,
 }
 
-// One row in the Guided "Starred Files" list (GM-F3). `subtitle`
+// One row in the Guided "Starred Files" list. `subtitle`
 // is the brief duration. Mirrors GTK's `rebuild_starred_guided_list`
 // rows under `guided_files_group`.
 export struct GuidedFileItem {
@@ -441,9 +506,6 @@ export struct LocalRow {
     starred: bool,
 }
 
-// One row in the Interval Bells library (B-5c). `title` is the
-// rendered `meditate_core::bells::bell_title_key` summary
-// ("Every 120 s +/-1 min, +5 s" / "At 10 min" / "5 min before end");
 // One bell on the running ring, `at` a part of the planned length
 // clockwise from the top (core's `Bead`).
 export struct RingBead {
@@ -458,10 +520,10 @@ export struct BellCount {
     total: int,
 }
 
-// `sound` is the resolved bell-sound name. `uuid` carries the
-// row identity for the edit/delete slices (B-5c-2/3); the
-// list itself is read-only here. Mirrors GTK's `build_bell_row`
-// summary in `meditate-gtk/src/bells.rs:206`.
+// One row of the Interval Bells list. `title` is core's
+// `bell_title_key` summary ("Every 120 s +/-1 min, +5 s", "At 10 min",
+// "5 min before end"), `sound` the bell sound's name. Mirrors GTK's
+// `build_bell_row` in `meditate-gtk/src/bells.rs`.
 export struct IntervalBellRow {
     uuid: string,
     title: string,
@@ -578,6 +640,136 @@ component DragHandle inherits VerticalLayout {
             height: 20px;
             colorize: MaterialPalette.on-surface-variant;
         }
+    }
+}
+
+// A dragged row's key rides as plain text (Rust converts both ways).
+export global Drag {
+    pure callback data(string) -> data-transfer;
+    pure callback key(data-transfer) -> string;
+}
+
+// A row the user can drag to another place in its list (GTK's
+// `add_reordering`): the handle first, the use-site children after it.
+component ReorderRow inherits Rectangle {
+    in property <int> index;
+    in-out property <int> drag-index;
+    in property <string> key;
+    in property <bool> tappable;
+    in property <string> name;
+    in property <bool> checkable;
+    in property <bool> selected;
+    in property <color> fill: transparent;
+    in property <length> end-padding: 16px;
+    callback moved(string);
+    callback tapped();
+
+    height: row.height;
+    opacity: root.drag-index == root.index ? 0.4 : 1.0;
+
+    RowDrop {
+        index: root.index;
+        drag-index <=> root.drag-index;
+        moved(data) => { root.moved(Drag.key(data)); }
+    }
+    row := ListRow {
+        end-padding: root.end-padding;
+        tappable: root.tappable;
+        name: root.name;
+        checkable: root.checkable;
+        selected: root.selected;
+        fill: root.fill;
+        tapped => { root.tapped(); }
+        DragHandle {
+            data: Drag.data(root.key);
+            changed dragging => {
+                root.drag-index = self.dragging ? root.index : -1;
+            }
+        }
+        @children
+    }
+}
+
+// A favourite's star (GTK's star button): filled and in the accent
+// colour while starred; TalkBack names what a tap does.
+component StarButton inherits IconButton {
+    in property <bool> starred;
+    icon: @image-url("assets/star.svg");
+    checked_icon: @image-url("assets/star_filled.svg");
+    checked: root.starred;
+    tooltip: root.starred ? @tr("Unstar") : @tr("Star");
+}
+
+// A library row's Play, Edit and Delete, in GTK's order (#145). An
+// empty `edit-tooltip` leaves Edit out.
+component LibraryButtons inherits VerticalLayout {
+    in property <bool> has-preview;
+    in property <bool> previewing;
+    in property <string> edit-tooltip;
+    in property <bool> has-delete;
+    in property <image> delete-icon: @image-url("assets/delete.svg");
+    callback preview();
+    callback edit();
+    callback delete();
+
+    alignment: center;
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        if root.has-preview : IconButton {
+            icon: root.previewing ? @image-url("assets/pause.svg") : @image-url("assets/play.svg");
+            tooltip: root.previewing ? @tr("Stop") : @tr("Play");
+            clicked => { root.preview(); }
+        }
+        if root.edit-tooltip != "" : IconButton {
+            icon: Icons.edit;
+            tooltip: root.edit-tooltip;
+            clicked => { root.edit(); }
+        }
+        if root.has-delete : IconButton {
+            icon: root.delete-icon;
+            tooltip: @tr("Delete");
+            has-error: true;
+            clicked => { root.delete(); }
+        }
+    }
+}
+
+// One row of a chooser that picks from a library (bell sounds,
+// patterns, labels), with a 1 px divider above it: the name, the check
+// on the picked one (a fixed slot, so it never lands behind the
+// buttons), then the use-site LibraryButtons. A tap on the row picks.
+component LibraryRow inherits VerticalLayout {
+    in property <string> title;
+    in property <bool> selected;
+    callback tapped();
+
+    HorizontalDivider {}
+    ListRow {
+        base-height: 56px;
+        tappable: true;
+        name: root.title;
+        checkable: true;
+        selected: root.selected;
+        tapped => { root.tapped(); }
+
+        WrapText {
+            text: root.title;
+            font-size: 16px;
+            color: MaterialPalette.on-surface;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: Icons.check;
+                colorize: MaterialPalette.primary;
+                width: 20px;
+                height: 20px;
+                visible: root.selected;
+            }
+        }
+        @children
     }
 }
 
@@ -823,7 +1015,7 @@ component NoteField inherits Rectangle {
 component PaleNumber inherits Text {
     accessible-role: none;
     // Material's disabled level: on-surface-variant looked like the number itself.
-    color: MaterialPalette.on-surface.with-alpha(0.38);
+    color: MaterialPalette.on-surface.with-alpha(MaterialPalette.disable-opacity);
     horizontal-alignment: center;
     vertical-alignment: center;
 }
@@ -977,9 +1169,9 @@ component DurationRow inherits Rectangle {
     }
 }
 
-// Adw.SwitchRow analogue — title + subtitle on the left, suffix
-// Switch on the right. Mirrors `stopwatch_mode_row` shape in the
-// .blp (title "Stopwatch Mode", subtitle "Count up from zero").
+// Adw.SwitchRow analogue: title and subtitle on the left, a switch on
+// the right (`stopwatch_mode_row` in the .blp). Extra rows go after the
+// switch (the interval bells' Delete) and are not dimmed with it.
 component SwitchRow inherits ListRow {
     in property <string> title;
     in property <string> subtitle;
@@ -988,55 +1180,43 @@ component SwitchRow inherits ListRow {
     callback toggled(bool);
 
     // Greyed out like DurationRow.
-    opacity: root.enabled ? 1.0 : MaterialPalette.disable-opacity;
+    property <float> dim: root.enabled ? 1.0 : MaterialPalette.disable-opacity;
 
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 1;
-
-        WrapText {
-            text: root.title;
-            font-size: 16px;
-            color: MaterialPalette.on-surface;
-        }
-        if root.subtitle != "" : WrapText {
-            text: root.subtitle;
-            font-size: 12px;
-            color: MaterialPalette.on-surface-variant;
-        }
+    RowText {
+        title: root.title;
+        subtitle: root.subtitle;
+        dim: root.dim;
     }
-    // Material's stock Switch dimensions are 52×32. The fixed-
-    // size Rectangle wrapper is what stops the HorizontalLayout
-    // from stretching the Switch vertically to fill the 64-px
-    // row — without the wrapper, the Switch grows to row
-    // height and the indicator ball balloons (since the inner
-    // geometry is proportional to `self.height`). VerticalLayout
-    // alignment: center keeps the toggle centered in the row.
+    // Material's Switch is 52x32 and scales its knob with its height:
+    // the fixed box keeps the row from stretching it.
     VerticalLayout {
         alignment: center;
         Rectangle {
             width: 52px;
             height: 32px;
+            // Disabled, the Switch greys itself; dimming it again hid it.
             Switch {
                 min-width: 52px;
                 min-height: 32px;
+                accessible-label: root.title;
                 checked <=> root.checked;
                 enabled: root.enabled;
                 checked-state-changed(value) => { root.toggled(value); }
             }
         }
     }
+    @children
 }
 
-// Compact 3-option toggle, sized to fit inline alongside an
-// action-row title without overflowing the row. Material's stock
-// `SegmentedButton` hard-codes 24 px horizontal padding per item
-// (plus a check-mark on the selected item), which made the GTK
-// labels "Sound / Vibration / Both" run past the BoxedList edge.
-// This component uses 10 px padding and no check-mark, keeping
-// the chip group narrow enough to sit inside the row.
-component CompactToggle inherits Rectangle {
+// A segmented toggle that fits inside a row: Material's
+// SegmentedButton pads each item 24 px and adds a check mark, which
+// pushed "Sound / Vibration / Both" past the list's edge. With
+// `equal-width` every segment gets the same width (the mode chip, the
+// s / min switch): each pins `preferred-width: 0` and stretches, so the
+// layout hands out width / N without reading its own width.
+component ModeToggle inherits Rectangle {
     in property <[string]> labels;
+    in property <bool> equal-width: true;
     in-out property <int> current-index;
     callback changed(int);
 
@@ -1049,6 +1229,9 @@ component CompactToggle inherits Rectangle {
     HorizontalLayout {
         spacing: 0;
         for label[idx] in root.labels : Rectangle {
+            horizontal-stretch: root.equal-width ? 1 : 0;
+            preferred-width: root.equal-width ? 0px : segment.preferred-width;
+            min-width: root.equal-width ? 0px : segment.min-width;
             background: idx == root.current-index
                 ? MaterialPalette.secondary-container
                 : transparent;
@@ -1060,9 +1243,9 @@ component CompactToggle inherits Rectangle {
                 }
             }
 
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
+            segment := HorizontalLayout {
+                padding-left: root.equal-width ? 0px : 10px;
+                padding-right: root.equal-width ? 0px : 10px;
                 Text {
                     text: label;
                     font-size: 13px;
@@ -1072,70 +1255,7 @@ component CompactToggle inherits Rectangle {
                 }
             }
 
-            // Hair-line divider between items, mirroring the
-            // stock Material SegmentedButton's interior outline.
-            // Skipped after the last item.
-            if idx < root.labels.length - 1 : Rectangle {
-                x: parent.width - self.width;
-                width: 1px;
-                height: 100%;
-                background: MaterialPalette.outline;
-            }
-        }
-    }
-}
-
-// Same static look as CompactToggle, but every segment is an
-// EQUAL width so the dividers are evenly spaced regardless of
-// label length. The trick: a plain HorizontalLayout splits its
-// width equally when every child has the same preferred width
-// and equal stretch — so each segment pins `preferred-width: 0`
-// (a constant, not derived from the parent width → no binding
-// loop) and `horizontal-stretch: 1`. The layout then hands each
-// exactly width/N. No `root.width` math, no conditional layout,
-// CompactToggle untouched. Used for the Timer/Guided/Box-Breath
-// mode chip; the parent VerticalLayout stretches it full-width.
-component ModeToggle inherits Rectangle {
-    in property <[string]> labels;
-    in-out property <int> current-index;
-    callback changed(int);
-
-    height: 32px;
-    border-radius: 16px;
-    border-width: 1px;
-    border-color: MaterialPalette.outline;
-    clip: true;
-
-    HorizontalLayout {
-        spacing: 0;
-        for label[idx] in root.labels : Rectangle {
-            horizontal-stretch: 1;
-            preferred-width: 0px;
-            min-width: 0px;
-            background: idx == root.current-index
-                ? MaterialPalette.secondary-container
-                : transparent;
-
-            TouchArea {
-                clicked => {
-                    root.current-index = idx;
-                    root.changed(idx);
-                }
-            }
-
-            Text {
-                width: 100%;
-                height: 100%;
-                text: label;
-                font-size: 13px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                color: idx == root.current-index ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface;
-            }
-
-            // Divider on the segment's right edge (skipped after
-            // the last). Segments are equal width, so these land
-            // at exact 1/N, 2/N … — evenly spaced.
+            // The outline between segments, none after the last.
             if idx < root.labels.length - 1 : Rectangle {
                 x: parent.width - self.width;
                 width: 1px;
@@ -1180,7 +1300,8 @@ component CuesRow inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            CompactToggle {
+            ModeToggle {
+                equal-width: false;
                 labels: root.labels;
                 current-index <=> root.current-index;
                 changed(idx) => { root.changed(idx); }
@@ -1263,15 +1384,64 @@ component ChooserRow inherits Rectangle {
     }
 }
 
-// Adw.ExpanderRow analogue — header with title + subtitle +
-// master switch, and an inner row that reveals when the switch
-// is on. Mirrors the .blp `setup_label_enabled_row`: master
-// toggle gates the "expansion body" (a single Adw.ActionRow
-// titled "Selected" with the current label name as subtitle).
-// Tapping the inner row will (in the next slice) push a label-
-// chooser navigation page; for now the body-tap callback is a
-// no-op stub so the surface is complete.
-component ExpanderRow inherits Rectangle {
+// Rows that slide open under a 1 px divider while `shown`, to the
+// height they need. `reveal` is the only animated value, so a reveal
+// nested in another one slides in step with it: the outer one measures
+// the inner through `preferred-height`. Slint can't animate an `if`, so
+// the rows stay built and the clip hides them.
+component Reveal inherits Rectangle {
+    in property <bool> shown;
+    property <float> reveal: root.shown ? 1.0 : 0.0;
+    animate reveal {
+        duration: 250ms;
+        easing: ease-in-out;
+    }
+
+    clip: true;
+    height: root.reveal * body.preferred-height;
+
+    body := VerticalLayout {
+        y: 0;
+        height: self.preferred-height;
+        // Closed, the rows leave TalkBack's reach; they keep their size.
+        visible: root.reveal > 0;
+        HorizontalDivider {}
+        @children
+    }
+}
+
+// The first row of a list that creates or imports something (GTK's
+// row with list-add-symbolic): its text, the plus dimmed on the right.
+component CreateRow inherits ListRow {
+    in property <string> text;
+
+    base-height: 56px;
+    tappable: true;
+    name: root.text;
+
+    WrapText {
+        text: root.text;
+        font-size: 16px;
+        color: MaterialPalette.on-surface;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        // The row is the button and carries the text.
+        accessible-role: none;
+    }
+    VerticalLayout {
+        alignment: center;
+        Image {
+            source: @image-url("assets/add.svg");
+            width: 24px;
+            height: 24px;
+            colorize: MaterialPalette.on-surface-variant;
+        }
+    }
+}
+
+// Adw.ExpanderRow analogue: a switch header that reveals one chooser
+// row (the label rows of Setup and Edit Session).
+component ExpanderRow inherits VerticalLayout {
     in property <string> title;
     in property <string> subtitle;
     in property <string> body-title;
@@ -1280,138 +1450,47 @@ component ExpanderRow inherits Rectangle {
     callback toggled(bool);
     callback body-tapped();
 
-    // Single animated quantity for the whole collapse. Every
-    // sub-height below is a plain (un-animated) `reveal * H`
-    // binding, so when this is nested in an ExpanderGroup the
-    // parent's height is a pure function of this scalar each
-    // frame → perfect lockstep, one coherent slide. (Two
-    // stacked `animate height` boxes produced a two-phase
-    // collapse: inner finished sliding while the outer was
-    // still chasing its lagging preferred-height.)
-    property <float> reveal: root.active ? 1.0 : 0.0;
-    animate reveal {
-        duration: 250ms;
-        easing: ease-in-out;
+    SwitchRow {
+        title: root.title;
+        subtitle: root.subtitle;
+        checked <=> root.active;
+        toggled(value) => { root.toggled(value); }
     }
-
-    background: transparent;
-
-    VerticalLayout {
-        spacing: 0;
-
-        SwitchRow {
-            title: root.title;
-            subtitle: root.subtitle;
-            checked <=> root.active;
-            toggled(value) => { root.toggled(value); }
-        }
-
-        // Hair-line divider — height is a plain `reveal * 1px`
-        // binding (no `animate height`); it eases purely via the
-        // shared `reveal` scalar, in lockstep with the body.
-        Rectangle {
-            height: root.reveal * 1px;
-            background: MaterialPalette.outline-variant;
-            clip: true;
-        }
-
-        // Body — `ChooserRow` inside a clipping box whose height is
-        // `reveal * <row height>` (the row grows when its text wraps).
-        // The row keeps its natural height at y=0; as `reveal` eases
-        // 1→0 the box shrinks and clips it from the bottom → the
-        // content slides up. No `animate height` here; the only
-        // animated thing is `reveal`.
-        Rectangle {
-            clip: true;
-            height: root.reveal * body-row.height;
-
-            body-row := ChooserRow {
-                y: 0;
-                title: root.body-title;
-                subtitle: root.body-subtitle;
-                enabled: root.active;
-                tapped => { root.body-tapped(); }
-            }
+    Reveal {
+        shown: root.active;
+        ChooserRow {
+            title: root.body-title;
+            subtitle: root.body-subtitle;
+            enabled: root.active;
+            tapped => { root.body-tapped(); }
         }
     }
 }
 
-// Like ExpanderRow but the revealed body is arbitrary
-// `@children` (one or more rows, including a *nested*
-// ExpanderRow) rather than a single fixed body row. Same
-// header + master-switch + height-animation-with-clip idiom
-// as ExpanderRow (Slint can't animate an `if`-gated child's
-// appearance, so the body is always built and its height
-// animates 0 ↔ content). Used for the Starting Bell expander,
-// which mirrors GTK's `starting_bell_row` AdwExpanderRow with
-// a nested Preparation Time expander inside it.
-component ExpanderGroup inherits Rectangle {
+// A switch header that reveals any rows, nested expanders included
+// (GTK's `starting_bell_row` with Preparation Time inside it). The
+// grouped fill and 16 px set the rows one step in from the header.
+component ExpanderGroup inherits VerticalLayout {
     in property <string> title;
     in property <string> subtitle;
     in-out property <bool> active;
-    // false → greyed header, switch takes no taps (End Bell in
+    // false: greyed header, the switch takes no taps (End Bell in
     // Stopwatch mode).
     in property <bool> enabled: true;
     callback toggled(bool);
 
-    // Same single-scalar reveal model as ExpanderRow. The body
-    // height is `reveal * bodyContent.preferred-height` with NO
-    // `animate height`: when this group's own switch toggles,
-    // `reveal` eases (single animation); when a *nested*
-    // ExpanderRow toggles, `reveal` stays 1 and
-    // `bodyContent.preferred-height` tracks the child's own
-    // `reveal` scalar — so the group height is a pure function
-    // of one animating scalar at a time. No animation ever
-    // chases another → no two-phase collapse.
-    property <float> reveal: root.active ? 1.0 : 0.0;
-    animate reveal {
-        duration: 250ms;
-        easing: ease-in-out;
+    SwitchRow {
+        title: root.title;
+        subtitle: root.subtitle;
+        enabled: root.enabled;
+        checked <=> root.active;
+        toggled(value) => { root.toggled(value); }
     }
-
-    background: transparent;
-
-    VerticalLayout {
-        spacing: 0;
-
-        SwitchRow {
-            title: root.title;
-            subtitle: root.subtitle;
-            enabled: root.enabled;
-            checked <=> root.active;
-            toggled(value) => { root.toggled(value); }
-        }
-
-        // Header→body hair-line — plain `reveal * 1px` binding,
-        // eases via the shared scalar in lockstep with the body.
+    Reveal {
+        shown: root.active;
         Rectangle {
-            height: root.reveal * 1px;
-            background: MaterialPalette.outline-variant;
-            clip: true;
-        }
-
-        // Body — a clipping box whose height is
-        // `reveal * bodyContent.preferred-height`. `bodyContent`
-        // is pinned to its OWN natural (preferred) height at
-        // y=0, so it is never compressed: the shorter clip box
-        // just hides its bottom → the children slide. No
-        // `animate height` — `reveal` is the only animated
-        // quantity (and a nested ExpanderRow's own `reveal`
-        // flows in through `preferred-height` with no second
-        // animator). The surface-container-low fill + 16 px inset
-        // group the rows as children of this expander.
-        Rectangle {
-            clip: true;
-            height: root.reveal * bodyContent.preferred-height;
             background: MaterialPalette.surface-container-low;
-
-            bodyContent := VerticalLayout {
-                y: 0;
-                height: self.preferred-height;
-                spacing: 0;
-                // 16 px here + each child row's own 16 px =
-                // 32 px effective indent, matching the prior
-                // ExpanderRow body row.
+            VerticalLayout {
                 padding-left: 16px;
                 @children
             }
@@ -1419,63 +1498,22 @@ component ExpanderGroup inherits Rectangle {
     }
 }
 
-// A ChooserRow that reveals/collapses on a boolean, with a
-// hair-line divider above it (so it reads as a separated child
-// row, like GTK's revealer-wrapped Bell Sound / Pattern rows).
-// Structure mirrors ExpanderRow's body EXACTLY: a VerticalLayout
-// wrapper (so the root Rectangle's preferred-height propagates
-// into a parent ExpanderGroup — a bare Rectangle child does NOT
-// aggregate its children's height, which collapsed the Bells
-// body), a clip box whose height is a plain `reveal * <height>`
-// binding (1 px divider + the row, which grows when its text
-// wraps), and an inner column pinned to that height at y=0 so it slides rather than
-// compresses. The only animated quantity is `reveal`, so nested
-// in an ExpanderGroup the group height stays a pure function of
-// one scalar at a time (no two-phase collapse).
-component RevealChooser inherits Rectangle {
-    in property <bool> shown;
+// A ChooserRow that slides open on a boolean (GTK's revealer-wrapped
+// Bell Sound and Pattern rows).
+component RevealChooser inherits Reveal {
     in property <string> title;
     in property <string> subtitle;
     in property <bool> child-shade: true;
     callback tapped;
 
-    property <float> reveal: root.shown ? 1.0 : 0.0;
-    animate reveal {
-        duration: 250ms;
-        easing: ease-in-out;
-    }
-
-    background: transparent;
-
-    VerticalLayout {
-        spacing: 0;
-
-        Rectangle {
-            clip: true;
-            height: root.reveal * (1px + rc-row.height);
-
-            VerticalLayout {
-                y: 0;
-                height: 1px + rc-row.height;
-                spacing: 0;
-
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
-                rc-row := ChooserRow {
-                    title: root.title;
-                    subtitle: root.subtitle;
-                    child-shade: root.child-shade;
-                    tapped => { root.tapped(); }
-                }
-            }
-        }
+    ChooserRow {
+        title: root.title;
+        subtitle: root.subtitle;
+        child-shade: root.child-shade;
+        tapped => { root.tapped(); }
     }
 }
 
-// A centred modal question with Cancel and one confirming action,
-// over a dimmed backdrop. Tapping the backdrop cancels.
 // A dialog backdrop: a tap outside the card closes it. Android hands the
 // app the whole back swipe (down, moves, up) before the Back key, and a
 // TouchArea clicks on any release inside it, so only a press that stayed
@@ -1506,14 +1544,9 @@ component PageHeader inherits HorizontalLayout {
 
     VerticalLayout {
         alignment: center;
-        if root.action-text == "" : IconButton {
-            icon: Icons.arrow-back;
-            clicked => { root.back(); }
-        }
-        if root.action-text != "" : IconButton {
-            icon: Icons.close;
-            // IconButton's accessible-label IS its tooltip.
-            tooltip: @tr("Cancel");
+        IconButton {
+            icon: root.action-text == "" ? Icons.arrow-back : Icons.close;
+            tooltip: root.action-text == "" ? @tr("Back") : @tr("Cancel");
             clicked => { root.back(); }
         }
     }
@@ -1602,6 +1635,8 @@ component DialogFrame inherits Rectangle {
     }
 }
 
+// A centred modal question with Cancel and one confirming action,
+// over a dimmed backdrop. Tapping the backdrop cancels.
 component ConfirmDialog inherits DialogFrame {
     // A line above the content (a time dialog's unit).
     in property <string> subtitle;
@@ -1883,14 +1918,9 @@ component StepperRow inherits Rectangle {
     }
 }
 
-// StepperRow with the same boolean reveal+divider scaffold as
-// RevealChooser (single animated scalar, fixed clip, inner column
-// pinned at y=0). The interval-bell editor's Jitter and Step rows
-// only apply to the Interval kind; GTK toggles its `visible`, but
-// inside a BoxedList an `if`-gated child doesn't reactively
-// re-render, so it collapses via this reveal instead.
-component RevealStepper inherits Rectangle {
-    in property <bool> shown;
+// A StepperRow that slides open: the interval-bell editor's Jitter and
+// Step rows apply only to the Interval kind.
+component RevealStepper inherits Reveal {
     in property <string> label;
     in property <string> subtitle;
     in-out property <int> value;
@@ -1907,45 +1937,18 @@ component RevealStepper inherits Rectangle {
     public function release() {
         stepper.release();
     }
+    changed shown => { if (!root.shown) { stepper.release(); } }
 
-    property <float> reveal: root.shown ? 1.0 : 0.0;
-    animate reveal {
-        duration: 250ms;
-        easing: ease-in-out;
-    }
-    property <length> full-height: 1px + stepper.height;
-
-    background: transparent;
-
-    VerticalLayout {
-        spacing: 0;
-
-        Rectangle {
-            clip: true;
-            height: root.reveal * root.full-height;
-
-            VerticalLayout {
-                y: 0;
-                height: root.full-height;
-                spacing: 0;
-
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
-                stepper := StepperRow {
-                    label: root.label;
-                    subtitle: root.subtitle;
-                    value <=> root.value;
-                    min-value: root.min-value;
-                    max-value: root.max-value;
-                    has-unit: root.has-unit;
-                    unit <=> root.unit;
-                    hundredths: root.hundredths;
-                    edited => { root.edited(); }
-                }
-            }
-        }
+    stepper := StepperRow {
+        label: root.label;
+        subtitle: root.subtitle;
+        value <=> root.value;
+        min-value: root.min-value;
+        max-value: root.max-value;
+        has-unit: root.has-unit;
+        unit <=> root.unit;
+        hundredths: root.hundredths;
+        edited => { root.edited(); }
     }
 }
 
@@ -2061,8 +2064,7 @@ component VolumeSlider inherits Rectangle {
 // sound). Dragging changes the ringing preview at once; releasing
 // saves the level and plays the bell at it. The Stop pill shows
 // while that preview rings.
-component RevealVolume inherits Rectangle {
-    in property <bool> shown;
+component RevealVolume inherits Reveal {
     in property <bool> child-shade: true;
     in property <float> minimum;
     in property <float> maximum;
@@ -2073,70 +2075,45 @@ component RevealVolume inherits Rectangle {
     callback released(float);
     callback stop-tap();
 
-    property <float> reveal: root.shown ? 1.0 : 0.0;
-    animate reveal {
-        duration: 250ms;
-        easing: ease-in-out;
-    }
-    property <length> full-height: 105px;
-
-    background: transparent;
-
     Rectangle {
-        clip: true;
-        y: 0;
-        height: root.reveal * root.full-height;
-
+        background: root.child-shade
+            ? MaterialPalette.surface-container-low
+            : transparent;
         VerticalLayout {
-            y: 0;
-            height: root.full-height;
-            spacing: 0;
-
-            Rectangle {
-                height: 1px;
-                background: MaterialPalette.outline-variant;
-            }
-            Rectangle {
-                background: root.child-shade
-                    ? MaterialPalette.surface-container-low
-                    : transparent;
-                VerticalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    padding-top: 12px;
-                    padding-bottom: 8px;
-                    spacing: 4px;
-                    HorizontalLayout {
-                        spacing: 12px;
-                        height: 32px;
-                        Text {
-                            text: @tr("Volume");
-                            font-size: 16px;
-                            color: MaterialPalette.on-surface;
-                            horizontal-alignment: left;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        // Play/Stop pill.
-                        if root.previewing: PreviewPill {
-                            playing: true;
-                            clicked => { root.stop-tap(); }
-                        }
-                    }
-                    VolumeSlider {
-                        minimum: root.minimum;
-                        maximum: root.maximum;
-                        step: root.step;
-                        value <=> root.value;
-                        accessible-label: @tr("Volume");
-                        value-changed(v) => { root.value-changed(v); }
-                        released(v) => { root.released(v); }
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 12px;
+            padding-bottom: 8px;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 12px;
+                min-height: 32px;
+                WrapText {
+                    text: @tr("Volume");
+                    font-size: 16px;
+                    color: MaterialPalette.on-surface;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if root.previewing: VerticalLayout {
+                    alignment: center;
+                    PreviewPill {
+                        playing: true;
+                        clicked => { root.stop-tap(); }
                     }
                 }
             }
+            VolumeSlider {
+                minimum: root.minimum;
+                maximum: root.maximum;
+                step: root.step;
+                value <=> root.value;
+                accessible-label: @tr("Volume");
+                value-changed(v) => { root.value-changed(v); }
+                released(v) => { root.released(v); }
+            }
         }
     }
-    height: self.reveal * self.full-height;
 }
 
 // One bell's Type, Sound, Volume and Pattern rows: the Starting and
@@ -2284,13 +2261,9 @@ component PhaseTile inherits Rectangle {
     }
 }
 
-// Boxed-list container — mirrors GTK's `Adw.PreferencesGroup`
-// boxed-list look: a single rounded surface that visually wraps
-// its child rows, with 1 px dividers between them and no
-// per-row background. Slint's `@children` lets callers pass in
-// any mix of SwitchRow / DurationRow / future Adw-row analogues;
-// `clip: true` keeps the rounded corners crisp over row hover
-// states that would otherwise paint over the corner radius.
+// GTK's boxed list (`Adw.PreferencesGroup`): one rounded surface round
+// its rows. The rows draw their own dividers; `clip` keeps a row's hover
+// shade inside the rounded corners.
 component BoxedList inherits Rectangle {
     border-radius: 16px;
     background: MaterialPalette.surface-container;
@@ -2489,29 +2462,27 @@ export component MainWindow inherits Window {
     // surfaces (Start enabled / Setup body / persisted mode).
     in-out property <int> setup-mode: 0;
 
-    // Guided mode (Phase 6.5 MVP): the picked file's display
-    // name ("" = none → Start stays disabled), set by Rust after
-    // the SAF picker; `guided-open-tap` opens it. Mirrors GTK's
-    // guided_section Current-Selection row.
+    // Guided mode: the picked file's display name ("" = none, so
+    // Start stays off), set by Rust after the picker; `guided-open-tap`
+    // opens it. Mirrors GTK's guided_section Current-Selection row.
     in property <string> guided-name: "";
     // The Starred Files key ("<uuid>" or "local:<id>") of the selected file; empty when none.
     in property <string> guided-selected-key: "";
     // The pick is already a library row (starred or just imported),
     // so Import File has nothing to import; GTK greys it the same way.
     in property <bool> guided-pick-in-library: false;
-    // Probed length of the picked file (s); 0 = none. Drives the
-    // idle hero + the Guided countdown target (Guided has no
-    // duration stepper — the file's length is the duration).
+    // Probed length of the picked file (s); 0 = none. Rust keeps it
+    // here and reads it back for the Guided countdown target.
     in property <int> guided-duration-secs: 0;
     callback guided-open-tap();
-    // Guided import (GM-F2): the "Import File" row opens the SAF
+    // Guided import: the "Import File" row opens the SAF
     // picker, then a name dialog (live-validated, non-empty + no
     // case-insensitive guided_files collision — Rust-driven, same
     // shape as create-preset). On confirm Rust transcodes the
     // pick to Opus-in-Ogg and inserts a starred guided_files row.
     // Mirrors GTK's `import_picked_file`.
     callback guided-import-tap();
-    // Bell chooser's Import sound… row (BI).
+    // The sound chooser's Import sound row.
     callback bell-import-tap();
     // The one name dialog (Modal.name): what it names, the typed
     // text, whether Save is on, and what the line under the field
@@ -2531,7 +2502,7 @@ export component MainWindow inherits Window {
     // Also aborts a running import (Rust flags the Kotlin worker),
     // like GTK's Cancel staying live during the import.
     callback name-dialog-cancel();
-    // Starred-files list in Guided Setup (GM-F3). Rust-populated
+    // Starred-files list in Guided Setup. Rust-populated
     // from the starred `guided_files` rows; tapping a row selects
     // it (Current-file row updates; uuid recorded for save
     // attribution). Mirrors GTK's `guided_files_group`.
@@ -2567,12 +2538,9 @@ export component MainWindow inherits Window {
     // The row's key and its new starred state.
     callback local-star-tap(string, bool);
     callback guided-file-tap(string);
-    // Manage Files chooser (GM-F4) — full-screen slide-in,
-    // mirrors GTK's `push_guided_files_chooser`. Lists ALL
-    // files (starred + not); per-row star toggle + delete (+Undo
-    // via the shared snackbar); a "Create new guided file…" row
-    // re-enters the pick→import pipeline. Rename + Play/Stop
-    // preview land in GM-F4b.
+    // Manage Imports (GTK's `push_guided_files_chooser`): every
+    // imported file, with drag, star, preview, rename and delete (Undo
+    // via the snackbar); its Create row runs the import again.
     in property <bool> guided-manage-page: false;
     in property <[GuidedFileItem]> guided-manage-items: [];
     callback manage-guided-tap();
@@ -2580,20 +2548,18 @@ export component MainWindow inherits Window {
     callback guided-manage-star-tap(string);
     callback guided-manage-delete-tap(string);
     callback guided-manage-create();
-    // GM-F4b: per-row rename + Play/Stop preview. The uuid
-    // currently previewing ("" = none) drives the play/stop
-    // icon; Rust supersedes any prior preview on a new tap and
-    // stops on page leave / natural end.
+    // The previewing file's uuid ("" none) drives its Play / Stop;
+    // Rust stops the old preview on a new tap, on leaving the page and
+    // at the track's end.
     callback guided-manage-rename-tap(string, string);
     callback guided-manage-preview-tap(string);
     in property <string> guided-manage-preview-uuid: "";
 
-    // Preferences page (Phase 7 SY-2). Slide-in from the AppBar
-    // sandwich button. The Sync group mirrors GTK's
-    // `preferences.rs` Nextcloud group: URL / username /
-    // app-password + Save. Password field is ALWAYS blank on
-    // open (we never echo the stored secret); leaving it blank
-    // on Save keeps the stored password (core PasswordAction).
+    // Preferences page, slid in from the AppBar menu button. The Sync
+    // group mirrors GTK's `preferences.rs` Nextcloud group: URL,
+    // username, app password and Save. The password field is always
+    // blank on open (the stored secret is never echoed); left blank,
+    // Save keeps the stored password (core PasswordAction).
     in property <bool> preferences-page: false;
     in-out property <string> prefs-url: "";
     in-out property <string> prefs-username: "";
@@ -2605,10 +2571,9 @@ export component MainWindow inherits Window {
     // back to the stored Keystore entry. Never persists anything.
     in property <bool> prefs-test-busy: false;
     callback prefs-test-tap();
-    // Daily goal (ST): Preferences row + entry dialog. Rust
-    // seeds prefs-goal-mins on page open and persists on commit;
-    // the value drives the Stats ring (today's progress) + the
-    // heatmap threshold (core goal::compute).
+    // Daily goal: the Preferences row and its dialog. Rust seeds it on
+    // page open and stores it on Set; it drives the Stats ring and
+    // the heatmap threshold (core goal::compute).
     in-out property <int> prefs-goal-mins: 20;
     // Bells as an alarm instead of as media (#10).
     in-out property <bool> prefs-bells-as-alarm: false;
@@ -2656,7 +2621,7 @@ export component MainWindow inherits Window {
     // from the picked accent (persisted android-side setting).
     // `accent-swatches` are the preview circles in picker order; with
     // `accent-has-system` the first one is System (the phone's scheme).
-    in property <[color]> accent-swatches: [];
+    in property <[AccentSwatch]> accent-swatches: [];
     in property <bool> accent-has-system: false;
     // The Log's sixteen label colours per mode, set by Rust with the
     // accent (`theme::label_palette`).
@@ -2718,25 +2683,16 @@ export component MainWindow inherits Window {
     // GTK's per-mode visibility rule.
     in-out property <bool> stopwatch-on: false;
 
-    // Keep-Screen-Awake switch state — mirrors the .blp
-    // `keep_screen_awake_row` SwitchRow. Per-mode value persisted
-    // in the DB via `settings_keys::keep_screen_awake_key_for_mode`;
-    // Rust reads it on launch + on each mode chip flip, writes on
-    // toggle. Real WakeLock acquisition lands in platform-edge
-    // phase 8 (Android `Window.FLAG_KEEP_SCREEN_ON` / PowerManager).
+    // Keep Screen Awake, per mode (the .blp `keep_screen_awake_row`),
+    // stored under `settings_keys::keep_screen_awake_key_for_mode`.
     in-out property <bool> keep-awake-on: false;
     // Per-mode Auto-Finish (`settings_keys::auto_finish_key_for_mode`).
     in-out property <bool> auto-finish-on: false;
 
-    // Cues per-mode signal toggle — mirrors the .blp
-    // `cues_signal_mode_row` (the toggle group is built in Rust
-    // for GTK; here Slint owns the SegmentedButton directly).
-    // Index encoding: 0=Sound, 1=Vibration, 2=Both, matching the
-    // GTK toggle order. Per-mode value persisted via
-    // `settings_keys::signal_mode_key_for_mode`. Default is Both
-    // (matches `clamp_signal_mode_for_haptic`'s default branch).
-    // Audio + haptic playback land in platform-edge phase 5;
-    // this slice is surface + persisted preference only.
+    // The Cues toggle per mode (the .blp `cues_signal_mode_row`):
+    // 0 Sound, 1 Vibration, 2 Both, GTK's order, stored under
+    // `settings_keys::signal_mode_key_for_mode`; Both by default
+    // (`clamp_signal_mode_for_haptic`'s default branch).
     in-out property <int> cues-mode: 2;
 
     // Label expander master switch — mirrors the .blp
@@ -2848,9 +2804,6 @@ export component MainWindow inherits Window {
     public function release-note() { running-note.release(); }
     callback action-tap();
     callback end-button-tap(EndKind);
-    callback stop-tap();
-    callback save-end-tap();
-    callback add-tap();
     callback duration-tap();
     callback stopwatch-toggled(bool);
     // Fires after the Duration dialog's Set button commits new
@@ -2871,25 +2824,19 @@ export component MainWindow inherits Window {
     callback auto-finish-toggled(bool);
     callback cues-changed(int);
 
-    // Presets (Phase 6 / P-2). Rust fills `presets-list` with the
-    // starred presets for the active mode (empty → section
-    // hidden, mirroring GTK gating the group on
-    // `mode_supports_presets` + non-empty starred list). Tapping
-    // a row applies it (apply path is P-3 — the callback is a
-    // no-op stub until then).
+    // Presets: Rust fills `presets-list` with the active mode's
+    // starred presets (empty hides the list, as GTK hides the group).
+    // Tapping a row applies it.
     in property <[PresetItem]> presets-list: [];
     callback preset-row-tap(string);
 
-    // Save / Manage (P-4). `presets-supported` mirrors GTK
-    // gating the whole presets section on
-    // `mode_supports_presets` — the Save/Manage buttons show for
-    // Timer/Box-Breath even with zero presets (GTK's button box
-    // stays visible when the group is empty). The shared
-    // preset-chooser overlay (slide-in like the bell/pattern
-    // choosers) is opened in Save or Manage mode:
-    //   * Save: a "Create new preset…" row + tapping an existing
-    //     preset asks to Override it with current settings.
-    //   * Manage: rename / delete / star per row (P-5).
+    // Save / Manage. `presets-supported` mirrors GTK gating the whole
+    // section on `mode_supports_presets`: the buttons show for Timer
+    // and Box Breath even with no presets. The shared preset chooser
+    // opens in Save or Manage mode:
+    //   * Save: a "Create new preset" row; tapping a preset asks to
+    //     override it with the current settings.
+    //   * Manage: drag, star, rename and delete per row.
     in property <bool> presets-supported: false;
     in property <bool> preset-chooser-page: false;
     in property <bool> preset-chooser-save-mode: false;
@@ -2903,19 +2850,15 @@ export component MainWindow inherits Window {
     in property <string> override-preset-name: "";
     callback override-preset-confirm();
 
-    // Manage-mode per-row actions (P-5): star toggle, rename,
-    // delete. Mirrors GTK's `build_star_button` /
-    // `add_rename_button` / `add_delete_button`. Rename reuses a
-    // pre-filled validated dialog (own-uuid name exception);
-    // delete confirms then offers Undo via the shared snackbar.
+    // Manage mode's star, rename and delete (GTK's `build_star_button`,
+    // `add_rename_button`, `add_delete_button`). Rename opens the name
+    // dialog filled in; delete confirms, then offers Undo.
     callback preset-star-tap(string);
     callback preset-rename-tap(string, string);
     callback preset-delete-tap(string);
     // Manage-mode reorder: drag a row by its handle onto another
     // row (GTK `add_reordering`). The uuid rides as a data-transfer,
     // which only Rust can build and read.
-    pure callback preset-drag-data(string) -> data-transfer;
-    pure callback preset-drag-uuid(data-transfer) -> string;
     callback preset-move(string, int);
     property <int> preset-drag-index: -1;
     // The same on the Setup lists; each list has its own drag index,
@@ -2933,14 +2876,9 @@ export component MainWindow inherits Window {
     callback labels-back();
     callback label-picked(int);
 
-    // Bells group (B-5a). Starting / End bell enable +
-    // selected-sound name, mirroring GTK's `starting_bell_row`
-    // / `end_bell_row` ExpanderRows
-    // (`meditate-gtk/data/ui/timer_view.blp:413 / :506`). Global
-    // settings (`starting_bell_active` / `_sound`,
-    // `end_bell_active` / `_sound`) — not per-mode. Type
-    // (Sound/Vibration/Both) toggle + Pattern row are the next
-    // B-5a increment; preview is B-4.
+    // The Starting and End Bell: on/off and the sound's name, mirroring
+    // GTK's `starting_bell_row` / `end_bell_row` in `timer_view.blp`.
+    // Global settings, not per mode.
     in-out property <bool> starting-bell-active: false;
     in property <string> starting-bell-sound-name: "";
     in-out property <bool> end-bell-active: false;
@@ -2951,12 +2889,9 @@ export component MainWindow inherits Window {
     callback starting-bell-sound-tap();
     callback end-bell-sound-tap();
 
-    // Signal Type (B-2b): index 0 Sound / 1 Vibration / 2 Both —
-    // same order as GTK's `*_bell_signal_mode_row` ToggleGroup
-    // and `SignalMode::{Sound,Vibration,Both}`. The Bell Sound
-    // row shows when the mode includes sound (0|2); the Pattern
-    // row when it includes vibration (1|2) — mirroring GTK's two
-    // Revealers (`timer_view.blp:429/446`).
+    // A bell's Type: 0 Sound, 1 Vibration, 2 Both, GTK's order and
+    // `SignalMode`'s. The sound rows show for 0 and 2, Pattern for 1
+    // and 2, as GTK's two revealers.
     in-out property <int> starting-bell-signal-mode: 0;
     in-out property <int> end-bell-signal-mode: 0;
     in property <string> starting-bell-pattern-name: "";
@@ -2966,22 +2901,17 @@ export component MainWindow inherits Window {
     callback starting-bell-pattern-tap();
     callback end-bell-pattern-tap();
 
-    // Vibration-pattern chooser overlay (B-2b). Same slide-in
-    // shape as the bell-sound chooser, but each row carries a
-    // Play/Stop preview affordance (`pattern-preview-uuid` holds
-    // the uuid currently buzzing, "" = none) driven by
-    // `meditate_core::preview::PreviewToggle` + the B-2a waveform
-    // JNI. Rust-filled from `list_vibration_patterns_from_db`.
+    // The pattern chooser: like the sound chooser, each row previews
+    // its pattern (`pattern-preview-uuid` is the one buzzing, "" for
+    // none, kept exclusive by core's `PreviewToggle`).
     in property <bool> pattern-chooser-page: false;
     in property <[SoundChoice]> pattern-chooser-items: [];
     in property <string> pattern-preview-uuid: "";
     callback pattern-chooser-pick(string);
     callback pattern-chooser-back();
     callback pattern-preview-toggle(string);
-    // Phase-6 curve editor entry: a synthetic "Create pattern"
-    // row (mirrors the preset chooser's create row) + per-row
-    // Edit. Editing a bundled pattern opens a copy (is_bundled is
-    // immutable in core), exactly like GTK.
+    // The curve editor opens from the Create pattern row and each
+    // row's Edit; editing a bundled pattern opens a copy, as GTK.
     callback pattern-create-tap();
     callback pattern-edit(string);
     // Trash on a pattern you made → "Delete Pattern?" (Modal).
@@ -2993,12 +2923,9 @@ export component MainWindow inherits Window {
     in-out property <bool> import-can-write;
     callback import-unreadable-confirm();
 
-    // Bell-sound chooser overlay (B-5a). Same slide-in shape as
-    // the labels chooser; `bell-chooser-items` is Rust-filled
-    // from `db.list_bell_sounds()` with `selected` on the
-    // active pick. Per-row Play/Stop preview (B-4) mirrors the
-    // pattern chooser: `bell-preview-uuid` holds the uuid
-    // currently sounding (PreviewToggle keeps it exclusive).
+    // The sound chooser: `bell-chooser-items` from Rust with `selected`
+    // on the active pick; `bell-preview-uuid` is the one sounding
+    // (kept exclusive by core's `PreviewToggle`).
     in property <bool> bell-chooser-page: false;
     in property <[SoundChoice]> bell-chooser-items: [];
     in property <string> bell-preview-uuid: "";
@@ -3013,19 +2940,16 @@ export component MainWindow inherits Window {
     in property <string> bell-delete-name: "";
     callback bell-delete-confirm();
 
-    // Interval Bells (B-5c-1). Enable ↔ global
-    // `interval_bells_active`; "Manage Bells" opens a slide-in
-    // library page listing the configured interval bells
-    // (read-only here — add/edit/delete are B-5c-2/3). Mirrors
-    // GTK's `interval_bells_enabled_row` ExpanderRow +
-    // `push_bells_page` (`meditate-gtk/src/bells.rs:24`).
+    // Interval Bells: on/off is the global `interval_bells_active`;
+    // Manage Bells opens the list page. Mirrors GTK's
+    // `interval_bells_enabled_row` and `push_bells_page`.
     in-out property <bool> interval-bells-active: false;
     in property <[IntervalBellRow]> interval-bell-items: [];
     // in-out: closes itself behind a session started from its start bar.
     in-out property <bool> interval-bells-page: false;
     // "N enabled" / "None enabled" — mirrors GTK's
     // `intervals_count_subtitle` on the Manage Bells row.
-    in property <string> interval-bells-summary: @tr("None enabled");
+    in property <string> interval-bells-summary: Tr.none-enabled();
     callback interval-bells-toggled(bool);
     callback manage-bells-tap();
     callback interval-bells-back();
@@ -3050,15 +2974,13 @@ export component MainWindow inherits Window {
     property <bool> start-enabled: ((root.setup-mode == 0 || root.setup-mode == 2)
             && (root.stopwatch-on || root.setup-hours > 0 || root.setup-minutes > 0))
         || (root.setup-mode == 1 && root.guided-name != "" && !root.guided-opening);
-    property <string> start-text: root.guided-opening ? @tr("Opening file") : @tr("Start Session");
+    property <string> start-text: root.guided-opening ? @tr("Opening file") : Tr.start-session();
     // The time opens the Duration dialog where the Duration row would.
     property <bool> time-tappable: root.setup-mode != 1 && !root.stopwatch-on;
-    // B-5c-2: per-row delete + a "Create interval bell" entry
-    // that opens the editor. Sound-only (no Type/Pattern —
-    // that folds in with B-2). `ie-*` are the editor's working
-    // fields; Rust seeds them on create and reads them on save
-    // (`db.insert_interval_bell`). Mirrors GTK's bell editor
-    // (`meditate-gtk/src/bells.rs:440`).
+    // The list's Delete and its Create interval bell row, which opens
+    // the editor. `ie-*` are the editor's working fields: Rust seeds
+    // them on open and reads them on Save. Mirrors GTK's bell editor
+    // (`meditate-gtk/src/bells.rs`).
     callback interval-bell-delete(string);
     callback interval-bell-toggled(string, bool);
     // "Delete Bell?" before interval-bell-delete, like GTK's
@@ -3085,10 +3007,8 @@ export component MainWindow inherits Window {
     in property <[int]> ie-offset-range;
     in-out property <string> ie-sound-uuid: "";
     in property <string> ie-sound-name: "";
-    // Signal Type for this interval bell (B-2c): 0 Sound /
-    // 1 Vibration / 2 Both — same order as the Setup Bells
-    // CompactToggle and `SignalMode`. Sound row shows for 0|2,
-    // Pattern row for 1|2 (mirrors GTK's interval-bell editor).
+    // The interval bell's Type: 0 Sound, 1 Vibration, 2 Both, as the
+    // Setup bells. Sound rows show for 0 and 2, Pattern for 1 and 2.
     in-out property <int> ie-signal-mode: 0;
     in-out property <string> ie-pattern-uuid: "";
     in property <string> ie-pattern-name: "";
@@ -3097,15 +3017,13 @@ export component MainWindow inherits Window {
     callback interval-editor-cancel();
     callback interval-editor-save();
 
-    // Vibration-pattern curve editor (Phase 6). Mirrors GTK's
-    // `push_pattern_editor`: name + Shape (Duration / Points) +
-    // a Bar/Line chart with draggable control points + Preview.
-    // Decisions live in `meditate_core::vibration` (snap, hit-
-    // test, resample, max-points, envelope); these are just the
-    // working fields Rust seeds on open and reads on Save.
+    // The pattern editor (GTK's `push_pattern_editor`): name, Shape
+    // (Duration, Points), a Bar or Line chart with draggable points,
+    // Preview. Decisions are core's (`meditate_core::vibration`);
+    // these are the working fields Rust seeds on open and reads on Save.
     in property <bool> vibration-editor-page: false;
     // "New Pattern" / "Edit Pattern" — set by Rust on open.
-    in property <string> ve-title: @tr("New Pattern");
+    in property <string> ve-title: Tr.ve-new-pattern();
     in-out property <string> ve-name: "";
     // Save gated on a non-empty, non-colliding name (Rust
     // re-validates via is_vibration_pattern_name_taken_from_db).
@@ -3122,15 +3040,12 @@ export component MainWindow inherits Window {
     in property <int> ve-points-max: 20;
     // 0 = Bar, 1 = Line — same order as GTK's chart-kind toggle.
     in-out property <int> ve-chart-kind: 1;
-    // The N equally-spaced amplitude samples in [0,1]. Rust owns
-    // it (seed / resample / drag write-back); the chart renders
-    // it and V-3 drags into it via `ve-point-drag`.
+    // The N evenly spaced amplitudes in 0..1. Rust owns them (seed,
+    // resample, drag); the chart draws them.
     in property <[float]> ve-intensities: [];
-    // Rust-built SVG path commands against a 1000x100 viewbox
-    // (same technique as the stats chart): `ve-curve-cmd` =
-    // line/step outline, `ve-area-cmd` = same closed to the
-    // baseline for the soft fill. Rebuilt on open / resample /
-    // every drag move.
+    // Rust-built SVG paths in the plot's pixels: `ve-curve-cmd` the
+    // line or steps, `ve-area-cmd` the same closed to the baseline for
+    // the soft fill. Rebuilt on open, resample and every drag move.
     in property <string> ve-curve-cmd: "";
     in property <string> ve-area-cmd: "";
     // X-axis time labels (Rust-thinned via core
@@ -3149,10 +3064,9 @@ export component MainWindow inherits Window {
     callback ve-duration-changed(int);
     callback ve-points-changed(int);
     callback ve-kind-changed(int);
-    // Curve drag (V-3). The chart TouchArea reports raw pixel
-    // coords + its own pixel size; Rust does the core
-    // nearest-point pick (begin) and intensity_from_y/snap +
-    // write-back (move), then rebuilds the path commands.
+    // Dragging a point: the chart reports raw pixel positions and its
+    // own size; Rust picks the nearest point (begin), snaps and writes
+    // it (move), then rebuilds the paths.
     callback ve-drag-begin(float, float, float, float);
     callback ve-drag-move(float, float);
     callback ve-drag-end();
@@ -3178,13 +3092,9 @@ export component MainWindow inherits Window {
         root.ve-points-changed(root.ve-points);
     }
 
-    // Preparation Time (B-5b). GTK nests this Adw.ExpanderRow
-    // inside the Starting Bell expander
-    // (`timer_view.blp:463`); Android's single-body ExpanderRow
-    // can't nest, so it's a sibling row in the Bells group plus
-    // a small seconds-stepper modal. Settings:
-    // `preparation_time_active` / `preparation_time_secs`
-    // (5..300, default 30 — `meditate_core::format::PREP_SECS_*`).
+    // Preparation Time, nested in the Starting Bell as GTK's
+    // (`timer_view.blp`), with its seconds dialog. Settings
+    // `preparation_time_active` / `preparation_time_secs`.
     in-out property <bool> prep-time-active: false;
     in-out property <int> prep-time-secs: 30;
     callback prep-time-toggled(bool);
@@ -3237,21 +3147,16 @@ export component MainWindow inherits Window {
     in property <string> snackbar-action;
     callback snackbar-action-tap();
 
-    // Edit-Session overlay (L-4). Tapping a Log card opens a full-
-    // window slide-in mirroring GTK's `show_session_dialog` in
-    // `meditate-gtk/src/log/imp.rs:762`. L-4a ships note-only —
-    // duration, start time, and label come in L-4b / L-4c / L-4d.
-    // Rust drives `edit-session-page` (visibility), pre-fills
-    // `edit-note-text` from the tapped Session's notes column on
-    // open, reads it back when `edit-save-tap` fires, builds a
-    // `Session` struct preserving every other field, and writes
-    // through `db.update_session(id, &session)`.
+    // Edit Session, sliding over the Log (GTK's `show_session_dialog`
+    // in `log/imp.rs`). Rust fills the fields from the tapped session,
+    // reads them back on `edit-save-tap` and writes the session
+    // through core.
     in property <bool> edit-session-page: false;
     // Header title — "Edit Session" when a card was tapped,
     // "Add Session" when opened via the Log Add button (create
     // mode). Mirrors GTK's `is_edit ? "Edit Session" : "Add
     // Session"` at `meditate-gtk/src/log/imp.rs:1012`.
-    in property <string> edit-session-title: @tr("Edit Session");
+    in property <string> edit-session-title: Tr.edit-session-title();
     // Log header "Add Session" button (create mode). Rust
     // clears `editing_session_id`, seeds the overlay with
     // defaults (empty note, 0h0m, start = now, label off), and
@@ -3259,39 +3164,25 @@ export component MainWindow inherits Window {
     // `show_add_dialog` → `show_session_dialog(None)`.
     callback log-add-tap();
     in-out property <string> edit-note-text: "";
-    // Duration fields (L-4b) — Rust pre-fills both on card-tap
-    // from the tapped session's `duration_secs`, reads them back
-    // on edit-save-tap; core keeps the exact seconds of an
-    // untouched duration (`log_edit_duration_secs`).
-    // Ranges mirror GTK's adjustments at `log/imp.rs:778 / :784`
-    // (Hours 0-23, Minutes 0-59).
+    // Duration: Rust seeds both from the session; core keeps the exact
+    // seconds of an untouched duration (`log_edit_duration_secs`).
     in-out property <int> edit-duration-hours: 0;
     in-out property <int> edit-duration-minutes: 0;
     // Length of the session being edited, in seconds; 0 when adding.
     // A new session needs a duration before it can be saved (the
     // duration dialog itself never sets 0).
     in property <int> edit-original-secs: 0;
-    // Start-time fields (L-4c). Rust decomposes the tapped
-    // session's `start_time` (unix seconds, local-tz interpreted)
-    // into a `Date { year, month, day }` and a `Time { hour,
-    // minute }` on card-tap; the Material DatePickerPopup +
-    // TimePickerPopup write back to these on accept, and the
-    // Save handler recomposes a unix timestamp via chrono's
-    // `Local.with_ymd_and_hms`. Defaults are the chrono epoch /
-    // midnight so the picker has *some* date when the overlay
-    // opens before Rust populates them (defensive — card-tap
-    // always overwrites before user-visible).
+    // Start: Rust splits the session's start into a Date and a Time;
+    // the Material pickers write back on OK, and Save puts them
+    // together in local time. The defaults only cover the frames
+    // before Rust fills them.
     in-out property <Date> edit-start-date: { year: 2026, month: 1, day: 1 };
     in-out property <Time> edit-start-time: { hour: 0, minute: 0 };
     // The phone's clock convention, for the time row and its picker.
     in property <bool> clock-24h: true;
     pure callback render-time(hour: int, minute: int) -> string;
-    // Label fields (L-4d). `edit-label-enabled` is the AdwExpander
-    // master switch — when off, Save writes `label_id = None` and
-    // the selected row is hidden. `edit-label-id` carries the rowid
-    // of the currently picked label (0 = none yet). `edit-label-
-    // name` is just the display string for the row, kept in sync
-    // by Rust on every prefill / pick.
+    // Label: the switch (off saves no label), the picked label's id
+    // (0 none yet) and its name for the row, kept by Rust.
     in-out property <bool> edit-label-enabled: false;
     in-out property <int> edit-label-id: 0;
     in-out property <string> edit-label-name: "";
@@ -3334,16 +3225,9 @@ export component MainWindow inherits Window {
     // they're full-window destinations.
     property <length> header-bar-height: 64px;
 
-    // System status-bar inset. Slint's android backend doesn't
-    // currently surface `WindowInsets`, so this is a hard-coded
-    // approximation tuned to Janek's Fairphone 5 (Android 15) —
-    // the AppBar content + Preferences icon both need padding
-    // out of the notch / status-symbol zone. Keep tweakable
-    // until safe-area-inset wiring lands (phase 8 polish).
-    // P8: fed from real WindowInsets via Rust (MeditateInsets JNI,
-    // already density-converted); the defaults below only cover the
-    // first frames before the window attaches. Re-queried on every
-    // window resize (rotation / multi-window) via window-resized.
+    // System bar insets from Rust (MeditateInsets, already in dp); the
+    // defaults only cover the first frames before the window
+    // attaches. Read again on every resize (rotation, multi-window).
     in-out property <length> status-bar-inset: 36px;
     callback window-resized();
 
@@ -3354,21 +3238,15 @@ export component MainWindow inherits Window {
     // pattern as `status-bar-inset` until proper insets land.
     in-out property <length> bottom-bar-inset: root.status-bar-inset / 2;
 
-    // Trailing icon button on the top header — taps will open
-    // a future Preferences sheet. No-op for now; placeholder
-    // until phase 7 lands the preferences UI.
+    // The AppBar's menu button: opens Preferences.
     callback preferences-tap();
 
-    // Filter sheet (L-5). Tapping the funnel IconButton in the
-    // Log AppBar flips `filter-sheet-open` true via the
-    // `log-filter-tap` callback; Rust then refreshes any sheet-
-    // populated state (label list for L-5c) before the sheet
-    // animates in. L-5a only ships the surface — the inner
-    // controls land in L-5b (Notes-only) and L-5c (Label).
+    // The Log filter sheet, opened by the AppBar's filter button;
+    // Rust refreshes its label list first.
     in-out property <bool> filter-sheet-open: false;
     callback log-filter-tap();
 
-    // Sync-status indicator (Phase 3 close-out). Mirrors GTK's
+    // Sync status in the AppBar. Mirrors GTK's
     // `sync_status_btn` at `meditate-gtk/data/ui/window.blp:58`
     // + `refresh_sync_status` at
     // `meditate-gtk/src/window/imp.rs:630`. State is derived
@@ -3389,18 +3267,14 @@ export component MainWindow inherits Window {
     callback sync-status-sync-tap();
     callback sync-indicator-tap();
 
-    // Stats page (Phase 4). S-1 ships the Mini-stats row only;
-    // S-2+ layer the goal hero / insights / charts / heatmap
-    // above it. Rust formats each value (best-streak as "Nd",
-    // total via the HmKey renderer, sessions via
-    // `render_mini_stat`) and pushes the display strings here.
-    // Mirrors GTK's `reload_mini_stats` at
-    // `meditate-gtk/src/stats/imp.rs:533`.
+    // Stats: Rust formats each value (best streak "Nd", total via the
+    // HmKey renderer, sessions via `render_mini_stat`). Mirrors GTK's
+    // `reload_mini_stats` in `meditate-gtk/src/stats/imp.rs`.
     in property <string> stat-streak: "–";
     in property <string> stat-total: "–";
     in property <string> stat-sessions: "–";
 
-    // Daily-goal hero (S-2). All pre-resolved Rust-side from
+    // Daily-goal hero. All pre-resolved Rust-side from
     // `meditate_core::goal::compute`: `stat-goal-pct` is the
     // 0.0..1.0 arc-sweep fraction (clamped — a met goal is a
     // full ring), `stat-goal-pct-label` the capped integer
@@ -3413,17 +3287,17 @@ export component MainWindow inherits Window {
     in property <string> stat-goal-progress: "–";
     in property <string> stat-goal-sub: "";
 
-    // Insights (S-3). Rust-populated; one card per
+    // Insights. Rust-populated; one card per
     // `meditate_core::insights::InsightKey` the compute pass
     // emits. Empty ⇒ section hidden.
     in property <[InsightRow]> stat-insights: [];
 
-    // By-label totals (S-4). Empty ⇒ section hidden (no
+    // By-label totals. Empty ⇒ section hidden (no
     // labeled sessions yet), mirroring GTK's
     // `label_totals_section.set_visible(false)`.
     in property <[LabelTotalRow]> stat-label-totals: [];
 
-    // Contribution heatmap (S-6). 91 cells, 13 week-columns × 7 days,
+    // Contribution heatmap. 91 cells, 13 week-columns × 7 days,
     // column-major. `stat-contrib-range` is the "May – Aug"
     // caption (oldest cell month – current month). Mirrors
     // GTK's `reload_contrib_grid` at
@@ -3440,7 +3314,7 @@ export component MainWindow inherits Window {
         MaterialPalette.on-surface.with-alpha(0.08)
     }
 
-    // Chart (S-5a). `stat-chart-period` is the active segment
+    // Chart. `stat-chart-period` is the active segment
     // (0 Week / 1 Month / 2 3-Months / 3 Year), kept in sync
     // with the SegmentedButton; `chart-period-changed` fires
     // on a pick and Rust recomputes `stat-chart-bars` +
@@ -3460,7 +3334,7 @@ export component MainWindow inherits Window {
     in-out property <int> stat-chart-period: 0;
     callback chart-period-changed(int);
 
-    // Bars/Line toggle (S-5b). `stat-chart-kind` (0 bars /
+    // Bars/Line toggle. `stat-chart-kind` (0 bars /
     // 1 line) binds the kind SegmentedButton, which switches the
     // renderer alone; Rust keeps the SVG `commands` for the line
     // and its closed area built either way. Empty strings when
@@ -3469,14 +3343,14 @@ export component MainWindow inherits Window {
     in property <string> stat-chart-line-cmd: "";
     in property <string> stat-chart-area-cmd: "";
 
-    // Has-Notes filter (L-5b). `filter-notes-only` is the live
+    // Has-Notes filter. `filter-notes-only` is the live
     // flag Rust reads into the Log filter. `filter-notes-toggled`
     // fires on every switch flip: Rust resets the feed to page 0
     // with the new filter and closes the sheet, as GTK's handler.
     in-out property <bool> filter-notes-only: false;
     callback filter-notes-toggled(bool);
 
-    // Label filter (L-5c). Mirrors GTK's `filter_label_row`
+    // Label filter. Mirrors GTK's `filter_label_row`
     // ComboRow and `refresh_filter_labels`. `filter-label-items`
     // is Rust-populated as ["All labels", <name>, …]; index 0
     // clears the filter. `filter-label-index` is the dropdown's
@@ -3512,25 +3386,25 @@ export component MainWindow inherits Window {
     property <length> labels-offset: root.labels-page ? root.width : 0px;
     animate labels-offset { duration: 300ms; easing: ease-out; }
 
-    // Bell-sound chooser slide-in (B-5a). Same symmetric 300 ms
+    // Bell-sound chooser slide-in. Same symmetric 300 ms
     // push as the labels chooser.
     property <length> bell-chooser-offset: root.bell-chooser-page ? root.width : 0px;
     animate bell-chooser-offset { duration: 300ms; easing: ease-out; }
 
-    // Vibration-pattern chooser slide-in (B-2b). Same symmetric
+    // Vibration-pattern chooser slide-in. Same symmetric
     // 300 ms push as the bell-sound chooser.
     property <length> pattern-chooser-offset: root.pattern-chooser-page ? root.width : 0px;
     animate pattern-chooser-offset { duration: 300ms; easing: ease-out; }
 
-    // Preset chooser slide-in (P-4). Same symmetric 300 ms push.
+    // Preset chooser slide-in. Same symmetric 300 ms push.
     property <length> preset-chooser-offset: root.preset-chooser-page ? root.width : 0px;
     animate preset-chooser-offset { duration: 300ms; easing: ease-out; }
-    // Guided Manage Files slide-in (GM-F4). Same symmetric push.
+    // Manage Imports slide-in. Same symmetric push.
     property <length> guided-manage-offset: root.guided-manage-page ? root.width : 0px;
     property <length> local-offset: root.local-page ? root.width : 0px;
     animate local-offset { duration: 300ms; easing: ease-out; }
     animate guided-manage-offset { duration: 300ms; easing: ease-out; }
-    // Preferences slide-in (SY-2). Same symmetric push.
+    // Preferences slide-in. Same symmetric push.
     property <length> preferences-offset: root.preferences-page ? root.width : 0px;
     animate preferences-offset { duration: 300ms; easing: ease-out; }
     // Diagnostics slide-in (AB).
@@ -3747,14 +3621,8 @@ export component MainWindow inherits Window {
                 changed(idx) => { root.mode-changed(idx); }
             }
 
-            // Start Session button — above the settings, in thumb
-            // reach. Taller than Material 3's 40 px default because
-            // it's the single most-tapped surface on the app.
-            // Guided stays disabled until the audio engine arrives
-            // (phase 5). Stopwatch Mode bypasses the duration check —
-            // an open-ended count-up needs no target, mirroring
-            // GTK's `on_start` which only validates
-            // `countdown_target_secs` when `!stopwatch_toggle_on.get()`.
+            // Start Session, above the settings, in thumb reach; taller
+            // than Material's 40 px as the most-tapped button.
             FilledButton {
                 text: root.start-text;
                 height: 56px;
@@ -3762,80 +3630,36 @@ export component MainWindow inherits Window {
                 clicked => { root.action-tap(); }
             }
 
-            // Presets (Phase 6) — starred presets for the active
-            // mode + Save/Manage buttons, above the per-mode body
-            // (so above the duration row), mirroring GTK's
-            // `presets_section`. Section shows whenever the mode
-            // supports presets (Timer/Box-Breath); the starred
-            // row list only renders when non-empty (GTK hides the
-            // group but keeps the button box). Tapping a row
-            // applies it (P-3).
+            // Presets: the active mode's starred presets and Save /
+            // Manage, above the mode's body, as GTK's `presets_section`.
+            // Shown for modes with presets; the list only when it has
+            // rows (GTK hides the group, keeps the buttons). A tap
+            // applies the preset.
             if root.presets-supported : VerticalLayout {
                 spacing: 8px;
 
-                Text {
-                    text: @tr("Presets");
-                    font-size: 14px;
-                    font-weight: 700;
-                    color: MaterialPalette.primary;
-                    horizontal-alignment: left;
-                }
+                SectionHeading { text: @tr("Presets"); }
 
                 if root.presets-list.length > 0 : BoxedList {
                     for item[idx] in root.presets-list : VerticalLayout {
-                        spacing: 0;
+                        if idx > 0 : HorizontalDivider {}
+                        ReorderRow {
+                            index: idx;
+                            drag-index <=> root.setup-preset-drag-index;
+                            key: item.uuid;
+                            tappable: true;
+                            name: item.name;
+                            checkable: true;
+                            selected: item.selected;
+                            fill: item.selected ? MaterialPalette.secondary-container : transparent;
+                            moved(key) => { root.preset-setup-move(key, idx); }
+                            tapped => { root.preset-row-tap(item.uuid); }
 
-                        if idx > 0 : Rectangle {
-                            height: 1px;
-                            background: MaterialPalette.outline-variant;
-                        }
-
-                        Rectangle {
-                            height: preset-row.height;
-                            background: item.selected ? MaterialPalette.secondary-container
-                                : preset-row-touch.has-hover ? MaterialPalette.surface-container-high
-                                : transparent;
-                            opacity: root.setup-preset-drag-index == idx ? 0.4 : 1.0;
-                            accessible-role: button;
-                            accessible-label: item.name;
-                            accessible-checkable: true;
-                            accessible-checked: item.selected;
-
-                            RowDrop {
-                                index: idx;
-                                drag-index <=> root.setup-preset-drag-index;
-                                moved(data) => { root.preset-setup-move(root.preset-drag-uuid(data), idx); }
-                            }
-
-                            preset-row-touch := TouchArea {
-                                clicked => {
-                                    root.preset-row-tap(item.uuid);
-                                }
-                            }
-
-                            preset-row := ListRow {
-                                DragHandle {
-                                    data: root.preset-drag-data(item.uuid);
-                                    changed dragging => {
-                                        root.setup-preset-drag-index = self.dragging ? idx : -1;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    horizontal-stretch: 1;
-
-                                    WrapText {
-                                        text: item.name;
-                                        font-size: 16px;
-                                        color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface;
-                                    }
-                                    if item.subtitle != "" : WrapText {
-                                        text: item.subtitle;
-                                        font-size: 12px;
-                                        color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface-variant;
-                                    }
-                                }
+                            RowText {
+                                title: item.name;
+                                subtitle: item.subtitle;
+                                color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface;
+                                subtitle-color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface-variant;
                             }
                         }
                     }
@@ -3859,10 +3683,8 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Guided body (Phase 6.5 MVP) — mirrors GTK's
-            // guided_section Current-Selection row. The whole row
-            // is tap-to-open (acts as GTK's [Open File]); Import /
-            // starred library / Manage are the follow-up slice.
+            // Guided: the current file, the starred files and the
+            // buttons, as GTK's guided_section.
             if root.setup-mode == 1 : VerticalLayout {
                 spacing: 8px;
                 // Current file — a single NON-tappable display
@@ -3870,13 +3692,7 @@ export component MainWindow inherits Window {
                 // `guided_selected_row`: activatable: false,
                 // dim-label). Picking happens via the Open File
                 // button below, not by tapping this row.
-                Text {
-                    text: @tr("Current file");
-                    font-size: 14px;
-                    font-weight: 700;
-                    color: MaterialPalette.primary;
-                    horizontal-alignment: left;
-                }
+                SectionHeading { text: @tr("Current file"); }
                 BoxedList {
                     ListRow {
                         VerticalLayout {
@@ -3920,91 +3736,68 @@ export component MainWindow inherits Window {
                 // Tapping a row promotes it to the Current file
                 // selection. Mirrors GTK's `guided_files_group`
                 // / `rebuild_starred_guided_list`.
-                Text {
-                    text: @tr("Starred Files");
-                    font-size: 14px;
-                    font-weight: 700;
-                    color: MaterialPalette.primary;
-                    horizontal-alignment: left;
-                }
+                SectionHeading { text: @tr("Starred Files"); }
                 if root.guided-files.length > 0 : BoxedList {
                     for item[idx] in root.guided-files : VerticalLayout {
-                        spacing: 0;
-                        if idx > 0 : Rectangle {
-                            height: 1px;
-                            background: MaterialPalette.outline-variant;
-                        }
-                        Rectangle {
-                            height: gf-row.height;
-                            background: item.missing
-                                ? MaterialPalette.error-container
-                                : gf-touch.has-hover
-                                    ? MaterialPalette.surface-container-high
-                                    : transparent;
-                            opacity: root.guided-starred-drag-index == idx ? 0.4 : 1.0;
-                            RowDrop {
-                                index: idx;
-                                drag-index <=> root.guided-starred-drag-index;
-                                moved(data) => { root.guided-starred-move(root.preset-drag-uuid(data), idx); }
-                            }
-                            gf-touch := TouchArea {
-                                clicked => {
-                                    root.guided-file-tap(item.uuid);
+                        if idx > 0 : HorizontalDivider {}
+                        ReorderRow {
+                            index: idx;
+                            drag-index <=> root.guided-starred-drag-index;
+                            key: item.uuid;
+                            tappable: true;
+                            name: item.name;
+                            checkable: true;
+                            selected: !item.missing && item.uuid == root.guided-selected-key;
+                            fill: item.missing ? MaterialPalette.error-container : transparent;
+                            end-padding: item.missing ? 4px : 16px;
+                            moved(key) => { root.guided-starred-move(key, idx); }
+                            tapped => { root.guided-file-tap(item.uuid); }
+
+                            if item.missing : VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: @image-url("assets/warning.svg");
+                                    width: 22px;
+                                    height: 22px;
+                                    colorize: MaterialPalette.error;
                                 }
                             }
-                            gf-row := ListRow {
-                                end-padding: item.missing ? 4px : 16px;
-                                DragHandle {
-                                    data: root.preset-drag-data(item.uuid);
-                                    changed dragging => {
-                                        root.guided-starred-drag-index = self.dragging ? idx : -1;
-                                    }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                WrapText {
+                                    text: item.name;
+                                    font-size: 16px;
+                                    color: item.missing
+                                        ? MaterialPalette.on-error-container
+                                        : MaterialPalette.on-surface;
                                 }
-                                if item.missing : VerticalLayout {
-                                    alignment: center;
-                                    Image {
-                                        source: @image-url("assets/warning.svg");
-                                        width: 22px;
-                                        height: 22px;
-                                        colorize: MaterialPalette.error;
-                                    }
+                                WrapText {
+                                    text: item.subtitle;
+                                    font-size: 12px;
+                                    font-weight: item.missing ? 700 : 400;
+                                    color: item.missing
+                                        ? MaterialPalette.on-error-container
+                                        : MaterialPalette.on-surface-variant;
                                 }
-                                VerticalLayout {
-                                    alignment: center;
-                                    horizontal-stretch: 1;
-                                    WrapText {
-                                        text: item.name;
-                                        font-size: 16px;
-                                        color: item.missing
-                                            ? MaterialPalette.on-error-container
-                                            : MaterialPalette.on-surface;
-                                    }
-                                    WrapText {
-                                        text: item.subtitle;
-                                        font-size: 12px;
-                                        font-weight: item.missing ? 700 : 400;
-                                        color: item.missing
-                                            ? MaterialPalette.on-error-container
-                                            : MaterialPalette.on-surface-variant;
-                                    }
+                            }
+                            // The selected file, as the choosers mark theirs (#189).
+                            if !item.missing && item.uuid == root.guided-selected-key : VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: Icons.check;
+                                    colorize: MaterialPalette.primary;
+                                    width: 20px;
+                                    height: 20px;
                                 }
-                                // The selected file, as the choosers mark theirs (#189).
-                                if !item.missing && item.uuid == root.guided-selected-key : VerticalLayout {
-                                    alignment: center;
-                                    Image {
-                                        source: Icons.check;
-                                        colorize: MaterialPalette.primary;
-                                        width: 20px;
-                                        height: 20px;
-                                    }
-                                }
-                                if item.missing : VerticalLayout {
-                                    alignment: center;
-                                    IconButton {
-                                        icon: @image-url("assets/star_filled.svg");
-                                        tooltip: @tr("Unstar");
-                                        clicked => { root.guided-local-unstar(item.uuid); }
-                                    }
+                            }
+                            if item.missing : VerticalLayout {
+                                alignment: center;
+                                // Muted on the warning row, not the accent of a star.
+                                IconButton {
+                                    icon: @image-url("assets/star_filled.svg");
+                                    tooltip: @tr("Unstar");
+                                    clicked => { root.guided-local-unstar(item.uuid); }
                                 }
                             }
                         }
@@ -4054,13 +3847,7 @@ export component MainWindow inherits Window {
             if root.setup-mode == 2 : VerticalLayout {
                 spacing: 8px;
 
-                Text {
-                    text: @tr("Breath Phases");
-                    font-size: 14px;
-                    font-weight: 700;
-                    color: MaterialPalette.primary;
-                    horizontal-alignment: left;
-                }
+                SectionHeading { text: @tr("Breath Phases"); }
 
                 // Two columns of two tiles (a column takes its widest
                 // title, as a grid would; GridLayout can't repeat). Icons mirror GTK's
@@ -4093,10 +3880,7 @@ export component MainWindow inherits Window {
                     child-shade: false;
                     tapped => { root.session-page = true; }
                 }
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 ChooserRow {
                     title: @tr("Bells");
                     subtitle: root.bells-summary;
@@ -4342,6 +4126,7 @@ export component MainWindow inherits Window {
                         IconButton {
                             icon: @image-url("assets/delete.svg");
                             has_error: true;
+                            tooltip: @tr("Delete");
                             clicked => { root.delete-tap(row.card.id); }
                         }
                     }
@@ -4361,11 +4146,7 @@ export component MainWindow inherits Window {
     }
 
     // ── Stats page (base layer, nav-page == 1) ──────────────────
-    // Phase 4. S-1 ships the scaffold + Mini-stats row; later
-    // slices layer the goal hero, insights, charts, and the
-    // 13-week heatmap above it. Scrollable via Flickable to
-    // match GTK's outer `Gtk.ScrolledWindow` in
-    // `meditate-gtk/data/ui/stats_view.blp`.
+    // Scrolls, as GTK's `Gtk.ScrolledWindow` in `stats_view.blp`.
     Rectangle {
         visible: root.nav-page == 1;
         x: 0;
@@ -4420,13 +4201,7 @@ export component MainWindow inherits Window {
                         spacing: 2px;
                         horizontal-stretch: 1;
 
-                        Text {
-                            text: @tr("DAILY GOAL");
-                            font-size: 11px;
-                            font-weight: 700;
-                            color: MaterialPalette.on-surface-variant;
-                            horizontal-alignment: left;
-                        }
+                        Eyebrow { text: @tr("DAILY GOAL"); }
                         WrapText {
                             text: root.stat-goal-progress;
                             font-size: 20px;
@@ -4443,7 +4218,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Contribution heatmap (S-6). Eyebrow + range
+                // Contribution heatmap. Eyebrow + range
                 // caption, the 13×7 grid, then a Less→More
                 // legend. Mirrors GTK's `contrib_grid` block at
                 // `meditate-gtk/data/ui/stats_view.blp:71`. Cells
@@ -4454,14 +4229,10 @@ export component MainWindow inherits Window {
 
                     HorizontalLayout {
                         spacing: 8px;
-                        Text {
+                        Eyebrow {
                             text: @tr("LAST 13 WEEKS");
-                            font-size: 11px;
-                            font-weight: 700;
-                            color: MaterialPalette.on-surface-variant;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
-                            horizontal-alignment: left;
                         }
                         Text {
                             text: root.stat-contrib-range;
@@ -4525,22 +4296,13 @@ export component MainWindow inherits Window {
                 if root.stat-insights.length > 0 : VerticalLayout {
                     spacing: 8px;
 
-                    Text {
-                        text: @tr("INSIGHTS");
-                        font-size: 11px;
-                        font-weight: 700;
-                        color: MaterialPalette.on-surface-variant;
-                        horizontal-alignment: left;
-                    }
+                    Eyebrow { text: @tr("INSIGHTS"); }
 
                     BoxedList {
                         for row[idx] in root.stat-insights : VerticalLayout {
                             spacing: 0;
 
-                            if idx > 0 : Rectangle {
-                                height: 1px;
-                                background: MaterialPalette.outline-variant;
-                            }
+                            if idx > 0 : HorizontalDivider {}
 
                             HorizontalLayout {
                                 padding-left: 16px;
@@ -4597,12 +4359,8 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Period toggle + chart card (S-5a). Mirrors
-                // GTK's `period_toggle_group` + chart_card at
-                // `meditate-gtk/data/ui/stats_view.blp:143`.
-                // The bar plot is declarative here (one bottom-
-                // anchored Rectangle per bar) rather than
-                // Cairo-painted; the line variant is S-5b.
+                // Period toggle and chart card (GTK's
+                // `period_toggle_group` and chart_card in `stats_view.blp`).
                 VerticalLayout {
                     spacing: 12px;
 
@@ -4632,14 +4390,10 @@ export component MainWindow inherits Window {
                                 spacing: 8px;
                                 alignment: stretch;
 
-                                Text {
+                                Eyebrow {
                                     text: root.stat-chart-unit;
-                                    font-size: 11px;
-                                    font-weight: 700;
-                                    color: MaterialPalette.on-surface-variant;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
-                                    horizontal-alignment: left;
                                 }
                                 SegmentedButton {
                                     current-index <=> root.stat-chart-kind;
@@ -4819,7 +4573,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // By-label breakdown (S-4). Eyebrow + boxed
+                // By-label breakdown. Eyebrow + boxed
                 // list, hidden entirely when no session is
                 // labelled — mirrors GTK's
                 // `label_totals_section` visibility gate at
@@ -4827,22 +4581,13 @@ export component MainWindow inherits Window {
                 if root.stat-label-totals.length > 0 : VerticalLayout {
                     spacing: 8px;
 
-                    Text {
-                        text: @tr("BY LABEL");
-                        font-size: 11px;
-                        font-weight: 700;
-                        color: MaterialPalette.on-surface-variant;
-                        horizontal-alignment: left;
-                    }
+                    Eyebrow { text: @tr("BY LABEL"); }
 
                     BoxedList {
                         for row[idx] in root.stat-label-totals : VerticalLayout {
                             spacing: 0;
 
-                            if idx > 0 : Rectangle {
-                                height: 1px;
-                                background: MaterialPalette.outline-variant;
-                            }
+                            if idx > 0 : HorizontalDivider {}
 
                             HorizontalLayout {
                                 padding-left: 16px;
@@ -4878,15 +4623,9 @@ export component MainWindow inherits Window {
     }
 
     // ── Edit-Session overlay (slides over the Log page) ─────────
-    // Mirrors GTK's `show_session_dialog` at
-    // `meditate-gtk/src/log/imp.rs:762`. L-4a ships note-only —
-    // the Duration / Start time / Label sections come in L-4b /
-    // L-4c / L-4d. Declared AFTER the Log page Rectangle so the
-    // sliding overlay draws on TOP of the feed (Slint's later
-    // children render above earlier ones), not behind it. Header
-    // layout matches the dialog's `adw::HeaderBar` (Cancel left,
-    // title centre, Save right); background mirrors the Setup /
-    // Log surface so a partial slide doesn't show through.
+    // GTK's `show_session_dialog` in `log/imp.rs`. Declared after
+    // the Log page so it draws over the feed. The header is the
+    // dialog's (Cancel, title, Save).
     Rectangle {
         visible: root.nav-page == 2;
         x: parent.width - root.edit-session-offset;
@@ -4939,16 +4678,8 @@ export component MainWindow inherits Window {
                 action => { root.edit-save-tap(); }
             }
 
-            // Duration row (L-4b). Deviation from GTK's inline
-            // AdwSpinRows: Android mirrors the Setup-screen
-            // pattern — a single tap-to-open `DurationRow` that
-            // reuses the existing `duration-dialog` (two
-            // VerticalSpinBoxes + Cancel/Set). On tap, Rust
-            // seeds dialog-hours / dialog-minutes from the
-            // current edit-duration-* and flips
-            // `modal` to the Duration dialog; its Set handler
-            // branches on `edit-session-page` to write back to
-            // edit-duration-* instead of setup-*.
+            // Duration: one row that opens the Duration dialog (GTK has
+            // two inline spin rows), seeded from `edit-duration-*`.
             BoxedList {
                 DurationRow {
                     label: @tr("Duration");
@@ -4962,13 +4693,9 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Start time group (L-4c). Two rows reusing
-            // `DurationRow`'s shape (label + value + chevron):
-            // Date opens Material's `DatePickerPopup`, Time opens
-            // `TimePickerPopup`. Mirrors GTK's "Start time"
-            // PreferencesGroup at `log/imp.rs:959` (Date row +
-            // Hour SpinRow + Minute SpinRow); the Material popups
-            // collapse Hour/Minute into a single picker.
+            // Start time: Date opens Material's DatePickerPopup, Time
+            // its TimePickerPopup (GTK's Date row and two spin rows
+            // in `log/imp.rs`).
             BoxedList {
                 DurationRow {
                     label: @tr("Date");
@@ -4980,10 +4707,7 @@ export component MainWindow inherits Window {
                         date-popup.show();
                     }
                 }
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 DurationRow {
                     label: @tr("Time");
                     value-text: root.render-time(root.edit-start-time.hour, root.edit-start-time.minute);
@@ -4994,23 +4718,9 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Label group (L-4d). Master SwitchRow + (when on) a
-            // chooser row showing the current selection. Mirrors
-            // GTK's `adw::ExpanderRow` with show_enable_switch +
-            // inner "Selected" sub-row at `log/imp.rs:874`. Tap on
-            // the chooser row pushes the existing labels-page
-            // overlay; Rust uses `label-target = edit` to route the
-            // pick back to `edit-label-*`.
-            // Reuses the proven `ExpanderRow` (same component the
-            // Setup screen's Label expander uses) rather than a
-            // SwitchRow + `if`-gated sub-rows. The body is always
-            // rendered and its height animates 0 to the row's height with
-            // `clip` — Slint won't reactively re-render an
-            // `if`-gated child injected through a sub-component's
-            // `@children` (BoxedList), which is why the chooser
-            // sub-row never appeared on toggle. Mirrors GTK's
-            // AdwExpanderRow + the Setup-screen usage at
-            // `main.slint:1434`.
+            // Label: GTK's `adw::ExpanderRow` with its "Selected" row
+            // (`log/imp.rs`); the row opens the labels page, which
+            // writes the pick back through `label-target = edit`.
             BoxedList {
                 ExpanderRow {
                     title: @tr("Label");
@@ -5085,18 +4795,10 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ── Top AppBar — title + Preferences trigger ────────────────
-    // Pinned at y=0 on the base pages (Setup, Log). Hidden when
-    // any overlay (Running / Done / Labels) is up — those
-    // destinations are full-window and don't need the app
-    // chrome. Trailing `Icons.menu` is a placeholder for the
-    // future Preferences page (phase 7 work).
-    //
-    // The outer Rectangle reserves `status-bar-inset` of vertical
-    // space above the AppBar so the notch / system clock /
-    // battery icons don't crash into the title or Preferences
-    // button. Background extends behind that zone too (surface
-    // colour) so the status bar reads against a matching tint.
+    // ── Top AppBar: title, sync status, Log actions, menu ───────
+    // On the base pages (Setup, Log, Stats). The outer Rectangle
+    // reserves `status-bar-inset` above it in the surface colour,
+    // so the status bar reads against it.
     Rectangle {
         visible: !root.running-page && !root.edit-session-page;
         x: 0;
@@ -5190,6 +4892,7 @@ export component MainWindow inherits Window {
                     alignment: center;
                     IconButton {
                         icon: @image-url("assets/add.svg");
+                        tooltip: @tr("Add Session");
                         clicked => { root.log-add-tap(); }
                     }
                 }
@@ -5197,6 +4900,7 @@ export component MainWindow inherits Window {
                     alignment: center;
                     IconButton {
                         icon: @image-url("assets/filter.svg");
+                        tooltip: @tr("Filter Sessions");
                         clicked => { root.log-filter-tap(); }
                     }
                 }
@@ -5204,6 +4908,7 @@ export component MainWindow inherits Window {
                     alignment: center;
                     IconButton {
                         icon: Icons.menu;
+                        tooltip: @tr("Main Menu");
                         clicked => { root.preferences-tap(); }
                     }
                 }
@@ -5211,39 +4916,10 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ── Undo snackbar — Material 3 analogue of GTK's adw::Toast ─
-    // Visible only while a delete is pending; Rust toggles
-    // `snackbar-visible` true on delete-tap, sets a 5 s timer,
-    // and toggles back to false from either the timer firing
-    // (commit deletes) or the Undo tap (restore hidden cards).
-    // The text is the rendered "N sessions deleted" string,
-    // formatted in Rust.
-    //
-    // Visual recipe matches `material-1.0/ui/components/
-    // snack_bar.slint`: inverse-surface background, 4 px radius,
-    // 344 px max width, level-3 elevation (simulated with a
-    // single drop shadow since composing `Elevation` inside an
-    // `if` block is awkward), 16 px / 10 px padding, inverse text
-    // colour, inline TextButton with `inverse: true` so the
-    // accent reads on the dark surface.
-    //
-    // Parking position: above the NavigationBar by 12 px, with
-    // the bottom-bar-inset under it so the snackbar sits clear of
-    // the gesture hint when the NavigationBar is hidden during an
-    // overlay (though we currently only show the snackbar on the
-    // Log page, which always has the NavigationBar visible).
-    // NOTE: the snackbar ELEMENT is declared later (just before
-    // the import dialog) so it z-stacks ABOVE the full-screen
-    // Guided Manage Files page — GM-F4 keeps that chooser open
-    // while showing the delete-Undo snackbar (GTK's in-page
-    // ToastOverlay equivalent). Declaration order = z-order;
-    // declaring it here left it hidden behind the chooser.
-
     // ── Bottom NavigationBar — visible on base pages only ───────
-    // Pinned at y = parent.height - nav-bar-height. Hidden
-    // during full-window overlays (Running / Done / Labels) so
-    // the user can't accidentally nav-switch mid-session or
-    // mid-edit. Selecting an item updates `nav-page` (in-out)
+    // Pinned at y = parent.height - nav-bar-height. Hidden on the
+    // running page and Edit Session, so no tab switch happens
+    // mid-session or mid-edit. Selecting an item updates `nav-page` (in-out)
     // and fires `nav-changed` so Rust can refresh per-page
     // state (e.g. reload the Log feed when entering it).
     Rectangle {
@@ -5298,7 +4974,7 @@ export component MainWindow inherits Window {
     // and AppBar buttons stayed tappable under an open modal and
     // could strand it over another page. Both now live here, after
     // the app chrome, so the scrim really is modal.
-    // ── Filter sheet (L-5) ──────────────────────────────────────
+    // ── Filter sheet ──────────────────────────────────────
     // Modal overlay over the Log feed. Has Notes SwitchRow +
     // Label DropDownMenu; same scrim-tap-dismiss + card-tap-stop
     // pattern as the other modal dialogs.
@@ -5320,14 +4996,8 @@ export component MainWindow inherits Window {
         title: @tr("Filter Sessions");
         cancel => { root.filter-sheet-open = false; }
 
-        // Has Notes toggle — mirrors GTK's
-        // `Adw.SwitchRow filter_notes_row { title:
-        // _("Has Notes"); }` at
-        // `meditate-gtk/data/ui/window.blp:102`. Instant
-        // apply: flipping the switch fires
-        // `filter-notes-toggled`, Rust reloads page 0
-        // with the new filter and closes the sheet (the
-        // Label chooser row lands in L-5c).
+        // Has Notes (GTK's `filter_notes_row` in `window.blp`):
+        // flipping it reloads the feed and closes the sheet.
         BoxedList {
             SwitchRow {
                 title: @tr("Has Notes");
@@ -5404,10 +5074,7 @@ export component MainWindow inherits Window {
                     toggled(value) => { root.stopwatch-toggled(value); }
                 }
 
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
 
                 if root.setup-mode != 1 : DurationRow {
                     value-text: root.duration-text;
@@ -5415,10 +5082,7 @@ export component MainWindow inherits Window {
                     tapped => { root.duration-tap(); }
                 }
 
-                if root.setup-mode != 1 : Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                if root.setup-mode != 1 : HorizontalDivider {}
 
                 // Label expander — mirrors `setup_label_enabled_row`.
                 // Master switch toggles per-mode label tagging;
@@ -5433,10 +5097,7 @@ export component MainWindow inherits Window {
                     body-tapped => { root.label-tap(); }
                 }
 
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
 
                 // Auto-Finish: greyed out where the session has no end (a
                 // guided file always has one).
@@ -5448,10 +5109,7 @@ export component MainWindow inherits Window {
                     toggled(value) => { root.auto-finish-toggled(value); }
                 }
 
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
 
                 // Keep Screen Awake — mirrors GTK's
                 // `keep_screen_awake_row`, in every mode.
@@ -5523,10 +5181,7 @@ export component MainWindow inherits Window {
 
                 // 1 px divider — mirrors GTK's `Adw.PreferencesGroup`
                 // row separator. Each hidden row hides its divider.
-                if root.setup-mode != 2 : Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                if root.setup-mode != 2 : HorizontalDivider {}
 
                 // Starting Bell — an ExpanderGroup so its
                 // body can hold the Bell Sound row AND the
@@ -5558,10 +5213,7 @@ export component MainWindow inherits Window {
                         volume-stop-tap => { root.bell-volume-stop-tap(); }
                     }
 
-                    Rectangle {
-                        height: 1px;
-                        background: MaterialPalette.outline-variant;
-                    }
+                    HorizontalDivider {}
 
                     // Nested Preparation Time expander —
                     // child of Starting Bell, mirroring GTK.
@@ -5576,10 +5228,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if root.setup-mode == 0 : Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                if root.setup-mode == 0 : HorizontalDivider {}
 
                 // Interval Bells — between Starting and End
                 // Bell, mirroring GTK's group order
@@ -5595,10 +5244,7 @@ export component MainWindow inherits Window {
                     body-tapped => { root.manage-bells-tap(); }
                 }
 
-                if root.setup-mode == 0 : Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                if root.setup-mode == 0 : HorizontalDivider {}
 
                 // End Bell — an ExpanderGroup (was a single-
                 // body ExpanderRow) so it can hold Type +
@@ -5635,21 +5281,10 @@ export component MainWindow inherits Window {
             if root.setup-mode == 2 : VerticalLayout {
                 spacing: 8px;
 
-                // Box Breath cues (B-7) — mirrors GTK's
-                // `boxbreath_phase_section` PreferencesGroup
-                // (`timer_view.blp:570`): a master "Cues during
-                // phases" expander wrapping the four phase cue
-                // expanders. Cue firing itself is already wired
-                // (B-6 feeds box_breath_cues_from_db into the
-                // session; dispatch_effects routes its
-                // `Effect::Fire`) — this is the config surface.
-                Text {
-                    text: @tr("Box Breath cues");
-                    font-size: 14px;
-                    font-weight: 700;
-                    color: MaterialPalette.primary;
-                    horizontal-alignment: left;
-                }
+                // Box Breath cues (GTK's `boxbreath_phase_section` in
+                // `timer_view.blp`): a master expander round the four
+                // phases' cue expanders.
+                SectionHeading { text: @tr("Box Breath cues"); }
 
                 BoxedList {
                     ExpanderGroup {
@@ -5659,10 +5294,7 @@ export component MainWindow inherits Window {
                         toggled(v) => { root.boxbreath-cues-toggled(v); }
 
                         for phase[i] in root.bb-phases : VerticalLayout {
-                            if i > 0 : Rectangle {
-                                height: 1px;
-                                background: MaterialPalette.outline-variant;
-                            }
+                            if i > 0 : HorizontalDivider {}
                             ExpanderGroup {
                                 title: root.bb-phase-titles[i];
                                 active <=> phase.active;
@@ -5706,13 +5338,9 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ── Interval Bells library (overlay, B-5c-1) ────────────────
-    // Slide-in list of the configured interval bells, opened
-    // from the Bells group's "Manage Bells" row. Read-only here
-    // (add / edit / delete are B-5c-2/3). Same slide + header
-    // shape as the labels / bell-sound choosers; declared after
-    // them so it z-stacks above the chrome (declare-overlays-
-    // last rule). Mirrors GTK's `push_bells_page`.
+    // ── Interval Bells list (overlay) ───────────────────────────
+    // Opened from the Bells group's Manage Bells row; declared after
+    // the choosers so it covers the chrome. GTK's `push_bells_page`.
     Rectangle {
         x: parent.width - root.interval-bells-offset;
         width: parent.width;
@@ -5744,119 +5372,37 @@ export component MainWindow inherits Window {
             }
 
             BoxedList {
-                // Synthetic "Create interval bell…" row — always
-                // first, mirrors the labels chooser's create row
-                // + GTK's `build_create_row` (`bells.rs:149`).
-                Rectangle {
-                    height: 56px;
-                    background: ib-create-touch.has-hover
-                        ? MaterialPalette.surface-container-high
-                        : transparent;
-
-                    ib-create-touch := TouchArea {
-                        clicked => { root.create-interval-bell-tap(); }
-                    }
-
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 12px;
-                        alignment: stretch;
-
-                        Text {
-                            text: @tr("Create interval bell…");
-                            font-size: 16px;
-                            color: MaterialPalette.on-surface;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        Text {
-                            text: "+";
-                            font-size: 22px;
-                            color: MaterialPalette.on-surface-variant;
-                            vertical-alignment: center;
-                        }
-                    }
+                CreateRow {
+                    text: @tr("Create interval bell");
+                    tapped => { root.create-interval-bell-tap(); }
                 }
 
                 for item[idx] in root.interval-bell-items : VerticalLayout {
                     spacing: 0;
 
-                    Rectangle {
-                        height: 1px;
-                        background: MaterialPalette.outline-variant;
-                    }
+                    HorizontalDivider {}
 
-                    Rectangle {
-                        height: ib-row.height;
-                        background: ib-row-touch.has-hover
-                            ? MaterialPalette.surface-container-high
-                            : transparent;
-
-                        // Row tap → edit. Declared BEFORE the
-                        // HorizontalLayout so the trash
-                        // IconButton's own click claims the
-                        // delete hit-area and the rest of the row
-                        // falls through here (same pattern as the
-                        // Log card tap-vs-trash split).
-                        ib-row-touch := TouchArea {
-                            clicked => { root.interval-bell-edit(item.uuid); }
-                        }
-
-                        ib-row := ListRow {
+                    // A tap opens the editor; the switch and Delete take their own.
+                    ib-row := SwitchRow {
                             end-padding: 8px;
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
+                            tappable: true;
+                            name: item.title;
+                            tapped => { root.interval-bell-edit(item.uuid); }
+                            title: item.title;
+                            subtitle: item.sound;
+                            checked: item.enabled;
+                            enabled: item.sensitive;
+                            toggled(value) => { root.interval-bell-toggled(item.uuid, value); }
 
-                                WrapText {
-                                    text: item.title;
-                                    font-size: 16px;
-                                    color: item.sensitive
-                                        ? MaterialPalette.on-surface
-                                        : MaterialPalette.on-surface-variant;
-                                }
-                                if item.sound != "" : WrapText {
-                                    text: item.sound;
-                                    font-size: 12px;
-                                    color: MaterialPalette.on-surface-variant;
-                                }
-                            }
-                            // Per-row on/off, like GTK's row switch.
-                            // Fixed box like the other switches: in the
-                            // row's layout a bare Switch stretched wide.
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 52px;
-                                    height: 32px;
-                                    Switch {
-                                        min-width: 52px;
-                                        min-height: 32px;
-                                        checked: item.enabled;
-                                        enabled: item.sensitive;
-                                        checked-state-changed(value) => {
-                                            root.interval-bell-toggled(item.uuid, value);
-                                        }
-                                    }
-                                }
-                            }
-                            // Per-row delete — trash, error-tinted
-                            // (mirrors GTK's destructive delete on
-                            // each bell row).
-                            VerticalLayout {
-                                alignment: center;
-                                IconButton {
-                                    icon: @image-url("assets/delete.svg");
-                                    has-error: true;
-                                    clicked => {
-                                        root.interval-bell-delete-uuid = item.uuid;
-                                        root.modal = Modal.interval-bell-delete;
-                                    }
+                            // GTK's destructive delete on each bell row.
+                            LibraryButtons {
+                                has-delete: true;
+                                delete => {
+                                    root.interval-bell-delete-uuid = item.uuid;
+                                    root.modal = Modal.interval-bell-delete;
                                 }
                             }
                         }
-                    }
                 }
             }
         }
@@ -6244,143 +5790,24 @@ export component MainWindow inherits Window {
                 back => { root.labels-back(); }
             }
 
-            // Label list inside a BoxedList — same boxed look as
-            // the Session group, so the chooser feels consistent.
-            // Each iteration emits an optional 1 px hair-line
-            // divider above the row (skipped for the first row),
-            // mirroring the divider pattern between Cues /
-            // Stopwatch / Duration / Label / Keep Awake in the
-            // Session group.
+            // The labels in one boxed list, under the create row.
             BoxedList {
-                // Synthetic "Create new label…" row — mirrors the
-                // top row that `rebuild_chooser_rows` adds in the
-                // GTK shell (`labels.rs:107-139`). Always present
-                // (no DB query needed) so the create-flow is one
-                // tap away on first launch when no user labels
-                // exist yet.
-                Rectangle {
-                    height: 56px;
-                    background: create-touch.has-hover
-                        ? MaterialPalette.surface-container-high
-                        : transparent;
-
-                    create-touch := TouchArea {
-                        clicked => { root.create-label-tap(); }
-                    }
-
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 12px;
-                        alignment: stretch;
-
-                        Text {
-                            text: @tr("Create new label…");
-                            font-size: 16px;
-                            color: MaterialPalette.on-surface;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        // Plus glyph — GTK uses `list-add-symbolic`;
-                        // Material's bundled Icons set has no add
-                        // SVG, so we render the ASCII "+" (always
-                        // rasterises, no font-coverage risk).
-                        Text {
-                            text: "+";
-                            font-size: 22px;
-                            color: MaterialPalette.on-surface-variant;
-                            vertical-alignment: center;
-                        }
-                    }
+                CreateRow {
+                    text: @tr("Create new label");
+                    tapped => { root.create-label-tap(); }
                 }
 
-                // Divider separating the Create row from the
-                // first label row.
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
-
-                for item[idx] in root.label-items : VerticalLayout {
-                    spacing: 0;
-
-                    if idx > 0 : Rectangle {
-                        height: 1px;
-                        background: MaterialPalette.outline-variant;
-                    }
-
-                    Rectangle {
-                        // Grows when a long name wraps (like GTK's rows).
-                        height: max(56px, label-row-layout.preferred-height);
-                        background: row-touch.has-hover
-                            ? MaterialPalette.surface-container-high
-                            : transparent;
-
-                        row-touch := TouchArea {
-                            clicked => { root.label-picked(item.id); }
-                        }
-
-                        label-row-layout := HorizontalLayout {
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 12px;
-                            alignment: stretch;
-
-                            WrapText {
-                                text: item.name;
-                                font-size: 16px;
-                                color: MaterialPalette.on-surface;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            // Check-mark suffix on the currently-
-                            // selected row — mirrors GTK's
-                            // `object-select-symbolic` indicator.
-                            // GTK adds this suffix BEFORE the rename
-                            // + delete buttons (labels.rs:171 vs
-                            // 174-175), so visually it lands to
-                            // their left. VerticalLayout centers
-                            // the image inside the 56-px row.
-                            if item.selected : VerticalLayout {
-                                alignment: center;
-                                Image {
-                                    source: Icons.check;
-                                    colorize: MaterialPalette.primary;
-                                    width: 20px;
-                                    height: 20px;
-                                }
-                            }
-                            // Rename pencil button — mirrors GTK's
-                            // `add_rename_button` (labels.rs:187).
-                            // VerticalLayout centers the 40 px
-                            // IconButton in the 56 px row.
-                            VerticalLayout {
-                                alignment: center;
-                                IconButton {
-                                    icon: Icons.edit;
-                                    clicked => { root.rename-label-tap(item.id); }
-                                }
-                            }
-                            // Delete X button — mirrors GTK's
-                            // `add_delete_button` (labels.rs:209)
-                            // which uses a `user-trash-symbolic`
-                            // tinted with `.destructive-action`.
-                            // Janek picked the X glyph for Android;
-                            // Icons.close gives us the SVG and
-                            // `has-error: true` colorises it with
-                            // the Material error palette so the
-                            // destructive intent reads at a glance.
-                            VerticalLayout {
-                                alignment: center;
-                                IconButton {
-                                    icon: Icons.close;
-                                    has-error: true;
-                                    clicked => { root.delete-label-tap(item.id); }
-                                }
-                            }
-                        }
+                // The X for Delete is Janek's pick for Android.
+                for item in root.label-items : LibraryRow {
+                    title: item.name;
+                    selected: item.selected;
+                    tapped => { root.label-picked(item.id); }
+                    LibraryButtons {
+                        edit-tooltip: @tr("Rename");
+                        has-delete: true;
+                        delete-icon: Icons.close;
+                        edit => { root.rename-label-tap(item.id); }
+                        delete => { root.delete-label-tap(item.id); }
                     }
                 }
             }
@@ -6388,13 +5815,9 @@ export component MainWindow inherits Window {
         } // Flickable (lab-scroll)
     }
 
-    // ── Interval-bell editor (overlay, B-5c-2) ──────────────────
-    // Slide-in create/edit form opened from the library page's
-    // "Create interval bell…" row. Sound-only (Kind / Minutes /
-    // Jitter / Bell Sound) — Type + Pattern fold in with B-2.
-    // Declared after the library page so it z-stacks above it
-    // (declare-overlays-last rule). Mirrors GTK's bell editor
-    // `push_bell_editor` (`meditate-gtk/src/bells.rs:440`).
+    // ── Interval-bell editor (overlay) ──────────────────────────
+    // Create and edit, opened from the list. Declared after the list
+    // so it covers it. GTK's `push_bell_editor` (`bells.rs`).
     Rectangle {
         x: parent.width - root.interval-editor-offset;
         width: parent.width;
@@ -6446,10 +5869,8 @@ export component MainWindow inherits Window {
             // Jitter SpinRows, Type toggle row, Sound / Pattern
             // rows). Regular surface (NOT the container-low "child"
             // shade) since this group isn't nested inside another
-            // row here. Conditional rows (Jitter, Sound, Pattern)
-            // collapse via the reveal scaffold — an `if`-gated
-            // child inside a BoxedList doesn't reactively
-            // re-render, so `if` can't be used here.
+            // row here. The rows that depend on the Kind or Type
+            // (Jitter, Step, Sound, Volume, Pattern) slide in and out.
             BoxedList {
                 // A dropdown like GTK's ComboRow: as a toggle the
                 // longer translations clipped the third option.
@@ -6469,10 +5890,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 time-stepper := StepperRow {
                     // The log's "Time" is a time of day; this one is a duration.
                     label: @tr("Bell time" => "Time");
@@ -6505,10 +5923,7 @@ export component MainWindow inherits Window {
                     max-value: root.ie-offset-range[root.ie-step-unit * 2 + 1];
                 }
 
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 SignalBody {
                     child-shade: false;
                     signal-mode <=> root.ie-signal-mode;
@@ -6531,12 +5946,9 @@ export component MainWindow inherits Window {
         } // Flickable (ie-scroll)
     }
 
-    // ── Bell-sound chooser (overlay, B-5a) ──────────────────────
-    // Same slide-in shape as the labels chooser; opened from the
-    // Setup Bells group's Starting/End "Bell Sound" body rows.
-    // Select-only (tap a row → pick + back); per-row Play/Stop
-    // preview lands in B-4. Declared after the labels chooser so
-    // it z-stacks above the Setup screen it slides over.
+    // ── Bell-sound chooser (overlay) ────────────────────────────
+    // Opened from a bell's Sound row: a tap picks and goes back.
+    // Declared after the labels chooser so it covers Setup.
     Rectangle {
         x: parent.width - root.bell-chooser-offset;
         width: parent.width;
@@ -6567,122 +5979,23 @@ export component MainWindow inherits Window {
             }
 
             BoxedList {
-                // Import sound… (BI) — SAF pick → name dialog →
-                // Opus-in-Ogg transcode → bell_sounds row in the
-                // chooser's current category. Mirrors GTK's
-                // import row in the sound chooser.
-                Rectangle {
-                    height: 56px;
-                    background: bell-import-touch.has-hover
-                        ? MaterialPalette.surface-container-high
-                        : transparent;
-                    bell-import-touch := TouchArea {
-                        clicked => { root.bell-import-tap(); }
-                    }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 12px;
-                        alignment: stretch;
-                        Text {
-                            text: @tr("Import sound…");
-                            font-size: 16px;
-                            color: MaterialPalette.primary;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        Text {
-                            text: "+";
-                            font-size: 22px;
-                            color: MaterialPalette.primary;
-                            vertical-alignment: center;
-                        }
-                    }
+                CreateRow {
+                    text: @tr("Import sound");
+                    tapped => { root.bell-import-tap(); }
                 }
 
-                for item[idx] in root.bell-chooser-items : VerticalLayout {
-                    spacing: 0;
-
-                    Rectangle {
-                        height: 1px;
-                        background: MaterialPalette.outline-variant;
-                    }
-
-                    Rectangle {
-                        // Grows when a long name wraps (like GTK's rows).
-                        height: max(56px, bell-row-layout.preferred-height);
-                        background: bell-row-touch.has-hover
-                            ? MaterialPalette.surface-container-high
-                            : transparent;
-
-                        bell-row-touch := TouchArea {
-                            clicked => { root.bell-chooser-pick(item.uuid); }
-                        }
-
-                        bell-row-layout := HorizontalLayout {
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 12px;
-                            alignment: stretch;
-
-                            WrapText {
-                                text: item.name;
-                                font-size: 16px;
-                                color: MaterialPalette.on-surface;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-
-                            // Fixed check slot before the buttons —
-                            // same layout as the pattern chooser
-                            // (B-4 mirrors B-2b): always present so
-                            // it can't land behind the buttons.
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 20px;
-                                    height: 20px;
-                                    Image {
-                                        source: Icons.check;
-                                        colorize: MaterialPalette.primary;
-                                        width: 20px;
-                                        height: 20px;
-                                        visible: item.selected;
-                                    }
-                                }
-                            }
-
-                            // Play / Rename / Delete suffix, icons in
-                            // GTK's order (#145). `bell-preview-uuid` is
-                            // the single sounding uuid (PreviewToggle
-                            // keeps it exclusive); Delete on custom rows only.
-                            HorizontalLayout {
-                                spacing: 0px;
-                                alignment: center;
-                                IconButton {
-                                    icon: root.bell-preview-uuid == item.uuid
-                                        ? @image-url("assets/pause.svg")
-                                        : @image-url("assets/play.svg");
-                                    tooltip: root.bell-preview-uuid == item.uuid ? @tr("Stop") : @tr("Play");
-                                    clicked => { root.bell-preview-toggle(item.uuid); }
-                                }
-                                IconButton {
-                                    icon: Icons.edit;
-                                    clicked => {
-                                        root.bell-rename-tap(item.uuid, item.name);
-                                    }
-                                }
-                                if item.deletable : IconButton {
-                                    icon: @image-url("assets/delete.svg");
-                                    has_error: true;
-                                    clicked => {
-                                        root.bell-delete-tap(item.uuid, item.name);
-                                    }
-                                }
-                            }
-                        }
+                for item in root.bell-chooser-items : LibraryRow {
+                    title: item.name;
+                    selected: item.selected;
+                    tapped => { root.bell-chooser-pick(item.uuid); }
+                    LibraryButtons {
+                        has-preview: true;
+                        previewing: root.bell-preview-uuid == item.uuid;
+                        edit-tooltip: @tr("Rename");
+                        has-delete: item.deletable;
+                        preview => { root.bell-preview-toggle(item.uuid); }
+                        edit => { root.bell-rename-tap(item.uuid, item.name); }
+                        delete => { root.bell-delete-tap(item.uuid, item.name); }
                     }
                 }
             }
@@ -6690,13 +6003,9 @@ export component MainWindow inherits Window {
         } // Flickable (bc-scroll)
     }
 
-    // ── Vibration-pattern chooser (overlay, B-2b) ───────────────
-    // Same slide-in shape as the bell-sound chooser, but every row
-    // carries a Play/Stop button that previews the pattern through
-    // the B-2a waveform JNI (`PreviewToggle` arbitrates which one
-    // is buzzing). Declared after the bell-sound chooser so it
-    // z-stacks above the Setup screen it slides over (declare-
-    // overlays-last z-order rule).
+    // ── Vibration-pattern chooser (overlay) ─────────────────────
+    // Like the sound chooser, each row previews its pattern.
+    // Declared after the sound chooser so it covers Setup.
     Rectangle {
         x: parent.width - root.pattern-chooser-offset;
         width: parent.width;
@@ -6727,121 +6036,24 @@ export component MainWindow inherits Window {
             }
 
             BoxedList {
-                // Synthetic "Create pattern" row (mirrors the
-                // preset chooser's create row) → opens the curve
-                // editor in create mode.
-                Rectangle {
-                    height: 56px;
-                    background: pat-create-touch.has-hover
-                        ? MaterialPalette.surface-container-high
-                        : transparent;
-                    pat-create-touch := TouchArea {
-                        clicked => { root.pattern-create-tap(); }
-                    }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        alignment: start;
-                        VerticalLayout {
-                            alignment: center;
-                            Text {
-                                text: @tr("Create pattern");
-                                font-size: 16px;
-                                color: MaterialPalette.primary;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
+                CreateRow {
+                    text: @tr("Create pattern");
+                    tapped => { root.pattern-create-tap(); }
                 }
 
-                for item[idx] in root.pattern-chooser-items : VerticalLayout {
-                    spacing: 0;
-
-                    // Separator above every row (there is always
-                    // the Create row above the first pattern now).
-                    Rectangle {
-                        height: 1px;
-                        background: MaterialPalette.outline-variant;
-                    }
-
-                    Rectangle {
-                        // Grows when a long name wraps (like GTK's rows).
-                        height: max(56px, pat-row-layout.preferred-height);
-                        background: pat-row-touch.has-hover
-                            ? MaterialPalette.surface-container-high
-                            : transparent;
-
-                        pat-row-touch := TouchArea {
-                            clicked => { root.pattern-chooser-pick(item.uuid); }
-                        }
-
-                        pat-row-layout := HorizontalLayout {
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 12px;
-                            alignment: stretch;
-
-                            WrapText {
-                                text: item.name;
-                                font-size: 16px;
-                                color: MaterialPalette.on-surface;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-
-                            // Check slot — fixed width, always
-                            // present (Image just toggles visible)
-                            // so it can't be occluded by / land
-                            // behind the buttons the way a bare
-                            // `if`-gated element inside this `for`
-                            // did. Declared before the buttons so the
-                            // tick sits in front of (left of) them.
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 20px;
-                                    height: 20px;
-                                    Image {
-                                        source: Icons.check;
-                                        colorize: MaterialPalette.primary;
-                                        width: 20px;
-                                        height: 20px;
-                                        visible: item.selected;
-                                    }
-                                }
-                            }
-
-                            // Play / Edit / Delete, icons in GTK's order
-                            // (#145). `pattern-preview-uuid` is the single
-                            // buzzing uuid (PreviewToggle keeps it
-                            // exclusive); Edit opens the curve editor
-                            // (bundled ones open a copy; Rust decides);
-                            // Delete on your own patterns only.
-                            HorizontalLayout {
-                                spacing: 0px;
-                                alignment: center;
-                                horizontal-stretch: 0;
-                                IconButton {
-                                    icon: root.pattern-preview-uuid == item.uuid
-                                        ? @image-url("assets/pause.svg")
-                                        : @image-url("assets/play.svg");
-                                    tooltip: root.pattern-preview-uuid == item.uuid ? @tr("Stop") : @tr("Play");
-                                    clicked => { root.pattern-preview-toggle(item.uuid); }
-                                }
-                                IconButton {
-                                    icon: Icons.edit;
-                                    tooltip: @tr("Edit");
-                                    clicked => { root.pattern-edit(item.uuid); }
-                                }
-                                if item.deletable : IconButton {
-                                    icon: @image-url("assets/delete.svg");
-                                    has_error: true;
-                                    clicked => { root.pattern-delete-tap(item.uuid); }
-                                }
-                            }
-                        }
+                // Edit opens the curve editor (a bundled pattern opens a copy).
+                for item in root.pattern-chooser-items : LibraryRow {
+                    title: item.name;
+                    selected: item.selected;
+                    tapped => { root.pattern-chooser-pick(item.uuid); }
+                    LibraryButtons {
+                        has-preview: true;
+                        previewing: root.pattern-preview-uuid == item.uuid;
+                        edit-tooltip: @tr("Edit");
+                        has-delete: item.deletable;
+                        preview => { root.pattern-preview-toggle(item.uuid); }
+                        edit => { root.pattern-edit(item.uuid); }
+                        delete => { root.pattern-delete-tap(item.uuid); }
                     }
                 }
             }
@@ -6849,13 +6061,9 @@ export component MainWindow inherits Window {
         } // Flickable (pc-scroll)
     }
 
-    // ── Vibration-pattern curve editor (overlay, Phase 6) ───────
-    // The Android analogue of GTK's `push_pattern_editor`. Opened
-    // from the pattern chooser (Create row / per-row Edit), so it
-    // is declared AFTER that chooser to z-stack above it
-    // (declare-overlays-last rule). V-2 is the static scaffold —
-    // name + Shape steppers + Bar/Line toggle + Preview; the
-    // draggable curve fills the chart card in V-3.
+    // ── Vibration-pattern editor (overlay) ──────────────────────
+    // GTK's `push_pattern_editor`, opened from the pattern chooser
+    // and declared after it so it covers it.
     Rectangle {
         x: parent.width - root.vibration-editor-offset;
         width: parent.width;
@@ -6951,23 +6159,16 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
-                // Duration in tenths of a second (5..=100 ⇒
-                // 0.5..=10.0 s). Rust reacts to the change to
-                // recompute the Points cap (V-4 wiring).
+                HorizontalDivider {}
+                // Duration in tenths of a second (0.5 to 10.0 s); Rust
+                // recomputes the Points cap when it changes.
                 ve-duration-stepper := StepperRow {
                     label: @tr("Duration (0.1 s)");
                     value <=> root.ve-duration-tenths;
                     min-value: 5;
                     max-value: 100;
                 }
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 ve-points-stepper := StepperRow {
                     label: @tr("Points");
                     value <=> root.ve-points;
@@ -6978,10 +6179,7 @@ export component MainWindow inherits Window {
                 // Bar / Line toggle — hidden on no-amplitude-
                 // control devices; an edited pattern keeps its stored
                 // kind there, a new one starts as Bar.
-                if !root.ve-binary : Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                if !root.ve-binary : HorizontalDivider {}
                 if !root.ve-binary : CuesRow {
                     title: @tr("Chart");
                     labels: [@tr("Bar"), @tr("Line")];
@@ -6989,10 +6187,7 @@ export component MainWindow inherits Window {
                     changed(idx) => { root.ve-kind-changed(idx); }
                 }
 
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 // Preview the unsaved pattern (separate slot from
                 // the chooser's per-row preview).
                 Rectangle {
@@ -7022,12 +6217,10 @@ export component MainWindow inherits Window {
             }
             } // Flickable (ve-top)
 
-            // Chart card — interactive curve (V-3). Rust builds
-            // the area/line path commands in the plot's pixels
-            // (`ve-plot-size`) and owns the
-            // intensities model; the handle dots render straight
-            // off it; the top TouchArea reports raw pixel coords
-            // and Rust does the core pick / snap on every move.
+            // The chart: Rust builds the paths in the plot's pixels
+            // (`ve-plot-size`) and owns the amplitudes; the dots draw
+            // straight off them; the TouchArea reports raw positions
+            // and Rust picks and snaps on every move.
             Rectangle {
                 height: 200px;
                 border-width: 1px;
@@ -7118,8 +6311,8 @@ export component MainWindow inherits Window {
                         background: MaterialPalette.surface;
                         border-width: 2px;
                         border-color: MaterialPalette.primary;
-                        // 14px inset must match VE_PLOT_PAD in
-                        // lib.rs (curve + hit-test use the same).
+                        // The 14 px inset must match VE_PLOT_PAD in
+                        // ui.rs (the curve and the hit test use it).
                         x: 14px + self.frac * (parent.width - 28px)
                             - self.width / 2;
                         y: 14px + (1.0 - v) * (parent.height - 28px)
@@ -7185,14 +6378,10 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ── Preset chooser (overlay, P-4) ───────────────────────────
-    // Shared Save / Manage chooser, the Android analogue of GTK's
-    // `push_presets_chooser`. Save mode: a "Create new preset…"
-    // row + tapping an existing preset asks to Override it with
-    // the current settings. Manage mode: per-row rename / delete /
-    // star (wired in P-5 — rows are inert here). Declared after
-    // the bell/pattern choosers so it z-stacks above the Setup
-    // it slides over (declare-overlays-last rule).
+    // ── Preset chooser (overlay) ────────────────────────────────
+    // GTK's `push_presets_chooser`, in Save or Manage mode (see
+    // `preset-chooser-save-mode`). Declared after the sound and
+    // pattern choosers so it covers Setup.
     Rectangle {
         x: parent.width - root.preset-chooser-offset;
         width: parent.width;
@@ -7224,158 +6413,52 @@ export component MainWindow inherits Window {
             }
 
             BoxedList {
-                // "Create new preset…" — Save mode only (Manage
-                // has no snapshot to save into), mirroring GTK's
-                // synthetic create row.
-                if root.preset-chooser-save-mode : Rectangle {
-                    height: 56px;
-                    background: pc-create-touch.has-hover
-                        ? MaterialPalette.surface-container-high
-                        : transparent;
-                    pc-create-touch := TouchArea {
-                        clicked => { root.preset-chooser-create(); }
-                    }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 12px;
-                        alignment: stretch;
-                        Text {
-                            text: @tr("Create new preset…");
-                            font-size: 16px;
-                            color: MaterialPalette.primary;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        Text {
-                            text: "+";
-                            font-size: 22px;
-                            color: MaterialPalette.primary;
-                            vertical-alignment: center;
+                if root.preset-chooser-save-mode : CreateRow {
+                    text: @tr("Create new preset");
+                    tapped => { root.preset-chooser-create(); }
+                }
+
+                // Save mode: a tap overwrites that preset with the current setup.
+                if root.preset-chooser-save-mode : VerticalLayout {
+                    for item in root.preset-chooser-items : VerticalLayout {
+                        HorizontalDivider {}
+                        ListRow {
+                            tappable: true;
+                            name: item.name;
+                            tapped => { root.preset-chooser-override(item.uuid, item.name); }
+                            RowText {
+                                title: item.name;
+                                subtitle: item.subtitle;
+                            }
                         }
                     }
                 }
-
-                for item[idx] in root.preset-chooser-items : VerticalLayout {
-                    spacing: 0;
-
-                    if idx > 0 || root.preset-chooser-save-mode : Rectangle {
-                        height: 1px;
-                        background: MaterialPalette.outline-variant;
-                    }
-
-                    Rectangle {
-                        height: pc-row.height;
-                        background: pc-row-touch.has-hover
-                            && root.preset-chooser-save-mode
-                            ? MaterialPalette.surface-container-high
-                            : transparent;
-                        opacity: root.preset-drag-index == idx ? 0.4 : 1.0;
-
-                        pc-drop := DropArea {
-                            width: 100%;
-                            height: 100%;
-                            can-drop(event) => root.preset-chooser-save-mode ? DragAction.none : DragAction.move;
-                            dropped(event) => {
-                                // The move swaps the rows, so the dragged
-                                // one's `changed dragging` may never run.
-                                root.preset-drag-index = -1;
-                                root.preset-move(root.preset-drag-uuid(event.data), idx);
-                                return DragAction.move;
-                            }
-                        }
-                        // Where the dragged row lands: above this row
-                        // when it comes from below, else under it.
-                        if pc-drop.has-drag && root.preset-drag-index != idx : Rectangle {
-                            y: root.preset-drag-index > idx ? 0px : parent.height - self.height;
-                            height: 2px;
-                            background: MaterialPalette.primary;
-                        }
-
-                        pc-row-touch := TouchArea {
-                            // Save mode: tap = override-with-current.
-                            // Manage mode: inert until P-5.
-                            clicked => {
-                                if (root.preset-chooser-save-mode) {
-                                    root.preset-chooser-override(
-                                        item.uuid, item.name);
-                                }
-                            }
-                        }
-
-                        pc-row := ListRow {
-                            // Star prefix (Manage mode) — LEFT of
-                            // the title + vertically centred, like
-                            // GTK's `add_prefix(star_button)`.
-                            // Filled accent star when starred,
-                            // outline dimmed when not (GTK's
-                            // starred-symbolic / non-starred-
-                            // symbolic + preset-star-on / dimmed).
-                            if !root.preset-chooser-save-mode : DragHandle {
-                                data: root.preset-drag-data(item.uuid);
-                                changed dragging => {
-                                    root.preset-drag-index = self.dragging ? idx : -1;
-                                }
-                            }
-
-                            if !root.preset-chooser-save-mode : VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 40px;
-                                    height: 40px;
-                                    star-touch := TouchArea {
-                                        clicked => {
-                                            root.preset-star-tap(item.uuid);
-                                        }
-                                    }
-                                    Image {
-                                        source: item.is-starred
-                                            ? @image-url("assets/star_filled.svg")
-                                            : @image-url("assets/star.svg");
-                                        width: 22px;
-                                        height: 22px;
-                                        colorize: item.is-starred
-                                            ? MaterialPalette.primary
-                                            : MaterialPalette.on-surface-variant;
-                                    }
-                                }
-                            }
+                // Manage mode: drag, star, rename and delete.
+                if !root.preset-chooser-save-mode : VerticalLayout {
+                    for item[idx] in root.preset-chooser-items : VerticalLayout {
+                        if idx > 0 : HorizontalDivider {}
+                        ReorderRow {
+                            index: idx;
+                            drag-index <=> root.preset-drag-index;
+                            key: item.uuid;
+                            moved(key) => { root.preset-move(key, idx); }
 
                             VerticalLayout {
                                 alignment: center;
-                                horizontal-stretch: 1;
-                                WrapText {
-                                    text: item.name;
-                                    font-size: 16px;
-                                    color: MaterialPalette.on-surface;
-                                }
-                                if item.subtitle != "" : WrapText {
-                                    text: item.subtitle;
-                                    font-size: 12px;
-                                    color: MaterialPalette.on-surface-variant;
+                                StarButton {
+                                    starred: item.is-starred;
+                                    clicked => { root.preset-star-tap(item.uuid); }
                                 }
                             }
-
-                            // Manage-mode rename / delete suffix
-                            // (star moved to the prefix above).
-                            if !root.preset-chooser-save-mode : HorizontalLayout {
-                                spacing: 4px;
-                                alignment: center;
-
-                                IconButton {
-                                    icon: Icons.edit;
-                                    clicked => {
-                                        root.preset-rename-tap(
-                                            item.uuid, item.name);
-                                    }
-                                }
-                                IconButton {
-                                    icon: @image-url("assets/delete.svg");
-                                    has_error: true;
-                                    clicked => {
-                                        root.preset-delete-tap(item.uuid);
-                                    }
-                                }
+                            RowText {
+                                title: item.name;
+                                subtitle: item.subtitle;
+                            }
+                            LibraryButtons {
+                                edit-tooltip: @tr("Rename");
+                                has-delete: true;
+                                edit => { root.preset-rename-tap(item.uuid, item.name); }
+                                delete => { root.preset-delete-tap(item.uuid); }
                             }
                         }
                     }
@@ -7401,7 +6484,7 @@ export component MainWindow inherits Window {
         confirm => { root.delete-label-confirm(); }
     }
 
-    // ── Override-preset confirm dialog (modal, P-4) ──────────────
+    // ── Override-preset confirm dialog (modal) ──────────────────
     // Mirrors GTK's `present_override_dialog`.
     if root.modal == Modal.override-preset : ConfirmDialog {
         title: @tr("Override Preset?");
@@ -7411,7 +6494,7 @@ export component MainWindow inherits Window {
         confirm => { root.override-preset-confirm(); }
     }
 
-    // ── Delete-preset confirm dialog (modal, P-5) ───────────────
+    // ── Delete-preset confirm dialog (modal) ────────────────────
     // Mirrors GTK's `present_delete_preset_dialog`; Undo is
     // offered via the shared snackbar (re-insert with same uuid).
     if root.modal == Modal.delete-preset : ConfirmDialog {
@@ -7423,7 +6506,7 @@ export component MainWindow inherits Window {
         confirm => { root.delete-preset-confirm(); }
     }
 
-    // ── Preparation-time seconds dialog (modal, B-5b) ────────────
+    // ── Preparation-time seconds dialog (modal) ─────────────────
     // Declared after the choosers so it z-stacks above them and the
     // chrome. Range 5..300 (PREP_SECS_MIN..MAX).
     if root.modal == Modal.prep : ConfirmDialog {
@@ -7449,7 +6532,7 @@ export component MainWindow inherits Window {
             }
         }
     }
-    // ── Guided Manage Files chooser (GM-F4) ──────────────────────
+    // ── Manage Imports (overlay) ────────────────────────────────
     // Full-screen slide-in (same push as the preset chooser).
     // Declared after the preset chooser but BEFORE the import
     // dialog so the Create→import name dialog z-stacks above it.
@@ -7484,137 +6567,38 @@ export component MainWindow inherits Window {
             }
 
             BoxedList {
-                // "Create new guided file…" — re-enters the
-                // pick → import pipeline (GTK's synthetic
-                // create row).
-                Rectangle {
-                    height: 56px;
-                    background: gm-create-touch.has-hover
-                        ? MaterialPalette.surface-container-high
-                        : transparent;
-                    gm-create-touch := TouchArea {
-                        clicked => { root.guided-manage-create(); }
-                    }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 12px;
-                        alignment: stretch;
-                        Text {
-                            text: @tr("Create new guided file…");
-                            font-size: 16px;
-                            color: MaterialPalette.primary;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        Text {
-                            text: "+";
-                            font-size: 22px;
-                            color: MaterialPalette.primary;
-                            vertical-alignment: center;
-                        }
-                    }
+                CreateRow {
+                    text: @tr("Create new guided file");
+                    tapped => { root.guided-manage-create(); }
                 }
 
                 for item[idx] in root.guided-manage-items : VerticalLayout {
-                    spacing: 0;
+                    HorizontalDivider {}
+                    ReorderRow {
+                        index: idx;
+                        drag-index <=> root.guided-manage-drag-index;
+                        key: item.uuid;
+                        moved(key) => { root.guided-manage-move(key, idx); }
 
-                    Rectangle {
-                        height: 1px;
-                        background: MaterialPalette.outline-variant;
-                    }
-
-                    Rectangle {
-                        height: gm-row.height;
-                        opacity: root.guided-manage-drag-index == idx ? 0.4 : 1.0;
-                        RowDrop {
-                            index: idx;
-                            drag-index <=> root.guided-manage-drag-index;
-                            moved(data) => { root.guided-manage-move(root.preset-drag-uuid(data), idx); }
+                        VerticalLayout {
+                            alignment: center;
+                            StarButton {
+                                starred: item.is-starred;
+                                clicked => { root.guided-manage-star-tap(item.uuid); }
+                            }
                         }
-                        gm-row := ListRow {
-                            DragHandle {
-                                data: root.preset-drag-data(item.uuid);
-                                changed dragging => {
-                                    root.guided-manage-drag-index = self.dragging ? idx : -1;
-                                }
-                            }
-
-                            // Star toggle prefix (GTK's
-                            // add_prefix(star_button)).
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 40px;
-                                    height: 40px;
-                                    gm-star-touch := TouchArea {
-                                        clicked => {
-                                            root.guided-manage-star-tap(
-                                                item.uuid);
-                                        }
-                                    }
-                                    Image {
-                                        source: item.is-starred
-                                            ? @image-url("assets/star_filled.svg")
-                                            : @image-url("assets/star.svg");
-                                        width: 22px;
-                                        height: 22px;
-                                        colorize: item.is-starred
-                                            ? MaterialPalette.primary
-                                            : MaterialPalette.on-surface-variant;
-                                    }
-                                }
-                            }
-
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                WrapText {
-                                    text: item.name;
-                                    font-size: 16px;
-                                    color: MaterialPalette.on-surface;
-                                }
-                                if item.subtitle != "" : WrapText {
-                                    text: item.subtitle;
-                                    font-size: 12px;
-                                    color: MaterialPalette.on-surface-variant;
-                                }
-                            }
-
-                            // Preview / Rename / Delete suffix
-                            // (GTK's add_play_button + rename_btn
-                            // + delete_btn). Play toggles to a
-                            // pause glyph while this row is the
-                            // active preview.
-                            HorizontalLayout {
-                                spacing: 0px;
-                                alignment: center;
-                                IconButton {
-                                    icon: item.uuid
-                                        == root.guided-manage-preview-uuid
-                                        ? @image-url("assets/pause.svg")
-                                        : @image-url("assets/play.svg");
-                                    clicked => {
-                                        root.guided-manage-preview-tap(
-                                            item.uuid);
-                                    }
-                                }
-                                IconButton {
-                                    icon: Icons.edit;
-                                    clicked => {
-                                        root.guided-manage-rename-tap(
-                                            item.uuid, item.name);
-                                    }
-                                }
-                                IconButton {
-                                    icon: @image-url("assets/delete.svg");
-                                    has_error: true;
-                                    clicked => {
-                                        root.guided-manage-delete-tap(
-                                            item.uuid);
-                                    }
-                                }
-                            }
+                        RowText {
+                            title: item.name;
+                            subtitle: item.subtitle;
+                        }
+                        LibraryButtons {
+                            has-preview: true;
+                            previewing: item.uuid == root.guided-manage-preview-uuid;
+                            edit-tooltip: @tr("Rename");
+                            has-delete: true;
+                            preview => { root.guided-manage-preview-tap(item.uuid); }
+                            edit => { root.guided-manage-rename-tap(item.uuid, item.name); }
+                            delete => { root.guided-manage-delete-tap(item.uuid); }
                         }
                     }
                 }
@@ -7816,61 +6800,39 @@ export component MainWindow inherits Window {
                 if root.local-rows.length > 0 : BoxedList {
                     for row[idx] in root.local-rows : VerticalLayout {
                         spacing: 0;
-                        if idx > 0 : Rectangle {
-                            height: 1px;
-                            background: MaterialPalette.outline-variant;
-                        }
-                        Rectangle {
-                            height: lr-row.height;
-                            background: lr-touch.has-hover
-                                ? MaterialPalette.surface-container-high
-                                : transparent;
-                            lr-touch := TouchArea {
-                                clicked => { root.local-row-tap(row.is-folder, row.key); }
+                        if idx > 0 : HorizontalDivider {}
+                        lr-row := ListRow {
+                            end-padding: row.is-folder ? 12px : 4px;
+                            tappable: true;
+                            name: row.title;
+                            tapped => { root.local-row-tap(row.is-folder, row.key); }
+                            if row.is-folder : VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: @image-url("assets/folder.svg");
+                                    width: 22px;
+                                    height: 22px;
+                                    colorize: MaterialPalette.on-surface-variant;
+                                }
                             }
-                            lr-row := ListRow {
-                                end-padding: row.is-folder ? 12px : 4px;
-                                if row.is-folder : VerticalLayout {
-                                    alignment: center;
-                                    Image {
-                                        source: @image-url("assets/folder.svg");
-                                        width: 22px;
-                                        height: 22px;
-                                        colorize: MaterialPalette.on-surface-variant;
-                                    }
+                            RowText {
+                                title: row.title;
+                                subtitle: row.subtitle;
+                            }
+                            if row.is-folder : VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: Icons.chevron-forward;
+                                    width: 20px;
+                                    height: 20px;
+                                    colorize: MaterialPalette.on-surface-variant;
                                 }
-                                VerticalLayout {
-                                    alignment: center;
-                                    horizontal-stretch: 1;
-                                    WrapText {
-                                        text: row.title;
-                                        font-size: 16px;
-                                        color: MaterialPalette.on-surface;
-                                    }
-                                    WrapText {
-                                        text: row.subtitle;
-                                        font-size: 13px;
-                                        color: MaterialPalette.on-surface-variant;
-                                    }
-                                }
-                                if row.is-folder : VerticalLayout {
-                                    alignment: center;
-                                    Image {
-                                        source: Icons.chevron-forward;
-                                        width: 20px;
-                                        height: 20px;
-                                        colorize: MaterialPalette.on-surface-variant;
-                                    }
-                                }
-                                if !row.is-folder : VerticalLayout {
-                                    alignment: center;
-                                    IconButton {
-                                        icon: row.starred
-                                            ? @image-url("assets/star_filled.svg")
-                                            : @image-url("assets/star.svg");
-                                        tooltip: row.starred ? @tr("Unstar") : @tr("Star");
-                                        clicked => { root.local-star-tap(row.key, !row.starred); }
-                                    }
+                            }
+                            if !row.is-folder : VerticalLayout {
+                                alignment: center;
+                                StarButton {
+                                    starred: row.starred;
+                                    clicked => { root.local-star-tap(row.key, !row.starred); }
                                 }
                             }
                         }
@@ -7880,11 +6842,10 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ── Preferences page (Phase 7 SY-2) ──────────────────────────
-    // Full-screen slide-in from the AppBar sandwich button.
-    // Declared after the choosers and BEFORE the snackbar so the
-    // save/test toasts render on top of it. Sync group mirrors
-    // GTK's preferences.rs Nextcloud group (copy included).
+    // ── Preferences page ────────────────────────────────────────
+    // Slid in from the AppBar menu button. Declared after the
+    // choosers and before the snackbar so its toasts show on top.
+    // The Sync group mirrors GTK's preferences.rs (copy included).
     Rectangle {
         x: parent.width - root.preferences-offset;
         width: parent.width;
@@ -7922,13 +6883,7 @@ export component MainWindow inherits Window {
                 spacing: 16px;
                 alignment: start;
 
-            Text {
-                text: @tr("Nextcloud Sync");
-                font-size: 14px;
-                font-weight: 700;
-                color: MaterialPalette.primary;
-                horizontal-alignment: left;
-            }
+            SectionHeading { text: @tr("Nextcloud Sync"); }
             WrapText {
                 text: @tr("Sync sessions, labels, and preferences between your devices via your own Nextcloud server.");
                 font-size: 13px;
@@ -7978,20 +6933,14 @@ export component MainWindow inherits Window {
                 }
                 OutlineButton {
                     text: root.prefs-test-busy
-                        ? @tr("Testing…")
+                        ? @tr("Testing")
                         : @tr("Test connection");
                     enabled: !root.prefs-test-busy;
                     clicked => { root-focus.focus(); root.prefs-test-tap(); }
                 }
             }
 
-            Text {
-                text: @tr("Stats");
-                font-size: 14px;
-                font-weight: 700;
-                color: MaterialPalette.primary;
-                horizontal-alignment: left;
-            }
+            SectionHeading { text: @tr("Stats"); }
             WrapText {
                 text: @tr("Minutes per day: drives the ring on the Stats tab.");
                 font-size: 13px;
@@ -8009,13 +6958,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            Text {
-                text: @tr("Bells");
-                font-size: 14px;
-                font-weight: 700;
-                color: MaterialPalette.primary;
-                horizontal-alignment: left;
-            }
+            SectionHeading { text: @tr("Bells"); }
             WrapText {
                 text: @tr("If you have trouble with bells not playing, you can turn this option on. Bells then play on the alarm channel, which is the most reliable option.");
                 font-size: 13px;
@@ -8030,13 +6973,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            Text {
-                text: @tr("Bluetooth");
-                font-size: 14px;
-                font-weight: 700;
-                color: MaterialPalette.primary;
-                horizontal-alignment: left;
-            }
+            SectionHeading { text: @tr("Bluetooth"); }
             WrapText {
                 text: @tr("Bluetooth devices fall asleep after 30 to 60 seconds of silence. Waking up, they swallow the start of a bell, short bells even entirely. The lead-in wakes them first with a soft noise; each device needs a different time for this. Wait 30 to 60 seconds before each test:\nNo bell: increase the length.\nNoise, then bell: decrease the length.\nOnly the bell: just right.");
                 font-size: 13px;
@@ -8083,13 +7020,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            Text {
-                text: @tr("Data");
-                font-size: 14px;
-                font-weight: 700;
-                color: MaterialPalette.primary;
-                horizontal-alignment: left;
-            }
+            SectionHeading { text: @tr("Data"); }
             WrapText {
                 text: @tr("Export your session log to a CSV file, or restore from one.");
                 font-size: 13px;
@@ -8099,45 +7030,26 @@ export component MainWindow inherits Window {
             BoxedList {
                 DurationRow {
                     label: @tr("Export session log");
-                    value-text: "";
                     tapped => { root.data-export-tap(); }
                 }
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 DurationRow {
                     label: @tr("Import from Meditate CSV");
-                    value-text: "";
                     tapped => { root.data-import-tap(); }
                 }
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 DurationRow {
                     label: @tr("Import from Insight Timer");
-                    value-text: "";
                     tapped => { root.data-insight-tap(); }
                 }
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 DurationRow {
                     label: @tr("Import from Meditation Assistant");
-                    value-text: "";
                     tapped => { root.data-meditation-assistant-tap(); }
                 }
             }
 
-            Text {
-                text: @tr("Appearance");
-                font-size: 14px;
-                font-weight: 700;
-                color: MaterialPalette.primary;
-                horizontal-alignment: left;
-            }
+            SectionHeading { text: @tr("Appearance"); }
             WrapText {
                 text: @tr("Accent colour: tinting for buttons, rings, and highlights.");
                 font-size: 13px;
@@ -8163,7 +7075,12 @@ export component MainWindow inherits Window {
                                 width: 32px;
                                 height: 32px;
                                 border-radius: 16px;
-                                background: c;
+                                background: c.color;
+                                accessible-role: button;
+                                accessible-label: Tr.accent-name(c.key);
+                                accessible-checkable: true;
+                                accessible-checked: i == root.prefs-accent;
+                                accessible-action-default => { root.accent-picked(i); }
                                 if i == 0 && root.accent-has-system : Image {
                                     source: @image-url("assets/auto_fix.svg");
                                     width: 18px;
@@ -8184,13 +7101,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            Text {
-                text: @tr("Experimental");
-                font-size: 14px;
-                font-weight: 700;
-                color: MaterialPalette.primary;
-                horizontal-alignment: left;
-            }
+            SectionHeading { text: @tr("Experimental"); }
             WrapText {
                 text: @tr("Turn the phone face down to pause, face up to continue. Shaking it finishes and saves the session. Each recognised gesture vibrates briefly. Only for meditation sitting or lying down: movement, as in walking meditation, sets it off.");
                 font-size: 13px;
@@ -8205,13 +7116,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            Text {
-                text: @tr("About");
-                font-size: 14px;
-                font-weight: 700;
-                color: MaterialPalette.primary;
-                horizontal-alignment: left;
-            }
+            SectionHeading { text: @tr("About"); }
             BoxedList {
                 Rectangle {
                     height: 56px;
@@ -8234,37 +7139,25 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 DurationRow {
                     label: @tr("Report an issue");
-                    value-text: "";
                     tapped => { root.about-issue-tap(); }
                 }
-                Rectangle {
-                    height: 1px;
-                    background: MaterialPalette.outline-variant;
-                }
+                HorizontalDivider {}
                 DurationRow {
                     label: @tr("Diagnostics");
-                    value-text: "";
                     tapped => { root.diag-open-tap(); }
                 }
             }
 
-            Text {
+            SectionHeading {
                 text: @tr("Danger Zone");
-                font-size: 14px;
-                font-weight: 700;
                 color: MaterialPalette.error;
-                horizontal-alignment: left;
             }
             BoxedList {
                 DurationRow {
                     label: @tr("Delete all sessions");
-                    value-text: "";
                     tapped => { root.modal = Modal.delete-all; }
                 }
             }
@@ -8374,11 +7267,14 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ── Undo snackbar (relocated for z-order, see note above) ───
-    // Declared AFTER the Guided Manage Files page so it renders
-    // over that still-open chooser; still parks at the bottom
-    // over Log/Setup exactly as before (declaration order only
-    // affects stacking, not its anchored position).
+    // ── Snackbar: GTK's adw::Toast ──────────────────────────────
+    // A message, with Undo while a delete waits (Rust shows it, runs
+    // the timer and hides it on time-out or Undo). Material's
+    // `snack_bar.slint` look: inverse surface, 4 px radius, 344 px
+    // at most, one drop shadow for its elevation. It parks 12 px over
+    // the NavigationBar, and is declared after every page so it shows
+    // over an open chooser too (Manage Imports keeps its list open
+    // while it offers Undo).
     if root.snackbar-visible : Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - root.nav-bar-height - root.bottom-bar-inset - self.height - 12px;
@@ -8563,11 +7459,12 @@ export component MainWindow inherits Window {
                 border-radius: 20px;
                 clip: true;
                 background: MaterialPalette.surface-container-highest;
+                property <string> label: @tr("Converting {}%", round(root.name-dialog-progress * 100));
 
                 Text {
                     width: parent.width;
                     height: parent.height;
-                    text: @tr("Converting… {}%", round(root.name-dialog-progress * 100));
+                    text: import-pill.label;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     font-size: 14px;
@@ -8587,7 +7484,7 @@ export component MainWindow inherits Window {
                         y: 0;
                         width: import-pill.width;
                         height: import-pill.height;
-                        text: @tr("Converting… {}%", round(root.name-dialog-progress * 100));
+                        text: import-pill.label;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         font-size: 14px;
@@ -8597,7 +7494,7 @@ export component MainWindow inherits Window {
             }
         }
     }
-    // ── Daily-goal entry dialog (ST) ─────────────────────────────
+    // ── Daily-goal dialog (modal) ───────────────────────────────
     // Minutes within goal-min/max-mins (seeded from core
     // DAILY_GOAL_MIN/MAX). Declared with the
     // other dialogs so it tops the Preferences page.

@@ -26,7 +26,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
 | [ ] | KK. Android screen recreate and widget (manifest: ask first) | #406, #445, #449, #450 | rotation, recreate and widget taps |
-| [ ] | T. Text that doesn't fit | #159, #434, #452, #463, #436 (done: #462 in guided-log-wrap) | information the user can't see |
+| [ ] | T. Text that doesn't fit | #159, #434, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows) | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #517, #477, #511, #147 | controls some users can't reach |
 | [ ] | MM. Linux small ones | #348, #492, #350, #393, #529, #530 | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
@@ -322,9 +322,6 @@ What breaks when Android rebuilds the screen, and the home-screen widget. #445 n
 ### #452 Widget rows cut long names with "…"
 - `res/layout/widget_item.xml:22-23, 31-32` (`maxLines="1"`, `ellipsize="end"`). A long preset name or a German subtitle is cut on the home screen. Same class as #434.
 
-### #463 The bell volume reveal can clip its own content (plausible)
-- RevealVolume opens to a hand-summed `full-height: 105px` (2090) instead of measuring; a translation that wraps "Volume", or a bigger system font, is cut at the bottom. Fixed by #453's measured `Reveal`.
-
 ### #436 A Chinese or Portuguese phone outside zh-CN and pt-BR gets English
 - `translation_candidates` (1344-1357) tries `lang_REGION`, then `lang`; only `zh_CN` and `pt_BR` exist, so zh-Hans, zh-Hans-SG, pt-PT and pt fall to English. Fix: map the script (`Hans`) and the bare language to the bundled one (whether pt-PT should get pt_BR is the maintainer's call).
 
@@ -346,8 +343,8 @@ Z (#147, small touch targets) is part of this package.
 - Scenario: holding + from 0.10 to 5.00 s writes up to about 490 `setting_changed` events, kept in the event log and uploaded to every device.
 - Fix: save when the value settles, as `VolumeRow` does (or on close).
 
-### #476 TalkBack reads most icon buttons as just "button"
-- `IconButton`'s accessible label is its tooltip (`material-1.0/ui/components/icon_button.slint:25`), and 14 of the 19 in this range set none: AppBar Add, Filter, Menu (5440-5454), label rename and delete (6794, 6810), interval-bell delete (6220), sound edit and delete (7118, 7124), pattern delete (7286), preset rename and delete (7813, 7820), Manage Imports play, rename, delete (8179-8197). The preset and guided stars (7771, 8136) and the accent swatches (8792) are bare TouchAreas with no role. Fixed in one place by #467's LibraryRow.
+### #476 TalkBack reads nothing inside the Android app
+- Every icon button, star, switch, accent swatch and picking row carries a name and a default action since shared-rows (2026-12-04), but Slint's Android backend passes no accessibility to Android: `third_party/i-slint-backend-android-activity` (1.18.1) has no accessibility code, so TalkBack sees one opaque surface. Fix upstream (Slint's Android accessibility bridge) and update; `third_party/` is protected. Same reason holds #517 back on the phone.
 
 ### #517 TalkBack reads Custom Time's numbers without a name
 - The two number fields of Android's Custom Time dialog (VerticalSpinBox, no `name`) are read as just "00" and "10"; Preparation Time and Daily Goal name theirs ("Seconds", "Minutes per day"). "Hours" and "Minutes" are not Android strings yet (GTK has both): add them in nine languages and set `name`. Found in one-dialog-frame (2026-11-11).

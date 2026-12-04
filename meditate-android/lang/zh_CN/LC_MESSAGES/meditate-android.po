@@ -10,6 +10,15 @@ msgstr ""
 msgid "1 day · keep going"
 msgstr "1 天 · 继续保持"
 
+msgid "Amber"
+msgstr "琥珀色"
+
+msgid "Back"
+msgstr "返回"
+
+msgid "Blue"
+msgstr "蓝色"
+
 msgid "Cancel"
 msgstr "取消"
 
@@ -67,6 +76,9 @@ msgstr "将会话记录导出为 CSV 文件，或从中恢复。"
 msgid "Filter Sessions"
 msgstr "筛选会话"
 
+msgid "Green"
+msgstr "绿色"
+
 msgid "Has Notes"
 msgstr "包含笔记"
 
@@ -109,6 +121,9 @@ msgstr "记录"
 msgid "Longest session"
 msgstr "最长会话"
 
+msgid "Main Menu"
+msgstr "主菜单"
+
 msgid "Meditate"
 msgstr "Meditate"
 
@@ -148,6 +163,12 @@ msgstr "首选项"
 msgid "Preferred time"
 msgstr "偏好时段"
 
+msgid "Purple"
+msgstr "紫色"
+
+msgid "Rose"
+msgstr "玫瑰色"
+
 msgid "Save"
 msgstr "保存"
 
@@ -168,6 +189,12 @@ msgstr "统计"
 
 msgid "Stop"
 msgstr "停止"
+
+msgid "System colours"
+msgstr "系统颜色"
+
+msgid "Teal"
+msgstr "青色"
 
 msgid "This file has no audio track"
 msgstr "此文件没有音轨"
@@ -269,8 +296,8 @@ msgstr "关闭"
 msgid "Connection OK"
 msgstr "连接正常"
 
-msgid "Converting… {}%"
-msgstr "转换中… {}%"
+msgid "Converting {}%"
+msgstr "转换中 {}%"
 
 msgid "Copy"
 msgstr "复制"
@@ -284,17 +311,17 @@ msgstr "创建标签"
 msgid "Create Preset"
 msgstr "创建预设"
 
-msgid "Create interval bell…"
-msgstr "创建间隔铃…"
+msgid "Create interval bell"
+msgstr "创建间隔铃"
 
-msgid "Create new guided file…"
-msgstr "创建新引导文件…"
+msgid "Create new guided file"
+msgstr "创建新引导文件"
 
-msgid "Create new label…"
-msgstr "创建新标签…"
+msgid "Create new label"
+msgstr "创建新标签"
 
-msgid "Create new preset…"
-msgstr "创建新预设…"
+msgid "Create new preset"
+msgstr "创建新预设"
 
 msgid "Create pattern"
 msgstr "创建模式"
@@ -383,8 +410,8 @@ msgstr "导入引导文件"
 msgid "Import failed, see Diagnostics"
 msgstr "导入失败，请查看诊断"
 
-msgid "Import sound…"
-msgstr "导入声音…"
+msgid "Import sound"
+msgstr "导入声音"
 
 msgid "Importing: {} ({})"
 msgstr "导入中：{}（{}）"
@@ -596,8 +623,8 @@ msgstr "同步设置已保存"
 msgid "Synced just now"
 msgstr "刚刚同步"
 
-msgid "Syncing with Nextcloud…"
-msgstr "正在与 Nextcloud 同步…"
+msgid "Syncing with Nextcloud"
+msgstr "正在与 Nextcloud 同步"
 
 msgid "Tag this session"
 msgstr "为此会话加标签"
@@ -611,8 +638,8 @@ msgstr "点按“打开文件”，再点按“导入文件”，或在“管理
 msgid "Test connection"
 msgstr "测试连接"
 
-msgid "Testing…"
-msgstr "测试中…"
+msgid "Testing"
+msgstr "测试中"
 
 msgid "The Nextcloud folder no longer contains any of the batches this device previously synced. Has the Meditate folder been deleted on the server?\n\nChoose how to recover:"
 msgstr "Nextcloud 文件夹中已不包含此设备之前同步过的任何批次。服务器上的 Meditate 文件夹是否已被删除？\n\n请选择恢复方式："
