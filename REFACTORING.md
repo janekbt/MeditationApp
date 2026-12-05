@@ -10,7 +10,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
-| [ ] | P13. Android Rust and Kotlin structure | #396, #416, #420, #433 | FF, KK |
+| [ ] | P13. Android Rust and Kotlin structure | #396, #433 | FF, KK |
 | [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
@@ -36,6 +36,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a Local Folder chosen: open the app: the folder is walked once without a message, then a Local Folder file starts and plays.
 - local-folder-run (2026-11-28): phone, a Local Folder on Nextcloud or Drive: revoke the app's access to it in the system settings (or take the provider offline), start a file, tap Refresh on the message: "Folder not reachable"; access back, the next start walks quietly.
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a cloud Local Folder: start a file right after opening the app, while the quiet walk runs: "not found" with Refresh is the agreed answer; once the walk ends, Start plays.
+- android-previews-editor (2026-12-05): phone, pattern chooser: preview a long pattern, tap it again: the buzz stops; preview another: only the second buzzes. Open the editor on top and tap its Preview while a chooser row buzzes: only the editor's buzzes, and after Back the chooser row shows Play. In the editor, Preview, then Save: the buzz stops.
+- android-previews-editor (2026-12-05): phone, a session with a vibration cue and the lead-in on: the buzz comes with the sound, and Stop before it drops the buzz.
+- android-previews-editor (2026-12-05): phone, interval bell editor: release Volume twice on a long bell: it rings again from the start each time, the Stop pill stays until the second ring ends. Open the sound chooser on top, preview a sound: only that one plays; delete the sound the Volume row rang: it goes quiet.
 - android-settings-lists (2026-12-05): phone: every settings switch (Session, Bells, Box Breath cues, Preferences, Edit Session's label, an interval bell) moves at once under the finger and stays; Stopwatch on greys End Bell, which keeps its state for when Stopwatch goes off; with TalkBack, a double tap on the greyed End Bell changes nothing.
 - android-settings-lists (2026-12-05): phone, German: tap a Local Folder file, open Edit Session, the label chooser and Preferences: each opens as before; "Datenbank nicht verfügbar" and "Speichern fehlgeschlagen" show in full when a read or save fails (needs a damaged database; simulated on the emulator).
 - android-bridges (2026-12-05): phone, alarm volume at 3 of 7, "Play Bells as Alarm" on: a session bell at 100 % rings loud and the alarm slider is back at 3 afterwards; move the alarm volume while a long bell rings: your step stays after it. Again with bells as media and wired or Bluetooth headphones.
@@ -351,8 +354,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Fix: a `Rebuilder` newtype holding a weak self-reference with `rebuild()`; drop the second `on_changed` and the rebuild after `pop()`. This is the general form of the Rebuilder part of #352: do it once here. Related: #352.
 
 #### #369 Vibration editor rules and the throwaway pattern row (both apps)
-- Related: #420 (Android's editor).
-- Where: pick, snap and point spacing are #287. On top: the 0.5-10 s limits (`vibration_editor.rs:33-34`) are written again in Android (`main.slint`, 5..100 tenths); Save rounds the duration (`.round()`, 499), Preview truncates (`as u32`, 581), Android multiplies tenths; both editors build a `VibrationPattern` with blank id, uuid, name and times only to call `build_master_envelope` (`vibration_editor.rs:531-570`, `vibration.rs:170-182`, android `ui.rs:7263-7283`), and both write the same insert-or-update branch (`vibration_editor.rs:492-511`, android `ui.rs:7610-7630`). The aliases `EDITOR_* as …` and `resample_envelope as resample` exist for readability of pre-migration code (26-31, 56).
+- Android's #420 is done (android-previews-editor, 2026-12-05): one throwaway row there, `ve_transient_pattern`, for Preview and Save.
+- Where: pick, snap and point spacing are #287. On top: the 0.5-10 s limits (`vibration_editor.rs:33-34`) are written again in Android (`main.slint`, 5..100 tenths); Save rounds the duration (`.round()`, 499), Preview truncates (`as u32`, 581), Android multiplies tenths; both editors build a `VibrationPattern` with blank id, uuid, name and times only to call `build_master_envelope` (`vibration_editor.rs:531-570`, `vibration.rs:170-182`, android `ve_transient_pattern`), and both write the same insert-or-update branch (`vibration_editor.rs:492-511`, android `on_vibration_editor_save`). The aliases `EDITOR_* as …` and `resample_envelope as resample` exist for readability of pre-migration code (26-31, 56).
 - Fix: `EDITOR_DURATION_MIN_MS`/`MAX_MS` and one `duration_ms(seconds)` in core; `build_master_envelope(duration_ms, &[f32], ChartKind)` and `PatternPlayback::play` taking the same; a core `save_vibration_pattern(db, edit_uuid, ..) -> uuid`. Related: #287.
 
 #### #376 keychain.rs
@@ -401,17 +404,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 ### Slice 13: android `ui.rs` lines 5628-10584 (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), page booleans (#404), the bell category `u8` (done in library-files), the `SyncSettingsError` mapping twice (#359), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
-
-#### #416 Previews
-- Where: the pattern and bell preview toggles (7701-7772, 7773-7833) run the same `PreviewToggle` steps by hand (request, stop and start, a failure notice, a generation-guarded revert); `if dur_ms > 0` (7746) can't be false there; the guided preview stop is written three times (5762-5770, 5833-5839, `stop_all_previews` 10359), the bell delete stops the bell preview inline (6916-6923) while the pattern delete calls `stop_all_previews`; `VOLUME_PREVIEW_GEN` is a second hand counter next to `VE_PREVIEW_GEN`; the editor preview and the chooser preview each do `haptics::cancel`, `build_master_envelope`, `vibrate_waveform` and a revert timer (7665-7695, 7703-7745).
-- Fix: one `toggle_preview(..)` over `PreviewToggle`; `stop_bell_preview`, `stop_guided_preview`; one `vibrate_preview(app, &pattern) -> u32`. Linux has one preview button since library-files (`preview_button.rs`).
-
-#### #420 Vibration editor
-- Related: #471 (the plot inset in Slint, the dead height handler).
-- Related: #454 (the editor hears its own writes).
-- `ve_rebuild_curve` (7123-7241) rebuilds the x-axis labels on every drag move (7531, 7561): a `Tr::secs` per point, `select_xlabel_indices`, a new `VecModel`, so Slint re-creates every label; they depend only on count, duration and width. Path strings via `push_str(&format!(..))`.
-- Save rebuilds what `ve_transient_pattern` builds (7206-7229, 7615-7621); `ChartKind` to and from the chip index three times (7081, 7263/7274, 7594/7604); the plot inset math three times (7123, 7451-7488, 7499, 7543); the plot size in an `Rc<Cell>` while the stats chart keeps it in Slint properties.
-- Fix: build the labels in the size, duration and points handlers only; Save uses `ve_transient_pattern`; one index pair; `ve_inner(w, h)`. Related: #369.
 
 ### Slice 14: android `app.rs` (swept 2026-11-10 at 9c72061)
 

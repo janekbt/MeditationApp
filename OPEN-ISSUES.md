@@ -18,7 +18,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #497 | what the user typed or saved goes missing |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
-| [ ] | FF. Failures nobody sees: Android | #409, #551 | the user thinks it worked |
+| [ ] | FF. Failures nobody sees: Android | #409, #551, #552 | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
@@ -187,6 +187,11 @@ The Android half of EE.
 - Where: core `walk_folder` (`db/local_guided_files.rs`) skips an entry whose `file_type()` or `metadata()` fails, or whose name isn't UTF-8; Android's walk (`MeditateLocalFolder.kt`) skips a row with no id or name. The scan then marks such a file missing. Found in change android-bridges's planning (2026-12-05), the single-file form of #534; there before it.
 - Scenario: one file in the Local Folder loses its read permission, or has a name in another encoding: it leaves both views, a starred one shows "not found", and a tapped refresh says "Folder refreshed".
 - Fix: keep such a file as it was and count it with the files that couldn't be read, as #534 does for folders.
+
+### #552 A pattern preview on a phone without a vibrator shows Stop in silence
+- Where: Kotlin `MeditateHaptics.vibrateWaveform` returns early on `hasVibrator() == false` and only logs; Rust `haptics::vibrate_waveform` returns nothing, so `toggle_preview` (`ui.rs`) takes the pattern's length as playing. Found in change android-previews-editor's review (2026-12-05); there before it.
+- Scenario: a tablet without a vibrator: Play on a pattern shows Stop for its length, nothing buzzes, no message.
+- Fix: `vibrateWaveform` reports whether it buzzed (a JNI signature change, so its table test too); a pattern that didn't says "Playback failed".
 
 
 ### #409 A widget tap that can't start says nothing

@@ -3131,11 +3131,12 @@ export component MainWindow inherits Window {
     callback ve-duration-changed(int);
     callback ve-points-changed(int);
     callback ve-kind-changed(int);
-    // Dragging a point: the chart reports raw pixel positions and its
-    // own size; Rust picks the nearest point (begin), snaps and writes
-    // it (move), then rebuilds the paths.
-    callback ve-drag-begin(float, float, float, float);
-    callback ve-drag-move(float, float);
+    // Dragging a point: the chart reports raw pixel positions (its
+    // size reached Rust through `ve-plot-size`); Rust picks the
+    // nearest point (begin), snaps and writes it (move), then
+    // rebuilds the paths.
+    callback ve-drag-begin(float, float);
+    callback ve-drag-move(float);
     callback ve-drag-end();
     // Plot pixel size → Rust builds the Path commands in these
     // exact pixel coords and the Path viewbox is pinned to the
@@ -6312,23 +6313,19 @@ export component MainWindow inherits Window {
 
                     // Drag surface on top (transparent). Rust does
                     // the nearest-point pick + snap; Slint just
-                    // forwards raw coords + the plot's pixel size.
+                    // forwards the raw coords.
                     TouchArea {
                         pointer-event(e) => {
                             if (e.kind == PointerEventKind.down) {
                                 root.ve-drag-begin(
                                     self.mouse-x / 1px,
-                                    self.mouse-y / 1px,
-                                    parent.width / 1px,
-                                    parent.height / 1px);
+                                    self.mouse-y / 1px);
                             } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                                 root.ve-drag-end();
                             }
                         }
                         moved => {
-                            root.ve-drag-move(
-                                self.mouse-y / 1px,
-                                parent.height / 1px);
+                            root.ve-drag-move(self.mouse-y / 1px);
                         }
                     }
                 }

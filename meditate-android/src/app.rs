@@ -2081,7 +2081,9 @@ mod tests {
         let body = &lib[at..at + lib[at..].find("\n        });\n").unwrap()];
         assert!(body.contains("db.delete_bell_sound_with_files(&uuid, &dir.join(\"sounds\"))"), "the row, then its file");
         // Its preview stops first, also when the delete then fails.
-        let stop = body.find("BELL_PREVIEW.with_borrow_mut(|p| p.stop_if(&uuid)) == PreviewAction::StopOnly").expect("stops its preview");
+        // Every preview of it, also a Volume row ringing it.
+        let stop = body.find("stop_previews_of(&ui, &uuid);").expect("stops its preview");
+        assert!(ui_fn(&lib, "fn stop_previews_of(").contains("for kind in PreviewKind::all() {\n        stop_preview(ui, kind, Some(id));"));
         assert!(stop < body.find("delete_bell_sound_with_files(").unwrap());
     }
 
@@ -2655,6 +2657,8 @@ mod tests {
         let confirm = &lib[at..at + lib[at..].find("\n        });").unwrap()];
         assert!(confirm.contains("db.delete_vibration_pattern(&uuid)"));
         assert!(confirm.contains("Some(app::PendingUndo::PatternDelete(pattern))"));
+        // Only the deleted pattern's own preview stops, as a bell's.
+        assert!(confirm.contains("stop_previews_of(&ui, &uuid);"));
         let at = lib.find("U::PatternDelete(p) => {").unwrap();
         assert!(lib[at..at + 500].contains("db.restore_vibration_pattern(&p)"));
 
@@ -3809,8 +3813,8 @@ mod tests {
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let at = lib.find("ui.on_guided_manage_delete_tap(").unwrap();
         let body = &lib[at..at + lib[at..].find("\n        });").unwrap()];
-        assert!(body.contains("if ui.get_guided_manage_preview_uuid() == uuid {"));
-        assert!(body.contains("guided::stop(app);"));
+        assert!(body.contains("if ui.get_guided_manage_preview_uuid() == uuid {\n                    stop_guided_preview(&ui);"));
+        assert!(ui_fn(&lib, "fn stop_guided_preview(").contains("guided::stop(app);"));
     }
 
     #[test]
@@ -6131,6 +6135,23 @@ mod tests {
         assert!(tap.contains("if mode == meditate_core::SessionMode::Guided && guided_sel.borrow().pick().is_some() {"), "{tap}");
     }
 
+    /// A drag or a Bar/Line switch redraws the curve only; the x labels
+    /// depend on the point count, the duration and the width (#420).
+    #[test]
+    fn a_drag_rebuilds_only_the_curve() {
+        let code = ui_code();
+        let both = &code[code.find("    fn ve_rebuild(").unwrap()..];
+        let both = &both[..both.find("\n    }\n").unwrap()];
+        assert!(both.contains("ve_rebuild_curve(") && both.contains("ve_rebuild_labels("));
+        for name in ["ve_drag_begin", "ve_drag_move", "ve_kind_changed"] {
+            let body = handler(&code, name);
+            assert!(body.contains("ve_rebuild_curve(") && !body.contains("ve_rebuild(") && !body.contains("ve_rebuild_labels("), "{name}");
+        }
+        for name in ["ve_plot_size", "ve_duration_changed", "ve_points_changed", "pattern_create_tap", "pattern_edit"] {
+            assert!(handler(&code, name).contains("ve_rebuild(&ui, &ve_model"), "{name}");
+        }
+    }
+
     /// A cancelled touch (a back swipe, the shade) ends a drag (#477).
     #[test]
     fn a_cancelled_touch_ends_the_drag() {
@@ -6744,7 +6765,7 @@ mod tests {
         assert!(lib.contains("audio::play_bell(app, app::bell_channel_slot(*channel), &path, &bell_levels(cue.volume), &lead_in())"));
         assert!(lib.contains("slint::Timer::single_shot(Duration::from_millis(wait as u64), move || {"));
         // A Stop meanwhile drops the waiting buzz.
-        assert!(lib.contains("if SIGNAL_GEN.get() != generation {"));
+        assert!(lib.contains("if SIGNAL_GEN.get() == generation {\n                            vibrate_pattern(app, &p);"));
         assert!(lib.contains("if matches!(effect, Effect::StopActiveSignals) {\n            SIGNAL_GEN.set(SIGNAL_GEN.get().wrapping_add(1));"));
         assert_eq!(lib.matches("audio::play(app, ").count(), lib.matches(", &lead_in())").count() - 1, "every preview passes the lead-in");
         let lead = &lib[lib.find("fn lead_in() -> Vec<i16> {").unwrap()..];
@@ -6773,24 +6794,58 @@ mod tests {
         // the length bounds it only when the player can't be asked.
         assert!(ends.contains("Some(true) => when_preview_ends(left, done),"));
         assert!(ends.contains("None if left > 0 => when_preview_ends(left, done),"));
-        assert_eq!(lib.matches("when_preview_ends(dur_ms, ").count(), 2, "the volume row and the sound chooser");
-        assert_eq!(lib.matches("Duration::from_millis(dur_ms as u64)").count(), 1, "only the vibration pattern waits out its length: no player to ask");
+        // A second release rings again, never the toggle's Stop.
+        let volume = ui_fn(&lib, "fn play_volume_preview(");
+        assert!(volume.contains("stop_volume_preview(ui);\n    toggle_preview(ui, PreviewKind::Volume(slot, volume), sound);"));
+        // The Volume row and the sound chooser ask the player; only a
+        // vibration, with no player to ask, waits out its length.
+        let when = &lib[lib.find("    fn when_ends(").unwrap()..];
+        let when = &when[..when.find("\n    }\n").unwrap()];
+        assert!(when.contains("if self.on_motor() {\n            slint::Timer::single_shot(Duration::from_millis(ms as u64), done);\n        } else {\n            when_preview_ends(ms, done);"));
+        assert!(lib.contains("matches!(self, Self::Pattern | Self::Editor)"));
+    }
+
+    /// A Volume-row bell whose sound can't play (its file hasn't
+    /// arrived) left the row on Play without a word.
+    #[test]
+    fn a_volume_preview_that_cannot_play_says_so() {
+        // The Volume row runs the toggles' start, whose failure says so
+        // before any Stop shows (`a_preview_that_cannot_play_says_so`).
+        let code = ui_code();
+        assert!(ui_fn(&code, "fn play_volume_preview(").contains("toggle_preview(ui, PreviewKind::Volume(slot, volume), sound);"));
+        assert!(code.contains("Self::Volume(slot, _) => ui.set_volume_previewing(if id.is_empty() { VolumeSlot::None } else { slot }),"));
+    }
+
+    /// Previews on one output cut each other: the editor's Preview cut a
+    /// chooser row's buzz, and that row kept showing Stop until its
+    /// length ran out. The sound chooser and the Volume row share the
+    /// speaker the same way.
+    #[test]
+    fn previews_on_one_output_stop_each_other() {
+        let code = ui_code();
+        let toggle = ui_fn(&code, "fn toggle_preview(");
+        let start = &toggle[toggle.find("PreviewAction::StopAndStart { id, generation } => {").unwrap()..toggle.find("let ms = kind.play(").unwrap()];
+        assert!(start.contains("for other in PreviewKind::all() {\n                if other.on_motor() == kind.on_motor() && std::mem::discriminant(&other) != std::mem::discriminant(&kind) {\n                    stop_preview(ui, other, None);"));
+        assert!(code.contains("matches!(self, Self::Pattern | Self::Editor)"));
+        assert!(code.contains("[Self::Bell, Self::Pattern, Self::Editor, Self::volume()]"));
     }
 
     #[test]
     fn a_preview_that_cannot_play_says_so() {
         // #141: a sound whose file hasn't arrived showed "Stop" in silence.
         let code = ui_code();
-        for (name, preview, set) in [
-            ("bell_preview_toggle", "BELL_PREVIEW", "ui.set_bell_preview_uuid(id.into());"),
-            ("pattern_preview_toggle", "PATTERN_PREVIEW", "ui.set_pattern_preview_uuid(id.into());"),
-        ] {
-            let h = handler(&code, name);
-            let gate = h.find("if dur_ms == 0 {").unwrap_or_else(|| panic!("{name}: checks that it plays"));
-            let failed = &h[gate..h.find(set).unwrap()];
-            assert!(failed.contains(&format!("{preview}.with_borrow_mut(PreviewToggle::stop)")), "{name}");
-            assert!(failed.contains("invoke_playback_failed()") && failed.contains("return;"), "{name}");
+        for (name, kind) in [("bell_preview_toggle", "Bell"), ("pattern_preview_toggle", "Pattern"), ("vibration_editor_preview_toggle", "Editor")] {
+            assert!(handler(&code, name).contains(&format!("toggle_preview(&ui, PreviewKind::{kind}, ")), "{name}");
         }
+        let toggle = ui_fn(&code, "fn toggle_preview(");
+        let gate = toggle.find("if ms <= 0 {").expect("checks that it plays");
+        let failed = &toggle[gate..toggle.find("kind.show(ui, &id);").unwrap()];
+        assert!(failed.contains("stop_preview(ui, kind, None);"));
+        assert!(failed.contains("invoke_playback_failed()") && failed.contains("return;"));
+        // A pattern gone (deleted by a sync) plays nothing.
+        assert!(code.contains(".map_or(0, |p| vibrate_pattern(app, &p).into()),"));
+        // So does one with nothing to buzz (no points, from a sync or an import).
+        assert!(ui_fn(&code, "fn vibrate_pattern(").contains("if envelope.is_empty() {\n        return 0;\n    }"));
     }
 
     #[test]

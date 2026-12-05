@@ -409,16 +409,12 @@ fn dispatch_effects(effects: &[meditate_core::session::Effect]) {
                         cue.vibration_pattern_uuid.as_str(),
                     )
                 {
-                    let env =
-                        meditate_core::vibration::build_master_envelope(&p);
                     // With a lead-in the sound starts late; the buzz waits for it.
                     let generation = SIGNAL_GEN.get();
                     slint::Timer::single_shot(Duration::from_millis(wait as u64), move || {
-                        if SIGNAL_GEN.get() != generation {
-                            return;
+                        if SIGNAL_GEN.get() == generation {
+                            vibrate_pattern(app, &p);
                         }
-                        haptics::cancel(app);
-                        haptics::vibrate_waveform(app, &env);
                     });
                 }
             }
@@ -4712,16 +4708,9 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_guided_manage_back(move || {
             if let Some(ui) = weak.upgrade() {
-                // Stop any in-flight preview so a guided track
-                // doesn't keep playing past the chooser (GTK's
+                // A guided track doesn't play on past the chooser (GTK's
                 // page.connect_hidden → stop_preview).
-                if !ui.get_guided_manage_preview_uuid().is_empty()
-                {
-                    if let Some(app) = android_app() {
-                        guided::stop(app);
-                    }
-                    ui.set_guided_manage_preview_uuid("".into());
-                }
+                stop_guided_preview(&ui);
                 close_page(&ui, Page::GuidedManage);
             }
         });
@@ -4774,10 +4763,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 // A preview of this file stops with it, as a deleted
                 // bell sound's does.
                 if ui.get_guided_manage_preview_uuid() == uuid {
-                    if let Some(app) = android_app() {
-                        guided::stop(app);
-                    }
-                    ui.set_guided_manage_preview_uuid("".into());
+                    stop_guided_preview(&ui);
                 }
                 // The audio stays for the Undo offer (core). A row already
                 // gone (deleted on another device) offers nothing.
@@ -4813,12 +4799,11 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_guided_manage_preview_tap(move |uuid| {
             if let Some(ui) = weak.upgrade() {
-                let Some(app) = android_app() else { return; };
                 if ui.get_guided_manage_preview_uuid() == uuid {
-                    guided::stop(app);
-                    ui.set_guided_manage_preview_uuid("".into());
+                    stop_guided_preview(&ui);
                     return;
                 }
+                let Some(app) = android_app() else { return; };
                 let Some(path) = guided_file_by_uuid(&uuid).map(|p| p.path) else {
                     // Row raced a delete — drop it.
                     refresh_guided_manage(&ui);
@@ -5481,12 +5466,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             if let Some(ui) = weak.upgrade() {
                 let Some(uuid) = bell_edit_uuid.borrow().clone() else { return; };
                 // A preview of the sound being deleted stops with it.
-                if BELL_PREVIEW.with_borrow_mut(|p| p.stop_if(&uuid)) == PreviewAction::StopOnly {
-                    if let Some(app) = android_app() {
-                        audio::stop(app);
-                    }
-                    ui.set_bell_preview_uuid(slint::SharedString::new());
-                }
+                stop_previews_of(&ui, &uuid);
                 let deleted = lock_db().map(|db| match meditate_dir() {
                     Some(dir) => db.delete_bell_sound_with_files(&uuid, &dir.join("sounds")),
                     None => db.delete_bell_sound(&uuid),
@@ -5585,22 +5565,19 @@ fn build_ui(startup: Startup) -> MainWindow {
     // drag-update).
     ui.set_ve_intensities(ve_model.clone().into());
 
-    fn ve_kind_index(k: meditate_core::db::ChartKind) -> i32 {
-        match k {
-            meditate_core::db::ChartKind::Bar => 0,
-            meditate_core::db::ChartKind::Line => 1,
-        }
-    }
-    // Rebuild the area + line/step Path commands in the plot's
-    // PIXEL space (`size` = its reported px w/h; the Path viewbox
-    // is pinned to the same size so scale is 1:1 and the curve
-    // sits exactly on the handle dots). No-op until the plot has
-    // a real size (init/resize fills it). Empty model → cleared.
     // Plot edge inset (px). Shared by the Path builder, the
     // Slint handle-dot positions, and the drag hit-test so all
     // three use one coordinate space (mirrors GTK chart_rect).
     const VE_PLOT_PAD: f64 = 14.0;
     ui.set_ve_pad(VE_PLOT_PAD as f32);
+    // The plot's size (`ve-plot-size`) inside the inset, where the points sit.
+    fn ve_inner((w, h): (f32, f32)) -> (f64, f64) {
+        ((f64::from(w) - 2.0 * VE_PLOT_PAD).max(1.0), (f64::from(h) - 2.0 * VE_PLOT_PAD).max(1.0))
+    }
+    // Point `i` of `n`'s x in the plot's pixels, for the inner width `iw`.
+    fn ve_x(i: usize, n: usize, iw: f64) -> f64 {
+        VE_PLOT_PAD + meditate_core::vibration::point_x_fraction(i, n) * iw
+    }
 
     // Graceful degradation: on no-amplitude-control devices the
     // editor is binary (0/100%). One control-point value after a
@@ -5645,12 +5622,18 @@ fn build_ui(startup: Startup) -> MainWindow {
             .map(|a| !haptics::has_amplitude_control(a))
             .unwrap_or(false)
     }
+    // Rebuild the area + line/step Path commands in the plot's
+    // PIXEL space (`size` = its reported px w/h; the Path viewbox
+    // is pinned to the same size so scale is 1:1 and the curve
+    // sits exactly on the handle dots). No-op until the plot has
+    // a real size (init/resize fills it). Empty model → cleared.
     fn ve_rebuild_curve(
         ui: &MainWindow,
         model: &slint::VecModel<f32>,
         size: (f32, f32),
     ) {
         use slint::Model;
+        use std::fmt::Write;
         let (w, h) = (f64::from(size.0), f64::from(size.1));
         if w < 1.0 || h < 1.0 {
             return; // plot not measured yet — keep prior commands
@@ -5662,21 +5645,13 @@ fn build_ui(startup: Startup) -> MainWindow {
             ui.set_ve_area_cmd("".into());
             return;
         }
-        // Inset the control points off the plot edges (mirrors
-        // GTK's `chart_rect` padding): otherwise the first/last
-        // handle dots clip at x=0/x=w (half-dot + white-border
-        // sliver) and are awkward to grab at the screen edge.
-        // VE_PLOT_PAD is shared with the dot positions (Slint)
-        // and the hit-test, so the curve, dots and picking all
-        // line up. Bars still tile the full [0, w] (no gaps).
-        let pad = VE_PLOT_PAD;
-        let iw = (w - 2.0 * pad).max(1.0);
-        let ih = (h - 2.0 * pad).max(1.0);
-        let py = |val: f32| pad + (1.0 - f64::from(val)) * ih;
-        let px = |i: usize| {
-            pad + meditate_core::vibration::point_x_fraction(i, n) * iw
-        };
-        let (line, area) = if ui.get_ve_chart_kind() == 0 {
+        // The points sit inside VE_PLOT_PAD (GTK's `chart_rect`
+        // padding), so the first and last handle dots don't clip at
+        // the plot's edges; the dots and the hit test share it.
+        // Bars still tile the full [0, w] (no gaps).
+        let (iw, ih) = ve_inner(size);
+        let py = |val: f32| VE_PLOT_PAD + (1.0 - f64::from(val)) * ih;
+        let (line, area) = if ve_kind(ui) == meditate_core::db::ChartKind::Bar {
             // Bar: sample-and-hold. ONE closed stepped polygon
             // (baseline → up at x=0 → stair profile holding each
             // level until the midpoint to its neighbour → down at
@@ -5685,68 +5660,67 @@ fn build_ui(startup: Startup) -> MainWindow {
             // shape left a white hairline where its AA met the
             // fill on the tall first/last edges — and GTK bar
             // mode is just filled rects anyway. Cells tile [0, w].
-            let xs: Vec<f64> = (0..n).map(px).collect();
+            let xs: Vec<f64> = (0..n).map(|i| ve_x(i, n, iw)).collect();
             let ys: Vec<f64> = v.iter().map(|&val| py(val)).collect();
             let mid = |i: usize| (xs[i] + xs[i + 1]) / 2.0;
             let mut area = format!("M 0.00 {h:.2} L 0.00 {:.2}", ys[0]);
             for i in 0..n {
                 let xr = if i == n - 1 { w } else { mid(i) };
-                area.push_str(&format!(" L {xr:.2} {:.2}", ys[i]));
+                let _ = write!(area, " L {xr:.2} {:.2}", ys[i]);
                 if i < n - 1 {
-                    area.push_str(&format!(
-                        " L {:.2} {:.2}",
-                        mid(i),
-                        ys[i + 1]
-                    ));
+                    let _ = write!(area, " L {:.2} {:.2}", mid(i), ys[i + 1]);
                 }
             }
-            area.push_str(&format!(" L {w:.2} {h:.2} Z"));
+            let _ = write!(area, " L {w:.2} {h:.2} Z");
             (String::new(), area)
         } else {
-            app::polyline_paths(v.iter().enumerate().map(|(i, &val)| (px(i), py(val))), h)
+            app::polyline_paths(v.iter().enumerate().map(|(i, &val)| (ve_x(i, n, iw), py(val))), h)
         };
         ui.set_ve_curve_cmd(line.into());
         ui.set_ve_area_cmd(area.into());
-
-        // X-axis time labels (mirrors GTK draw_chart's seconds
-        // labels). Which to show is decided by core's
-        // select_xlabel_indices (overlap-thinned, first/last
-        // always). No font metrics in Rust, so label width is
-        // estimated chars*6px at the 10px label font —
-        // deliberately a touch wide so labels never collide.
+    }
+    // X-axis time labels (mirrors GTK draw_chart's seconds labels),
+    // for `n` points over the plot's width: on open, a resize and a
+    // duration or points change; a drag leaves them. Which to show is
+    // decided by core's select_xlabel_indices (overlap-thinned,
+    // first/last always). No font metrics in Rust, so label width is
+    // estimated chars*6px at the 10px label font — deliberately a
+    // touch wide so labels never collide.
+    fn ve_rebuild_labels(ui: &MainWindow, n: usize, size: (f32, f32)) {
         const VE_CHAR_W: f64 = 6.0;
-        let dur_s =
-            f64::from(ui.get_ve_duration_tenths().max(0)) / 10.0;
-        let denom = (n - 1).max(1) as f64;
+        let w = f64::from(size.0);
+        if w < 1.0 {
+            return;
+        }
+        let iw = ve_inner(size).0;
+        let dur_s = f64::from(ui.get_ve_duration_tenths().max(0)) / 10.0;
+        let denom = (n.max(2) - 1) as f64;
         let texts: Vec<String> = (0..n)
             .map(|i| {
                 let secs = format!("{:.1}", dur_s * i as f64 / denom);
                 ui.global::<Tr>().invoke_secs(secs.into()).to_string()
             })
             .collect();
-        let layouts: Vec<meditate_core::vibration::XLabelLayout> =
-            (0..n)
-                .map(|i| {
-                    let lw =
-                        texts[i].chars().count() as f64 * VE_CHAR_W;
-                    let lx = (px(i) - lw / 2.0)
-                        .clamp(0.0, (w - lw).max(0.0));
-                    meditate_core::vibration::XLabelLayout { lx, lw }
-                })
-                .collect();
-        let xlabels: Vec<VeXLabel> =
-            meditate_core::vibration::select_xlabel_indices(
-                &layouts, 6.0,
-            )
-            .into_iter()
-            .map(|i| VeXLabel {
-                x: layouts[i].lx as f32,
-                text: texts[i].clone().into(),
+        let layouts: Vec<meditate_core::vibration::XLabelLayout> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let lw = text.chars().count() as f64 * VE_CHAR_W;
+                let lx = (ve_x(i, n, iw) - lw / 2.0).clamp(0.0, (w - lw).max(0.0));
+                meditate_core::vibration::XLabelLayout { lx, lw }
             })
             .collect();
-        ui.set_ve_x_labels(
-            std::rc::Rc::new(slint::VecModel::from(xlabels)).into(),
-        );
+        let xlabels: Vec<VeXLabel> = meditate_core::vibration::select_xlabel_indices(&layouts, 6.0)
+            .into_iter()
+            .map(|i| VeXLabel { x: layouts[i].lx as f32, text: texts[i].clone().into() })
+            .collect();
+        ui.set_ve_x_labels(std::rc::Rc::new(slint::VecModel::from(xlabels)).into());
+    }
+    // The curve and its labels, for a new shape (open, size, length, points).
+    fn ve_rebuild(ui: &MainWindow, model: &slint::VecModel<f32>, size: (f32, f32)) {
+        use slint::Model;
+        ve_rebuild_curve(ui, model, size);
+        ve_rebuild_labels(ui, model.row_count(), size);
     }
     // Gate Save through the name rules (core's `validate`): not
     // empty, not another pattern's name (the edited one excepted);
@@ -5762,29 +5736,6 @@ fn build_ui(startup: Startup) -> MainWindow {
     fn ve_show_name(ui: &MainWindow, field: &meditate_core::naming::NameField) {
         ui.set_ve_save_enabled(field.can_save());
         ui.set_ve_name_taken(field.note == meditate_core::naming::NameNote::Taken);
-    }
-    // Build a transient pattern from the live editor fields for
-    // Preview (it isn't saved yet). duration_ms = tenths * 100.
-    fn ve_transient_pattern(
-        ui: &MainWindow,
-        model: &slint::VecModel<f32>,
-    ) -> meditate_core::db::VibrationPattern {
-        use slint::Model;
-        meditate_core::db::VibrationPattern {
-            id: 0,
-            uuid: meditate_core::db::VibrationPatternUuid::new(""),
-            name: String::new(),
-            duration_ms: (ui.get_ve_duration_tenths().max(0) as u32) * 100,
-            intensities: model.iter().collect(),
-            chart_kind: if ui.get_ve_chart_kind() == 0 {
-                meditate_core::db::ChartKind::Bar
-            } else {
-                meditate_core::db::ChartKind::Line
-            },
-            is_bundled: false,
-            created_iso: String::new(),
-            updated_iso: String::new(),
-        }
     }
     {
         let weak = ui.as_weak();
@@ -5811,11 +5762,11 @@ fn build_ui(startup: Startup) -> MainWindow {
             ui.set_ve_binary(binary);
             ui.set_ve_points(pts as i32);
             // Bar-only when the device can't grade amplitude.
-            ui.set_ve_chart_kind(if binary { 0 } else { 1 });
+            ui.set_ve_chart_kind(ve_kind_index(if binary { meditate_core::db::ChartKind::Bar } else { meditate_core::db::ChartKind::Line }));
             let seed =
                 meditate_core::vibration::resample_envelope(&[], pts);
             ve_model.set_vec(ve_maybe_binarize(&ui, seed));
-            ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
+            ve_rebuild(&ui, &ve_model, ve_plot_size.get());
             open_page(&ui, Page::VibrationEditor);
         });
     }
@@ -5839,7 +5790,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             close_modal(&ui, Modal::PatternDelete);
             let Some(uuid) = pattern_delete_uuid.borrow().clone() else { return; };
             // A preview of the pattern being deleted stops with it.
-            stop_all_previews(&ui);
+            stop_previews_of(&ui, &uuid);
             // Already gone (deleted on another device): nothing to do.
             let Some(pattern) = lock_db()
                 .and_then(|db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(&db, &uuid).ok().flatten())
@@ -5883,7 +5834,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             ve_model.set_vec(p.intensities.clone());
             // More points than its length allows (a sync, an import).
             ve_clamp_points(&ui, &ve_model, false);
-            ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
+            ve_rebuild(&ui, &ve_model, ve_plot_size.get());
             let except = if p.is_bundled {
                 // Bundled is immutable in core — open a copy
                 // (Save inserts a new row). Suffix the name so
@@ -5942,7 +5893,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     ) as i32;
                 ui.set_ve_points_max(max);
                 ve_clamp_points(&ui, &ve_model, true);
-                ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
+                ve_rebuild(&ui, &ve_model, ve_plot_size.get());
             }
         });
     }
@@ -5955,7 +5906,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         ui.on_ve_points_changed(move |n| {
             if let Some(ui) = weak.upgrade() {
                 ve_resample(&ui, &ve_model, n, true);
-                ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
+                ve_rebuild(&ui, &ve_model, ve_plot_size.get());
             }
         });
     }
@@ -5975,39 +5926,21 @@ fn build_ui(startup: Startup) -> MainWindow {
         let ve_model = ve_model.clone();
         let ve_plot_size = ve_plot_size.clone();
         let ve_drag_idx = ve_drag_idx.clone();
-        ui.on_ve_drag_begin(move |px, py, w, h| {
+        ui.on_ve_drag_begin(move |px, py| {
             if let Some(ui) = weak.upgrade() {
                 use slint::Model;
                 let v: Vec<f32> = ve_model.iter().collect();
-                // Translate the touch into the inset region so
-                // the pick matches the rendered points (same
-                // VE_PLOT_PAD as the Path / dots). Pure
-                // translation → distances stay px, hit radius
-                // unchanged.
-                let iw = (f64::from(w) - 2.0 * VE_PLOT_PAD).max(1.0);
-                let ih = (f64::from(h) - 2.0 * VE_PLOT_PAD).max(1.0);
+                // The touch, moved into the inset where the points are
+                // drawn; distances stay pixels, so the hit radius holds.
+                let size = ve_plot_size.get();
+                let (iw, ih) = ve_inner(size);
                 let tx = f64::from(px) - VE_PLOT_PAD;
                 let ty = f64::from(py) - VE_PLOT_PAD;
-                match meditate_core::vibration::nearest_point(
-                    &v,
-                    tx,
-                    ty,
-                    iw,
-                    ih,
-                    meditate_core::vibration::EDITOR_HIT_RADIUS_PX,
-                ) {
+                match meditate_core::vibration::nearest_point(&v, tx, ty, iw, ih, meditate_core::vibration::EDITOR_HIT_RADIUS_PX) {
                     Some(i) => {
                         ve_drag_idx.set(i as i32);
-                        ve_model.set_row_data(
-                            i,
-                            ve_pt_value(
-                                &ui,
-                                meditate_core::vibration::intensity_from_y(
-                                    ty, ih,
-                                ),
-                            ),
-                        );
-                        ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
+                        ve_model.set_row_data(i, ve_pt_value(&ui, meditate_core::vibration::intensity_from_y(ty, ih)));
+                        ve_rebuild_curve(&ui, &ve_model, size);
                     }
                     None => ve_drag_idx.set(-1),
                 }
@@ -6019,25 +5952,16 @@ fn build_ui(startup: Startup) -> MainWindow {
         let ve_model = ve_model.clone();
         let ve_plot_size = ve_plot_size.clone();
         let ve_drag_idx = ve_drag_idx.clone();
-        ui.on_ve_drag_move(move |py, h| {
+        ui.on_ve_drag_move(move |py| {
             if let Some(ui) = weak.upgrade() {
                 use slint::Model;
                 let i = ve_drag_idx.get();
                 if i >= 0 && (i as usize) < ve_model.row_count() {
-                    // Same inset as the pick / Path mapping.
-                    let ih =
-                        (f64::from(h) - 2.0 * VE_PLOT_PAD).max(1.0);
+                    let size = ve_plot_size.get();
+                    let ih = ve_inner(size).1;
                     let ty = f64::from(py) - VE_PLOT_PAD;
-                    ve_model.set_row_data(
-                        i as usize,
-                        ve_pt_value(
-                            &ui,
-                            meditate_core::vibration::intensity_from_y(
-                                ty, ih,
-                            ),
-                        ),
-                    );
-                    ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
+                    ve_model.set_row_data(i as usize, ve_pt_value(&ui, meditate_core::vibration::intensity_from_y(ty, ih)));
+                    ve_rebuild_curve(&ui, &ve_model, size);
                 }
             }
         });
@@ -6057,7 +5981,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         ui.on_ve_plot_size(move |w, h| {
             if let Some(ui) = weak.upgrade() {
                 ve_plot_size.set((w, h));
-                ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
+                ve_rebuild(&ui, &ve_model, ve_plot_size.get());
             }
         });
     }
@@ -6067,46 +5991,20 @@ fn build_ui(startup: Startup) -> MainWindow {
         // the saved pattern selected (mirrors GTK's on_saved).
         let weak = ui.as_weak();
         let ve_edit_uuid = ve_edit_uuid.clone();
-        let ve_model = ve_model.clone();
         ui.on_vibration_editor_save(move || {
             if let Some(ui) = weak.upgrade() {
-                use slint::Model;
-                let name = ui.get_ve_name().trim().to_string();
-                if name.is_empty() {
+                let p = ve_transient_pattern(&ui);
+                if p.name.is_empty() {
                     return; // gate should already prevent this
                 }
-                let duration_ms =
-                    (ui.get_ve_duration_tenths().max(0) as u32) * 100;
-                let intensities: Vec<f32> = ve_model.iter().collect();
-                let kind = if ui.get_ve_chart_kind() == 0 {
-                    meditate_core::db::ChartKind::Bar
-                } else {
-                    meditate_core::db::ChartKind::Line
-                };
                 let edit = ve_edit_uuid.borrow().clone();
-                let saved = lock_db().map(|db| {
-                    match &edit {
-                        Some(uuid) => db
-                            .update_vibration_pattern(
-                                uuid,
-                                &name,
-                                duration_ms,
-                                &intensities,
-                                kind,
-                            )
-                            .map(|_| uuid.clone()),
-                        None => db.insert_vibration_pattern(
-                            &name,
-                            duration_ms,
-                            &intensities,
-                            kind,
-                            false,
-                        ),
-                    }
+                let saved = lock_db().map(|db| match &edit {
+                    Some(uuid) => db.update_vibration_pattern(uuid, &p.name, p.duration_ms, &p.intensities, p.chart_kind).map(|_| uuid.clone()),
+                    None => db.insert_vibration_pattern(&p.name, p.duration_ms, &p.intensities, p.chart_kind, false),
                 });
                 match saved {
                     Some(Ok(_)) => {
-                        ve_stop_preview(&ui);
+                        stop_preview(&ui, PreviewKind::Editor, None);
                         close_page(&ui, Page::VibrationEditor);
                         // The chooser underneath keeps its tick: saving a
                         // pattern doesn't pick it for the bell (as GTK).
@@ -6116,7 +6014,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     // field; any other failure is reported. Kept open
                     // for a retry.
                     Some(Err(e)) if e.is_name_taken() => {
-                        let mut field = meditate_core::naming::NameField::new(&name, |_| false);
+                        let mut field = meditate_core::naming::NameField::new(&p.name, |_| false);
                         field.confirm("vibration.editor", Some(Err(e)));
                         ve_show_name(&ui, &field);
                     }
@@ -6128,173 +6026,26 @@ fn build_ui(startup: Startup) -> MainWindow {
         });
     }
     {
-        // Preview the unsaved pattern: build the envelope from the
-        // live fields + the same JNI haptics path the chooser
-        // uses. Toggle off / generation-guarded auto-revert after
-        // the pattern's own duration (no "done" signal).
         let weak = ui.as_weak();
-        let ve_model = ve_model.clone();
         ui.on_vibration_editor_preview_toggle(move || {
             if let Some(ui) = weak.upgrade() {
-                if ui.get_ve_previewing() {
-                    ve_stop_preview(&ui);
-                    return;
-                }
-                let p = ve_transient_pattern(&ui, &ve_model);
-                let dur_ms = p.duration_ms;
-                if let Some(app) = android_app() {
-                    haptics::cancel(app);
-                    let env =
-                        meditate_core::vibration::build_master_envelope(&p);
-                    haptics::vibrate_waveform(app, &env);
-                }
-                let g = VE_PREVIEW_GEN.get().wrapping_add(1);
-                VE_PREVIEW_GEN.set(g);
-                ui.set_ve_previewing(true);
-                if dur_ms > 0 {
-                    let weak2 = weak.clone();
-                    slint::Timer::single_shot(
-                        std::time::Duration::from_millis(
-                            dur_ms as u64,
-                        ),
-                        move || {
-                            if VE_PREVIEW_GEN.get() == g {
-                                if let Some(ui) = weak2.upgrade() {
-                                    ui.set_ve_previewing(false);
-                                }
-                            }
-                        },
-                    );
-                }
+                toggle_preview(&ui, PreviewKind::Editor, "editor");
             }
         });
     }
     {
         let weak = ui.as_weak();
         ui.on_pattern_preview_toggle(move |uuid| {
-            let Some(ui) = weak.upgrade() else { return; };
-            let action = PATTERN_PREVIEW.with_borrow_mut(|p| p.request(uuid.as_str()));
-            match action {
-                meditate_core::preview::PreviewAction::StopAndStart {
-                    id,
-                    generation,
-                } => {
-                    let mut dur_ms: u32 = 0;
-                    if let Some(app) = android_app() {
-                        // Cancel the outgoing buzz before the
-                        // new one so they don't overlap.
-                        haptics::cancel(app);
-                        if let Some(db) = lock_db() {
-                            if let Ok(Some(p)) =
-                                meditate_core::db::find_vibration_pattern_by_uuid_from_db(
-                                    &db, &id,
-                                )
-                            {
-                                dur_ms = p.duration_ms;
-                                let env =
-                                    meditate_core::vibration::build_master_envelope(&p);
-                                haptics::vibrate_waveform(app, &env);
-                            }
-                        }
-                    }
-                    // The pattern is gone (deleted by a sync): no
-                    // silent Stop.
-                    if dur_ms == 0 {
-                        let _ = PATTERN_PREVIEW.with_borrow_mut(PreviewToggle::stop);
-                        ui.set_pattern_preview_uuid(slint::SharedString::new());
-                        show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
-                        return;
-                    }
-                    ui.set_pattern_preview_uuid(id.into());
-
-                    // The waveform is finite — nothing tells the
-                    // UI when it stops, so the pill would stay
-                    // "Stop" forever. Schedule a revert after the
-                    // pattern's own duration; `timer_should_revert`
-                    // no-ops if the user already stopped it or
-                    // started a different one (generation guard),
-                    // mirroring GTK's preview-timer logic.
-                    if dur_ms > 0 {
-                        let weak2 = weak.clone();
-                        slint::Timer::single_shot(
-                            std::time::Duration::from_millis(dur_ms as u64),
-                            move || {
-                                if PATTERN_PREVIEW
-                                    .with_borrow_mut(|p| p.timer_should_revert(generation))
-                                {
-                                    if let Some(ui) = weak2.upgrade() {
-                                        ui.set_pattern_preview_uuid(
-                                            slint::SharedString::new(),
-                                        );
-                                    }
-                                }
-                            },
-                        );
-                    }
-                }
-                meditate_core::preview::PreviewAction::StopOnly => {
-                    if let Some(app) = android_app() {
-                        haptics::cancel(app);
-                    }
-                    ui.set_pattern_preview_uuid(slint::SharedString::new());
-                }
-                meditate_core::preview::PreviewAction::NoOp => {}
+            if let Some(ui) = weak.upgrade() {
+                toggle_preview(&ui, PreviewKind::Pattern, &uuid);
             }
         });
     }
     {
         let weak = ui.as_weak();
         ui.on_bell_preview_toggle(move |uuid| {
-            let Some(ui) = weak.upgrade() else { return; };
-            let action = BELL_PREVIEW.with_borrow_mut(|p| p.request(uuid.as_str()));
-            match action {
-                meditate_core::preview::PreviewAction::StopAndStart {
-                    id,
-                    generation,
-                } => {
-                    let mut dur_ms: i64 = 0;
-                    if let Some(app) = android_app() {
-                        // Single audio slot — play() supersedes
-                        // any in-flight clip; stop() first keeps
-                        // the swap clean.
-                        audio::stop(app);
-                        let path = bell_sound_path(&id);
-                        // At the volume of the bell being chosen for.
-                        let volume = chooser_bell_volume(&ui);
-                        dur_ms = audio::play(app, &path, &bell_levels(volume), &lead_in());
-                    }
-                    // Nothing plays (its file hasn't arrived, say):
-                    // no silent Stop.
-                    if dur_ms == 0 {
-                        let _ = BELL_PREVIEW.with_borrow_mut(PreviewToggle::stop);
-                        ui.set_bell_preview_uuid(slint::SharedString::new());
-                        show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
-                        return;
-                    }
-                    ui.set_bell_preview_uuid(id.into());
-
-                    // Revert the pill when the clip ends or is cut
-                    // short, the Android analogue of GTK reverting
-                    // the Play icon on the MediaFile's notify::ended.
-                    // `timer_should_revert` no-ops if the user
-                    // already stopped it / started another
-                    // (generation guard).
-                    let weak2 = weak.clone();
-                    when_preview_ends(dur_ms, move || {
-                        if BELL_PREVIEW.with_borrow_mut(|p| p.timer_should_revert(generation)) {
-                            if let Some(ui) = weak2.upgrade() {
-                                ui.set_bell_preview_uuid(slint::SharedString::new());
-                            }
-                        }
-                    });
-                }
-                meditate_core::preview::PreviewAction::StopOnly => {
-                    if let Some(app) = android_app() {
-                        audio::stop(app);
-                    }
-                    ui.set_bell_preview_uuid(slint::SharedString::new());
-                }
-                meditate_core::preview::PreviewAction::NoOp => {}
+            if let Some(ui) = weak.upgrade() {
+                toggle_preview(&ui, PreviewKind::Bell, &uuid);
             }
         });
     }
@@ -8092,27 +7843,206 @@ fn finish_notice(ui: &MainWindow) {
 // Preview state lives here, not in `build_ui`, so `stop_all_previews`
 // reaches every kind from any path (widget start, Back, Start).
 thread_local! {
-    /// Bell-volume preview generation: a finished preview only hides
-    /// the Stop pill if no newer preview or Stop happened since.
-    static VOLUME_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The bell chooser's preview: one sound at a time; tapping the
     /// playing row stops it, another row switches.
     static BELL_PREVIEW: RefCell<PreviewToggle> = RefCell::new(PreviewToggle::new());
     /// The pattern chooser's preview, same protocol, on the haptics.
     static PATTERN_PREVIEW: RefCell<PreviewToggle> = RefCell::new(PreviewToggle::new());
-    /// The vibration editor's preview generation: a finite waveform has
-    /// no "done" signal, so a timer reverts `ve-previewing` after its
-    /// length unless a newer preview or a stop bumped this since.
-    static VE_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The vibration editor's preview of its unsaved pattern.
+    static EDITOR_PREVIEW: RefCell<PreviewToggle> = RefCell::new(PreviewToggle::new());
+    /// The Volume row's bell: each release rings it again.
+    static VOLUME_PREVIEW: RefCell<PreviewToggle> = RefCell::new(PreviewToggle::new());
 }
 
-/// Stop the vibration editor's preview, if any.
-fn ve_stop_preview(ui: &MainWindow) {
-    VE_PREVIEW_GEN.set(VE_PREVIEW_GEN.get().wrapping_add(1));
-    if let Some(app) = android_app() {
-        haptics::cancel(app);
+/// The Play/Stop previews: the bell chooser's sounds, the pattern
+/// chooser's patterns, the vibration editor's unsaved one, and the bell a
+/// Volume row rings (its slot, at its level).
+#[derive(Clone, Copy)]
+enum PreviewKind {
+    Bell,
+    Pattern,
+    Editor,
+    Volume(VolumeSlot, meditate_core::bell_volume::BellVolume),
+}
+
+impl PreviewKind {
+    fn all() -> [Self; 4] {
+        [Self::Bell, Self::Pattern, Self::Editor, Self::volume()]
     }
-    ui.set_ve_previewing(false);
+
+    /// The Volume row's kind for a stop, whose slot and level don't matter.
+    fn volume() -> Self {
+        Self::Volume(VolumeSlot::None, Default::default())
+    }
+
+    fn toggle(self) -> &'static std::thread::LocalKey<RefCell<PreviewToggle>> {
+        match self {
+            Self::Bell => &BELL_PREVIEW,
+            Self::Pattern => &PATTERN_PREVIEW,
+            Self::Editor => &EDITOR_PREVIEW,
+            Self::Volume(..) => &VOLUME_PREVIEW,
+        }
+    }
+
+    /// Show `id` as the one playing; "" shows Play everywhere.
+    fn show(self, ui: &MainWindow, id: &str) {
+        match self {
+            Self::Bell => ui.set_bell_preview_uuid(id.into()),
+            Self::Pattern => ui.set_pattern_preview_uuid(id.into()),
+            Self::Editor => ui.set_ve_previewing(!id.is_empty()),
+            Self::Volume(slot, _) => ui.set_volume_previewing(if id.is_empty() { VolumeSlot::None } else { slot }),
+        }
+    }
+
+    /// Vibrates rather than sounds: the kinds on one output cut each other.
+    fn on_motor(self) -> bool {
+        matches!(self, Self::Pattern | Self::Editor)
+    }
+
+    fn silence(self, app: &slint::android::AndroidApp) {
+        if self.on_motor() { haptics::cancel(app) } else { audio::stop(app) }
+    }
+
+    /// Start `id`, cutting off what played on its output; its length in
+    /// ms, 0 when nothing plays (a sound whose file hasn't arrived, a
+    /// pattern deleted by a sync).
+    fn play(self, ui: &MainWindow, app: &slint::android::AndroidApp, id: &str) -> i64 {
+        let sound = |volume| {
+            audio::stop(app);
+            audio::play(app, &bell_sound_path(id), &bell_levels(volume), &lead_in())
+        };
+        match self {
+            // At the volume of the bell being chosen for.
+            Self::Bell => sound(chooser_bell_volume(ui)),
+            Self::Volume(_, volume) => sound(volume),
+            Self::Pattern => lock_db()
+                .and_then(|db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(&db, id).ok().flatten())
+                .map_or(0, |p| vibrate_pattern(app, &p).into()),
+            Self::Editor => vibrate_pattern(app, &ve_transient_pattern(ui)).into(),
+        }
+    }
+
+    /// Run `done` once a preview of `ms` has ended. A sound is asked
+    /// (headphones may cut it short); a vibration has no "done" signal,
+    /// so it ends after its length.
+    fn when_ends(self, ms: i64, done: impl FnOnce() + 'static) {
+        if self.on_motor() {
+            slint::Timer::single_shot(Duration::from_millis(ms as u64), done);
+        } else {
+            when_preview_ends(ms, done);
+        }
+    }
+}
+
+/// A Play/Stop tap on `id`: stops what plays on its output, starts `id`
+/// unless it was the one playing, and shows Play again when it ends.
+/// Nothing to play says "Playback failed" instead of a silent Stop.
+fn toggle_preview(ui: &MainWindow, kind: PreviewKind, id: &str) {
+    let Some(app) = android_app() else { return };
+    match kind.toggle().with_borrow_mut(|p| p.request(id)) {
+        PreviewAction::StopAndStart { id, generation } => {
+            for other in PreviewKind::all() {
+                if other.on_motor() == kind.on_motor() && std::mem::discriminant(&other) != std::mem::discriminant(&kind) {
+                    stop_preview(ui, other, None);
+                }
+            }
+            let ms = kind.play(ui, app, &id);
+            if ms <= 0 {
+                stop_preview(ui, kind, None);
+                show_notice(ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
+                return;
+            }
+            kind.show(ui, &id);
+            let weak = ui.as_weak();
+            kind.when_ends(ms, move || {
+                // Not if the user stopped it or started another since.
+                if kind.toggle().with_borrow_mut(|p| p.timer_should_revert(generation)) {
+                    if let Some(ui) = weak.upgrade() {
+                        kind.show(&ui, "");
+                    }
+                }
+            });
+        }
+        PreviewAction::StopOnly => {
+            kind.silence(app);
+            kind.show(ui, "");
+        }
+        PreviewAction::NoOp => {}
+    }
+}
+
+/// Stop `kind`'s preview if one plays, or with `only`, only while that
+/// one plays: a deleted item stops its own preview, never another's.
+fn stop_preview(ui: &MainWindow, kind: PreviewKind, only: Option<&str>) {
+    let action = kind.toggle().with_borrow_mut(|p| match only {
+        Some(id) => p.stop_if(id),
+        None => p.stop(),
+    });
+    if action == PreviewAction::StopOnly {
+        if let Some(app) = android_app() {
+            kind.silence(app);
+        }
+        kind.show(ui, "");
+    }
+}
+
+/// Buzz `p` from its start, cutting off any buzz before it; its length
+/// in ms, 0 when it has nothing to buzz.
+fn vibrate_pattern(app: &slint::android::AndroidApp, p: &meditate_core::db::VibrationPattern) -> u32 {
+    haptics::cancel(app);
+    let envelope = meditate_core::vibration::build_master_envelope(p);
+    if envelope.is_empty() {
+        return 0;
+    }
+    haptics::vibrate_waveform(app, &envelope);
+    p.duration_ms
+}
+
+/// The vibration editor's chip index (0 Bar, 1 Line, GTK's order) to
+/// and from the stored kind.
+fn ve_kind_index(k: meditate_core::db::ChartKind) -> i32 {
+    match k {
+        meditate_core::db::ChartKind::Bar => 0,
+        meditate_core::db::ChartKind::Line => 1,
+    }
+}
+fn ve_kind(ui: &MainWindow) -> meditate_core::db::ChartKind {
+    if ui.get_ve_chart_kind() == 0 { meditate_core::db::ChartKind::Bar } else { meditate_core::db::ChartKind::Line }
+}
+
+/// The vibration editor's pattern as it stands, for Preview and Save.
+fn ve_transient_pattern(ui: &MainWindow) -> meditate_core::db::VibrationPattern {
+    use slint::Model;
+    meditate_core::db::VibrationPattern {
+        id: 0,
+        uuid: meditate_core::db::VibrationPatternUuid::new(""),
+        name: ui.get_ve_name().trim().to_string(),
+        duration_ms: (ui.get_ve_duration_tenths().max(0) as u32) * 100,
+        intensities: ui.get_ve_intensities().iter().collect(),
+        chart_kind: ve_kind(ui),
+        is_bundled: false,
+        created_iso: String::new(),
+        updated_iso: String::new(),
+    }
+}
+
+/// Stop the Manage Files preview, if one plays; its row shows Play.
+fn stop_guided_preview(ui: &MainWindow) {
+    if ui.get_guided_manage_preview_uuid().is_empty() {
+        return;
+    }
+    if let Some(app) = android_app() {
+        guided::stop(app);
+    }
+    ui.set_guided_manage_preview_uuid("".into());
+}
+
+/// Stop every preview of `id`, a sound or pattern being deleted; one of
+/// another id plays on.
+fn stop_previews_of(ui: &MainWindow, id: &str) {
+    for kind in PreviewKind::all() {
+        stop_preview(ui, kind, Some(id));
+    }
 }
 
 /// Stop every preview that may be playing (bell, pattern, editor,
@@ -8120,28 +8050,10 @@ fn ve_stop_preview(ui: &MainWindow) {
 /// start and every page close call this, so no preview outlives its
 /// page or plays into a session.
 fn stop_all_previews(ui: &MainWindow) {
-    if BELL_PREVIEW.with_borrow_mut(PreviewToggle::stop) != PreviewAction::NoOp {
-        if let Some(app) = android_app() {
-            audio::stop(app);
-        }
+    for kind in PreviewKind::all() {
+        stop_preview(ui, kind, None);
     }
-    ui.set_bell_preview_uuid(slint::SharedString::new());
-    if PATTERN_PREVIEW.with_borrow_mut(PreviewToggle::stop) != PreviewAction::NoOp {
-        if let Some(app) = android_app() {
-            haptics::cancel(app);
-        }
-    }
-    ui.set_pattern_preview_uuid(slint::SharedString::new());
-    if ui.get_ve_previewing() {
-        ve_stop_preview(ui);
-    }
-    stop_volume_preview(ui);
-    if !ui.get_guided_manage_preview_uuid().is_empty() {
-        if let Some(app) = android_app() {
-            guided::stop(app);
-        }
-        ui.set_guided_manage_preview_uuid(slint::SharedString::new());
-    }
+    stop_guided_preview(ui);
 }
 
 /// A bell's levels at `volume`, as media or, with "Play Bells as
@@ -8192,31 +8104,11 @@ fn bells_as_alarm() -> bool {
 }
 
 /// Play `sound` at `volume` for the Volume row `slot`, showing its
-/// Stop pill until the bell ends.
-fn play_volume_preview(
-    ui: &MainWindow,
-    slot: VolumeSlot,
-    sound: &str,
-    volume: meditate_core::bell_volume::BellVolume,
-) {
-    let Some(app) = android_app() else { return; };
-    audio::stop(app);
-    let dur_ms = audio::play(app, &bell_sound_path(sound), &bell_levels(volume), &lead_in());
-    let generation = VOLUME_PREVIEW_GEN.with(|g| {
-        g.set(g.get() + 1);
-        g.get()
-    });
-    ui.set_volume_previewing(if dur_ms > 0 { slot } else { VolumeSlot::None });
-    if dur_ms > 0 {
-        let weak = ui.as_weak();
-        when_preview_ends(dur_ms, move || {
-            if VOLUME_PREVIEW_GEN.with(std::cell::Cell::get) == generation {
-                if let Some(ui) = weak.upgrade() {
-                    ui.set_volume_previewing(VolumeSlot::None);
-                }
-            }
-        });
-    }
+/// Stop pill until the bell ends. Each release rings again: a restart,
+/// never the toggle's Stop.
+fn play_volume_preview(ui: &MainWindow, slot: VolumeSlot, sound: &str, volume: meditate_core::bell_volume::BellVolume) {
+    stop_volume_preview(ui);
+    toggle_preview(ui, PreviewKind::Volume(slot, volume), sound);
 }
 
 /// Run `done` once the preview has ended: on its own, or cut short by
@@ -8261,14 +8153,7 @@ fn bell_slot(slot: VolumeSlot, mode: meditate_core::SessionMode) -> Option<BellS
 
 /// Stop a Volume-row preview if one is ringing.
 fn stop_volume_preview(ui: &MainWindow) {
-    if ui.get_volume_previewing() == VolumeSlot::None {
-        return;
-    }
-    VOLUME_PREVIEW_GEN.with(|g| g.set(g.get() + 1));
-    ui.set_volume_previewing(VolumeSlot::None);
-    if let Some(app) = android_app() {
-        audio::stop(app);
-    }
+    stop_preview(ui, PreviewKind::volume(), None);
 }
 
 /// The file check found damage and its dialog wasn't closed yet.

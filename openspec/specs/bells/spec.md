@@ -134,6 +134,11 @@ On the phone, a bell preview SHALL play only while its editor is open and a soun
 - **THEN** "Playback failed" shows and the row keeps its Play button
 - **TEST** `meditate-android/src/app.rs::a_preview_that_cannot_play_says_so`
 
+#### Scenario: A volume bell whose file hasn't arrived yet
+- **WHEN** the user releases a bell's Volume slider and its sound cannot play
+- **THEN** "Playback failed" shows and the row shows no Stop
+- **TEST** `meditate-android/src/app.rs::a_volume_preview_that_cannot_play_says_so`
+
 #### Scenario: A preview cut short shows Play again
 - **WHEN** a volume or sound-chooser preview stops before its end because headphones were plugged in or pulled
 - **THEN** its Stop turns back into Play within a quarter second, not only after the sound's length; a preview that ends on its own reverts the same way, at the latest after its length
@@ -710,3 +715,11 @@ On the phone, when the sound or pattern names can't be read, the failure SHALL b
 - **WHEN** the Bells page shows ten rows and every name read fails
 - **THEN** the log has one "bells.names" line, not one per row
 - **TEST** `meditate-android/src/app.rs::an_unreadable_sound_library_says_so_once`
+
+### Requirement: One sound preview at a time on the phone
+On the phone, starting a sound preview in the sound chooser or on a Volume row SHALL stop the other one and take away its Stop.
+
+#### Scenario: A chooser sound previews while a Volume row rings
+- **WHEN** a Volume row's bell rings in the interval bell editor and the user opens its sound chooser and previews a sound
+- **THEN** only the chooser's sound plays, and the Volume row no longer shows Stop
+- **TEST** `meditate-android/src/app.rs::previews_on_one_output_stop_each_other`
