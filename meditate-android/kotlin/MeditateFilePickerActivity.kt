@@ -14,8 +14,6 @@ package io.github.janekbt.Meditate
 
 import android.app.Activity
 import android.content.Intent
-import android.media.MediaExtractor
-import android.media.MediaFormat
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -32,15 +30,25 @@ class MeditateFilePickerActivity : Activity() {
     private val target: String
         get() = intent.getStringExtra(MeditateGuidedPicker.EXTRA_TARGET)
             ?: "guided"
+    // A CSV import: "import-" and the kind Rust reads back.
+    private val isCsv: Boolean
+        get() = target.startsWith("import-")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState != null) return // picker already up
-        val i = when (target) {
+        shown = this
+        if (savedInstanceState != null) {
+            // Recreated (a rotation): the system picker is still up and
+            // answers this instance, or this pick's copy ended meanwhile.
+            if (copied == pick) finish()
+            return
+        }
+        pick += 1
+        val i = when {
             // Backup export (DP): let the user pick where the CSV
             // lands; the content is pre-written by Rust to the
             // src_path extra and copied over in onActivityResult.
-            "export" -> Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            target == "export" -> Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 type = "text/csv"
                 addCategory(Intent.CATEGORY_OPENABLE)
                 putExtra(
@@ -50,8 +58,8 @@ class MeditateFilePickerActivity : Activity() {
                 )
             }
             // Guided Local Folder: a folder the user manages outside
-            // the app, read in place (meditate-android/src/local_folder.rs).
-            "folder" -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            // the app, read in place (MeditateLocalFolder).
+            target == "folder" -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                 addFlags(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or
                         Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
@@ -61,8 +69,9 @@ class MeditateFilePickerActivity : Activity() {
             // Meditation Assistant export. */* because CSV mime types are a mess across
             // file managers (text/csv, text/comma-separated-values,
             // application/csv, text/plain all occur in the wild).
-            "import-meditate", "import-insight", "import-meditation-assistant" ->
-                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            // The kind ("meditate", "insight", "meditation-assistant") is
+            // the target after "import-", and travels on to Rust as is.
+            isCsv -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     type = "*/*"
                     addCategory(Intent.CATEGORY_OPENABLE)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -130,41 +139,41 @@ class MeditateFilePickerActivity : Activity() {
             return
         }
         // Copy off the main thread (large files would ANR).
+        val mine = pick
         Thread {
             try {
-                when (target) {
-                    "export" -> copyOutForExport(uri)
-                    "import-meditate" -> copyInCsv(uri, "meditate")
-                    "import-insight" -> copyInCsv(uri, "insight")
-                    "import-meditation-assistant" -> copyInCsv(uri, "meditation-assistant")
+                when {
+                    target == "export" -> copyOutForExport(uri)
+                    isCsv -> copyInCsv(uri, target.removePrefix("import-"))
                     else -> copyAndProbe(uri)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "pick handling failed: $e")
             }
-            runOnUiThread { finish() }
+            runOnUiThread { finishShown(mine) }
         }.start()
     }
 
     private fun copyAndProbe(uri: Uri) {
-        val name = queryDisplayName(uri) ?: getString(R.string.audio_file_fallback)
+        // A provider that fails the name query (an offline cloud file)
+        // still gets the copy tried, under the generic name.
+        val name = runCatching { queryDisplayName(uri) }.onFailure { Log.w(TAG, "name query failed: $it") }.getOrNull()
+            ?: getString(R.string.audio_file_fallback)
         val subdir = if (target == "bell") "sounds" else "guided"
         val dropFile = if (target == "bell") "sound_pick" else "guided_pick"
         val dir = MeditateDropFile.file(this, subdir)
         dir.mkdirs()
         val dest = File(dir, "transient" + extOf(name))
         try {
-            contentResolver.openInputStream(uri)?.use { input ->
-                dest.outputStream().use { out -> input.copyTo(out) }
-            } ?: throw IllegalStateException("openInputStream null")
+            copyIn(uri, dest)
         } catch (e: Exception) {
             // Offline cloud file, full storage: say so, like the CSV path.
             Log.w(TAG, "audio copy failed: $e")
             dest.delete()
-            MeditateDropFile.write(this, dropFile, "err:" + (e.message ?: e.javaClass.simpleName))
+            MeditateDropFile.write(this, dropFile, MeditateDropFile.err(e))
             return
         }
-        val (durSecs, noAudio) = probe(dest)
+        val (durSecs, noAudio) = MeditateGuidedImport.probeWith { it.setDataSource(dest.absolutePath) }
         // 4th line: the no-audio marker only when the probe opened
         // the file and found no audio stream (parsed by
         // meditate_core::sound::parse_pick).
@@ -187,7 +196,7 @@ class MeditateFilePickerActivity : Activity() {
             "ok"
         } catch (e: Exception) {
             Log.w(TAG, "export copy failed: $e")
-            "err:" + (e.message ?: e.javaClass.simpleName)
+            MeditateDropFile.err(e)
         }
         MeditateDropFile.write(this, "export_result", result)
     }
@@ -200,15 +209,19 @@ class MeditateFilePickerActivity : Activity() {
         val dest = MeditateDropFile.file(this, "import-transient.csv")
         dest.parentFile?.mkdirs()
         val first = try {
-            contentResolver.openInputStream(uri)?.use { input ->
-                dest.outputStream().use { out -> input.copyTo(out) }
-            } ?: throw IllegalStateException("openInputStream null")
+            copyIn(uri, dest)
             dest.absolutePath
         } catch (e: Exception) {
             Log.w(TAG, "import copy failed: $e")
-            "err:" + (e.message ?: e.javaClass.simpleName)
+            MeditateDropFile.err(e)
         }
         MeditateDropFile.write(this, "csv_pick", "$first\n$kind")
+    }
+
+    private fun copyIn(uri: Uri, dest: File) {
+        contentResolver.openInputStream(uri)?.use { input ->
+            dest.outputStream().use { out -> input.copyTo(out) }
+        } ?: throw IllegalStateException("openInputStream null")
     }
 
     private fun queryDisplayName(uri: Uri): String? {
@@ -229,63 +242,31 @@ class MeditateFilePickerActivity : Activity() {
         return if (dot in 1 until n.length) n.substring(dot) else ""
     }
 
-    // Whole seconds, ceil — mirrors GTK's probe_duration_secs.
-    // Demuxes with MediaExtractor and walks every audio frame to
-    // the LAST presentation timestamp. The container/header
-    // duration (also what MediaMetadataRetriever and
-    // MediaPlayer.getDuration return) is a bitrate*size estimate
-    // that is badly wrong for headerless VBR MP3 (a 1:07 file
-    // reported ~0:29). Walking the real frame timestamps is
-    // accurate and cheap — it parses frame headers only, no
-    // decode. Take max(header duration, last frame PTS).
-    // Second value: true iff the file opened but has no audio
-    // track (a failed probe reports false — never block a file
-    // the probe merely couldn't read).
-    private fun probe(f: File): Pair<Long, Boolean> =
-        probeWith { it.setDataSource(f.absolutePath) }
+    override fun onDestroy() {
+        if (shown === this) shown = null
+        super.onDestroy()
+    }
+
+    // Pick `mine`'s copy ended: close the instance on screen now, which
+    // after a rotation is not the one that started the copy (#445); none
+    // on screen, or the old one going away: the new one closes itself.
+    // A later pick's screen is left alone.
+    private fun finishShown(mine: Int) {
+        if (mine != pick) return
+        val now = shown
+        if (now == null || now.isFinishing || now.isChangingConfigurations) copied = mine else now.finish()
+    }
 
     companion object {
         private const val TAG = "MeditateGuided"
+        @Volatile private var shown: MeditateFilePickerActivity? = null
+        // The pick each fresh open starts, and the last one whose copy
+        // ended with no instance on screen to close.
+        @Volatile private var pick = 0
+        // -1: none, so a restarted process (pick 0 again) closes nothing.
+        @Volatile private var copied = -1
         const val EXTRA_SRC_PATH = "src_path"
         const val EXTRA_SUGGESTED_NAME = "suggested_name"
 
-        // `probe` for any source: `setSource` points the extractor
-        // at a file path or a content address.
-        @JvmStatic
-        fun probeWith(setSource: (MediaExtractor) -> Unit): Pair<Long, Boolean> {
-            val ex = MediaExtractor()
-            return try {
-                setSource(ex)
-                var bestUs = 0L
-                var sawAudio = false
-                for (i in 0 until ex.trackCount) {
-                    val fmt = ex.getTrackFormat(i)
-                    val mime = fmt.getString(MediaFormat.KEY_MIME)
-                    if (mime?.startsWith("audio/") != true) continue
-                    sawAudio = true
-                    if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
-                        bestUs = maxOf(
-                            bestUs,
-                            fmt.getLong(MediaFormat.KEY_DURATION),
-                        )
-                    }
-                    ex.selectTrack(i)
-                    var lastUs = 0L
-                    while (true) {
-                        val t = ex.sampleTime
-                        if (t < 0) break
-                        lastUs = t
-                        if (!ex.advance()) break
-                    }
-                    bestUs = maxOf(bestUs, lastUs)
-                    break
-                }
-                val secs = if (bestUs > 0) (bestUs + 999_999) / 1_000_000 else 0L
-                Pair(secs, !sawAudio)
-            } catch (e: Exception) {
-                Log.w(TAG, "duration probe failed: $e")
-                Pair(0L, false)
-            } finally { ex.release() }
-        }
     }
 }

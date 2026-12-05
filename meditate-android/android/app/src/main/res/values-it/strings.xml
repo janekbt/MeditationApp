@@ -1,11 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="notification_channel_session">Sessione</string>
-    <string name="notification_channel_session_desc">Notifica persistente mentre è in corso una sessione di meditazione</string>
-    <string name="notification_session_running">Sessione in corso</string>
-    <string name="notification_channel_complete">Sessione completata</string>
-    <string name="notification_complete_title">Meditazione completata</string>
-    <string name="notification_complete_body">Sessione: %1$s</string>
     <string name="widget_empty">Nessun preset o file preferito</string>
     <string name="audio_file_fallback">File audio</string>
 </resources>

@@ -18,7 +18,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #497 | what the user typed or saved goes missing |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
-| [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #448, #534, #547 | the user thinks it worked |
+| [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #547, #551 | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
@@ -26,7 +26,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
-| [ ] | KK. Android screen recreate and widget (manifest: ask first) | #406, #445, #449, #450 | rotation, recreate and widget taps |
+| [ ] | KK. Android screen recreate and widget | #406 | rotation, recreate and widget taps |
 | [ ] | T. Text that doesn't fit | #159, #434, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows) | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #511, #147 (done: #517, #477 in editors) | controls some users can't reach |
 | [ ] | MM. Linux small ones | #348, #492, #350, #393, #529, #530 | stale screens, leaks, warnings |
@@ -45,9 +45,8 @@ Answer these once; each batch waits only for its own.
 - #436 (T): should pt-PT get the pt_BR translation, and zh-Hant/zh-TW the zh_CN one, or stay English?
 - #473 (GG): fix the 12-hour AM/PM at Meditate's call site now, or wait for the Slint AM/PM fix upstream (parked)?
 - #164 (W): should a newer peer's unknown value keep blocking the pull on purpose, or be skipped and kept for a later build?
-- #445 (KK): fix the rotation during a file pick in the manifest (protected) or in Kotlin only?
 - REFACTORING #197: plain show/hide without the slide? #171: `synchronous=FULL` around Save and Edit?
-- Protected build files (ask first): REFACTORING #167 and #175, the bundled bell OGGs as Gradle assets instead of compiled in (left from REFACTORING #440), #441 (Kotlin tests in Gradle), batches X and AA.
+- Protected build files (ask first): REFACTORING #167 and #175, the bundled bell OGGs as Gradle assets instead of compiled in (left from REFACTORING #440), batches X and AA.
 - REFACTORING "Considered and rejected": now that every refactor gets done eventually, should any of those come back?
 
 ---
@@ -191,10 +190,10 @@ With #299: the daily goal is never capped at 1440 on write or read (`goal.rs:38-
 
 The Android half of EE.
 
-### #534 An unreadable Local Folder subfolder hides its files without a word
-- Where: `MeditateLocalFolder.kt` `walk` skips a subfolder whose query throws (`runCatching { walk(...) }`); only the top folder failing counts as unreachable. `apply_local_scan` then marks that subtree's files missing. Found by `/code-review` in change local-folder-job (2026-11-28); there before it.
-- Scenario: an SD card subtree loses its access, or its provider errors. On the next scan its files leave both views, starred ones show "not found", and a tapped refresh still says "Folder refreshed".
-- Fix: count the skipped subfolders in the scan's text, keep their files as they were (not missing), and say at the end of the scan that some folders couldn't be read.
+### #551 A file that can't be looked at inside a readable folder goes missing without a word
+- Where: core `walk_folder` (`db/local_guided_files.rs`) skips an entry whose `file_type()` or `metadata()` fails, or whose name isn't UTF-8; Android's walk (`MeditateLocalFolder.kt`) skips a row with no id or name. The scan then marks such a file missing. Found in change android-bridges's planning (2026-12-05), the single-file form of #534; there before it.
+- Scenario: one file in the Local Folder loses its read permission, or has a name in another encoding: it leaves both views, a starred one shows "not found", and a tapped refresh says "Folder refreshed".
+- Fix: keep such a file as it was and count it with the files that couldn't be read, as #534 does for folders.
 
 - Seen in change one-name-dialog's review (2026-11-11), there before it: the name dialog's import arm (`name_dialog_confirm`, android `ui.rs`) returns silently when the picked source, the Android app handle or its data path is missing. Each needs a message, as the conversion failure has.
 
@@ -223,9 +222,6 @@ The Android half of EE.
 - Where: the Push My Data and Wipe Local prepare steps (9213-9232, 9253-9286), the daily goal write (9347-9356) and `let _ = clear_refused_uploads` (9734) only log.
 - Scenario: the user confirms Wipe Local twice, the prepare fails: the dialog closes, no sync starts, nothing says the data wasn't reset. A failed goal write leaves Preferences showing the new goal while Stats uses the old one. Same class as #382 and #340.
 - Fix: `write_ok`/`setting_saved` for each.
-
-### #448 A file pick whose provider fails the name query does nothing
-- `queryDisplayName` (`MeditateFilePickerActivity.kt:153`) runs outside the try that writes `err:`; the outer catch (145) only logs. An offline cloud file or a revoked grant: the user picks a file and nothing happens.
 
 ## GG. Android Edit Session
 
@@ -293,21 +289,12 @@ Mostly core, host-testable.
 
 ## KK. Android screen recreate and widget
 
-What breaks when Android rebuilds the screen, and the home-screen widget. #445 needs a manifest change or a Kotlin fix (ask first for the manifest).
+What breaks when Android rebuilds the screen, and the home-screen widget. #445, #449 and #450 were fixed in android-bridges (2026-12-05).
 
 ### #406 Every recreate of the activity leaks a running tick loop
 - Where: `build_ui` `Box::leak`s the tick `Timer` (4708) and the snapshot timer (4413), and `android_main` runs again on every activity recreate (the comment at 15-32 says so). The leaked closure holds the old `AppState`, the guided selection and the import slots.
 - Scenario (plausible, not traced): after a USB attach or a low-memory recreate, the old timer keeps its state alive; if the new event loop runs on the same thread, the old tick still fires and runs `state.tick`, effects and `on_state_changed` on stale state, next to the new one.
 - Fix: let the timers live as long as the window (return them from `build_ui` and hold them next to `ui`), never leaked.
-
-### #445 Rotating the phone during a file pick leaves an invisible screen on top
-- `MeditateFilePickerActivity` returns early in a recreated instance (`savedInstanceState != null`, 38) and never finishes; the copy thread's `finish()` (148) finishes the old, destroyed instance. The translucent activity then takes every touch and the app looks frozen until Back. Kotlin-only fix possible; adding `configChanges` to the manifest **needs maintainer approval**.
-
-### #449 A pause or resume can start a ghost media session
-- `ACTION_PAUSE_SESSION`/`RESUME` (`MeditateSessionService.kt:487-494`) lack the `!started -> stopSelf()` guard the other actions have, and `LIVE` in `service.rs:40` isn't reset by `stop_leftover`. A pause after the service died creates an instance with an active MediaSession that nothing stops.
-
-### #450 The widget can show one preset's name and start another
-- `hasStableIds()` is true while `getItemId` returns the position (`MeditateWidgetService.kt:104-106`); after unstarring or reordering, a cached row may keep its old name while the tap sends the new row's uuid. Fix: `false`, or the uuid's hash.
 
 ## T. Text that doesn't fit
 

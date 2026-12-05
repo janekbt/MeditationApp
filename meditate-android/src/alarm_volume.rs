@@ -5,9 +5,9 @@
 // curve and the headphone curve. `MeditateAudio.kt` sets the stream to
 // the step the loudest ringing bell needs and trims each bell by its
 // gain there, so the user's volume doesn't change how loud a bell
-// rings. The curves are read once at startup (`audio::alarm_steps`,
-// `audio::media_steps`, `audio::headphone_steps`) and kept here so
-// every bell play site can read them without a JNI round trip.
+// rings. The curves are read at the first bell or preview (`audio::alarm_steps`,
+// `audio::media_steps`, `audio::headphone_steps`, from `ui.rs` `bell_levels`)
+// and kept here so every later bell reads them without a JNI round trip.
 
 use meditate_core::bell_volume::{AlarmCurve, AlarmLevel, BellVolume};
 use std::sync::Mutex;
@@ -39,8 +39,12 @@ impl Slot {
         *self.curve.lock().unwrap_or_else(|e| e.into_inner()) = Some(curve);
     }
 
-    fn get(&self) -> AlarmCurve {
-        self.curve.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| self.fallback())
+    /// `f` on the curve, without copying it for every bell.
+    fn with<T>(&self, f: impl FnOnce(&AlarmCurve) -> T) -> T {
+        match &*self.curve.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some(curve) => f(curve),
+            None => f(&self.fallback()),
+        }
     }
 
     fn fallback(&self) -> AlarmCurve {
@@ -93,7 +97,97 @@ impl Levels {
 
 /// The levels for a bell at `volume`, as an alarm or as media.
 pub fn levels(volume: BellVolume, as_media: bool) -> Levels {
-    Levels::new(volume, as_media, &ALARM.get(), &MEDIA.get(), &HEADPHONES.get())
+    ALARM.with(|alarm| MEDIA.with(|media| HEADPHONES.with(|head| Levels::new(volume, as_media, alarm, media, head))))
+}
+
+/// A stream the bells hold, as `MeditateAudio.kt` keeps it per stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Hold {
+    /// A bell raised it and it isn't put back yet.
+    pub raised: bool,
+    /// The user (or another output) took the stream over: leave it.
+    pub taken_over: bool,
+    /// The step the app last saw the stream at after setting it.
+    pub last_set: i32,
+}
+
+/// What a bell starting (or the bells changing) asks of the stream:
+/// the hold afterwards, the user's step to save (`restore`), the step
+/// to save as the app's (`set`, before the stream is set, so a crash
+/// in between is still put back) and the step to set the stream to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Raise {
+    pub hold: Hold,
+    pub restore: Option<i32>,
+    pub set: Option<i32>,
+    pub volume: Option<i32>,
+}
+
+/// The stream is at `current`; `saved_set` is the app's step saved by
+/// an earlier raise not put back yet (a crash); `moved`: media plays on
+/// another output than the one the hold began on; the loudest live
+/// bell needs `want`.
+pub fn raise(mut hold: Hold, current: i32, saved_set: Option<i32>, moved: bool, want: i32) -> Raise {
+    let first = !hold.raised;
+    // The user's step: the stream as it is, unless it is still at the
+    // step a crashed run saved as the app's, whose user step stays.
+    let restore = (first && saved_set != Some(current)).then_some(current);
+    if first {
+        hold = Hold { raised: true, taken_over: false, last_set: current };
+    }
+    hold.taken_over |= current != hold.last_set || moved;
+    let volume = (!hold.taken_over && want != current).then_some(want);
+    let set = volume.or(first.then_some(current));
+    Raise { hold, restore, set, volume }
+}
+
+/// The step to put the stream back to once its last bell ended: the
+/// saved user step, while the stream is still at the app's step
+/// (`set`; none saved by a version that raised to the top: `max`).
+pub fn restore_step(saved: Option<i32>, set: Option<i32>, max: i32, current: i32) -> Option<i32> {
+    saved.filter(|_| current == set.unwrap_or(max))
+}
+
+/// The decisions above for `MeditateAudio.kt`'s `external fun`s.
+#[cfg(target_os = "android")]
+pub mod native {
+    use jni::objects::{JClass, JIntArray};
+    use jni::sys::{jint, jintArray, jlong};
+    use jni::JNIEnv;
+
+    /// `-1` is none on the Kotlin side.
+    fn some(v: jint) -> Option<i32> {
+        (v >= 0).then_some(v)
+    }
+
+    /// `args`: [raised, takenOver, lastSet, current, savedSet, moved, want].
+    pub extern "system" fn raise(env: JNIEnv, _: JClass, args: JIntArray) -> jintArray {
+        let mut a = [0; 7];
+        if env.get_int_array_region(&args, 0, &mut a).is_err() {
+            return std::ptr::null_mut();
+        }
+        let [raised, taken_over, last_set, current, saved_set, moved, want] = a;
+        let hold = super::Hold { raised: raised != 0, taken_over: taken_over != 0, last_set };
+        let r = super::raise(hold, current, some(saved_set), moved != 0, want);
+        let none = |v: Option<i32>| v.unwrap_or(-1);
+        let out = [i32::from(r.hold.raised), i32::from(r.hold.taken_over), r.hold.last_set, none(r.restore), none(r.set), none(r.volume)];
+        // A failed array is null: Kotlin's runCatching logs it and sets nothing.
+        env.new_int_array(out.len() as jint)
+            .and_then(|array| env.set_int_array_region(&array, 0, &out).map(|()| array.into_raw()))
+            .unwrap_or(std::ptr::null_mut())
+    }
+
+    pub extern "system" fn restore_step(_: JNIEnv, _: JClass, saved: jint, set: jint, max: jint, current: jint) -> jint {
+        super::restore_step(some(saved), some(set), max, current).unwrap_or(-1)
+    }
+
+    pub extern "system" fn lead_rate(_: JNIEnv, _: JClass) -> jint {
+        meditate_core::lead_in::RATE as jint
+    }
+
+    pub extern "system" fn late_ms(_: JNIEnv, _: JClass) -> jlong {
+        jlong::from(meditate_core::lead_in::LATE_MS)
+    }
 }
 
 #[cfg(test)]
@@ -103,6 +197,59 @@ mod tests {
     fn source(rel: &str) -> String {
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
             .unwrap()
+    }
+
+    #[test]
+    fn the_users_step_comes_back_after_the_bell() {
+        let up = raise(Hold::default(), 3, None, false, 6);
+        assert_eq!((up.restore, up.set, up.volume), (Some(3), Some(6), Some(6)));
+        assert!(up.hold.raised && !up.hold.taken_over);
+        assert_eq!(restore_step(Some(3), Some(6), 7, 6), Some(3));
+        // The loudest bell left ends, the quieter one rings on: the stream
+        // follows it down, saving the step first; the user's step stays.
+        let held = Hold { last_set: 6, ..up.hold };
+        assert_eq!(raise(held, 6, Some(6), false, 4), Raise { hold: held, restore: None, set: Some(4), volume: Some(4) });
+        assert_eq!(raise(held, 6, Some(6), false, 6), Raise { hold: held, restore: None, set: None, volume: None });
+        // Already at the step: nothing is set, but the step is saved.
+        let at = raise(Hold::default(), 6, None, false, 6);
+        assert_eq!((at.restore, at.set, at.volume), (Some(6), Some(6), None));
+    }
+
+    #[test]
+    fn a_step_the_user_moved_stays() {
+        let held = Hold { raised: true, taken_over: false, last_set: 6 };
+        let moved = raise(held, 4, Some(6), false, 7);
+        assert!(moved.hold.taken_over);
+        assert_eq!((moved.set, moved.volume), (None, None));
+        // Taken over stays taken over, even back at the app's step.
+        assert_eq!(raise(moved.hold, 6, Some(6), false, 7).volume, None);
+        assert_eq!(restore_step(Some(3), Some(6), 7, 4), None, "theirs stays");
+    }
+
+    #[test]
+    fn a_crash_leftover_is_put_back_at_start() {
+        assert_eq!(restore_step(Some(3), Some(6), 7, 6), Some(3));
+        assert_eq!(restore_step(Some(3), Some(6), 7, 5), None, "the user moved it since");
+        assert_eq!(restore_step(None, Some(6), 7, 6), None, "nothing saved");
+        assert_eq!(restore_step(Some(3), None, 7, 7), Some(3), "an older version raised to the top");
+        assert_eq!(restore_step(Some(3), None, 7, 6), None);
+    }
+
+    #[test]
+    fn a_leftover_set_step_is_not_saved_as_the_users() {
+        // The stream is still at 6 from a run that crashed; the user's 3 stays saved.
+        let up = raise(Hold::default(), 6, Some(6), false, 7);
+        assert_eq!((up.restore, up.set, up.volume), (None, Some(7), Some(7)));
+        // At another step than the leftover: that one is the user's now.
+        assert_eq!(raise(Hold::default(), 2, Some(6), false, 7).restore, Some(2));
+    }
+
+    #[test]
+    fn an_output_change_takes_the_stream_over() {
+        let held = Hold { raised: true, taken_over: false, last_set: 6 };
+        let gone = raise(held, 6, Some(6), true, 8);
+        assert!(gone.hold.taken_over);
+        assert_eq!(gone.volume, None);
     }
 
     #[test]
@@ -175,8 +322,10 @@ mod tests {
     }
 
     #[test]
-    fn startup_reads_the_steps_and_recovers_the_alarm_volume() {
+    fn the_first_bell_reads_the_steps_and_startup_recovers_the_alarm_volume() {
         let lib = source("src/ui.rs");
+        let levels = &lib[lib.find("fn bell_levels(").unwrap()..];
+        assert!(levels[..levels.find("\n}\n").unwrap()].contains("CURVES.call_once("));
         assert!(lib.contains("alarm_volume::set_curve(audio::alarm_steps(app))"));
         assert!(lib.contains("alarm_volume::set_media_curve(audio::media_steps(app))"));
         assert!(lib.contains("alarm_volume::set_headphone_curve(audio::headphone_steps(app))"));
@@ -187,9 +336,7 @@ mod tests {
     fn the_level_reaches_the_media_player() {
         let audio = source("src/audio.rs");
         assert!(audio.contains("pub fn play(app: &AndroidApp, path: &str, level: &Levels, lead: &[i16]) -> i64"));
-        assert!(audio.contains("\"(Landroid/content/Context;Ljava/lang/String;ZI[FI[F[S)J\""));
-        assert!(audio.contains("\"(Landroid/content/Context;ILjava/lang/String;ZI[FI[F[S)J\""));
-        assert!(audio.contains("\"(Landroid/content/Context;ZI[FI[F)V\""));
+        // The JNI signatures: `kotlin::PLAY`, `PLAY_BELL`, `SET_VOLUME`, checked against Kotlin.
         let kotlin = source("kotlin/MeditateAudio.kt");
         assert!(kotlin.contains(
             "asMedia: Boolean, step: Int, gains: FloatArray, headStep: Int, headGains: FloatArray, lead: ShortArray,\n    ): Long {"
@@ -214,14 +361,15 @@ mod tests {
         assert!(kotlin.contains("Hold(AudioManager.STREAM_ALARM, attrs, \"alarm_restore_index\", \"alarm_set_index\") { \"\" }"),
             "the alarm keys stay, so an older version's crash is still put back");
         assert!(!kotlin.contains("FLAG_SHOW_UI") && !kotlin.contains("FLAG_PLAY_SOUND"));
-        // The stream takes the loudest live bell's step, and the step
-        // is saved before it is set, so a crash in between is put back.
+        // The stream takes the loudest live bell's step (`raise` decides),
+        // and the steps it names are saved before the stream is set, so a
+        // crash in between is put back.
         let apply = &kotlin[kotlin.find("private fun applyLocked(").unwrap()..];
         let apply = &apply[..apply.find("\n    }\n").unwrap()];
         assert!(apply.contains("levels.values.filter { it.hold === hold }") && apply.contains("live.maxOf { it.step }"));
-        assert!(apply.find("putInt(keySet, want)").unwrap() < apply.find("setStreamVolume(").unwrap());
+        assert!(apply.find("edit.commit()").unwrap() < apply.find("setStreamVolume(").unwrap());
         // Raising trims the players first, so a quiet bell never peaks.
-        assert!(apply.find("trimLocked(hold, want)").unwrap() < apply.find("setStreamVolume(").unwrap());
+        assert!(apply.find("trimLocked(hold, step)").unwrap() < apply.find("setStreamVolume(").unwrap());
         // A live slider drag moves the stream too.
         let drag = &kotlin[kotlin.find("fun setVolume(context: Context, asMedia: Boolean, step: Int, gains: FloatArray, headStep: Int, headGains: FloatArray)").unwrap()..];
         let drag = &drag[..drag.find("\n    }\n").unwrap()];
@@ -238,9 +386,8 @@ mod tests {
         let stop = &kotlin[kotlin.find("fun stop(context: Context)").unwrap()..];
         // Nothing left in `levels`: settle puts both streams back.
         assert!(stop[..stop.find("\n    }\n").unwrap()].contains("releaseAllLocked()\n            settleLocked(context.applicationContext)"));
-        // Restored only while the stream is still at the step the app set.
-        let restore = &kotlin[kotlin.find("private fun restoreSaved(").unwrap()..];
-        assert!(restore.contains("!= set) return"));
+        // Restored only while the stream is still at the step the app
+        // set: `restore_step` decides.
     }
 
     /// As media a bell plays where music would: Android routes it (to
@@ -272,7 +419,7 @@ mod tests {
         // The output it was set on: only there the step is put back.
         let apply = &kotlin[kotlin.find("private fun applyLocked(").unwrap()..];
         let apply = &apply[..apply.find("\n    }\n").unwrap()];
-        assert!(apply.contains("if (hold.route(context) != hold.output) hold.takenOver = true"));
+        assert!(apply.contains("val moved = hold.route(context) != hold.output"));
         assert!(apply.contains("hold.keyRestore(hold.output)") && apply.contains("hold.keySet(hold.output)"));
         // Put back on the output media plays on now, from that output's keys.
         let restore = &kotlin[kotlin.find("private fun restoreSaved(").unwrap()..];
@@ -281,8 +428,8 @@ mod tests {
         // The keys go only once the step is back: a stream that isn't at
         // the app's step (media still on another output for a moment, or
         // the user moved it) keeps them, and the next raise overwrites them.
-        assert!(restore.contains("if (am.getStreamVolume(hold.stream) != set) return"));
-        assert!(restore.find("am.setStreamVolume(hold.stream, saved, 0)").unwrap() < restore.find(".remove(keyRestore).remove(keySet)").unwrap());
+        assert!(restore.contains("if (step < 0) return"));
+        assert!(restore.find("am.setStreamVolume(hold.stream, step, 0)").unwrap() < restore.find(".remove(keyRestore).remove(keySet)").unwrap());
         assert!(!kotlin.contains("edit().clear()"), "never every key at once");
         // Headphones pulled or plugged in: the media bells stop.
         assert!(kotlin.contains("override fun onAudioDevicesAdded(") && kotlin.contains("override fun onAudioDevicesRemoved("));
@@ -361,9 +508,8 @@ mod tests {
         assert!(lead.contains("override fun onMarkerReached(t: AudioTrack) = synchronized(lock) { wakeLocked(l) }"));
         // And at the planned time plus a margin if the marker never comes.
         assert!(lead.contains("main.postDelayed({ synchronized(lock) { wakeLocked(l) } }, wait + LATE_MS)"));
-        // Generous: a cold A2DP link stalls the track's head before it plays.
-        assert!(kotlin.contains("private const val LATE_MS = 5000L"));
-        assert!(source("../meditate-core/src/lead_in.rs").contains("pub const LATE_MS: u32 = 5000;"), "the same as core's");
+        // Core's margin (`alarm_volume::native::late_ms`).
+        assert!(kotlin.contains("private val LATE_MS by lazy { lateMs() }"));
         // A refused aim is logged; a short write can't reach the marker.
         assert!(lead.contains("if (!track.setPreferredDevice(phones)) Log.w(TAG, \"lead-in not aimed at ${phones.type}\")"));
         assert!(lead.contains("check(track.write(lead, 0, lead.size) == lead.size) { \"short write\" }"));

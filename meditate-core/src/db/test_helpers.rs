@@ -294,7 +294,7 @@ pub(crate) fn scanned(rel_path: &str) -> super::ScannedFile {
 
 /// A walk that found `rel_paths`, each `scanned`.
 pub(crate) fn found(rel_paths: &[&str]) -> super::FolderScan {
-    super::FolderScan::Found(rel_paths.iter().map(|r| scanned(r)).collect())
+    super::FolderScan::Found(rel_paths.iter().map(|r| scanned(r)).collect(), vec![])
 }
 
 /// Make every `what` write to the Local Folder table fail as a full

@@ -1,7 +1,5 @@
-// Haptics bridge for Phase 5 bell-cue vibration. Called from Rust
-// via JNI (see `meditate-android/src/haptics.rs`) through the same
-// app-classloader → loadClass → call_static_method path the
-// foreground service uses.
+// Bell and preview vibration, called from Rust
+// (`meditate-android/src/haptics.rs`).
 //
 // `vibrateWaveform` plays the `(amplitude, duration_ms)` envelope
 // `meditate_core::vibration::build_master_envelope` produces;

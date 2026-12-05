@@ -1,11 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="notification_channel_session">Сессия</string>
-    <string name="notification_channel_session_desc">Постоянное уведомление во время сессии медитации</string>
-    <string name="notification_session_running">Идёт сессия</string>
-    <string name="notification_channel_complete">Сессия завершена</string>
-    <string name="notification_complete_title">Медитация завершена</string>
-    <string name="notification_complete_body">Сессия: %1$s</string>
     <string name="widget_empty">Нет избранных пресетов и файлов</string>
     <string name="audio_file_fallback">Аудиофайл</string>
 </resources>

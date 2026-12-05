@@ -376,3 +376,11 @@ A preset's subtitle SHALL list its timing (stopwatch, minutes, or the Box Breath
 - **WHEN** a Timer preset's label no longer exists
 - **THEN** its subtitle shows the timing and the bells without a label
 - **TEST** `meditate-core/src/format.rs::preset_subtitle_skips_a_deleted_label`
+
+### Requirement: A widget row starts the preset it shows
+On the phone, a tap on a widget row SHALL start the preset or file that row shows, also after starred rows were reordered or unstarred.
+
+#### Scenario: Reordering starred presets with the widget on the home screen
+- **WHEN** the user stars A, B and C, then moves C to the top and unstars A, and taps the widget's first row
+- **THEN** the row shows C and C starts
+- **MANUAL** on the emulator with the widget on the home screen; the launcher exists only on a device

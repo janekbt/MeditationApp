@@ -134,7 +134,7 @@ fn sync_configured() -> bool {
 /// Kick off one background sync (SY-4) — the Android analogue of
 /// GTK's `app.trigger_sync()`. If one is already running, it runs
 /// another pass when it finishes.
-/// The worker opens its own DB connection (see sync_runner docs),
+/// The worker opens its own DB connection (core's runner),
 /// so the UI thread's DATABASE mutex is never held across the
 /// network round-trip. Outcome lands in sync_state; the tick loop
 /// picks up the dirty flag and refreshes the indicator.
@@ -162,9 +162,16 @@ fn trigger_sync(reason: &str) {
             // Core retries a network failure; each try's changes go to
             // the tick at once, so the screens update before the wait.
             let outcome = match (android_app(), meditate_dir()) {
-                (Some(app), Some(dir)) => sync_runner::run_sync_attempt(app, &dir, new_sync, |changed| {
-                    mark_pulled(changed);
-                }),
+                // A Keystore failure reads as no password (logged in the
+                // bridge): the user re-enters it either way.
+                (Some(app), Some(dir)) => meditate_core::sync::runner::run_attempt(
+                    &dir.join("meditate.db"),
+                    dir.join("sounds"),
+                    dir.join("guided"),
+                    new_sync,
+                    |url, username| Ok(keychain::read_password(app, url, username)),
+                    mark_pulled,
+                ),
                 _ => Err(meditate_core::sync::runner::RunError::Unconfigured),
             };
             if let Err(e) = &outcome {
@@ -207,6 +214,7 @@ fn hide_soft_keyboard() {
 /// the "ring on natural completion, stay silent on Stop" decision
 /// lives in core (mirrors GTK).
 fn on_state_changed(
+    ui: &MainWindow,
     was_active: bool,
     is_active: bool,
     mode: meditate_core::SessionMode,
@@ -214,7 +222,9 @@ fn on_state_changed(
     {
         if !was_active && is_active {
             if let Some(app) = android_app() {
-                service::start(app);
+                let tr = ui.global::<Tr>();
+                let (running, channel, about) = (tr.invoke_notif_running(), tr.invoke_notif_channel_session(), tr.invoke_notif_channel_session_desc());
+                service::start(app, &running, &channel, &about);
                 void_controls_follow();
                 MEDIA_SENT.take();
                 // Keep the screen awake for the running session
@@ -340,11 +350,13 @@ static APP_IN_FOREGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 
 /// Post "Meditation complete" when a session reached its planned end
 /// while the app is in the background (`app::completion_notice_secs`).
-fn notify_if_complete(effects: &[meditate_core::session::Effect]) {
+fn notify_if_complete(ui: &MainWindow, effects: &[meditate_core::session::Effect]) {
     let in_foreground = APP_IN_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed);
     let Some(secs) = app::completion_notice_secs(effects, in_foreground) else { return; };
     let Some(app) = android_app() else { return; };
-    service::notify_complete(app, &meditate_core::format::format_time(Duration::from_secs(secs)));
+    let tr = ui.global::<Tr>();
+    let body = tr.invoke_notif_complete_body(meditate_core::format::format_time(Duration::from_secs(secs)).into());
+    service::notify_complete(app, &tr.invoke_notif_channel_complete(), &tr.invoke_notif_complete_title(), &body);
 }
 
 thread_local! {
@@ -1359,7 +1371,7 @@ fn report_local_scan(ui: &MainWindow) {
     let tr = ui.global::<Tr>();
     let text = match lock_db().and_then(|db| LOCAL_JOB.with_borrow_mut(|j| j.settle(&db))) {
         Some(ScanReport::Refreshed) => tr.invoke_folder_refreshed(),
-        Some(ScanReport::Unreadable(n)) => tr.invoke_n_unreadable(n as i32),
+        Some(ScanReport::Unreadable { files, folders }) => tr.invoke_n_unreadable(files as i32, folders as i32),
         Some(ScanReport::Unreachable) => tr.invoke_folder_not_reachable(),
         None => return,
     };
@@ -2813,7 +2825,7 @@ fn apply(ui: &MainWindow, state: &Rc<RefCell<AppState>>, f: impl FnOnce(&mut App
     let (was_active, was_paused) = (s.is_active(), s.is_paused());
     let effects = f(&mut s);
     dispatch_effects(&effects);
-    notify_if_complete(&effects);
+    notify_if_complete(ui, &effects);
     let (is_active, is_paused) = (s.is_active(), s.is_paused());
     let mode = s.mode().unwrap_or(meditate_core::SessionMode::Timer);
     if !was_active && is_active {
@@ -2826,7 +2838,7 @@ fn apply(ui: &MainWindow, state: &Rc<RefCell<AppState>>, f: impl FnOnce(&mut App
         end_session(ui, &s, now);
         on_auto_finish(ui, &effects);
     }
-    on_state_changed(was_active, is_active, mode);
+    on_state_changed(ui, was_active, is_active, mode);
     if was_active && is_active && was_paused != is_paused {
         if let Some(app) = android_app() {
             if mode == meditate_core::SessionMode::Guided {
@@ -4128,7 +4140,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                         Err(e) => {
                             meditate_core::log(
                                 "data.export",
-                                &format!("copy failed: {e}"),
+                                &format!("copy failed: {e:?}"),
                             );
                             ui.global::<Tr>()
                                 .invoke_export_failed()
@@ -8468,14 +8480,12 @@ fn android_main(android_app: slint::android::AndroidApp) {
     // bridges keep targeting the destroyed activity.
     set_android_app(android_app.clone());
     let startup = open_database(&android_app);
-    // Bell volumes are absolute: read this device's alarm steps,
-    // and undo a raised alarm volume left behind if the app died
-    // mid-bell.
+    // Undo a raised alarm or media volume left behind if the app died
+    // mid-bell (the device's steps are read at the first bell).
     {
         let app = &android_app;
-        alarm_volume::set_curve(audio::alarm_steps(app));
-        alarm_volume::set_media_curve(audio::media_steps(app));
-        alarm_volume::set_headphone_curve(audio::headphone_steps(app));
+        // Before anything Kotlin may call back into Rust.
+        crate::jni_call::register_natives(app);
         audio::recover_alarm_volume(app);
         // No session survives a new screen; one recreated mid-session
         // left its service, notification, wake lock and track running.
@@ -8823,6 +8833,16 @@ fn stop_all_previews(ui: &MainWindow) {
 /// A bell's levels at `volume`, as media or, with "Play Bells as
 /// Alarm" on, as an alarm; read as each bell starts.
 fn bell_levels(volume: meditate_core::bell_volume::BellVolume) -> alarm_volume::Levels {
+    // The device's steps (about 40 system calls), read at the first
+    // bell or preview instead of before the first frame.
+    static CURVES: std::sync::Once = std::sync::Once::new();
+    CURVES.call_once(|| {
+        if let Some(app) = android_app() {
+            alarm_volume::set_curve(audio::alarm_steps(app));
+            alarm_volume::set_media_curve(audio::media_steps(app));
+            alarm_volume::set_headphone_curve(audio::headphone_steps(app));
+        }
+    });
     alarm_volume::levels(volume, !bells_as_alarm())
 }
 

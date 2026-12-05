@@ -1,15 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Platform-side strings (notification + widget chrome). The
-     Slint UI translates via bundled gettext .po files instead;
-     these resources cover only what Android renders itself. -->
+<!-- Platform-side strings Android renders without the app running
+     (widget chrome, the picker's fallback name). Everything else,
+     notifications included, comes translated from Rust's .po files. -->
 <resources>
     <string name="app_name" translatable="false">Meditate</string>
-    <string name="notification_channel_session">Session</string>
-    <string name="notification_channel_session_desc">Persistent notification while a meditation session is in flight</string>
-    <string name="notification_session_running">Session in progress</string>
-    <string name="notification_channel_complete">Session complete</string>
-    <string name="notification_complete_title">Meditation complete</string>
-    <string name="notification_complete_body">Session: %1$s</string>
     <string name="widget_empty">No starred presets or files</string>
     <string name="audio_file_fallback">Audio file</string>
 </resources>

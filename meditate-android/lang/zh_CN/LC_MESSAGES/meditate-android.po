@@ -1302,6 +1302,13 @@ msgid "{n} file couldn't be read"
 msgid_plural "{n} files couldn't be read"
 msgstr[0] "{n} 个文件无法读取"
 
+msgid "{n} folder couldn't be read"
+msgid_plural "{n} folders couldn't be read"
+msgstr[0] "{n} 个文件夹无法读取"
+
+msgid "{0} and {1} couldn't be read"
+msgstr "{0}和{1}无法读取"
+
 msgid "Database damaged"
 msgstr "数据库已损坏"
 
@@ -1337,3 +1344,18 @@ msgstr "小时"
 
 msgid "Minutes"
 msgstr "分钟"
+
+msgid "Persistent notification while a meditation session is in flight"
+msgstr "冥想会话进行时的常驻通知"
+
+msgid "Session in progress"
+msgstr "会话进行中"
+
+msgid "Session complete"
+msgstr "会话完成"
+
+msgid "Meditation complete"
+msgstr "冥想完成"
+
+msgid "Session: {0}"
+msgstr "会话：{0}"

@@ -4,8 +4,8 @@
 // our window is foreground and only while the flag is set (no
 // WAKE_LOCK permission, auto-released if the app is backgrounded),
 // which matches the "prevent display sleep during a session"
-// intent. Driven from Rust (src/screen.rs) via the app-classloader
-// JNI bridge, in step with the session lifecycle: set on
+// intent. Driven from Rust (src/screen.rs) in step with the
+// session lifecycle: set on
 // Idle/Finished → Active when the active mode's
 // `*_keep_screen_awake` setting is on, cleared on every
 // session-end path.
@@ -15,6 +15,7 @@
 package io.github.janekbt.Meditate
 
 import android.app.Activity
+import android.content.Context
 import android.os.Build
 import android.view.View
 import android.view.WindowInsetsController
@@ -30,6 +31,17 @@ object MeditateScreen {
             } else {
                 activity.window.clearFlags(flag)
             }
+        }
+    }
+
+    // The `android` package's colours `names` as ARGB, 0 for one this
+    // phone doesn't have (Android 14's system_* roles).
+    @JvmStatic
+    fun systemColors(context: Context, names: Array<String>): IntArray {
+        val res = context.resources
+        return IntArray(names.size) {
+            val id = res.getIdentifier(names[it], "color", "android")
+            if (id == 0) 0 else context.getColor(id)
         }
     }
 

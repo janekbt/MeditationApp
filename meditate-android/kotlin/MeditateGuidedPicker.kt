@@ -1,5 +1,5 @@
 // Launches the SAF audio-picker Activity. Called from Rust
-// (src/guided.rs) via the app-classloader JNI path. The picker
+// (src/guided.rs). The picker
 // must be its own Activity because NativeActivity can't receive
 // onActivityResult; it hands the result back through a drop-file
 // the Rust tick loop polls (same channel as the widget launch).

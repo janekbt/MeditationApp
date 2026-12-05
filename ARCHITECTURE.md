@@ -478,13 +478,18 @@ worth knowing before reading it:
   save, the redraw), like GTK's `react`. Save writes the row from
   `Started::record`, never from the Guided tab's selection.
 
-- **App-classloader JNI bridge.** A native thread attached via
-  `attach_current_thread` only sees the system classloader, so every
-  Kotlin helper (`MeditateAudio`, `MeditateHaptics`,
-  `MeditateKeychain`, …) is loaded through the activity's classloader
-  (`getClassLoader().loadClass(dotted)`) and called as a static
-  method. One Rust module per Kotlin object (`audio.rs`,
-  `haptics.rs`, `keychain.rs`, …).
+- **One JNI path, both ways.** Every Kotlin method Rust calls is one
+  entry (class, name, signature) in `kotlin.rs`; `jni_call::call`
+  loads the class once through the activity's class loader (a native
+  thread only sees the system one), builds the arguments and logs a
+  failure, and a test checks each entry against its `@JvmStatic fun`.
+  One Rust module per Kotlin object (`audio.rs`, `haptics.rs`,
+  `keychain.rs`, …), each call one line. Decisions Kotlin needs while
+  it runs (a bell's stream step, the Void-Controls gestures) are Rust
+  functions (`alarm_volume.rs`, `void_controls.rs`) tested on the host;
+  `jni_call::register_natives` registers them for Kotlin's `external
+  fun`s at startup, since NativeActivity loads the library with
+  `dlopen`. Notification texts come translated from Rust too.
 - **Drop-file + tick-poll.** `NativeActivity` never forwards
   `onActivityResult` or `onNewIntent` to native code. So whatever a
   Kotlin activity or receiver produces (SAF picks, transcode results,

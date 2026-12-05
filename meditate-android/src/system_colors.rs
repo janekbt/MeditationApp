@@ -1,6 +1,6 @@
 //! The phone's Material 3 colour scheme (Android 14+), read from the
-//! `android` package's `system_*` colour resources by name, so the
-//! build needs no API 34 constants.
+//! `android` package's `system_*` colour resources by name in one
+//! Kotlin call, so the build needs no API 34 constants.
 
 #![cfg(target_os = "android")]
 
@@ -15,32 +15,18 @@ pub fn read(app: &AndroidApp, baseline: &MaterialSchemes) -> Option<MaterialSche
     if AndroidApp::sdk_version() < 34 {
         return None;
     }
-    let result = crate::jni_call::with_env(app, |env, activity| {
-        let resources = env
-            .call_method(activity, "getResources", "()Landroid/content/res/Resources;", &[])?
-            .l()?;
-        let kind = env.new_string("color")?;
-        let package = env.new_string("android")?;
-        crate::theme::system_schemes(baseline, |name| {
-            let jname = env.new_string(name)?;
-            let id = env
-                .call_method(
-                    &resources,
-                    "getIdentifier",
-                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
-                    &[(&jname).into(), (&kind).into(), (&package).into()],
-                )?
-                .i()?;
-            env.delete_local_ref(jname)?;
-            if id == 0 {
-                return Ok(None);
-            }
-            let argb = env.call_method(activity, "getColor", "(I)I", &[id.into()])?.i()?;
-            Ok(Some(Color::from_argb_encoded(argb as u32)))
-        })
-    });
-    result.unwrap_or_else(|e| {
-        meditate_core::log("theme.system", &format!("reading the system colours FAILED: {e:?}"));
-        None
+    // Some roles share a resource: ask for each once.
+    let mut names = crate::theme::SYSTEM_COLOR_NAMES.to_vec();
+    names.sort_unstable();
+    names.dedup();
+    let argbs: Vec<i32> = crate::jni_call::call(
+        app,
+        &crate::kotlin::SYSTEM_COLORS,
+        &[crate::jni_call::Arg::Ctx, crate::jni_call::Arg::Strs(&names)],
+    )?;
+    // 0: a role this phone doesn't have (the system colours are opaque).
+    let colors: std::collections::HashMap<&str, i32> = names.iter().copied().zip(argbs).collect();
+    crate::theme::system_schemes(baseline, |name| {
+        colors.get(name).filter(|&&argb| argb != 0).map(|&argb| Color::from_argb_encoded(argb as u32))
     })
 }

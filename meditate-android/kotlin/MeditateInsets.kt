@@ -16,13 +16,13 @@ import android.view.WindowInsets
 object MeditateInsets {
     private const val TAG = "MeditateInsets"
 
-    /// "top,bottom" in dp, or "" when insets aren't available yet
-    /// (pre-attach) — caller keeps its previous values then.
+    /// [top, bottom] in dp, or empty when insets aren't available yet
+    /// (pre-attach): the caller keeps its previous values then.
     @JvmStatic
-    fun getInsets(activity: Activity): String = try {
+    fun getInsets(activity: Activity): FloatArray = try {
         val wi = activity.window.decorView.rootWindowInsets
         if (wi == null) {
-            ""
+            FloatArray(0)
         } else {
             val density = activity.resources.displayMetrics.density
             val (topPx, bottomPx) = if (
@@ -49,10 +49,10 @@ object MeditateInsets {
                 }
                 top to bottom
             }
-            "${topPx / density},${bottomPx / density}"
+            floatArrayOf(topPx / density, bottomPx / density)
         }
     } catch (e: Exception) {
         Log.w(TAG, "getInsets failed: $e")
-        ""
+        FloatArray(0)
     }
 }

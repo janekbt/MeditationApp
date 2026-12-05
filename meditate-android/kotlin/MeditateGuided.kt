@@ -3,8 +3,8 @@
 // track is long-form spoken content (USAGE_MEDIA /
 // CONTENT_TYPE_SPEECH — normal media routing/ducking), whereas
 // the end-bell plays as a bell (media, or alarm with "Play Bells
-// as Alarm"). Driven from Rust (src/guided.rs) via the
-// app-classloader JNI path, in step with the session. Every
+// as Alarm"). Driven from Rust (src/guided.rs) in step with the
+// session. Every
 // playback has a number from Rust; its events (MeditateEvents:
 // opened, open_failed, ended, failed, focus) carry it, so the Rust
 // tick ignores an older playback's. A file opens on a worker thread
@@ -136,7 +136,7 @@ object MeditateGuided {
     }
 
     @JvmStatic
-    fun pauseAudio(context: Context) {
+    fun pauseAudio() {
         synchronized(lock) {
             runCatching { player?.let { if (it.isPlaying) it.pause() } }
         }

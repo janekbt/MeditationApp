@@ -1,8 +1,5 @@
-// JNI entry point for the home-screen widget refresh (W-series).
-// Called from Rust (`meditate-android/src/widget.rs`) through the
-// same app-classloader -> loadClass -> call_static_method path the
-// foreground service / audio / haptics bridges use, right after
-// the app rewrites `<filesDir>/meditate/widget_presets.json`.
+// The home-screen widget refresh, called from Rust
+// (`meditate-android/src/widget.rs`) right after the app rewrites `<filesDir>/meditate/widget_presets.json`.
 //
 // The projection file is the source of truth; this just nudges
 // every installed widget instance to re-pull it via

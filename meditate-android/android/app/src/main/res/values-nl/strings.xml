@@ -1,11 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="notification_channel_session">Sessie</string>
-    <string name="notification_channel_session_desc">Permanente melding terwijl een meditatiesessie bezig is</string>
-    <string name="notification_session_running">Sessie bezig</string>
-    <string name="notification_channel_complete">Sessie voltooid</string>
-    <string name="notification_complete_title">Meditatie voltooid</string>
-    <string name="notification_complete_body">Sessie: %1$s</string>
     <string name="widget_empty">Geen favoriete voorinstellingen of bestanden</string>
     <string name="audio_file_fallback">Audiobestand</string>
 </resources>

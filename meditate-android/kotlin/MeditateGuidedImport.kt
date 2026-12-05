@@ -15,7 +15,6 @@
 
 package io.github.janekbt.Meditate
 
-import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -40,9 +39,58 @@ object MeditateGuidedImport {
     // the picker drop-files.
     const val NO_AUDIO_TRACK = "no-audio-track"
 
+    // Whole seconds, ceil — mirrors GTK's probe_duration_secs.
+    // Demuxes with MediaExtractor and walks every audio frame to
+    // the LAST presentation timestamp. The container/header
+    // duration (also what MediaMetadataRetriever and
+    // MediaPlayer.getDuration return) is a bitrate*size estimate
+    // that is badly wrong for headerless VBR MP3 (a 1:07 file
+    // reported ~0:29). Walking the real frame timestamps is
+    // accurate and cheap — it parses frame headers only, no
+    // decode. Take max(header duration, last frame PTS).
+    // Second value: true iff the file opened but has no audio
+    // track (a failed probe reports false — never block a file
+    // the probe merely couldn't read). `setSource` points the
+    // extractor at a file path or a content address.
+    @JvmStatic
+    fun probeWith(setSource: (MediaExtractor) -> Unit): Pair<Long, Boolean> {
+        val ex = MediaExtractor()
+        return try {
+            setSource(ex)
+            var bestUs = 0L
+            var sawAudio = false
+            for (i in 0 until ex.trackCount) {
+                val fmt = ex.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME)
+                if (mime?.startsWith("audio/") != true) continue
+                sawAudio = true
+                if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                    bestUs = maxOf(
+                        bestUs,
+                        fmt.getLong(MediaFormat.KEY_DURATION),
+                    )
+                }
+                ex.selectTrack(i)
+                var lastUs = 0L
+                while (true) {
+                    val t = ex.sampleTime
+                    if (t < 0) break
+                    lastUs = t
+                    if (!ex.advance()) break
+                }
+                bestUs = maxOf(bestUs, lastUs)
+                break
+            }
+            val secs = if (bestUs > 0) (bestUs + 999_999) / 1_000_000 else 0L
+            Pair(secs, !sawAudio)
+        } catch (e: Exception) {
+            Log.w(TAG, "duration probe failed: $e")
+            Pair(0L, false)
+        } finally { ex.release() }
+    }
+
     @JvmStatic
     fun startImport(
-        context: Context,
         src: String,
         dest: String,
         durationSecs: Long,
@@ -103,7 +151,7 @@ object MeditateGuidedImport {
             File(src).copyTo(File(dest), overwrite = true)
             return
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        if (!canConvert) {
             throw IllegalStateException("Import needs Android 10+")
         }
         transcodeToOpusOgg(
@@ -253,11 +301,7 @@ object MeditateGuidedImport {
                     eBuf.put(slice)
                     pcm.position(pcm.position() + n)
                     encoder.queueInputBuffer(eInIx, 0, n, ptsUs, 0)
-                    ptsUs += if (bytesPerFrame > 0) {
-                        (n / bytesPerFrame) * 1_000_000L / OPUS_RATE
-                    } else {
-                        0L
-                    }
+                    ptsUs += (n / bytesPerFrame) * 1_000_000L / OPUS_RATE
                     drainEncoder()
                 }
             }
@@ -373,10 +417,12 @@ object MeditateGuidedImport {
         private val inChannels: Int,
         private val outChannels: Int,
     ) {
-        private val channels = outChannels
         private val step = inRate.toDouble() / outRate.toDouble()
         private val passthrough = inRate == outRate && inChannels == outChannels
-        private val prev = ShortArray(channels)
+        private val prev = ShortArray(outChannels)
+        // The frame being read and the one written, kept across chunks.
+        private val cur = ShortArray(outChannels)
+        private val emit = ShortArray(outChannels)
 
         // One input frame as `outChannels`: mono is duplicated, more
         // channels than the encoder takes are averaged (keeps a 5.1
@@ -413,16 +459,14 @@ object MeditateGuidedImport {
             if (inFrames == 0) return null
 
             var outLen = 0
-            var out = ShortArray(channels * (inFrames + 16))
+            var out = ShortArray(outChannels * (inFrames + 16))
             fun push(frame: ShortArray) {
-                if (outLen + channels > out.size) {
+                if (outLen + outChannels > out.size) {
                     out = out.copyOf(out.size * 2)
                 }
-                for (c in 0 until channels) out[outLen++] = frame[c]
+                for (c in 0 until outChannels) out[outLen++] = frame[c]
             }
 
-            val cur = ShortArray(channels)
-            val emit = ShortArray(channels)
             if (!havePrev) {
                 mix(ins, 0, prev)
                 havePrev = true
@@ -430,7 +474,7 @@ object MeditateGuidedImport {
             for (f in 0 until inFrames) {
                 mix(ins, f * inChannels, cur)
                 while (phase < 1.0) {
-                    for (c in 0 until channels) {
+                    for (c in 0 until outChannels) {
                         val a = prev[c].toDouble()
                         val b = cur[c].toDouble()
                         emit[c] = (a + (b - a) * phase)
@@ -441,7 +485,7 @@ object MeditateGuidedImport {
                     phase += step
                 }
                 phase -= 1.0
-                System.arraycopy(cur, 0, prev, 0, channels)
+                System.arraycopy(cur, 0, prev, 0, outChannels)
             }
             if (eos) push(prev) // don't drop the trailing frame
 

@@ -16,8 +16,9 @@ object MeditateLocalFolder {
     private const val TAG = "MeditateLocalFolder"
 
     // Walk the tree on a worker thread. Event "scan": "ok" then one
-    // "rel_path\tsize\tmtime_secs\tdocument_id" line per file, or "err"
-    // when the folder can't be read.
+    // "rel_path\tsize\tmtime_secs\tdocument_id" line per file and one
+    // "\tfolder/" line per subfolder it couldn't read, or "err" when
+    // the folder can't be read.
     @JvmStatic
     fun scan(context: Context, tree: String) {
         val app = context.applicationContext
@@ -45,8 +46,9 @@ object MeditateLocalFolder {
             Document.COLUMN_SIZE,
             Document.COLUMN_LAST_MODIFIED,
         )
+        // DocumentsProvider answers a folder that is gone with no cursor.
         val cursor = context.contentResolver.query(children, projection, null, null, null)
-            ?: throw IllegalStateException("query null")
+            ?: throw java.io.FileNotFoundException(parentId)
         val folders = ArrayList<Pair<String, String>>()
         cursor.use { c ->
             while (c.moveToNext()) {
@@ -63,10 +65,18 @@ object MeditateLocalFolder {
                 }
             }
         }
-        // A subfolder that can't be read is skipped; only the top
+        // A subfolder that can't be read is named ("\tsub/") so its
+        // files are kept; one gone meanwhile is just gone. Only the top
         // failing means the folder is unreachable.
         for ((id, sub) in folders) {
-            runCatching { walk(context, treeUri, id, sub, out) }
+            try {
+                walk(context, treeUri, id, sub, out)
+            } catch (e: java.io.FileNotFoundException) {
+                Log.w(TAG, "subfolder gone: $e")
+            } catch (e: Exception) {
+                Log.w(TAG, "subfolder unreadable: $e")
+                out.append('\t').append(sub).append('\n')
+            }
         }
     }
 
@@ -83,7 +93,7 @@ object MeditateLocalFolder {
                     // No check first: a gone document fails the probe all the same.
                     if (docs[i].isEmpty()) 0L else {
                         val uri = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), docs[i])
-                        MeditateFilePickerActivity.probeWith { it.setDataSource(app, uri, null) }.first
+                        MeditateGuidedImport.probeWith { it.setDataSource(app, uri, null) }.first
                     }
                 } catch (e: Throwable) {
                     Log.w(TAG, "length read failed: $e")

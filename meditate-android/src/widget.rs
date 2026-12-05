@@ -17,17 +17,10 @@
 //! real correctness risk (escaping arbitrary user-entered preset
 //! names) so it stays host-`cargo test`-able (strict-TDD). Only
 //! the JNI/fs side is android-only.
-//!
-//! JNI uses the same app-classloader escape hatch as `audio.rs` /
-//! `haptics.rs` / `service.rs` (a JNI-attached native thread only
-//! sees the system classloader, so `MeditateWidget` is resolved
-//! through the activity's classloader by dotted name).
 
 #[cfg(target_os = "android")]
 use android_activity::AndroidApp;
 
-#[cfg(target_os = "android")]
-const WIDGET_CLASS_DOTTED: &str = "io.github.janekbt.Meditate.MeditateWidget";
 
 /// File the `RemoteViewsFactory` reads on every
 /// `notifyAppWidgetViewDataChanged`. Sits next to `meditate.db`
@@ -127,9 +120,7 @@ pub fn publish(app: &AndroidApp, rows: Vec<WidgetRow>) {
         let _ = std::fs::remove_file(&tmp_path);
         return;
     }
-    if let Err(e) = invoke_refresh(app) {
-        meditate_core::log("widget", &format!("refresh JNI FAILED: {e:?}"));
-    }
+    crate::jni_call::call::<()>(app, &crate::kotlin::WIDGET_REFRESH, &[crate::jni_call::Arg::Ctx]);
 }
 
 /// Drop file the widget tap leaves behind. `MeditateWidgetProvider.
@@ -151,20 +142,6 @@ const LAUNCH_FILENAME: &str = "widget_launch";
 #[cfg(target_os = "android")]
 pub fn take_pending_launch(app: &AndroidApp) -> Option<String> {
     crate::drop_file::take_line(app, LAUNCH_FILENAME)
-}
-
-#[cfg(target_os = "android")]
-fn invoke_refresh(app: &AndroidApp) -> Result<(), jni::errors::Error> {
-    crate::jni_call::with_env(app, |env, activity| {
-        let class = crate::jni_call::load_class(env, activity, WIDGET_CLASS_DOTTED)?;
-        env.call_static_method(
-            class,
-            "refresh",
-            "(Landroid/content/Context;)V",
-            &[activity.into()],
-        )?;
-        Ok(())
-    })
 }
 
 #[cfg(test)]

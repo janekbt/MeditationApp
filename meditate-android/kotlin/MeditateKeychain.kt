@@ -10,8 +10,7 @@
 // server. Single slot — the app supports exactly one Nextcloud
 // account, same as GTK.
 //
-// Driven from Rust (src/keychain.rs) via the app-classloader JNI
-// bridge, same pattern as MeditateScreen / MeditateGuided.
+// Called from Rust (src/keychain.rs).
 
 package io.github.janekbt.Meditate
 
@@ -63,24 +62,21 @@ object MeditateKeychain {
         }
     }
 
-    // Empty string = "no password stored for this account". Rust
-    // maps that to None (JNI null-vs-string plumbing is fussier
-    // than an empty-string sentinel; a real app-password is never
-    // empty — core's prepare_save rejects empty input).
+    // null = no password stored for this account.
     @JvmStatic
     fun readPassword(
         context: Context,
         url: String,
         username: String,
-    ): String = synchronized(lock) {
+    ): String? = synchronized(lock) {
         try {
             val f = secretFile(context)
-            if (!f.exists()) return ""
+            if (!f.exists()) return null
             val json = JSONObject(f.readText())
             if (json.optString("url") != url ||
                 json.optString("username") != username
             ) {
-                return "" // stored secret belongs to another account
+                return null // stored secret belongs to another account
             }
             val iv = Base64.decode(json.getString("iv"), Base64.NO_WRAP)
             val ct = Base64.decode(json.getString("ct"), Base64.NO_WRAP)
@@ -96,13 +92,8 @@ object MeditateKeychain {
             // as "no password" so the UI prompts for re-entry
             // (mirrors GTK's KeyringFailed -> re-enter flow).
             Log.w(TAG, "readPassword failed: $e")
-            ""
+            null
         }
-    }
-
-    @JvmStatic
-    fun clearPassword(context: Context): Unit = synchronized(lock) {
-        runCatching { secretFile(context).delete() }
     }
 
     private fun secretFile(context: Context) =

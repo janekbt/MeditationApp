@@ -41,9 +41,21 @@ fn hsl(h: f32, s: f32, l: f32) -> Color {
 }
 
 /// Swatch colour for the Preferences picker circle: the light primary
-/// of the scheme picking `accent` would show.
+/// of the scheme picking `accent` would show (a fixed accent's alone,
+/// not its whole scheme).
 pub fn swatch(baseline: &MaterialSchemes, accent: Accent, system: Option<&MaterialSchemes>) -> Color {
-    accent_schemes(baseline, accent, system).light.primary
+    match fixed_seed(accent) {
+        Some(seed) => argb(SchemeTonalSpot::new(Hct::new(Argb::from_u32(seed)), false, None).scheme.primary()),
+        None => accent_schemes(baseline, accent, system).light.primary,
+    }
+}
+
+/// The seed of a fixed accent other than the shipped Blue.
+fn fixed_seed(accent: Accent) -> Option<u32> {
+    match accent {
+        Accent::Fixed(idx) if idx > 0 && idx < ACCENTS.len() => Some(ACCENTS[idx].1),
+        _ => None,
+    }
 }
 
 /// The Log's sixteen label colours for one mode, from that mode's
@@ -139,74 +151,71 @@ pub fn accent_ring(stored: &str, has_system: bool) -> usize {
 macro_rules! system_roles {
     ($m:ident) => {
         $m! {
-            primary "system_primary_light" "system_primary_dark";
-            surfaceTint "system_primary_light" "system_primary_dark";
-            onPrimary "system_on_primary_light" "system_on_primary_dark";
-            primaryContainer "system_primary_container_light" "system_primary_container_dark";
-            onPrimaryContainer "system_on_primary_container_light" "system_on_primary_container_dark";
-            secondary "system_secondary_light" "system_secondary_dark";
-            onSecondary "system_on_secondary_light" "system_on_secondary_dark";
-            secondaryContainer "system_secondary_container_light" "system_secondary_container_dark";
-            onSecondaryContainer "system_on_secondary_container_light" "system_on_secondary_container_dark";
-            tertiary "system_tertiary_light" "system_tertiary_dark";
-            onTertiary "system_on_tertiary_light" "system_on_tertiary_dark";
-            tertiaryContainer "system_tertiary_container_light" "system_tertiary_container_dark";
-            onTertiaryContainer "system_on_tertiary_container_light" "system_on_tertiary_container_dark";
-            error "system_error_light" "system_error_dark";
-            onError "system_on_error_light" "system_on_error_dark";
-            errorContainer "system_error_container_light" "system_error_container_dark";
-            onErrorContainer "system_on_error_container_light" "system_on_error_container_dark";
-            background "system_background_light" "system_background_dark";
-            onBackground "system_on_background_light" "system_on_background_dark";
-            surface "system_surface_light" "system_surface_dark";
-            onSurface "system_on_surface_light" "system_on_surface_dark";
-            surfaceVariant "system_surface_variant_light" "system_surface_variant_dark";
-            onSurfaceVariant "system_on_surface_variant_light" "system_on_surface_variant_dark";
-            outline "system_outline_light" "system_outline_dark";
-            outlineVariant "system_outline_variant_light" "system_outline_variant_dark";
-            inverseSurface "system_neutral1_800" "system_neutral1_100";
-            inverseOnSurface "system_neutral1_50" "system_neutral1_800";
-            inversePrimary "system_accent1_200" "system_accent1_600";
-            primaryFixed "system_primary_fixed" "system_primary_fixed";
-            onPrimaryFixed "system_on_primary_fixed" "system_on_primary_fixed";
-            primaryFixedDim "system_primary_fixed_dim" "system_primary_fixed_dim";
-            onPrimaryFixedVariant "system_on_primary_fixed_variant" "system_on_primary_fixed_variant";
-            secondaryFixed "system_secondary_fixed" "system_secondary_fixed";
-            onSecondaryFixed "system_on_secondary_fixed" "system_on_secondary_fixed";
-            secondaryFixedDim "system_secondary_fixed_dim" "system_secondary_fixed_dim";
-            onSecondaryFixedVariant "system_on_secondary_fixed_variant" "system_on_secondary_fixed_variant";
-            tertiaryFixed "system_tertiary_fixed" "system_tertiary_fixed";
-            onTertiaryFixed "system_on_tertiary_fixed" "system_on_tertiary_fixed";
-            tertiaryFixedDim "system_tertiary_fixed_dim" "system_tertiary_fixed_dim";
-            onTertiaryFixedVariant "system_on_tertiary_fixed_variant" "system_on_tertiary_fixed_variant";
-            surfaceDim "system_surface_dim_light" "system_surface_dim_dark";
-            surfaceBright "system_surface_bright_light" "system_surface_bright_dark";
-            surfaceContainerLowest "system_surface_container_lowest_light" "system_surface_container_lowest_dark";
-            surfaceContainerLow "system_surface_container_low_light" "system_surface_container_low_dark";
-            surfaceContainer "system_surface_container_light" "system_surface_container_dark";
-            surfaceContainerHigh "system_surface_container_high_light" "system_surface_container_high_dark";
-            surfaceContainerHighest "system_surface_container_highest_light" "system_surface_container_highest_dark";
+            primary primary "system_primary_light" "system_primary_dark";
+            surfaceTint surface_tint "system_primary_light" "system_primary_dark";
+            onPrimary on_primary "system_on_primary_light" "system_on_primary_dark";
+            primaryContainer primary_container "system_primary_container_light" "system_primary_container_dark";
+            onPrimaryContainer on_primary_container "system_on_primary_container_light" "system_on_primary_container_dark";
+            secondary secondary "system_secondary_light" "system_secondary_dark";
+            onSecondary on_secondary "system_on_secondary_light" "system_on_secondary_dark";
+            secondaryContainer secondary_container "system_secondary_container_light" "system_secondary_container_dark";
+            onSecondaryContainer on_secondary_container "system_on_secondary_container_light" "system_on_secondary_container_dark";
+            tertiary tertiary "system_tertiary_light" "system_tertiary_dark";
+            onTertiary on_tertiary "system_on_tertiary_light" "system_on_tertiary_dark";
+            tertiaryContainer tertiary_container "system_tertiary_container_light" "system_tertiary_container_dark";
+            onTertiaryContainer on_tertiary_container "system_on_tertiary_container_light" "system_on_tertiary_container_dark";
+            error error "system_error_light" "system_error_dark";
+            onError on_error "system_on_error_light" "system_on_error_dark";
+            errorContainer error_container "system_error_container_light" "system_error_container_dark";
+            onErrorContainer on_error_container "system_on_error_container_light" "system_on_error_container_dark";
+            background background "system_background_light" "system_background_dark";
+            onBackground on_background "system_on_background_light" "system_on_background_dark";
+            surface surface "system_surface_light" "system_surface_dark";
+            onSurface on_surface "system_on_surface_light" "system_on_surface_dark";
+            surfaceVariant surface_variant "system_surface_variant_light" "system_surface_variant_dark";
+            onSurfaceVariant on_surface_variant "system_on_surface_variant_light" "system_on_surface_variant_dark";
+            outline outline "system_outline_light" "system_outline_dark";
+            outlineVariant outline_variant "system_outline_variant_light" "system_outline_variant_dark";
+            inverseSurface inverse_surface "system_neutral1_800" "system_neutral1_100";
+            inverseOnSurface inverse_on_surface "system_neutral1_50" "system_neutral1_800";
+            inversePrimary inverse_primary "system_accent1_200" "system_accent1_600";
+            primaryFixed primary_fixed "system_primary_fixed" "system_primary_fixed";
+            onPrimaryFixed on_primary_fixed "system_on_primary_fixed" "system_on_primary_fixed";
+            primaryFixedDim primary_fixed_dim "system_primary_fixed_dim" "system_primary_fixed_dim";
+            onPrimaryFixedVariant on_primary_fixed_variant "system_on_primary_fixed_variant" "system_on_primary_fixed_variant";
+            secondaryFixed secondary_fixed "system_secondary_fixed" "system_secondary_fixed";
+            onSecondaryFixed on_secondary_fixed "system_on_secondary_fixed" "system_on_secondary_fixed";
+            secondaryFixedDim secondary_fixed_dim "system_secondary_fixed_dim" "system_secondary_fixed_dim";
+            onSecondaryFixedVariant on_secondary_fixed_variant "system_on_secondary_fixed_variant" "system_on_secondary_fixed_variant";
+            tertiaryFixed tertiary_fixed "system_tertiary_fixed" "system_tertiary_fixed";
+            onTertiaryFixed on_tertiary_fixed "system_on_tertiary_fixed" "system_on_tertiary_fixed";
+            tertiaryFixedDim tertiary_fixed_dim "system_tertiary_fixed_dim" "system_tertiary_fixed_dim";
+            onTertiaryFixedVariant on_tertiary_fixed_variant "system_on_tertiary_fixed_variant" "system_on_tertiary_fixed_variant";
+            surfaceDim surface_dim "system_surface_dim_light" "system_surface_dim_dark";
+            surfaceBright surface_bright "system_surface_bright_light" "system_surface_bright_dark";
+            surfaceContainerLowest surface_container_lowest "system_surface_container_lowest_light" "system_surface_container_lowest_dark";
+            surfaceContainerLow surface_container_low "system_surface_container_low_light" "system_surface_container_low_dark";
+            surfaceContainer surface_container "system_surface_container_light" "system_surface_container_dark";
+            surfaceContainerHigh surface_container_high "system_surface_container_high_light" "system_surface_container_high_dark";
+            surfaceContainerHighest surface_container_highest "system_surface_container_highest_light" "system_surface_container_highest_dark";
         }
     };
 }
 
 macro_rules! define_system_schemes {
-    ($($material:ident $light:literal $dark:literal;)*) => {
+    ($($material:ident $method:ident $light:literal $dark:literal;)*) => {
         /// `baseline` with every role the system reports, `None` unless it
         /// reports all of them; shadow and scrim stay as shipped.
-        pub fn system_schemes<E>(
+        pub fn system_schemes(
             baseline: &MaterialSchemes,
-            mut lookup: impl FnMut(&str) -> Result<Option<Color>, E>,
-        ) -> Result<Option<MaterialSchemes>, E> {
+            mut lookup: impl FnMut(&str) -> Option<Color>,
+        ) -> Option<MaterialSchemes> {
             let mut schemes = baseline.clone();
             $(
-                let (Some(light), Some(dark)) = (lookup($light)?, lookup($dark)?) else {
-                    return Ok(None);
-                };
-                schemes.light.$material = light;
-                schemes.dark.$material = dark;
+                schemes.light.$material = lookup($light)?;
+                schemes.dark.$material = lookup($dark)?;
             )*
-            Ok(Some(schemes))
+            Some(schemes)
         }
     };
 }
@@ -216,11 +225,9 @@ system_roles!(define_system_schemes);
 /// the other colours are the tonal-spot scheme from their seed, and
 /// System is the phone's (from `system_schemes`).
 pub fn accent_schemes(baseline: &MaterialSchemes, accent: Accent, system: Option<&MaterialSchemes>) -> MaterialSchemes {
-    match (accent, system) {
-        (Accent::System, Some(system)) => system.clone(),
-        (Accent::Fixed(idx), _) if idx > 0 && idx < ACCENTS.len() => {
-            tonal_spot(Color::from_argb_encoded(ACCENTS[idx].1))
-        }
+    match (accent, system, fixed_seed(accent)) {
+        (Accent::System, Some(system), _) => system.clone(),
+        (_, _, Some(seed)) => tonal_spot(Color::from_argb_encoded(seed)),
         _ => baseline.clone(),
     }
 }
@@ -229,66 +236,33 @@ fn argb(a: Argb) -> Color {
     Color::from_argb_u8(a.alpha, a.red, a.green, a.blue)
 }
 
-/// Material's tonal-spot scheme (2023 spec, standard contrast) from
-/// `seed`, light and dark, every role.
-pub fn tonal_spot(seed: Color) -> MaterialSchemes {
-    let seed = Hct::new(Argb::from_u32(seed.as_argb_encoded()));
-    let scheme = |dark| {
-        let m = SchemeTonalSpot::new(seed, dark, None).scheme;
-        crate::MaterialScheme {
-        background: argb(m.background()),
-        onBackground: argb(m.on_background()),
-        surface: argb(m.surface()),
-        surfaceDim: argb(m.surface_dim()),
-        surfaceBright: argb(m.surface_bright()),
-        surfaceContainerLowest: argb(m.surface_container_lowest()),
-        surfaceContainerLow: argb(m.surface_container_low()),
-        surfaceContainer: argb(m.surface_container()),
-        surfaceContainerHigh: argb(m.surface_container_high()),
-        surfaceContainerHighest: argb(m.surface_container_highest()),
-        onSurface: argb(m.on_surface()),
-        surfaceVariant: argb(m.surface_variant()),
-        onSurfaceVariant: argb(m.on_surface_variant()),
-        inverseSurface: argb(m.inverse_surface()),
-        inverseOnSurface: argb(m.inverse_on_surface()),
-        outline: argb(m.outline()),
-        outlineVariant: argb(m.outline_variant()),
-        shadow: argb(m.shadow()),
-        scrim: argb(m.scrim()),
-        surfaceTint: argb(m.surface_tint()),
-        primary: argb(m.primary()),
-        onPrimary: argb(m.on_primary()),
-        primaryContainer: argb(m.primary_container()),
-        onPrimaryContainer: argb(m.on_primary_container()),
-        inversePrimary: argb(m.inverse_primary()),
-        secondary: argb(m.secondary()),
-        onSecondary: argb(m.on_secondary()),
-        secondaryContainer: argb(m.secondary_container()),
-        onSecondaryContainer: argb(m.on_secondary_container()),
-        tertiary: argb(m.tertiary()),
-        onTertiary: argb(m.on_tertiary()),
-        tertiaryContainer: argb(m.tertiary_container()),
-        onTertiaryContainer: argb(m.on_tertiary_container()),
-        error: argb(m.error()),
-        onError: argb(m.on_error()),
-        errorContainer: argb(m.error_container()),
-        onErrorContainer: argb(m.on_error_container()),
-        primaryFixed: argb(m.primary_fixed()),
-        primaryFixedDim: argb(m.primary_fixed_dim()),
-        onPrimaryFixed: argb(m.on_primary_fixed()),
-        onPrimaryFixedVariant: argb(m.on_primary_fixed_variant()),
-        secondaryFixed: argb(m.secondary_fixed()),
-        secondaryFixedDim: argb(m.secondary_fixed_dim()),
-        onSecondaryFixed: argb(m.on_secondary_fixed()),
-        onSecondaryFixedVariant: argb(m.on_secondary_fixed_variant()),
-        tertiaryFixed: argb(m.tertiary_fixed()),
-        tertiaryFixedDim: argb(m.tertiary_fixed_dim()),
-        onTertiaryFixed: argb(m.on_tertiary_fixed()),
-        onTertiaryFixedVariant: argb(m.on_tertiary_fixed_variant()),
+macro_rules! define_tonal_spot {
+    ($($material:ident $method:ident $light:literal $dark:literal;)*) => {
+        /// Material's tonal-spot scheme (2023 spec, standard contrast) from
+        /// `seed`, light and dark, every role.
+        pub fn tonal_spot(seed: Color) -> MaterialSchemes {
+            let seed = Hct::new(Argb::from_u32(seed.as_argb_encoded()));
+            let scheme = |dark| {
+                let m = SchemeTonalSpot::new(seed, dark, None).scheme;
+                crate::MaterialScheme {
+                    $($material: argb(m.$method()),)*
+                    shadow: argb(m.shadow()),
+                    scrim: argb(m.scrim()),
+                }
+            };
+            MaterialSchemes { light: scheme(false), dark: scheme(true) }
         }
     };
-    MaterialSchemes { light: scheme(false), dark: scheme(true) }
 }
+system_roles!(define_tonal_spot);
+
+macro_rules! define_system_names {
+    ($($material:ident $method:ident $light:literal $dark:literal;)*) => {
+        /// The `android` colour resources `system_schemes` asks for.
+        pub const SYSTEM_COLOR_NAMES: &[&str] = &[$($light, $dark),*];
+    };
+}
+system_roles!(define_system_names);
 
 #[cfg(test)]
 mod tests {
@@ -411,7 +385,7 @@ mod tests {
     }
 
     fn read(baseline: &MaterialSchemes, lookup: impl Fn(&str) -> Option<Color>) -> Option<MaterialSchemes> {
-        system_schemes(baseline, |n| Ok::<_, ()>(lookup(n))).unwrap()
+        system_schemes(baseline, lookup)
     }
 
     #[test]
@@ -440,7 +414,6 @@ mod tests {
     fn a_missing_role_means_no_system_scheme() {
         let baseline = MaterialSchemes::default();
         assert!(read(&baseline, |n| (n != "system_outline_dark").then(|| fake(n))).is_none());
-        assert_eq!(system_schemes(&baseline, |_| Err("jni")).err(), Some("jni"));
     }
 
     #[test]

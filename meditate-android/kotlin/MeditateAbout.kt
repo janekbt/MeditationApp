@@ -2,8 +2,7 @@
 // its Troubleshooting/debug-info view). Small platform verbs the
 // Rust side can't reach directly: the real installed versionName,
 // clipboard writes, the share sheet, and opening a URL in the
-// browser. Driven via the app-classloader JNI bridge
-// (src/about.rs), same pattern as MeditateScreen / MeditateKeychain.
+// browser. Called from Rust (src/about.rs).
 
 package io.github.janekbt.Meditate
 
@@ -17,31 +16,33 @@ import android.util.Log
 object MeditateAbout {
     private const val TAG = "MeditateAbout"
 
+    // Each getter returns null when it fails; Rust picks the fallback.
+
     /// The installed APK's versionName — the one source of truth
     /// (build.gradle), not a hardcoded mirror that can drift.
     @JvmStatic
-    fun versionName(context: Context): String = try {
+    fun versionName(context: Context): String? = try {
         context.packageManager
             .getPackageInfo(context.packageName, 0)
-            .versionName ?: "?"
+            .versionName
     } catch (e: Exception) {
         Log.w(TAG, "versionName failed: $e")
-        "?"
+        null
     }
 
     /// Full BCP-47 tag ("de-DE", "pt-BR", …) for bundled-
     /// translation selection (P8 i18n) — regional variants like
     /// pt-BR/zh-CN need the region to pick the right bundle.
     @JvmStatic
-    fun localeTag(): String =
-        java.util.Locale.getDefault().toLanguageTag() ?: "en"
+    fun localeTag(): String? =
+        java.util.Locale.getDefault().toLanguageTag()
 
     /// "24" when the system uses 24-hour time, else
     /// "12|<AM>|<PM>|<pattern>" with the locale's day-period markers
     /// and its 12-hour pattern ("h:mm a", "ah:mm"), which says where
     /// the marker goes; the Rust side renders times accordingly.
     @JvmStatic
-    fun timeFormat(context: Context): String = try {
+    fun timeFormat(context: Context): String? = try {
         if (android.text.format.DateFormat.is24HourFormat(context)) {
             "24"
         } else {
@@ -51,36 +52,47 @@ object MeditateAbout {
         }
     } catch (e: Exception) {
         Log.w(TAG, "timeFormat failed: $e")
-        "24"
+        null
     }
 
     /// The locale's digit-grouping separator ("." for de,
     /// "\u202F" for fr, "," for en …) — Rust groups large
     /// stat numbers with it.
     @JvmStatic
-    fun groupingSeparator(): String = try {
+    fun groupingSeparator(): String? = try {
         java.text.DecimalFormatSymbols.getInstance()
             .groupingSeparator.toString()
     } catch (e: Exception) {
         Log.w(TAG, "groupingSeparator failed: $e")
-        ""
+        null
     }
 
+    // One formatter per locale and skeleton: Stats and the Log format
+    // dozens of dates per refresh.
+    private val formats = HashMap<Pair<java.util.Locale, String>, java.text.SimpleDateFormat>()
+
     /// `year-month-day` written the locale's way for an ICU
-    /// skeleton ("MMMd" → "Oct 9" / "9. Okt."); "" on failure, so
+    /// skeleton ("MMMd" → "Oct 9" / "9. Okt."); null on failure, so
     /// Rust falls back to English.
     @JvmStatic
-    fun formatDate(skeleton: String, year: Int, month: Int, day: Int): String = try {
+    fun formatDate(skeleton: String, year: Int, month: Int, day: Int): String? = try {
         val locale = java.util.Locale.getDefault()
-        val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton)
         val cal = java.util.Calendar.getInstance().apply {
             clear()
             set(year, month - 1, day)
         }
-        java.text.SimpleDateFormat(pattern, locale).format(cal.time)
+        synchronized(formats) {
+            val fmt = formats.getOrPut(locale to skeleton) {
+                val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton)
+                java.text.SimpleDateFormat(pattern, locale)
+            }
+            // The zone of now, as `cal`'s: the phone may have moved since.
+            fmt.timeZone = cal.timeZone
+            fmt.format(cal.time)
+        }
     } catch (e: Exception) {
         Log.w(TAG, "formatDate failed: $e")
-        ""
+        null
     }
 
     /// The locale's first weekday, 1 = Sunday … 7 = Saturday.

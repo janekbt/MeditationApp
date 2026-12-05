@@ -20,6 +20,9 @@ object MeditateDropFile {
         write(f, text)
     }
 
+    // A failure as the drop files say it: "err:" and the message.
+    fun err(e: Throwable) = "err:" + (e.message ?: e.javaClass.simpleName)
+
     private fun write(file: File, text: String) {
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(text)

@@ -5,6 +5,8 @@ mod haptics;
 mod drop_file;
 #[cfg(target_os = "android")]
 mod jni_call;
+#[cfg(any(target_os = "android", test))]
+mod kotlin;
 #[cfg(target_os = "android")]
 mod service;
 #[cfg(target_os = "android")]
@@ -32,10 +34,10 @@ mod system_colors;
 pub mod theme;
 #[cfg(any(target_os = "android", test))]
 mod alarm_volume;
+#[cfg(any(target_os = "android", test))]
+mod void_controls;
 #[cfg(target_os = "android")]
 mod screen;
-#[cfg(target_os = "android")]
-mod sync_runner;
 #[cfg(target_os = "android")]
 mod ui;
 

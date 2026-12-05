@@ -22,12 +22,7 @@ class MeditateWidgetLaunchReceiver : BroadcastReceiver() {
         // Rust side picks the uuid up from the drop file at
         // android_main and on every tick.
         try {
-            val launch = context.packageManager
-                .getLaunchIntentForPackage(context.packageName)
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(launch)
-            }
+            MeditateSessionService.appLaunch(context, Intent.FLAG_ACTIVITY_NEW_TASK)?.let { context.startActivity(it) }
         } catch (e: Exception) {
             Log.w(TAG, "deep-link launch failed: $e")
         }

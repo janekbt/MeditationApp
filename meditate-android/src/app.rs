@@ -78,6 +78,11 @@ impl SessionTap {
     pub fn from_code(code: i32) -> Option<Self> {
         chip(&TAPS, code)
     }
+
+    /// Kotlin's code for this tap.
+    pub fn code(self) -> i32 {
+        chip_index(&TAPS, self)
+    }
 }
 
 /// The media control's buttons: the running page's row, then Discard
@@ -562,16 +567,19 @@ pub fn parse_csv_pick(raw: &str) -> Option<Result<(String, String), String>> {
 }
 
 /// The Local Folder walk as `MeditateLocalFolder.scan` drops it: "ok"
-/// then one `rel_path\tsize\tmtime\tdoc_id` line per file, or "err"
-/// when the folder can't be read.
+/// then one `rel_path\tsize\tmtime\tdoc_id` line per file and one
+/// `\tfolder/` line per subfolder it couldn't read, or "err" when the
+/// folder can't be read.
 pub fn parse_local_scan(raw: &str) -> meditate_core::db::FolderScan {
     use meditate_core::db::{FolderScan, ScannedFile};
     let mut lines = raw.lines();
     if lines.next().map(str::trim) != Some("ok") {
         return FolderScan::Unreachable;
     }
+    let (skipped, files): (Vec<&str>, Vec<&str>) = lines.partition(|line| line.starts_with('\t'));
     FolderScan::Found(
-        lines
+        files
+            .into_iter()
             .filter_map(|line| {
                 let mut parts = line.split('\t');
                 let rel_path = parts.next()?.to_string();
@@ -581,6 +589,7 @@ pub fn parse_local_scan(raw: &str) -> meditate_core::db::FolderScan {
                 Some(ScannedFile { rel_path, size, mtime, doc_id: Some(doc_id) })
             })
             .collect(),
+        skipped.into_iter().map(|line| line[1..].to_string()).collect(),
     )
 }
 
@@ -1453,16 +1462,24 @@ mod local_folder_tests {
     fn a_scan_drop_becomes_the_folder_files() {
         let scan = parse_local_scan("ok\nSleep/Body scan.ogg\t1200\t1700000000\td1\nb.mp3\t5\t7\td2\nbroken line\n");
         let at = |rel: &str, size, mtime, doc: &str| ScannedFile { rel_path: rel.into(), size, mtime, doc_id: Some(doc.into()) };
-        assert_eq!(scan, FolderScan::Found(vec![at("Sleep/Body scan.ogg", 1200, 1_700_000_000, "d1"), at("b.mp3", 5, 7, "d2")]));
-        assert_eq!(parse_local_scan("ok\n"), FolderScan::Found(vec![]));
+        assert_eq!(scan, FolderScan::Found(vec![at("Sleep/Body scan.ogg", 1200, 1_700_000_000, "d1"), at("b.mp3", 5, 7, "d2")], vec![]));
+        assert_eq!(parse_local_scan("ok\n"), FolderScan::Found(vec![], vec![]));
         assert_eq!(parse_local_scan("err"), FolderScan::Unreachable);
         assert_eq!(parse_local_scan(""), FolderScan::Unreachable);
     }
 
     #[test]
+    fn a_scan_drop_names_the_folders_it_skipped() {
+        let scan = parse_local_scan("ok\na.ogg\t1\t2\td1\n\tSleep/\n\tTalks/Old/\n");
+        let FolderScan::Found(files, skipped) = scan else { panic!("found") };
+        assert_eq!(files.len(), 1);
+        assert_eq!(skipped, vec!["Sleep/".to_string(), "Talks/Old/".to_string()]);
+    }
+
+    #[test]
     fn the_walk_event_carries_each_files_document_id() {
         let scan = parse_local_scan("ok\na.ogg\t1\t2\tprimary:Music/a.ogg\nno id.ogg\t1\t2\n");
-        let FolderScan::Found(files) = scan else { panic!("found") };
+        let FolderScan::Found(files, _) = scan else { panic!("found") };
         assert_eq!(files.len(), 1, "a line without its id is not a file of this walk");
         assert_eq!(files[0].doc_id.as_deref(), Some("primary:Music/a.ogg"));
     }
@@ -2033,7 +2050,6 @@ mod tests {
     fn the_importer_follows_the_decoder_and_releases_on_failure() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateGuidedImport.kt")).unwrap();
-        let pick = std::fs::read_to_string(root.join("kotlin/MeditateFilePickerActivity.kt")).unwrap();
         let drain = kt.find("val outIx = decoder.dequeueOutputBuffer(info, timeoutUs)").unwrap();
         let after = &kt[drain..drain + 600];
         assert!(after.contains("MediaCodec.INFO_OUTPUT_FORMAT_CHANGED"), "the decoder's format change is read");
@@ -2045,7 +2061,7 @@ mod tests {
         for setup in ["MediaCodec.createDecoderByType(", "MediaCodec.createEncoderByType(", "MediaMuxer(dest", "extractor.setDataSource(src)"] {
             assert!(body.find(setup).unwrap() > try_at, "{setup} sits inside the try");
         }
-        let probe = &pick[pick.find("private fun probe(").unwrap()..];
+        let probe = &kt[kt.find("fun probeWith(").unwrap()..];
         assert!(probe[..probe.find("\n    }\n").unwrap()].contains("finally { ex.release() }"));
     }
 
@@ -2458,10 +2474,9 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        let runner = std::fs::read_to_string(root.join("src/sync_runner.rs")).unwrap();
         assert!(lib.contains("SyncIndicatorState::NeedsPassword => (tr.invoke_sync_needs_password()"));
         assert!(slint.contains("@tr(\"No password saved\")"));
-        assert!(runner.contains("meditate_core::sync::runner::run_attempt("));
+        assert!(lib.contains("meditate_core::sync::runner::run_attempt("));
     }
 
     /// Save kept an empty password field with nothing stored for a
@@ -2886,7 +2901,7 @@ mod tests {
         let trigger = body_of("fn trigger_sync(");
         let drain = &trigger[trigger.find("SYNC_COORDINATOR.drain(").unwrap()..];
         let drain = &drain[..drain.find("\n        });").unwrap()];
-        assert!(drain.contains("mark_pulled(changed);"), "handed to the tick per attempt, so the screens update before a retry's wait");
+        assert!(drain.contains("                    mark_pulled,\n"), "handed to the tick per attempt, so the screens update before a retry's wait");
         // No account, no worker (GTK's should_attempt gate).
         assert!(trigger.contains("if !sync_configured() {"));
         let configured = body_of("fn sync_configured(");
@@ -2997,8 +3012,10 @@ mod tests {
         let picker = read("kotlin/MeditateFilePickerActivity.kt");
         let at = picker.find("private fun copyAndProbe(").unwrap();
         let copy = &picker[at..at + picker[at..].find("\n    }\n").unwrap()];
-        assert!(copy.contains("\"err:\""), "a failed guided or bell copy says so");
+        assert!(copy.contains("MeditateDropFile.write(this, dropFile, MeditateDropFile.err(e))"), "a failed guided or bell copy says so");
         assert!(copy.contains("dest.delete()"), "and leaves no partial copy");
+        // A copy closes only its own pick's screen, also after a rotation (#445).
+        assert!(picker.contains("runOnUiThread { finishShown(mine) }") && picker.contains("if (mine != pick) return"));
 
         let import = read("kotlin/MeditateGuidedImport.kt");
         for name in ["guided_import_cancel", "guided_import_result", "guided_import_progress"] {
@@ -3008,7 +3025,7 @@ mod tests {
         let lib = read("src/ui.rs");
         assert!(!lib.contains("clear_import_"));
 
-        assert!(guided.contains("-> bool {\n    match invoke_import("), "start_import reports a failure");
+        assert!(guided.contains("call::<()>(app, &kotlin::START_IMPORT, &args).is_some()"), "start_import reports a failure");
         let confirm = &lib[lib.find("ui.on_name_dialog_confirm(").unwrap()..];
         let start = &confirm[confirm.find("if !guided::start_import(").expect("checks the start")..];
         assert!(start[..400].contains("set_name_dialog_busy(false)"), "no endless spinner");
@@ -3082,19 +3099,6 @@ mod tests {
         assert!(code.contains("    select_mode(&ui, remembered.unwrap_or(current_mode.get()));"));
     }
 
-    /// Every bridge loads its Kotlin class the same way.
-    #[test]
-    fn one_class_loader_for_all_bridges() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        for entry in std::fs::read_dir(root.join("src")).unwrap() {
-            let path = entry.unwrap().path();
-            let src = std::fs::read_to_string(&path).unwrap();
-            assert!(!src.contains(concat!("fn resolve", "_class")), "{} loads classes itself", path.display());
-        }
-        let jni = std::fs::read_to_string(root.join("src/jni_call.rs")).unwrap();
-        assert!(jni.contains("pub fn load_class<'a>("));
-    }
-
     /// A guided session starts only if its track starts: the player
     /// reports failure instead of faking the track's end, the shell
     /// starts the track before the session (like GTK), and a failure
@@ -3111,7 +3115,6 @@ mod tests {
         assert!(catch.contains("\"open_failed\"") && !catch.contains("\"ended\""), "a failed open must not pretend the track ended");
 
         let guided = std::fs::read_to_string(root.join("src/guided.rs")).unwrap();
-        assert!(guided.contains("\"(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Z\""), "JNI reads the result");
         assert!(guided.contains("pub fn play(app: &AndroidApp, path: &str, local: Option<(&str, &str)>, session: bool) -> bool"));
 
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
@@ -3229,19 +3232,16 @@ mod tests {
             assert!(kotlin.contains(&format!("const val {name} = {slot}")), "{name} must match bell_channel_slot");
         }
         assert!(kotlin.contains("fun playBell(\n        context: Context, channel: Int, path: String,"));
-        assert!(kotlin.contains("private val intervals = mutableListOf<MediaPlayer>()"), "interval bells stack");
+        assert!(kotlin.contains("if (channel != CHANNEL_INTERVAL) releaseSlotLocked(channel)"), "interval bells stack");
         let preview = kotlin.find("fun play(\n        context: Context, path: String,\n        asMedia: Boolean,").unwrap();
         let preview = &kotlin[preview..preview + kotlin[preview..].find("\n    }\n").unwrap()];
-        assert!(preview.contains("releasePreviewLocked()") && !preview.contains("releaseAllLocked"),
+        assert!(preview.contains("releaseSlotLocked(PREVIEW)") && !preview.contains("releaseAllLocked"),
             "a preview replaces only the preview");
         let restore = kotlin.find("private fun settleLocked(").expect("restore only when all quiet");
         // Each stream goes back once none of its own bells rings.
         assert!(kotlin[restore..restore + 300].contains("if (levels.values.none { it.hold === hold }) restoreLocked(context, hold)"));
-        let idle = kotlin.find("private fun isIdleLocked()").unwrap();
-        let idle = &kotlin[idle..idle + kotlin[idle..].find("\n\n").unwrap()];
-        for slot in ["preview == null", "starting == null", "end == null", "intervals.isEmpty()"] {
-            assert!(idle.contains(slot), "alarm volume must wait for {slot}");
-        }
+        // A crash's leftover step is put back only while nothing plays.
+        assert!(kotlin.contains("if (slots.isEmpty()) holds.forEach { restoreSaved(context.applicationContext, it) }"));
     }
 
     /// A failed save keeps the session (Done screen, pending pair and
@@ -4025,7 +4025,7 @@ mod tests {
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateFilePickerActivity.kt")).unwrap();
         let at = kt.find("private fun copyInCsv(").unwrap();
         let body = &kt[at..at + kt[at..].find("\n    }\n").unwrap()];
-        assert!(body.contains("\"err:\" + (e.message ?: e.javaClass.simpleName)"));
+        assert!(body.contains("MeditateDropFile.err(e)"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(lib.contains("Err(e) => Err(format!(\"copy FAILED: {e}\")),"));
         assert!(lib.contains("show_notice(&ui, ui.global::<Tr>().invoke_import_failed(), None, 4);"));
@@ -4231,10 +4231,6 @@ mod tests {
         let apply = &ui[ui.find("fn apply(").unwrap()..];
         assert!(apply[..apply.find("\n}\n").unwrap()].contains("wake_follows_pause(app, &s, mode);"));
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
-        let at = kt.find("ACTION_PAUSE_SESSION -> ").unwrap();
-        assert!(kt[at..at + 120].contains("updateWakeLock()"));
-        let at = kt.find("ACTION_RESUME_SESSION -> ").unwrap();
-        assert!(kt[at..at + 120].contains("updateWakeLock()"));
         let rule = kotlin_fn(&kt, "private fun updateWakeLock()");
         assert!(rule.contains("if (started && (!paused || voidOn)) acquireWakeLock() else releaseWakeLock()"), "a pause lets go with Void-Controls off");
     }
@@ -4255,7 +4251,7 @@ mod tests {
         assert!(provider.contains("Intent(context, MeditateWidgetLaunchReceiver::class.java)"), "the tap goes to the new receiver");
         let receiver = std::fs::read_to_string(root.join("kotlin/MeditateWidgetLaunchReceiver.kt")).unwrap();
         assert!(receiver.contains("MeditateDropFile.write(context, \"widget_launch\", uuid)"));
-        assert!(receiver.contains("context.startActivity(launch)"));
+        assert!(receiver.contains("MeditateSessionService.appLaunch(context, Intent.FLAG_ACTIVITY_NEW_TASK)?.let { context.startActivity(it) }"));
     }
 
     #[test]
@@ -5098,8 +5094,8 @@ mod tests {
         let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
         // Every transition, so both natural ends (the tick crossing and
         // the guided track's EOS), goes through apply, which posts it.
-        assert_eq!(code.matches("notify_if_complete(&").count(), 1);
-        assert!(code.contains("    dispatch_effects(&effects);\n    notify_if_complete(&effects);"));
+        assert_eq!(code.matches("notify_if_complete(ui, &").count(), 1);
+        assert!(code.contains("    dispatch_effects(&effects);\n    notify_if_complete(ui, &effects);"));
         // Foreground tracking from the activity lifecycle; coming back
         // (or starting the next session) clears a stale notice.
         let listener = code.find("init_with_event_listener").unwrap();
@@ -5123,16 +5119,8 @@ mod tests {
         assert!(body.contains("setContentIntent("));
         assert!(kt.contains("fun clearComplete("));
 
-        // Title + body pattern translated next to the other notification strings.
-        let res = root.join("android/app/src/main/res");
-        for dir in ["values", "values-de", "values-es", "values-fr", "values-it", "values-nl",
-                    "values-pl", "values-pt-rBR", "values-ru", "values-zh-rCN"] {
-            let xml = std::fs::read_to_string(res.join(dir).join("strings.xml")).unwrap();
-            for key in ["notification_channel_complete", "notification_complete_title", "notification_complete_body"] {
-                assert!(xml.contains(&format!("<string name=\"{key}\">")), "{dir}: {key}");
-            }
-            assert!(!xml.contains("—"), "{dir}: no long dash");
-        }
+        // Its texts come translated from Rust (the_notification_texts_are_translated).
+        assert!(body.contains("fun notifyComplete(context: Context, channelName: String, title: String, body: String)"));
     }
 
     #[test]
@@ -5318,8 +5306,12 @@ mod tests {
             ("VOID_SHAKE", SessionTap::Shake),
         ];
         for (code, (name, tap)) in codes.into_iter().enumerate() {
-            assert!(kt.contains(&format!("const val {name} = {code}\n")), "{name} = {code}");
+            // The gestures' codes come from Rust's detector (`code`), not Kotlin.
+            if name.starts_with("MEDIA_") {
+                assert!(kt.contains(&format!("const val {name} = {code}\n")), "{name} = {code}");
+            }
             assert_eq!(SessionTap::from_code(code as i32), Some(tap), "{name}");
+            assert_eq!(tap.code(), code as i32, "{name}");
             if let SessionTap::Button(b) = tap {
                 assert_eq!(b.code(), code as i32, "the media control's line for {name}");
             }
@@ -5334,11 +5326,9 @@ mod tests {
         // never reached the sensor listener.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
-        let at = kt.find("ACTION_PAUSE_SESSION -> ").unwrap();
-        let pause = &kt[at..at + 120];
-        assert!(pause.contains("paused = true") && pause.contains("updateWakeLock()"));
-        let at = kt.find("ACTION_RESUME_SESSION -> ").unwrap();
-        assert!(kt[at..at + 120].contains("paused = false"));
+        let at = kt.find("ACTION_PAUSE_SESSION, ACTION_RESUME_SESSION -> {").unwrap();
+        let pause = &kt[at..at + 150];
+        assert!(pause.contains("paused = action == ACTION_PAUSE_SESSION") && pause.contains("updateWakeLock()"));
         let rule = kotlin_fn(&kt, "private fun updateWakeLock()");
         assert!(rule.contains("if (started && (!paused || voidOn)) acquireWakeLock() else releaseWakeLock()"), "awake in a pause while on");
         let set = kotlin_fn(&kt, "private fun setVoidControls(on: Boolean)");
@@ -5357,32 +5347,29 @@ mod tests {
         assert!(set.contains("voidOn = on\n"));
         assert!(set.contains("sensors.registerListener(detector, it, SensorManager.SENSOR_DELAY_GAME)"));
         assert!(set.contains("sensors.unregisterListener(detector)"));
-        let at = kt.find("ACTION_VOID_CONTROLS -> when {").expect("the switch reaches the service");
-        assert!(kt[at..at + 200].contains("!started -> stopSelf()"), "no stray service without a session");
+        assert!(kt.contains("ACTION_VOID_CONTROLS -> setVoidControls("), "the switch reaches the service");
+        assert!(kt.contains("if (!started && action != ACTION_START_SESSION && action != ACTION_STOP_SESSION) {\n            stopSelf()"), "no stray service without a session");
         let stop = &kt[kt.find("ACTION_STOP_SESSION -> {").unwrap()..];
         assert!(stop[..400].contains("setVoidControls(false)"), "a session's end stops listening");
         assert!(kotlin_fn(&kt, "override fun onTaskRemoved(").contains("setVoidControls(false)"));
         assert!(kotlin_fn(&kt, "override fun onDestroy(").contains("setVoidControls(false)"));
-        // One hard stretch is one shake peak: a knock that wobbles
-        // around the threshold, or a shake that goes on, saves nothing more.
+        // Each reading goes to Rust's detector (void_controls.rs, tested
+        // there), which starts afresh with every switch on.
         let detector = &kt[kt.find("private inner class VoidDetector").unwrap()..];
-        let rising = detector.find("val rising = hard && !above").expect("peaks on the rising edge");
-        assert!(detector[rising..].contains("if (hard) above = true\n            else if (force < SHAKE_RELEASE_MS2 * SHAKE_RELEASE_MS2) above = false"), "released only well below");
-        assert!(detector.contains("if (rising) {\n                peaks.addLast(t)"));
-        assert!(detector.contains("reset()\n                    above = true"), "the stretch that finished a shake is no new peak");
+        assert!(detector.contains("val code = runCatching { voidFeed(event.timestamp / 1_000_000, x, y, z) }\n                .getOrElse { setVoidControls(false); -1 }\n            if (code >= 0) writeTap(code)"));
+        assert!(set.contains("runCatching { voidReset() }"));
         // Rust tells the service at the start, on a toggle and after a
         // failed save, and only while a session is live.
         let svc = std::fs::read_to_string(root.join("src/service.rs")).unwrap();
         let send = &svc[svc.find("pub fn set_void_controls(").unwrap()..];
         let send = &send[..send.find("\n}\n").unwrap()];
-        assert!(send.contains("if !LIVE.load(Ordering::Relaxed)"));
-        assert!(send.contains("invoke_with_text(app, \"voidControls\", format_bool(on))") || send.contains("invoke_with_text(app, \"voidControls\", meditate_core::settings_keys::format_bool(on))"));
+        assert!(send.contains("if LIVE.load(Ordering::Relaxed) {\n        call::<()>(app, &kotlin::VOID_CONTROLS, &[Arg::Ctx, Arg::Bool(on)]);"));
         let start = &svc[svc.find("pub fn start(").unwrap()..];
         assert!(start[..start.find("\n}").unwrap()].contains("LIVE.store(true, Ordering::Relaxed)"));
         let stop = &svc[svc.find("pub fn stop(").unwrap()..];
         assert!(stop[..stop.find("\n}").unwrap()].contains("LIVE.store(false, Ordering::Relaxed)"));
         let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        assert!(ui.contains("service::start(app);\n                void_controls_follow();"));
+        assert!(ui.contains("service::start(app, &running, &channel, &about);\n                void_controls_follow();"));
         assert_eq!(ui.matches("void_controls_follow();").count(), 3, "the start, the toggle and reload_setup (a failed save)");
     }
 
@@ -5506,7 +5493,7 @@ mod tests {
         let apply = &code[code.find("fn apply(").unwrap()..];
         let apply = &apply[..apply.find("\n}\n").unwrap()];
         let end = apply.find("if was_active && !is_active {").unwrap();
-        assert!(apply[end..].contains("on_auto_finish(ui, &effects);") && apply[end..].contains("on_state_changed(was_active, is_active, mode);"));
+        assert!(apply[end..].contains("on_auto_finish(ui, &effects);") && apply[end..].contains("on_state_changed(ui, was_active, is_active, mode);"));
         let helper = &code[code.find("fn on_auto_finish(").unwrap()..];
         assert!(helper[..800].contains("AUTO_FINISHED.set(true);") && helper[..800].contains("ui.invoke_save_tap();"));
         let save = handler(&code, "save_tap");
@@ -6656,8 +6643,8 @@ mod tests {
         assert!(lead.contains("let ms = lock_db().and_then(|db| meditate_core::settings_keys::bluetooth_wake_lead_in(&db));"));
         assert!(lead.contains("ms.map_or_else(Vec::new, |ms| meditate_core::lead_in::samples(ms, meditate_core::lead_in::RATE))"));
         let kotlin = std::fs::read_to_string(root.join("kotlin/MeditateAudio.kt")).unwrap();
-        assert!(kotlin.contains("private const val LEAD_RATE = 48000"));
-        assert!(std::fs::read_to_string(root.join("../meditate-core/src/lead_in.rs")).unwrap().contains("pub const RATE: u32 = 48000;"));
+        // Kotlin plays the samples at core's rate (`alarm_volume::native::lead_rate`).
+        assert!(kotlin.contains("private val LEAD_RATE by lazy { leadRate() }"));
     }
 
     /// The player stops a preview when headphones are plugged in or
@@ -6667,7 +6654,7 @@ mod tests {
     fn a_preview_cut_short_shows_play_again() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let kotlin = std::fs::read_to_string(root.join("kotlin/MeditateAudio.kt")).unwrap();
-        assert!(kotlin.contains("fun previewPlaying(): Boolean = synchronized(lock) { preview != null }"));
+        assert!(kotlin.contains("fun previewPlaying(): Boolean = synchronized(lock) { PREVIEW in slots.values }"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let ends = &lib[lib.find("fn when_preview_ends(left_ms: i64, done: impl FnOnce() + 'static) {").unwrap()..];
         let ends = &ends[..ends.find("\n}\n").unwrap()];
@@ -7132,82 +7119,49 @@ mod tests {
             assert_eq!(untranslated(&pos, id), Vec::<&str>::new(), "{id}");
         }
     }
+
+    /// The Local Folder scan's folder messages are in every catalogue.
+    #[test]
+    fn the_scan_messages_are_translated() {
+        let pos = pos();
+        assert_eq!(untranslated(&pos, "{0} and {1} couldn't be read"), Vec::<&str>::new());
+        for (lang, po) in &pos {
+            let at = po.find("msgid \"{n} folder couldn't be read\"\nmsgid_plural").unwrap_or_else(|| panic!("{lang}"));
+            assert!(!po[at..].lines().nth(2).unwrap().ends_with("\"\""), "{lang}");
+        }
+    }
+
+    /// The notifications speak the app's language: every text comes
+    /// from Rust's catalogue, none from Android's resources.
+    #[test]
+    fn the_notification_texts_are_translated() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let pos = pos();
+        for id in ["Session", "Persistent notification while a meditation session is in flight", "Session in progress", "Session complete", "Meditation complete", "Session: {0}"] {
+            assert_eq!(untranslated(&pos, id), Vec::<&str>::new(), "{id}");
+        }
+        let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
+        assert!(!kt.contains("R.string.notification_"), "the service shows only what Rust sends");
+        for entry in std::fs::read_dir(root.join("android/app/src/main/res")).unwrap() {
+            let strings = entry.unwrap().path().join("strings.xml");
+            if let Ok(xml) = std::fs::read_to_string(&strings) {
+                assert!(!xml.contains("notification_"), "{}: a second catalogue", strings.display());
+            }
+        }
+    }
 }
 
-/// Rust calls Kotlin by name and JNI signature; a renamed or retyped
-/// Kotlin method only shows up as a logged NoSuchMethodError on the
-/// phone, so each call is pinned to its `@JvmStatic fun` line.
+/// Rust calls Kotlin only through `crate::kotlin`'s table; a renamed
+/// or retyped Kotlin method only shows up as a logged NoSuchMethodError
+/// on the phone, so each entry is pinned to its `@JvmStatic fun` line.
 #[cfg(test)]
 mod jni_tests {
     const CTX: &str = "Landroid/content/Context;";
     const ACTIVITY: &str = "Landroid/app/Activity;";
 
-    /// (Rust file, class constant, method, JNI signature)
-    const CALLS: &[(&str, &str, &str, &str)] = &[
-        ("about", "ABOUT_CLASS_DOTTED", "formatDate", "(Ljava/lang/String;III)Ljava/lang/String;"),
-        ("about", "ABOUT_CLASS_DOTTED", "firstDayOfWeek", "()I"),
-        ("about", "ABOUT_CLASS_DOTTED", "localeTag", "()Ljava/lang/String;"),
-        ("about", "ABOUT_CLASS_DOTTED", "groupingSeparator", "()Ljava/lang/String;"),
-        ("about", "ABOUT_CLASS_DOTTED", "versionName", "(Landroid/content/Context;)Ljava/lang/String;"),
-        ("about", "ABOUT_CLASS_DOTTED", "timeFormat", "(Landroid/content/Context;)Ljava/lang/String;"),
-        ("about", "ABOUT_CLASS_DOTTED", "openUrl", "(Landroid/content/Context;Ljava/lang/String;)V"),
-        ("about", "ABOUT_CLASS_DOTTED", "copyText", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
-        ("about", "ABOUT_CLASS_DOTTED", "shareText", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
-        ("audio", "AUDIO_CLASS_DOTTED", "play", "(Landroid/content/Context;Ljava/lang/String;ZI[FI[F[S)J"),
-        ("audio", "AUDIO_CLASS_DOTTED", "playBell", "(Landroid/content/Context;ILjava/lang/String;ZI[FI[F[S)J"),
-        ("audio", "AUDIO_CLASS_DOTTED", "setVolume", "(Landroid/content/Context;ZI[FI[F)V"),
-        ("audio", "AUDIO_CLASS_DOTTED", "alarmSteps", "(Landroid/content/Context;)[F"),
-        ("audio", "AUDIO_CLASS_DOTTED", "mediaSteps", "(Landroid/content/Context;)[F"),
-        ("audio", "AUDIO_CLASS_DOTTED", "headphoneSteps", "(Landroid/content/Context;)[F"),
-        ("audio", "AUDIO_CLASS_DOTTED", "recoverAlarmVolume", "(Landroid/content/Context;)V"),
-        ("audio", "AUDIO_CLASS_DOTTED", "stop", "(Landroid/content/Context;)V"),
-        ("audio", "AUDIO_CLASS_DOTTED", "previewPlaying", "()Z"),
-        ("guided", "PICKER_CLASS_DOTTED", "openExport", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
-        ("guided", "PICKER_CLASS_DOTTED", "openFor", "(Landroid/content/Context;Ljava/lang/String;[Ljava/lang/String;)V"),
-        ("guided", "PLAYER_CLASS_DOTTED", "startAudio", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Z"),
-        ("guided", "EVENTS_CLASS_DOTTED", "take", "()Ljava/lang/String;"),
-        ("guided", "EVENTS_CLASS_DOTTED", "progress", "(Ljava/lang/String;)I"),
-        ("guided", "EVENTS_CLASS_DOTTED", "cancel", "(Ljava/lang/String;)V"),
-        ("guided", "PLAYER_CLASS_DOTTED", "pauseAudio", "(Landroid/content/Context;)V"),
-        ("guided", "PLAYER_CLASS_DOTTED", "resumeAudio", "(Landroid/content/Context;)V"),
-        ("guided", "PLAYER_CLASS_DOTTED", "stopAudio", "(Landroid/content/Context;)V"),
-        ("guided", "IMPORT_CLASS_DOTTED", "startImport", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)V"),
-        ("guided", "LOCAL_CLASS_DOTTED", "scan", "(Landroid/content/Context;Ljava/lang/String;)V"),
-        ("guided", "LOCAL_CLASS_DOTTED", "readLengths", "(Landroid/content/Context;Ljava/lang/String;[J[Ljava/lang/String;)V"),
-        ("haptics", "HAPTICS_CLASS_DOTTED", "hasAmplitudeControl", "(Landroid/content/Context;)Z"),
-        ("haptics", "HAPTICS_CLASS_DOTTED", "vibrateWaveform", "(Landroid/content/Context;[J[I)V"),
-        ("haptics", "HAPTICS_CLASS_DOTTED", "cancel", "(Landroid/content/Context;)V"),
-        ("insets", "INSETS_CLASS_DOTTED", "getInsets", "(Landroid/app/Activity;)Ljava/lang/String;"),
-        ("keychain", "KEYCHAIN_CLASS_DOTTED", "storePassword", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z"),
-        ("keychain", "KEYCHAIN_CLASS_DOTTED", "readPassword", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
-        ("screen", "SCREEN_CLASS_DOTTED", "setKeepAwake", "(Landroid/app/Activity;Z)V"),
-        ("screen", "SCREEN_CLASS_DOTTED", "matchSystemBars", "(Landroid/app/Activity;Z)V"),
-        ("widget", "WIDGET_CLASS_DOTTED", "refresh", "(Landroid/content/Context;)V"),
-        ("service", "SERVICE_CLASS_DOTTED", "start", "(Landroid/content/Context;)V"),
-        ("service", "SERVICE_CLASS_DOTTED", "stop", "(Landroid/content/Context;)V"),
-        ("service", "SERVICE_CLASS_DOTTED", "stopLeftover", "(Landroid/content/Context;)V"),
-        ("service", "SERVICE_CLASS_DOTTED", "pause", "(Landroid/content/Context;)V"),
-        ("service", "SERVICE_CLASS_DOTTED", "resume", "(Landroid/content/Context;)V"),
-        ("service", "SERVICE_CLASS_DOTTED", "notifyComplete", "(Landroid/content/Context;Ljava/lang/String;)V"),
-        ("service", "SERVICE_CLASS_DOTTED", "showButtons", "(Landroid/content/Context;Ljava/lang/String;)V"),
-        ("service", "SERVICE_CLASS_DOTTED", "voidControls", "(Landroid/content/Context;Ljava/lang/String;)V"),
-        ("service", "SERVICE_CLASS_DOTTED", "clearComplete", "(Landroid/content/Context;)V"),
-    ];
-
     fn source(rel: &str) -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
-    }
-
-    /// The Rust file without its tests.
-    fn code(file: &str) -> String {
-        let text = source(&format!("src/{file}.rs"));
-        text.split("#[cfg(test)]").next().unwrap().to_string()
-    }
-
-    /// Every string literal in `text`, in order.
-    fn literals(text: &str) -> Vec<&str> {
-        text.split('"').skip(1).step_by(2).collect()
     }
 
     fn jni_type(kotlin: &str) -> String {
@@ -7218,6 +7172,7 @@ mod jni_tests {
             "Int" => "I".into(),
             "Long" => "J".into(),
             "Boolean" => "Z".into(),
+            "Float" => "F".into(),
             "FloatArray" => "[F".into(),
             "ShortArray" => "[S".into(),
             "LongArray" => "[J".into(),
@@ -7249,7 +7204,7 @@ mod jni_tests {
             .collect();
         let after = rest[close + 1..].trim_start();
         let ret = match after.strip_prefix(':') {
-            Some(r) => jni_type(r.split(['=', '{']).next().unwrap()),
+            Some(r) => jni_type(r.split(['=', '{', '\n']).next().unwrap()),
             None => "V".into(),
         };
         Some(format!("({params}){ret}"))
@@ -7257,13 +7212,8 @@ mod jni_tests {
 
     #[test]
     fn every_jni_call_matches_its_kotlin_method() {
-        for &(file, constant, method, signature) in CALLS {
-            let rust = code(file);
-            let decl = format!("const {constant}: &str =");
-            let at = rust.find(&decl).unwrap_or_else(|| panic!("{file}.rs: {decl}"));
-            let class_path = literals(&rust[at..])[0];
-            let class = class_path.strip_prefix("io.github.janekbt.Meditate.").expect(class_path);
-
+        for m in crate::kotlin::ALL {
+            let class = m.class.strip_prefix("io.github.janekbt.Meditate.").expect(m.class);
             let kotlin = source(&format!("kotlin/{class}.kt"));
             assert!(kotlin.contains("package io.github.janekbt.Meditate\n"), "{class}.kt package");
             assert!(
@@ -7271,134 +7221,21 @@ mod jni_tests {
                     || (kotlin.contains(&format!("\nclass {class} ")) && kotlin.contains("companion object {")),
                 "{class}.kt declares no static {class}",
             );
-            assert_eq!(
-                kotlin_signature(&kotlin, method).as_deref(),
-                Some(signature),
-                "{class}.{method}: Kotlin and Rust disagree",
-            );
+            assert_eq!(kotlin_signature(&kotlin, m.name).as_deref(), Some(m.sig), "{class}.{}: Kotlin and Rust disagree", m.name);
         }
-    }
-
-    /// Parameters a JNI signature takes after a leading Context or
-    /// Activity, which every helper passes itself.
-    fn extra_params(signature: &str) -> usize {
-        let params = &signature[1..signature.find(')').unwrap()];
-        let params = params
-            .strip_prefix(CTX)
-            .or_else(|| params.strip_prefix(ACTIVITY))
-            .unwrap_or(params);
-        let (mut n, mut chars) = (0, params.chars());
-        while let Some(c) = chars.next() {
-            match c {
-                '[' => continue,
-                'L' => {
-                    chars.by_ref().find(|&c| c == ';');
-                    n += 1;
-                }
-                _ => n += 1,
-            }
-        }
-        n
-    }
-
-    /// Arguments after `app, "method"` in the call starting at `rest`.
-    fn extra_args(rest: &str) -> usize {
-        let mut depth = 0;
-        let mut commas = 0;
-        for c in rest.chars() {
-            match c {
-                '(' | '[' => depth += 1,
-                ')' | ']' if depth == 0 => break,
-                ')' | ']' => depth -= 1,
-                ',' if depth == 0 => commas += 1,
-                _ => {}
-            }
-        }
-        commas
-    }
-
-    /// Every (class constant, method, signature) the file's code calls:
-    /// literal calls directly, helpers taking `method: &str` through
-    /// their callers, the signature picked by the caller's argument count.
-    fn rust_calls(rust: &str) -> Vec<(String, String, String)> {
-        let starts: Vec<usize> = rust
-            .match_indices("\nfn ")
-            .chain(rust.match_indices("\npub fn "))
-            .map(|(at, _)| at)
-            .collect();
-        let fns: Vec<&str> = starts
-            .iter()
-            .map(|&at| {
-                let end = starts.iter().copied().filter(|&s| s > at).min().unwrap_or(rust.len());
-                &rust[at..end]
-            })
-            .collect();
-        let name = |body: &str| body.split("fn ").nth(1).unwrap().split(['(', '<']).next().unwrap().to_string();
-        let mut calls = Vec::new();
-        let mut helpers: Vec<(String, String, Vec<String>)> = Vec::new();
-        for body in &fns {
-            let Some(class) = body
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .find(|w| w.ends_with("_CLASS_DOTTED"))
-            else {
-                continue;
-            };
-            let mut sigs = Vec::new();
-            for (at, _) in body.match_indices("call_static_method(") {
-                let window = &body[at..at + body[at..].find("&[").unwrap()];
-                let lits = literals(window);
-                let sig = lits.iter().find(|l| l.starts_with('(')).expect("a signature literal").to_string();
-                match lits.iter().find(|l| !l.starts_with('(')) {
-                    Some(method) => calls.push((class.to_string(), method.to_string(), sig)),
-                    None => sigs.push(sig),
-                }
-            }
-            if !sigs.is_empty() {
-                helpers.push((name(body), class.to_string(), sigs));
-            }
-        }
-        // A helper that hands `method` on to another inherits its signatures.
-        for body in &fns {
-            if !body.contains("method: &str") {
-                continue;
-            }
-            for (inner, class, sigs) in helpers.clone() {
-                if body.contains(&format!("{inner}(app, method")) && name(body) != inner {
-                    helpers.push((name(body), class, sigs));
-                }
-            }
-        }
-        for (helper, class, sigs) in &helpers {
-            for (at, m) in rust.match_indices(&format!("{helper}(app, \"")) {
-                let rest = &rust[at + m.len()..];
-                let method = &rest[..rest.find('"').unwrap()];
-                let args = extra_args(&rest[method.len() + 1..]);
-                let fitting: Vec<&String> = sigs.iter().filter(|s| extra_params(s) == args).collect();
-                assert_eq!(fitting.len(), 1, "{helper}(app, \"{method}\") with {args} arguments: {sigs:?}");
-                calls.push((class.clone(), method.to_string(), fitting[0].clone()));
-            }
-        }
-        calls.sort();
-        calls.dedup();
-        calls
     }
 
     #[test]
-    fn the_jni_table_lists_exactly_the_rust_calls() {
+    fn rust_calls_kotlin_only_through_the_table() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            let file = path.file_stem().unwrap().to_str().unwrap().to_string();
-            if path.extension().is_none_or(|e| e != "rs") || file == "app" {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if name == "jni_call.rs" || name == "app.rs" {
                 continue;
             }
-            let mut table: Vec<(String, String, String)> = CALLS
-                .iter()
-                .filter(|r| r.0 == file)
-                .map(|r| (r.1.to_string(), r.2.to_string(), r.3.to_string()))
-                .collect();
-            table.sort();
-            assert_eq!(rust_calls(&code(&file)), table, "{file}.rs and the JNI table disagree");
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("call_static_method"), "{name} calls Kotlin by hand");
         }
     }
 }

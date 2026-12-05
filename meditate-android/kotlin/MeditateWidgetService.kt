@@ -101,7 +101,10 @@ private class PresetFactory(
 
     override fun getViewTypeCount(): Int = 1
 
-    override fun getItemId(position: Int): Long = position.toLong()
+    // The row's own id, so a reorder or unstar can't leave a cached row
+    // showing one preset's name over another's tap (#450).
+    override fun getItemId(position: Int): Long =
+        rows.getOrNull(position)?.uuid?.takeIf { it.isNotEmpty() }?.hashCode()?.toLong() ?: position.toLong()
 
     override fun hasStableIds(): Boolean = true
 }

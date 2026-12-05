@@ -1,14 +1,9 @@
 // Foreground service that keeps a meditation session alive across
 // screen-off and app-switch. Without it, locking the screen during a
 // session lets the OS background-throttle the app: Slint stops
-// ticking, end-bells (Phase 5) wouldn't fire on time, and the OS
-// would eventually kill the process.
-//
-// Type is `mediaPlayback`: Phase 1 has no audio yet, but Phase 5
-// brings real bell-cue playback and migrating service types
-// requires a permission promotion + reinstall. Eating the future-
-// permission cost up front means the Phase-5 audio drop-in is
-// purely an internal change, no manifest tweak.
+// ticking, end-bells wouldn't fire on time, and the OS would
+// eventually kill the process. Its type is `mediaPlayback`: the
+// session plays bells and guided tracks.
 //
 // Lifecycle: the Slint side (Rust) drives this — `start(context)`
 // is called when AppState transitions Idle → Active, `stop(context)`
@@ -67,23 +62,6 @@ class MeditateSessionService : Service() {
         const val MEDIA_ADD = 3
         const val MEDIA_DISCARD = 4
         const val MEDIA_HEADPHONES = 5
-        // Void-Controls gestures, as in src/app.rs (SessionTap::from_code).
-        const val VOID_FACE_DOWN = 6
-        const val VOID_FACE_UP = 7
-        const val VOID_SHAKE = 8
-
-        // Void-Controls detection, tuned on the FP5: a side counts once
-        // gravity stays this far along the screen's axis this long; a
-        // shake is this many readings this hard within the window, and
-        // turns are ignored for a while after it.
-        const val FACE_MS2 = 8f
-        const val FACE_HOLD_MS = 500L
-        const val SHAKE_MS2 = 25f
-        const val SHAKE_RELEASE_MS2 = 15f
-        const val SHAKE_PEAKS = 3
-        const val SHAKE_WINDOW_MS = 1000L
-        const val SHAKE_QUIET_MS = 2000L
-
         // A tap wakes the phone this long, so a paused session (no
         // session wake lock) still reaches the next Rust tick.
         const val TAP_WAKE_MS = 10_000L
@@ -106,6 +84,11 @@ class MeditateSessionService : Service() {
         const val COMPLETE_NOTIFICATION_ID = 2
         const val COMPLETE_CHANNEL_ID = "meditate_complete"
 
+        // The session's texts on the start intent, translated by Rust.
+        const val EXTRA_RUNNING = "running"
+        const val EXTRA_CHANNEL = "channel"
+        const val EXTRA_CHANNEL_ABOUT = "channel_about"
+
         // requestPermissions request code. Value is arbitrary — we
         // never read the callback (no override of
         // onRequestPermissionsResult on the NativeActivity), the
@@ -127,10 +110,13 @@ class MeditateSessionService : Service() {
         /// don't gate service start on the result — silent operation
         /// is the documented degraded mode.
         @JvmStatic
-        fun start(context: Context) {
+        fun start(context: Context, running: String, channel: String, channelAbout: String) {
             ensureNotificationPermission(context)
             val intent = Intent(context, MeditateSessionService::class.java).apply {
                 action = ACTION_START_SESSION
+                putExtra(EXTRA_RUNNING, running)
+                putExtra(EXTRA_CHANNEL, channel)
+                putExtra(EXTRA_CHANNEL_ABOUT, channelAbout)
             }
             context.startForegroundService(intent)
         }
@@ -157,15 +143,14 @@ class MeditateSessionService : Service() {
 
         /// Posted from Rust when a session reaches its planned end
         /// while the app is in the background (GTK sends the same
-        /// notification when its window isn't focused). `duration`
-        /// is the formatted session length. Tapping opens the app and
-        /// dismisses the notification.
+        /// notification when its window isn't focused); the texts come
+        /// translated. Tapping opens the app and dismisses it.
         @JvmStatic
-        fun notifyComplete(context: Context, duration: String) {
+        fun notifyComplete(context: Context, channelName: String, title: String, body: String) {
             val mgr = context.getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 COMPLETE_CHANNEL_ID,
-                context.getString(R.string.notification_channel_complete),
+                channelName,
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
                 setSound(null, null)
@@ -173,8 +158,8 @@ class MeditateSessionService : Service() {
             }
             mgr.createNotificationChannel(channel)
             val notification = Notification.Builder(context, COMPLETE_CHANNEL_ID)
-                .setContentTitle(context.getString(R.string.notification_complete_title))
-                .setContentText(context.getString(R.string.notification_complete_body, duration))
+                .setContentTitle(title)
+                .setContentText(body)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setAutoCancel(true)
                 .setContentIntent(launchIntent(context))
@@ -190,13 +175,14 @@ class MeditateSessionService : Service() {
                 .cancel(COMPLETE_NOTIFICATION_ID)
         }
 
+        /// The app's launcher activity with `flags`; null without one.
+        fun appLaunch(context: Context, flags: Int): Intent? =
+            context.packageManager.getLaunchIntentForPackage(context.packageName)?.addFlags(flags)
+
         /// Launcher activity brought to front (SINGLE_TOP + CLEAR_TOP
         /// so the in-flight Slint UI isn't replaced by a duplicate).
         fun launchIntent(context: Context): PendingIntent {
-            val launch = context.packageManager
-                .getLaunchIntentForPackage(context.packageName)?.apply {
-                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                } ?: Intent()
+            val launch = appLaunch(context, Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP) ?: Intent()
             // FLAG_IMMUTABLE is mandatory on Android 12+ (API 31) for any
             // PendingIntent we don't need to mutate post-construction. We
             // never read extras out of this intent, so immutable is fine.
@@ -208,13 +194,13 @@ class MeditateSessionService : Service() {
             )
         }
 
-        @JvmStatic
-        fun stop(context: Context) {
-            val intent = Intent(context, MeditateSessionService::class.java).apply {
-                action = ACTION_STOP_SESSION
-            }
-            context.startService(intent)
+        // Send `action` (with `extras`) to the running service.
+        private fun send(context: Context, action: String, extras: Intent.() -> Unit = {}) {
+            context.startService(Intent(context, MeditateSessionService::class.java).setAction(action).apply(extras))
         }
+
+        @JvmStatic
+        fun stop(context: Context) = send(context, ACTION_STOP_SESSION)
 
         /// Stop a service an earlier screen left running. stopService
         /// never creates one, so a cold start shows no media control.
@@ -226,42 +212,30 @@ class MeditateSessionService : Service() {
         /// A paused session lets the phone sleep; the service and its
         /// notification stay.
         @JvmStatic
-        fun pause(context: Context) {
-            val intent = Intent(context, MeditateSessionService::class.java).apply {
-                action = ACTION_PAUSE_SESSION
-            }
-            context.startService(intent)
-        }
+        fun pause(context: Context) = send(context, ACTION_PAUSE_SESSION)
 
         /// The media control's buttons from Rust (service.rs
         /// show_buttons): the accent's ARGB, then "code<TAB>label" lines.
         @JvmStatic
-        fun showButtons(context: Context, payload: String) {
-            val intent = Intent(context, MeditateSessionService::class.java).apply {
-                action = ACTION_SHOW_BUTTONS
-                putExtra(EXTRA_PAYLOAD, payload)
-            }
-            context.startService(intent)
-        }
+        fun showButtons(context: Context, payload: String) =
+            send(context, ACTION_SHOW_BUTTONS) { putExtra(EXTRA_PAYLOAD, payload) }
+
+        // Rust (src/void_controls.rs), registered at startup by jni_call.rs:
+        // a reading's gesture as a tap code, or -1; a fresh start.
+        @JvmStatic
+        external fun voidFeed(tMs: Long, x: Float, y: Float, z: Float): Int
+
+        @JvmStatic
+        external fun voidReset()
 
         /// The Void-Controls switch from Rust (service.rs
-        /// set_void_controls), "true" or "false".
+        /// set_void_controls).
         @JvmStatic
-        fun voidControls(context: Context, on: String) {
-            val intent = Intent(context, MeditateSessionService::class.java).apply {
-                action = ACTION_VOID_CONTROLS
-                putExtra(EXTRA_PAYLOAD, on == "true")
-            }
-            context.startService(intent)
-        }
+        fun voidControls(context: Context, on: Boolean) =
+            send(context, ACTION_VOID_CONTROLS) { putExtra(EXTRA_PAYLOAD, on) }
 
         @JvmStatic
-        fun resume(context: Context) {
-            val intent = Intent(context, MeditateSessionService::class.java).apply {
-                action = ACTION_RESUME_SESSION
-            }
-            context.startService(intent)
-        }
+        fun resume(context: Context) = send(context, ACTION_RESUME_SESSION)
     }
 
     // MediaSession is the lever that pins our notification in the
@@ -269,13 +243,15 @@ class MeditateSessionService : Service() {
     // music players live in). Without it, the FGS notification lands
     // in the regular swipeable section — Android 14+ relaxed the
     // setOngoing-blocks-swipe rule, so Media is the only reliable
-    // pin path. The session itself doesn't drive any audio playback
-    // — Phase 5 will plug bell-cue audio into the same session.
+    // pin path. The session itself plays nothing; bells and the
+    // guided track have their own players.
     private var mediaSession: MediaSession? = null
 
     // Set by START, so a SHOW_BUTTONS racing a stop can't post a
     // notification for a session that is over.
     private var started = false
+    // The line shown before Rust sends one, from the start intent.
+    private var running = ""
     private var buttons: List<Pair<Int, String>> = emptyList()
     private var accent: Int? = null
     // The header's title and line (the session's time), its bar, and
@@ -319,16 +295,13 @@ class MeditateSessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
         mediaSession = MediaSession(this, "Meditate").apply {
             setPlaybackState(
                 PlaybackState.Builder()
                     // STATE_PLAYING + isActive=true is the combination
                     // Android uses to decide "this is active media,
-                    // pin the notification". Position is unknown
-                    // because we're not actually streaming audio yet
-                    // (Phase 1) — speed 1.0 keeps the position
-                    // counter idle rather than scrubbing.
+                    // pin the notification". The position is
+                    // unknown: the session itself streams nothing.
                     .setState(
                         PlaybackState.STATE_PLAYING,
                         PlaybackState.PLAYBACK_POSITION_UNKNOWN,
@@ -409,7 +382,7 @@ class MeditateSessionService : Service() {
         session.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title ?: getString(R.string.app_name))
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, line ?: getString(R.string.notification_session_running))
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, line ?: running)
                 // No length, no bar: a session without an end.
                 .apply { if (total > 0) putLong(MediaMetadata.METADATA_KEY_DURATION, total * 1000) }
                 .apply { art?.let { putBitmap(MediaMetadata.METADATA_KEY_ART, it) } }
@@ -474,32 +447,29 @@ class MeditateSessionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        // Any other action reaching a stopped service would leave a fresh
+        // instance with an active MediaSession behind (#449).
+        if (!started && action != ACTION_START_SESSION && action != ACTION_STOP_SESSION) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (action) {
             ACTION_START_SESSION -> {
                 started = true
                 paused = false
+                running = intent.getStringExtra(EXTRA_RUNNING).orEmpty()
+                createChannel(intent.getStringExtra(EXTRA_CHANNEL).orEmpty(), intent.getStringExtra(EXTRA_CHANNEL_ABOUT).orEmpty())
                 startForeground(NOTIFICATION_ID, buildNotification())
                 acquireWakeLock()
             }
-            ACTION_PAUSE_SESSION -> {
-                paused = true
+            ACTION_PAUSE_SESSION, ACTION_RESUME_SESSION -> {
+                paused = action == ACTION_PAUSE_SESSION
                 updateWakeLock()
             }
-            ACTION_RESUME_SESSION -> {
-                paused = false
-                updateWakeLock()
-            }
-            ACTION_VOID_CONTROLS -> when {
-                !started -> stopSelf()
-                else -> setVoidControls(intent.getBooleanExtra(EXTRA_PAYLOAD, false))
-            }
-            // Either one reaching a stopped service would leave a fresh
-            // instance with an active MediaSession behind.
-            ACTION_SHOW_BUTTONS, ACTION_TAP -> when {
-                !started -> stopSelf()
-                intent.action == ACTION_TAP -> writeTap(intent.getIntExtra(EXTRA_CODE, -1))
-                else -> intent.getStringExtra(EXTRA_PAYLOAD)?.let { showButtons(it) }
-            }
+            ACTION_VOID_CONTROLS -> setVoidControls(intent.getBooleanExtra(EXTRA_PAYLOAD, false))
+            ACTION_TAP -> writeTap(intent.getIntExtra(EXTRA_CODE, -1))
+            ACTION_SHOW_BUTTONS -> intent.getStringExtra(EXTRA_PAYLOAD)?.let { showButtons(it) }
             ACTION_STOP_SESSION -> {
                 setVoidControls(false)
                 started = false
@@ -557,7 +527,7 @@ class MeditateSessionService : Service() {
         sensors.unregisterListener(detector)
         voidOn = on
         if (voidOn) {
-            detector.reset()
+            runCatching { voidReset() }
             sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
                 sensors.registerListener(detector, it, SensorManager.SENSOR_DELAY_GAME)
             }
@@ -571,65 +541,17 @@ class MeditateSessionService : Service() {
         if (started && (!paused || voidOn)) acquireWakeLock() else releaseWakeLock()
     }
 
-    // Turns and shakes from the accelerometer, written like media taps
-    // for the Rust tick, which checks them against the session's buttons.
+    // Turns and shakes from the accelerometer: each reading goes to Rust
+    // (src/void_controls.rs), and a gesture it reports is written like a
+    // media tap for the Rust tick, which checks it against the buttons.
     private inner class VoidDetector : SensorEventListener {
-        // 1 face up, -1 face down, 0 not known yet: the first side is
-        // the baseline, so starting face down pauses nothing.
-        private var side = 0
-        private var candidate = 0
-        private var candidateSince = 0L
-        private val peaks = ArrayDeque<Long>()
-        private var quietUntil = 0L
-        // A peak counts when the force rises past the threshold and is
-        // released only well below it, so one knock or a hard set-down
-        // (several samples, maybe wobbling) is one peak.
-        private var above = false
-
-        fun reset() {
-            side = 0
-            candidate = 0
-            peaks.clear()
-            quietUntil = 0L
-            above = false
-        }
-
         override fun onSensorChanged(event: SensorEvent) {
-            val t = event.timestamp / 1_000_000
             val (x, y, z) = event.values
-            val force = x * x + y * y + z * z
-            val hard = force > SHAKE_MS2 * SHAKE_MS2
-            val rising = hard && !above
-            if (hard) above = true
-            else if (force < SHAKE_RELEASE_MS2 * SHAKE_RELEASE_MS2) above = false
-            if (rising) {
-                peaks.addLast(t)
-                while (peaks.first() < t - SHAKE_WINDOW_MS) peaks.removeFirst()
-                if (peaks.size >= SHAKE_PEAKS) {
-                    // The side it ends on is the new baseline.
-                    reset()
-                    above = true
-                    quietUntil = t + SHAKE_QUIET_MS
-                    writeTap(VOID_SHAKE)
-                    return
-                }
-            }
-            if (t < quietUntil) return
-            val now = if (z > FACE_MS2) 1 else if (z < -FACE_MS2) -1 else 0
-            if (now == 0 || now == side) {
-                candidate = 0
-                return
-            }
-            if (now != candidate) {
-                candidate = now
-                candidateSince = t
-                return
-            }
-            if (t - candidateSince < FACE_HOLD_MS) return
-            val was = side
-            side = now
-            candidate = 0
-            if (was != 0) writeTap(if (now < 0) VOID_FACE_DOWN else VOID_FACE_UP)
+            // A detector Rust failed to register is no gesture, not a crash:
+            // stop listening rather than fail at every reading.
+            val code = runCatching { voidFeed(event.timestamp / 1_000_000, x, y, z) }
+                .getOrElse { setVoidControls(false); -1 }
+            if (code >= 0) writeTap(code)
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -658,17 +580,16 @@ class MeditateSessionService : Service() {
     // service. Returning null is the documented signal.
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun createChannel() {
+    private fun createChannel(name: String, about: String) {
         val mgr = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            getString(R.string.notification_channel_session),
+            name,
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description =
-                getString(R.string.notification_channel_session_desc)
+            description = about
             // Silent: the notification is informational, not an
-            // alert. Bell-fire audio (Phase 5) lives elsewhere.
+            // alert. Bells play on their own players.
             setSound(null, null)
             enableVibration(false)
         }
@@ -697,20 +618,13 @@ class MeditateSessionService : Service() {
         }
         return builder
             .setContentTitle(title ?: getString(R.string.app_name))
-            .setContentText(line ?: getString(R.string.notification_session_running))
+            .setContentText(line ?: running)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setOngoing(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_TRANSPORT)
-            .setContentIntent(buildContentIntent())
+            .setContentIntent(launchIntent(this))
             .setStyle(style)
             .build()
     }
-
-    /// The PendingIntent that fires when the user taps the
-    /// notification: the launcher activity, resolved via
-    /// PackageManager so we don't need a hard-coded class name (the
-    /// Slint NativeActivity's real Java class is generated at build
-    /// time).
-    private fun buildContentIntent(): PendingIntent = launchIntent(this)
 }

@@ -1,7 +1,5 @@
-// Audio bridge for Phase 5 bell-cue + preview playback. Called
-// from Rust via JNI (see `meditate-android/src/audio.rs`) through
-// the same app-classloader -> loadClass -> call_static_method
-// path the foreground service and haptics bridge use.
+// Bell and preview playback, called from Rust
+// (`meditate-android/src/audio.rs`).
 //
 // Player slots mirror GTK's sound.rs: the preview (`play`, a new
 // tap replaces the last), and the session bells on core's
@@ -51,10 +49,10 @@ object MeditateAudio {
     // Guarded by `lock`; touched from the JNI thread (Rust) and
     // the MediaPlayer completion callback (main looper).
     private val lock = Any()
-    private var preview: MediaPlayer? = null
-    private var starting: MediaPlayer? = null
-    private var end: MediaPlayer? = null
-    private val intervals = mutableListOf<MediaPlayer>()
+    // Every live player and its slot: PREVIEW or a CHANNEL_*. The
+    // preview, Starting and End each hold one; Interval bells stack.
+    private val slots = HashMap<MediaPlayer, Int>()
+    private const val PREVIEW = -1
 
     // A stream the app sets for its bells, and the keys that let a
     // crash put the user's step back. Android keeps a media step per
@@ -98,9 +96,23 @@ object MeditateAudio {
     // play on the bell's own stream and output; the bell starts where
     // they finished playing. Bells due meanwhile on that output wait for
     // the same noise. LATE_MS after the planned end they start anyway.
-    private const val LEAD_RATE = 48000
-    // meditate_core::lead_in::LATE_MS: a cold A2DP link stalls the track before it plays.
-    private const val LATE_MS = 5000L
+    // meditate_core::lead_in's rate and LATE_MS (a cold A2DP link stalls
+    // the track before it plays), from Rust.
+    private val LEAD_RATE by lazy { leadRate() }
+    private val LATE_MS by lazy { lateMs() }
+
+    // Rust (alarm_volume.rs), registered at startup by jni_call.rs.
+    // raise: [raised, takenOver, lastSet, current, savedSet, moved, want]
+    // to [raised, takenOver, lastSet, restore, set, volume], -1 for none.
+    @JvmStatic
+    private external fun raise(args: IntArray): IntArray
+    @JvmStatic
+    private external fun restoreStep(saved: Int, set: Int, max: Int, current: Int): Int
+    @JvmStatic
+    private external fun leadRate(): Int
+    @JvmStatic
+    private external fun lateMs(): Long
+
     private class Lead(val track: AudioTrack, val out: String, val until: Long) {
         val waiting = mutableListOf<MediaPlayer>()
     }
@@ -144,9 +156,9 @@ object MeditateAudio {
         val app = context.applicationContext
         synchronized(lock) {
             // A new preview replaces the old one; the stream stays raised.
-            releasePreviewLocked()
+            releaseSlotLocked(PREVIEW)
             val (mp, wait) = startLocked(app, path, asMedia, step, gains, headStep, headGains, lead) ?: return 0L
-            preview = mp
+            slots[mp] = PREVIEW
             // Valid after prepare(); -1 for unseekable/live
             // streams (not the case for our bundled OGGs).
             return mp.duration.toLong().coerceAtLeast(0L) + wait
@@ -163,16 +175,9 @@ object MeditateAudio {
     ): Long {
         val app = context.applicationContext
         synchronized(lock) {
-            when (channel) {
-                CHANNEL_STARTING -> { releasePlayer(starting); starting = null }
-                CHANNEL_END -> { releasePlayer(end); end = null }
-            }
+            if (channel != CHANNEL_INTERVAL) releaseSlotLocked(channel)
             val (mp, wait) = startLocked(app, path, asMedia, step, gains, headStep, headGains, lead) ?: return 0L
-            when (channel) {
-                CHANNEL_STARTING -> starting = mp
-                CHANNEL_END -> end = mp
-                else -> intervals.add(mp)
-            }
+            slots[mp] = channel
             return wait
         }
     }
@@ -338,10 +343,6 @@ object MeditateAudio {
     // One player ended on its own: drop it from its slot, and put the
     // alarm volume back once nothing else is ringing.
     private fun finishedLocked(app: Context, mp: MediaPlayer) {
-        if (preview === mp) preview = null
-        if (starting === mp) starting = null
-        if (end === mp) end = null
-        intervals.remove(mp)
         releasePlayer(mp)
         settleLocked(app)
     }
@@ -351,7 +352,7 @@ object MeditateAudio {
     @JvmStatic
     fun setVolume(context: Context, asMedia: Boolean, step: Int, gains: FloatArray, headStep: Int, headGains: FloatArray) {
         synchronized(lock) {
-            val mp = preview ?: return
+            val mp = slots.entries.firstOrNull { it.value == PREVIEW }?.key ?: return
             val old = levels[mp] ?: return
             // The switch changed (a sync) since the preview started: its
             // steps are for the other stream.
@@ -405,7 +406,7 @@ object MeditateAudio {
     @JvmStatic
     fun recoverAlarmVolume(context: Context) {
         synchronized(lock) {
-            if (isIdleLocked()) holds.forEach { restoreSaved(context.applicationContext, it) }
+            if (slots.isEmpty()) holds.forEach { restoreSaved(context.applicationContext, it) }
             // Puts back a step kept for an output that isn't current yet.
             watchLocked(context.applicationContext)
         }
@@ -414,7 +415,7 @@ object MeditateAudio {
     // Whether the preview still plays: it ends on its own, or stops when
     // headphones are plugged in or pulled.
     @JvmStatic
-    fun previewPlaying(): Boolean = synchronized(lock) { preview != null }
+    fun previewPlaying(): Boolean = synchronized(lock) { PREVIEW in slots.values }
 
     // Stop everything: the preview and every session bell.
     @JvmStatic
@@ -426,30 +427,21 @@ object MeditateAudio {
     }
 
     private fun releaseAllLocked() {
-        releasePreviewLocked()
-        releasePlayer(starting)
-        starting = null
-        releasePlayer(end)
-        end = null
-        intervals.forEach { releasePlayer(it) }
-        intervals.clear()
+        slots.keys.toList().forEach { releasePlayer(it) }
     }
 
-    private fun releasePreviewLocked() {
-        releasePlayer(preview)
-        preview = null
+    private fun releaseSlotLocked(slot: Int) {
+        slots.filterValues { it == slot }.keys.forEach { releasePlayer(it) }
     }
 
-    private fun releasePlayer(mp: MediaPlayer?) {
-        mp ?: return
+    private fun releasePlayer(mp: MediaPlayer) {
+        slots.remove(mp)
         levels.remove(mp)
         leads.filter { it.waiting.remove(mp) && it.waiting.isEmpty() }.forEach { leads.remove(it); releaseTrack(it.track) }
         runCatching { if (mp.isPlaying) mp.stop() }
         runCatching { mp.release() }
     }
 
-    private fun isIdleLocked() =
-        preview == null && starting == null && end == null && intervals.isEmpty()
 
     // After a player went away: put each stream's user step back once
     // none of its bells rings, else let it follow the ones still ringing.
@@ -467,10 +459,9 @@ object MeditateAudio {
 
     // Put the stream at the step the loudest of its live players needs
     // and trim every one for the step the stream really is at, so a
-    // step the system refuses leaves bells quieter, never louder. The
-    // user's step is saved on the first raise, unless a crash left one
-    // that wasn't put back yet; the step about to be set is saved
-    // before setting it, so a crash in between is still put back.
+    // step the system refuses leaves bells quieter, never louder. Rust
+    // decides (alarm_volume::raise); the steps it names are saved
+    // before the stream is set, so a crash in between is still put back.
     private fun applyLocked(context: Context, hold: Hold) {
         val live = levels.values.filter { it.hold === hold }
         if (live.isEmpty()) return
@@ -479,30 +470,27 @@ object MeditateAudio {
             val current = am.getStreamVolume(hold.stream)
             val keyRestore = hold.keyRestore(hold.output)
             val keySet = hold.keySet(hold.output)
-            if (!hold.raised) {
-                hold.raised = true
-                hold.takenOver = false
-                hold.lastSet = current
-                val prefs = prefs(context)
+            val prefs = prefs(context)
+            val want = live.maxOf { it.step }
+            val moved = hold.route(context) != hold.output
+            val flag = { b: Boolean -> if (b) 1 else 0 }
+            val r = raise(intArrayOf(flag(hold.raised), flag(hold.takenOver), hold.lastSet, current, prefs.getInt(keySet, -1), flag(moved), want))
+            hold.raised = r[0] == 1
+            hold.takenOver = r[1] == 1
+            hold.lastSet = r[2]
+            if (r[3] >= 0 || r[4] >= 0) {
                 val edit = prefs.edit()
-                // Left by a crash or by an output that went away: theirs,
-                // while the stream is still at the app's step; else the
-                // current step is the user's.
-                if (prefs.getInt(keySet, -1) != current) edit.putInt(keyRestore, current)
-                edit.putInt(keySet, current)
+                if (r[3] >= 0) edit.putInt(keyRestore, r[3])
+                if (r[4] >= 0) edit.putInt(keySet, r[4])
                 edit.commit()
             }
-            if (current != hold.lastSet) hold.takenOver = true
-            // Media moved to another output: a step set now would land there.
-            if (hold.route(context) != hold.output) hold.takenOver = true
-            val want = live.maxOf { it.step }
-            if (!hold.takenOver && want != current) {
+            val step = r[5]
+            if (step >= 0) {
                 // Going up, trim first so a quiet bell never peaks.
-                if (want > current) trimLocked(hold, want)
-                prefs(context).edit().putInt(keySet, want).commit()
-                am.setStreamVolume(hold.stream, want, 0)
+                if (step > current) trimLocked(hold, step)
+                am.setStreamVolume(hold.stream, step, 0)
                 hold.lastSet = am.getStreamVolume(hold.stream)
-                if (hold.lastSet != want) prefs(context).edit().putInt(keySet, hold.lastSet).commit()
+                if (hold.lastSet != step) prefs.edit().putInt(keySet, hold.lastSet).commit()
             }
         }.onFailure { Log.w(TAG, "set volume failed: $it") }
         trimLocked(
@@ -542,10 +530,10 @@ object MeditateAudio {
             val saved = prefs.getInt(keyRestore, -1)
             if (saved < 0) return
             val am = audioManager(context)
-            // Left by a version that raised to the top step: no keySet.
-            val set = prefs.getInt(keySet, am.getStreamMaxVolume(hold.stream))
-            if (am.getStreamVolume(hold.stream) != set) return
-            am.setStreamVolume(hold.stream, saved, 0)
+            val max = am.getStreamMaxVolume(hold.stream)
+            val step = restoreStep(saved, prefs.getInt(keySet, -1), max, am.getStreamVolume(hold.stream))
+            if (step < 0) return
+            am.setStreamVolume(hold.stream, step, 0)
             prefs.edit().remove(keyRestore).remove(keySet).commit()
         }.onFailure { Log.w(TAG, "restore volume failed: $it") }
     }

@@ -167,8 +167,8 @@ pub enum Read {
 pub enum ScanReport {
     /// A tapped refresh read everything.
     Refreshed,
-    /// This many files couldn't be read.
-    Unreadable(u32),
+    /// This many files, and subfolders of a tapped refresh, couldn't be read.
+    Unreadable { files: u32, folders: u32 },
     /// A tapped refresh found the folder unreachable.
     Unreachable,
 }
@@ -192,6 +192,8 @@ pub fn walk_at_start(db: &Database) -> bool {
 struct Walk {
     root: String,
     tapped: bool,
+    /// The subfolders it couldn't read, once it ended.
+    skipped: u32,
 }
 
 /// One refresh as the button and the end of a scan show it; it starts
@@ -208,6 +210,8 @@ struct Run {
     unreadable: HashSet<i64>,
     /// A tapped walk found the folder unreachable.
     unreachable: bool,
+    /// The subfolders a tapped walk couldn't read.
+    folders: u32,
 }
 
 /// The Local Folder refresh in both apps: the walk, the lengths still
@@ -257,7 +261,7 @@ impl LocalFolderJob {
         }
         let tapped = tapped || std::mem::take(&mut self.next_tapped);
         self.clean = false;
-        self.walk = Some(Walk { root: root.to_string(), tapped });
+        self.walk = Some(Walk { root: root.to_string(), tapped, skipped: 0 });
         true
     }
 
@@ -283,6 +287,9 @@ impl LocalFolderJob {
         let chosen = crate::db::local_folder_from_db(db);
         // Unreadable counts as no folder chosen: no success, no walk.
         let chosen_now = chosen.as_ref().ok().cloned().flatten();
+        if let (Some(walk), crate::db::FolderScan::Found(_, skipped)) = (self.walk.as_mut(), scan) {
+            walk.skipped = skipped.len() as u32;
+        }
         let again = self.scan_done(stored.as_ref().map_err(drop), chosen_now.as_deref());
         match stored.err() {
             // Another folder is chosen by now: nobody waits for this one.
@@ -323,6 +330,10 @@ impl LocalFolderJob {
             self.write_failed();
             return again;
         };
+        // A stored walk kept the files it couldn't read; a tap hears of it.
+        if walk.tapped {
+            self.run.folders = walk.skipped;
+        }
         // A stored scan asks again for every file still without a length.
         self.clean = unread.is_some();
         // The scan says what still needs a length; nothing else is read.
@@ -475,9 +486,9 @@ impl LocalFolderJob {
         if run.unreachable && self.unreachable {
             return Some(ScanReport::Unreachable);
         }
-        match run.unreadable.len() as u32 {
-            0 => refreshed.then_some(ScanReport::Refreshed),
-            n => Some(ScanReport::Unreadable(n)),
+        match (run.unreadable.len() as u32, run.folders) {
+            (0, 0) => refreshed.then_some(ScanReport::Refreshed),
+            (files, folders) => Some(ScanReport::Unreadable { files, folders }),
         }
     }
 }
@@ -701,7 +712,7 @@ mod tests {
     fn a_starred_file_being_read_again_is_not_offered() {
         let db = Database::open_in_memory().unwrap();
         db.set_local_folder("/m").unwrap();
-        let one = |size| FolderScan::Found(vec![ScannedFile { size, ..scanned("a.ogg") }]);
+        let one = |size| FolderScan::Found(vec![ScannedFile { size, ..scanned("a.ogg") }], vec![]);
         db.apply_local_scan("/m", &one(1)).unwrap();
         let id = crate::db::list_local_files_from_db(&db, "/m").unwrap()[0].id;
         db.set_local_file_starred(id, true).unwrap();
@@ -867,7 +878,7 @@ mod tests {
         walked(&mut job, &[1], false);
         job.next_read();
         job.length_done(1, Read::Failed);
-        assert_eq!(settle(&mut job), Some(ScanReport::Unreadable(1)));
+        assert_eq!(settle(&mut job), Some(ScanReport::Unreadable { files: 1, folders: 0 }));
         walked(&mut job, &[1], false);
         assert!(job.next_read().is_none(), "the page opened again");
         assert_eq!(settle(&mut job), None, "and says nothing again");
@@ -1039,7 +1050,7 @@ mod tests {
             let read = if u.id == 7 { Read::Failed } else { Read::Stored };
             job.length_done(u.id, read);
         }
-        assert_eq!(settle(&mut job), Some(ScanReport::Unreadable(1)));
+        assert_eq!(settle(&mut job), Some(ScanReport::Unreadable { files: 1, folders: 0 }));
     }
 
     #[test]
@@ -1078,7 +1089,7 @@ mod tests {
         assert!(job.wants(&file));
         walked(&mut job, &[1], false);
         job.length_done(1, Read::Failed);
-        assert_eq!(settle(&mut job), Some(ScanReport::Unreadable(1)), "not Folder refreshed");
+        assert_eq!(settle(&mut job), Some(ScanReport::Unreadable { files: 1, folders: 0 }), "not Folder refreshed");
     }
 
     #[test]
@@ -1241,7 +1252,7 @@ mod tests {
         job.scan_done(Ok(&Some(vec![at(1, "b")])), Some("/m"));
         assert!(job.next_read().is_none(), "the read running still counts: not read twice");
         job.length_done(1, Read::Failed);
-        assert_eq!(settle(&mut job), Some(ScanReport::Unreadable(1)));
+        assert_eq!(settle(&mut job), Some(ScanReport::Unreadable { files: 1, folders: 0 }));
         assert!(job.begin_scan("/m", false));
         job.scan_done(Ok(&Some(vec![at(1, "c")])), Some("/m"));
         assert!(job.next_read().is_none(), "a failed file isn't retried by an untapped walk");
@@ -1350,7 +1361,7 @@ mod tests {
         let mut job = LocalFolderJob::default();
         assert!(job.start_walk(&db, "/m", false).unwrap());
         let at = |rel: &str| ScannedFile { doc_id: Some(format!("doc:{rel}")), ..scanned(rel) };
-        job.walk_finished(&db, &FolderScan::Found(vec![at("b.ogg"), at("Sub/c.ogg")])).unwrap();
+        job.walk_finished(&db, &FolderScan::Found(vec![at("b.ogg"), at("Sub/c.ogg")], vec![])).unwrap();
         for u in job.take_all() {
             job.finish_read(&db, u.id, Some(60)).unwrap();
         }
@@ -1390,9 +1401,39 @@ mod tests {
             for u in job.take_all() {
                 job.length_done(u.id, Read::Failed);
             }
-            assert_eq!(settle(&mut job), Some(ScanReport::Unreadable(2)), "tapped: {tapped}");
+            assert_eq!(settle(&mut job), Some(ScanReport::Unreadable { files: 2, folders: 0 }), "tapped: {tapped}");
             assert_eq!(settle(&mut job), None, "once");
         }
+    }
+
+    #[test]
+    fn a_scan_with_unread_folders_counts_them() {
+        let report = |files: &[&str], folders: &[&str], tapped: bool| {
+            let db = Database::open_in_memory().unwrap();
+            db.set_local_folder("/m").unwrap();
+            let mut job = LocalFolderJob::default();
+            assert!(job.start_walk(&db, "/m", tapped).unwrap());
+            let found = files.iter().map(|f| scanned(f)).collect();
+            job.walk_finished(&db, &FolderScan::Found(found, folders.iter().map(|f| f.to_string()).collect()))
+                .unwrap();
+            for u in job.take_all() {
+                job.length_done(u.id, Read::Failed);
+            }
+            job.settle(&db)
+        };
+        let unreadable = |files, folders| Some(ScanReport::Unreadable { files, folders });
+        assert_eq!(report(&[], &["A/"], true), unreadable(0, 1));
+        assert_eq!(report(&[], &["A/", "B/"], true), unreadable(0, 2));
+        assert_eq!(report(&["a.ogg", "b.ogg"], &["A/"], true), unreadable(2, 1));
+        assert_eq!(report(&[], &["A/"], false), None, "a quiet walk keeps the files and says nothing");
+        // A walk that couldn't be saved kept nothing: "Save failed" only.
+        let db = Database::open_in_memory().unwrap();
+        db.set_local_folder("/m").unwrap();
+        let mut job = LocalFolderJob::default();
+        assert!(job.start_walk(&db, "/m", true).unwrap());
+        crate::db::test_helpers::sql(&db, "DROP TABLE local_guided_files;");
+        assert!(job.walk_finished(&db, &FolderScan::Found(vec![], vec!["A/".into()])).is_err());
+        assert_eq!(job.settle(&db), None);
     }
 
     #[test]
@@ -1473,7 +1514,7 @@ mod tests {
         }
         db.set_local_folder("/m").unwrap();
         let files = locals.iter().map(|n| scanned(&format!("{n}.ogg"))).collect();
-        db.apply_local_scan("/m", &FolderScan::Found(files)).unwrap();
+        db.apply_local_scan("/m", &FolderScan::Found(files, vec![])).unwrap();
         for file in crate::db::list_local_files_from_db(db, "/m").unwrap() {
             db.set_local_file_starred(file.id, true).unwrap();
         }

@@ -1372,6 +1372,15 @@ msgstr[0] "Nie udało się odczytać {n} pliku"
 msgstr[1] "Nie udało się odczytać {n} plików"
 msgstr[2] "Nie udało się odczytać {n} plików"
 
+msgid "{n} folder couldn't be read"
+msgid_plural "{n} folders couldn't be read"
+msgstr[0] "Nie udało się odczytać {n} folderu"
+msgstr[1] "Nie udało się odczytać {n} folderów"
+msgstr[2] "Nie udało się odczytać {n} folderów"
+
+msgid "{0} and {1} couldn't be read"
+msgstr "Nie odczytano: {0} i {1}"
+
 msgid "Database damaged"
 msgstr "Baza danych uszkodzona"
 
@@ -1407,3 +1416,18 @@ msgstr "Godziny"
 
 msgid "Minutes"
 msgstr "Minuty"
+
+msgid "Persistent notification while a meditation session is in flight"
+msgstr "Trwałe powiadomienie podczas trwania sesji medytacji"
+
+msgid "Session in progress"
+msgstr "Sesja w toku"
+
+msgid "Session complete"
+msgstr "Sesja zakończona"
+
+msgid "Meditation complete"
+msgstr "Medytacja zakończona"
+
+msgid "Session: {0}"
+msgstr "Sesja: {0}"

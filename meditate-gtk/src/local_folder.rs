@@ -46,10 +46,8 @@ fn notify() {
         Some(ScanReport::Unreachable) => {
             crate::db::show_in_view(gettext("Folder not reachable"));
         }
-        Some(ScanReport::Unreadable(n)) => {
-            crate::db::show_in_view(
-                ngettext("{n} file couldn't be read", "{n} files couldn't be read", n).replace("{n}", &n.to_string()),
-            );
+        Some(ScanReport::Unreadable { files, folders }) => {
+            crate::db::show_in_view(unreadable_text(files, folders));
         }
         None => {}
     }
@@ -133,10 +131,7 @@ pub fn scan(app: &MeditateApplication, tapped: bool) {
             meditate_core::db::walk_folder(Path::new(&root))
         })
         .await;
-        let walk = match walked {
-            Ok(Ok(files)) => FolderScan::Found(files),
-            _ => FolderScan::Unreachable,
-        };
+        let walk = walked.ok().and_then(Result::ok).unwrap_or(FolderScan::Unreachable);
         // A failed save is not an unreachable folder: it says "Save failed".
         if save(&app, |db| JOB.with(|j| j.borrow_mut().walk_finished(db, &walk))) == Some(true) {
             // Another folder chosen during the walk, or a tap: walk again.
@@ -183,9 +178,15 @@ fn plays_text(plays: u32) -> String {
     }
 }
 
+fn folders_text(n: u32) -> String {
+    ngettext("1 folder", "{n} folders", n).replace("{n}", &n.to_string())
+}
+
+fn files_text(n: u32) -> String {
+    ngettext("1 file", "{n} files", n).replace("{n}", &n.to_string())
+}
+
 fn counts_text(folders: u32, files: u32) -> String {
-    let folders_text = |n: u32| ngettext("1 folder", "{n} folders", n).replace("{n}", &n.to_string());
-    let files_text = |n: u32| ngettext("1 file", "{n} files", n).replace("{n}", &n.to_string());
     let (folders, files) = lf::counts(folders, files);
     folders.map(folders_text).into_iter().chain(files.map(files_text)).collect::<Vec<_>>().join(", ")
 }
@@ -573,9 +574,30 @@ fn empty_row() -> adw::ActionRow {
     row
 }
 
+/// The end of a scan whose files or subfolders couldn't be read.
+fn unreadable_text(files: u32, folders: u32) -> String {
+    match (files, folders) {
+        (files, 0) => ngettext("{n} file couldn't be read", "{n} files couldn't be read", files).replace("{n}", &files.to_string()),
+        (0, folders) => {
+            ngettext("{n} folder couldn't be read", "{n} folders couldn't be read", folders).replace("{n}", &folders.to_string())
+        }
+        (files, folders) => gettext("{files} and {folders} couldn't be read")
+            .replace("{files}", &files_text(files))
+            .replace("{folders}", &folders_text(folders)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scan_messages_count_folders_and_files() {
+        assert_eq!(unreadable_text(2, 0), "2 files couldn't be read");
+        assert_eq!(unreadable_text(0, 1), "1 folder couldn't be read");
+        assert_eq!(unreadable_text(0, 3), "3 folders couldn't be read");
+        assert_eq!(unreadable_text(2, 1), "2 files and 1 folder couldn't be read");
+    }
 
     /// Ten lengths in a row rebuild the open pages once, then once more
     /// when the reading ends.

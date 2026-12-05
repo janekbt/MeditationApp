@@ -270,7 +270,17 @@ export global Tr {
     public pure function n-folders(n: int) -> string { return @tr("{n} folder" | "{n} folders" % n); }
     public pure function n-files(n: int) -> string { return @tr("{n} file" | "{n} files" % n); }
     public pure function folder-refreshed() -> string { return @tr("Folder refreshed"); }
-    public pure function n-unreadable(n: int) -> string { return @tr("{n} file couldn't be read" | "{n} files couldn't be read" % n); }
+    public pure function notif-channel-session() -> string { return @tr("Session"); }
+    public pure function notif-channel-session-desc() -> string { return @tr("Persistent notification while a meditation session is in flight"); }
+    public pure function notif-running() -> string { return @tr("Session in progress"); }
+    public pure function notif-channel-complete() -> string { return @tr("Session complete"); }
+    public pure function notif-complete-title() -> string { return @tr("Meditation complete"); }
+    public pure function notif-complete-body(duration: string) -> string { return @tr("Session: {0}", duration); }
+    public pure function n-unreadable(files: int, folders: int) -> string {
+        if folders == 0 { return @tr("{n} file couldn't be read" | "{n} files couldn't be read" % files); }
+        if files == 0 { return @tr("{n} folder couldn't be read" | "{n} folders couldn't be read" % folders); }
+        return @tr("{0} and {1} couldn't be read", n-files(files), n-folders(folders));
+    }
     public pure function file-too-slow() -> string { return @tr("This file took too long to open"); }
     public pure function guided-stopped() -> string { return @tr("Guided audio stopped playing"); }
     public pure function percent(n: int) -> string { return @tr("{}%", n); }

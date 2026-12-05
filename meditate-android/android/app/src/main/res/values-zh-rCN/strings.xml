@@ -1,11 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="notification_channel_session">会话</string>
-    <string name="notification_channel_session_desc">冥想会话进行时的常驻通知</string>
-    <string name="notification_session_running">会话进行中</string>
-    <string name="notification_channel_complete">会话完成</string>
-    <string name="notification_complete_title">冥想完成</string>
-    <string name="notification_complete_body">会话：%1$s</string>
     <string name="widget_empty">没有收藏的预设或文件</string>
     <string name="audio_file_fallback">音频文件</string>
 </resources>

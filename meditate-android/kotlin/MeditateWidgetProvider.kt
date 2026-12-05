@@ -83,10 +83,7 @@ class MeditateWidgetProvider : AppWidgetProvider() {
         // a direct activity launch, distinct request code so it
         // doesn't collide with the broadcast template, IMMUTABLE
         // since nothing fills it in.
-        val openApp = context.packageManager
-            .getLaunchIntentForPackage(context.packageName)
-            ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-            ?: Intent()
+        val openApp = MeditateSessionService.appLaunch(context, Intent.FLAG_ACTIVITY_NEW_TASK) ?: Intent()
         val openPi = PendingIntent.getActivity(
             context,
             1,

@@ -1,119 +1,23 @@
-//! Nextcloud app-password bridge (Phase 7 SY-1) — the Android
-//! analogue of the GTK shell's `keychain.rs` over oo7/libsecret.
-//! The Kotlin side (`MeditateKeychain`) holds the Android-Keystore
-//! AES key and the encrypted secret file; this bridge is the same
-//! app-classloader JNI escape hatch as `screen.rs` / `guided.rs`.
-//!
-//! Empty-string from Kotlin = "no password stored" → `None` here
-//! (a real Nextcloud app-password is never empty; core's
-//! `prepare_save` rejects empty input before storage is reached).
-//!
-//! `#[cfg(target_os = "android")]`-gated.
+//! The Nextcloud app password in the Android Keystore
+//! (`MeditateKeychain`), the analogue of the Linux keyring. No
+//! account-remove flow exists in either app, so there is no clear.
 
 #![cfg(target_os = "android")]
 
 use android_activity::AndroidApp;
-use jni::objects::JString;
 
-const KEYCHAIN_CLASS_DOTTED: &str =
-    "io.github.janekbt.Meditate.MeditateKeychain";
+use crate::jni_call::{call, Arg};
+use crate::kotlin;
 
-/// Store the app password for `url`+`username`. Returns false on
-/// any Keystore/IO failure (caller surfaces GTK's KeyringFailed
-/// copy).
-pub fn store_password(
-    app: &AndroidApp,
-    url: &str,
-    username: &str,
-    password: &str,
-) -> bool {
-    match invoke_store(app, url, username, password) {
-        Ok(ok) => ok,
-        Err(e) => {
-            meditate_core::log(
-                "keychain",
-                &format!("store_password FAILED: {e:?}"),
-            );
-            false
-        }
-    }
+/// Store the app password for `url` and `username`; false on any
+/// Keystore or file failure.
+pub fn store_password(app: &AndroidApp, url: &str, username: &str, password: &str) -> bool {
+    call(app, &kotlin::STORE_PASSWORD, &[Arg::Ctx, Arg::Str(url), Arg::Str(username), Arg::Str(password)])
+        .unwrap_or(false)
 }
 
-/// Read the stored password, `None` if absent, mismatched
-/// account, or undecryptable (Keystore key rotated) — the caller
-/// treats all three as "re-enter your password".
-pub fn read_password(
-    app: &AndroidApp,
-    url: &str,
-    username: &str,
-) -> Option<String> {
-    match invoke_read(app, url, username) {
-        Ok(s) if s.is_empty() => None,
-        Ok(s) => Some(s),
-        Err(e) => {
-            meditate_core::log(
-                "keychain",
-                &format!("read_password FAILED: {e:?}"),
-            );
-            None
-        }
-    }
+/// The stored password; None when there is none, it belongs to
+/// another account, or can't be decrypted: the caller asks again.
+pub fn read_password(app: &AndroidApp, url: &str, username: &str) -> Option<String> {
+    crate::jni_call::call_str(app, &kotlin::READ_PASSWORD, &[Arg::Ctx, Arg::Str(url), Arg::Str(username)])
 }
-
-// NOTE: no `clear_password` — neither shell has an account-remove
-// flow (GTK never calls core's `clear_nextcloud_account` either).
-// The Kotlin side keeps `clearPassword` as API surface for when
-// one lands; the Rust bridge stays consumer-driven (dead-code-
-// warning-free) per the no-suppression rule.
-
-fn invoke_store(
-    app: &AndroidApp,
-    url: &str,
-    username: &str,
-    password: &str,
-) -> Result<bool, jni::errors::Error> {
-    crate::jni_call::with_env(app, |env, activity| {
-        let jurl = env.new_string(url)?;
-        let juser = env.new_string(username)?;
-        let jpw = env.new_string(password)?;
-        let class = crate::jni_call::load_class(env, activity, KEYCHAIN_CLASS_DOTTED)?;
-        let result = env
-            .call_static_method(
-                class,
-                "storePassword",
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
-                &[
-                    activity.into(),
-                    (&jurl).into(),
-                    (&juser).into(),
-                    (&jpw).into(),
-                ],
-            )?
-            .z()?;
-        Ok(result)
-    })
-}
-
-fn invoke_read(
-    app: &AndroidApp,
-    url: &str,
-    username: &str,
-) -> Result<String, jni::errors::Error> {
-    crate::jni_call::with_env(app, |env, activity| {
-        let jurl = env.new_string(url)?;
-        let juser = env.new_string(username)?;
-        let class = crate::jni_call::load_class(env, activity, KEYCHAIN_CLASS_DOTTED)?;
-        let result = env
-            .call_static_method(
-                class,
-                "readPassword",
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-                &[activity.into(), (&jurl).into(), (&juser).into()],
-            )?
-            .l()?;
-        let jstr = JString::from(result);
-        let s: String = env.get_string(&jstr)?.into();
-        Ok(s)
-    })
-}
-

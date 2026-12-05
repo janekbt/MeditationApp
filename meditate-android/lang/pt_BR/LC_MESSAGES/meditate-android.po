@@ -1337,6 +1337,14 @@ msgid_plural "{n} files couldn't be read"
 msgstr[0] "Não foi possível ler {n} arquivo"
 msgstr[1] "Não foi possível ler {n} arquivos"
 
+msgid "{n} folder couldn't be read"
+msgid_plural "{n} folders couldn't be read"
+msgstr[0] "Não foi possível ler {n} pasta"
+msgstr[1] "Não foi possível ler {n} pastas"
+
+msgid "{0} and {1} couldn't be read"
+msgstr "Não foi possível ler {0} e {1}"
+
 msgid "Database damaged"
 msgstr "Banco de dados danificado"
 
@@ -1372,3 +1380,18 @@ msgstr "Horas"
 
 msgid "Minutes"
 msgstr "Minutos"
+
+msgid "Persistent notification while a meditation session is in flight"
+msgstr "Notificação persistente enquanto uma sessão de meditação está em andamento"
+
+msgid "Session in progress"
+msgstr "Sessão em andamento"
+
+msgid "Session complete"
+msgstr "Sessão concluída"
+
+msgid "Meditation complete"
+msgstr "Meditação concluída"
+
+msgid "Session: {0}"
+msgstr "Sessão: {0}"

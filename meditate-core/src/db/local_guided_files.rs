@@ -89,7 +89,9 @@ impl From<LocalGuidedFile> for Unread {
 /// What a walk of the chosen folder gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderScan {
-    Found(Vec<ScannedFile>),
+    /// The files, and the subfolders (`/`-ended paths) that couldn't
+    /// be read: their files are kept as they were.
+    Found(Vec<ScannedFile>, Vec<String>),
     /// Moved, access lost, card removed: nothing is known about the files.
     Unreachable,
 }
@@ -97,16 +99,24 @@ pub enum FolderScan {
 /// Walk `root` and every folder below it. Folder links are not
 /// followed, so a link loop can't make the walk endless. Only the
 /// root failing to open is an error; an unreadable subfolder is
-/// skipped.
-pub fn walk_folder(root: &std::path::Path) -> std::io::Result<Vec<ScannedFile>> {
+/// skipped and named, one that vanished meanwhile is just gone.
+pub fn walk_folder(root: &std::path::Path) -> std::io::Result<FolderScan> {
     let mut found = Vec::new();
+    let mut skipped = Vec::new();
     let mut pending = vec![(root.to_path_buf(), String::new())];
     let mut first = true;
     while let Some((dir, prefix)) = pending.pop() {
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(e) if first => return Err(e),
-            Err(_) => continue,
+            Err(_) => {
+                // Still a folder: it couldn't be read. Gone, or a file
+                // now: its files are gone too.
+                if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                    skipped.push(prefix);
+                }
+                continue;
+            }
         };
         first = false;
         for entry in entries.flatten() {
@@ -131,7 +141,7 @@ pub fn walk_folder(root: &std::path::Path) -> std::io::Result<Vec<ScannedFile>> 
             }
         }
     }
-    Ok(found)
+    Ok(FolderScan::Found(found, skipped))
 }
 
 /// True for a file name the Guided picker accepts.
@@ -146,9 +156,17 @@ impl Database {
     /// transaction. Returns the present files still without a length,
     /// or None when the folder was unreachable and nothing changed.
     pub fn apply_local_scan(&self, root: &str, scan: &FolderScan) -> Result<Option<Vec<Unread>>> {
-        let FolderScan::Found(files) = scan else { return Ok(None) };
+        let FolderScan::Found(files, skipped) = scan else { return Ok(None) };
         let tx = self.tx()?;
-        self.conn.execute("UPDATE local_guided_files SET missing = 1 WHERE root = ?1", [root])?;
+        // Files under a folder the walk couldn't read stay as they were,
+        // and no length is read for them: that read would fail too.
+        const OUTSIDE_SKIPPED: &str =
+            "NOT EXISTS (SELECT 1 FROM json_each(?2) WHERE substr(rel_path, 1, length(value)) = value)";
+        let skipped = serde_json::to_string(skipped).expect("a list of strings");
+        self.conn.execute(
+            &format!("UPDATE local_guided_files SET missing = 1 WHERE root = ?1 AND {OUTSIDE_SKIPPED}"),
+            rusqlite::params![root, skipped],
+        )?;
         let mut upsert = self.conn.prepare_cached(
             "INSERT INTO local_guided_files (root, rel_path, size, mtime, doc_id) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (root, rel_path) DO UPDATE SET
@@ -165,9 +183,9 @@ impl Database {
         drop(upsert);
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM local_guided_files
-             WHERE root = ?1 AND missing = 0 AND duration_secs IS NULL ORDER BY rel_path"
+             WHERE root = ?1 AND missing = 0 AND duration_secs IS NULL AND {OUTSIDE_SKIPPED} ORDER BY rel_path"
         ))?;
-        let unread = stmt.query_map([root], from_row)?.map(|f| f.map(Unread::from)).collect::<rusqlite::Result<Vec<_>>>()?;
+        let unread = stmt.query_map(rusqlite::params![root, skipped], from_row)?.map(|f| f.map(Unread::from)).collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
         tx.commit()?;
         Ok(Some(unread))
@@ -339,7 +357,7 @@ mod tests {
     }
 
     fn walk(files: &[ScannedFile]) -> FolderScan {
-        FolderScan::Found(files.to_vec())
+        FolderScan::Found(files.to_vec(), vec![])
     }
 
     fn file(db: &Database, rel_path: &str) -> LocalGuidedFile {
@@ -359,7 +377,7 @@ mod tests {
         std::fs::write(dir.path().join("Sleep/Short/b.OGG"), b"xy").unwrap();
         let db = Database::open_in_memory().unwrap();
         let root = dir.path().to_str().unwrap();
-        assert!(db.apply_local_scan(root, &FolderScan::Found(walk_folder(dir.path()).unwrap())).unwrap().is_some());
+        assert!(db.apply_local_scan(root, &walk_folder(dir.path()).unwrap()).unwrap().is_some());
         let paths: Vec<String> =
             list_local_files_from_db(&db, root).unwrap().into_iter().map(|f| f.rel_path).collect();
         assert_eq!(paths, vec!["Sleep/Short/b.OGG".to_string(), "a.mp3".to_string()]);
@@ -372,7 +390,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("Sleep")).unwrap();
         std::fs::write(dir.path().join("Sleep/b.ogg"), b"x").unwrap();
         std::os::unix::fs::symlink(dir.path(), dir.path().join("Sleep/loop")).unwrap();
-        let files = walk_folder(dir.path()).unwrap();
+        let FolderScan::Found(files, _) = walk_folder(dir.path()).unwrap() else { panic!("found") };
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].rel_path, "Sleep/b.ogg");
     }
@@ -384,7 +402,7 @@ mod tests {
         let talks = tempfile::tempdir().unwrap();
         std::fs::write(talks.path().join("talk.ogg"), b"xyz").unwrap();
         std::os::unix::fs::symlink(talks.path().join("talk.ogg"), dir.path().join("talk.ogg")).unwrap();
-        let files = walk_folder(dir.path()).unwrap();
+        let FolderScan::Found(files, _) = walk_folder(dir.path()).unwrap() else { panic!("found") };
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].rel_path, "talk.ogg");
         assert_eq!(files[0].size, 3);
@@ -452,6 +470,49 @@ mod tests {
         assert!(a.missing);
         assert!(a.is_starred);
         assert!(!file(&db, "b.ogg").missing);
+    }
+
+    #[test]
+    fn an_unreadable_subfolder_keeps_its_files() {
+        let db = Database::open_in_memory().unwrap();
+        let all = [sized("Sleep/Body scan.ogg", 10, 100), sized("Sleepy.ogg", 10, 100), sized("Walking.ogg", 10, 100)];
+        db.apply_local_scan(ROOT, &walk(&all)).unwrap();
+        db.set_local_file_starred(file(&db, "Sleep/Body scan.ogg").id, true).unwrap();
+        // "Sleep/" couldn't be read; "Sleepy.ogg" shares its first letters but is gone.
+        let unread = db
+            .apply_local_scan(ROOT, &FolderScan::Found(vec![sized("Walking.ogg", 10, 100)], vec!["Sleep/".into()]))
+            .unwrap()
+            .unwrap();
+        // Its length can't be read either: no read is asked for it.
+        assert_eq!(unread.iter().map(|u| u.rel_path.as_str()).collect::<Vec<_>>(), vec!["Walking.ogg"]);
+        let body = file(&db, "Sleep/Body scan.ogg");
+        assert!(!body.missing, "kept as it was");
+        assert!(body.is_starred);
+        assert!(file(&db, "Sleepy.ogg").missing);
+        assert!(!file(&db, "Walking.ogg").missing);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_walk_names_a_subfolder_it_cannot_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.ogg"), b"x").unwrap();
+        std::fs::create_dir_all(dir.path().join("Talks/Locked")).unwrap();
+        std::fs::write(dir.path().join("Talks/Locked/b.ogg"), b"x").unwrap();
+        let locked = dir.path().join("Talks/Locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&locked).is_ok() {
+            // Root reads it anyway: nothing to test here.
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let walked = walk_folder(dir.path());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let FolderScan::Found(files, skipped) = walked.unwrap() else { panic!("found") };
+        let paths: Vec<&str> = files.iter().map(|f| f.rel_path.as_str()).collect();
+        assert_eq!(paths, vec!["a.ogg"]);
+        assert_eq!(skipped, vec!["Talks/Locked/".to_string()]);
     }
 
     #[test]

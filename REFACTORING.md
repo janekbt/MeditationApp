@@ -4,50 +4,13 @@ Everything that would make the code simpler, smaller or faster without changing 
 
 Work goes package by package ("Order of work" below), each as a /spec change: tests that pin the behaviour first, then the refactor, then a phone check. Every item gets done; only the order is planned.
 
-## Codebase sweep (started 2026-11-10)
-
-The whole repo, slice by slice, through the real /simplify and /code-review skills: five agents per slice. /simplify starts its four agents (reuse, simplification, efficiency, altitude) and /code-review runs at level high in one more. Both skills run as written, with three adjustments: they get the slice's files instead of a diff and treat every line as new; their agents only read (no builds or tests, the laptop has little RAM); and /simplify reports its fixes instead of applying them. Every finding is checked against the code before it lands here. Items that overlap carry a "Related" line: when one is the general form of others, do that one and drop the partial ones. Not swept: `third_party/`, `meditate-android/material-1.0/`.
-
-| Done | Slice | Files |
-|:---:|---|---|
-| [x] | 1 | core `db/sessions.rs`, `db/events.rs` |
-| [x] | 2 | core db: presets, labels, schema, `db/mod.rs`, seeds, and the small db files (device, error, settings, uuids, order key, starred order, known remote, sync state, local changes, test helpers) |
-| [x] | 3 | core db: bell sounds, interval bells, vibration patterns, guided and local guided files, box breath phases, session in progress |
-| [x] | 4 | core `sync/` |
-| [x] | 5 | core `session/` |
-| [x] | 6 | core bells, preset config, vibration, breath, sound, bell volume |
-| [x] | 7 | core format, time, date math, insights, data io, settings keys, local folder, diag, the rest of `src/` |
-| [x] | 8 | gtk `timer/`, `timer_view.blp` |
-| [x] | 9 | gtk window, log, stats, application, gtk `db/`, their `.blp` |
-| [x] | 10 | gtk preferences, presets, bells, sounds |
-| [x] | 11 | gtk vibrations, vibration editor, guided, labels, keychain, local folder, the rest |
-| [x] | 12 | android `ui.rs`, first half |
-| [x] | 13 | android `ui.rs`, second half |
-| [x] | 14 | android `app.rs` |
-| [x] | 15 | android Kotlin and the other `src/` files |
-| [x] | 16 | android `main.slint`, first half |
-| [x] | 17 | android `main.slint`, second half |
-| [x] | 18 | across apps: logic in both shells that belongs in core |
-
 ## Order of work
 
-Every item gets done; this is only the order. A package is one /spec change, or several when it is large, and goes with the bug batch named in OPEN-ISSUES.md when there is one, so one device test covers both. Within a package, do the general item first: a "Related" or folded-in step is part of it, not a change of its own. Tick a package when its last item is committed. A bug that a package's refactor covers waits for that package (the bugs in its last column; OPEN-ISSUES.md "Bugs that wait for a refactor") and is never fixed before it.
+Every item gets done; this is only the order. A package is one /spec change, or several when it is large, and goes with the bug batch named in OPEN-ISSUES.md when there is one, so one device test covers both. Within a package, do the general item first: a "Related" or folded-in step is part of it, not a change of its own. When an item is committed, its findings leave this file, and a package's row goes with its last item (git history keeps them). A bug that a package's refactor covers waits for that package (the bugs in its last column; OPEN-ISSUES.md "Bugs that wait for a refactor") and is never fixed before it.
 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
-| [x] | P1. Core write paths | done: writes-keep-peer-edits (#234, #225, #370, #226, #230, and #218 from P15), one-path-per-table (#235, #237, #215, #216, #217, #231) | CC, K3 |
-| [x] | P2. Refresh after writes and syncs | done: refresh-what-changed (#331, #378, #485, #397 refresh half), sync-after-real-writes (#484, #316, #283, #327, #507), one-refresh-per-change (#418, #353, #397, #505, #506, most of #468; its Interval Bells rest stays below) | Q, EE |
-| [x] | P3. Failure reporting and toasts | done: one-message-path-linux (#320, #357, #373), one-database-type-linux (#328) | EE, FF |
-| [x] | P4. Names and dialogs | done: one-name-dialog (#358, #374, #415, #486), one-dialog-frame (#465) | DD, FF |
-| [x] | P5. Session engine | done: one-session-end (#270, #271, #273, #275, #313, the end half of #430), one-android-session (#429, #394, #395, #272, the rest of #430), bells-that-ring (#269, and OPEN-ISSUES #279, #280, #293), ring-steps (#274, measured on the Librem 5 first, and #289's `rings_before` half) | HH |
-| [x] | P6. Bells, presets and breath | done: one-bell-address (#281, #282, #284, #354, most of #414 and #289, bugs #422 and #365's "Missing" half), one-breath-rule (#285, #286, #400, #455, #500, bug #308's Box Breath part), one-bell-block (#314, #466), one-chooser-category (the rest of #414); #289's three kept items moved to P15 | HH |
-| [x] | P7. Guided files, Local Folder and imports | done: one-csv-reader (#300, bugs #305 and #310, and #379's GTK error mirror); library-files (#355, #356, #375, #402, #440, #288, most of #372, #61's transcode, bug #390); guided-choice (#480, #372's guided delete, #531, batch II); local-folder-job (#371, #481, #439, #532, batch JJ, bug #391) | JJ |
-| [x] | P8. Sync core | done: sync-redesign, sync-files, sync-requests (#254, #255, #258, #261, bugs #263 and #268, batch Q) | W, Q |
-| [x] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part), count-and-minutes (#295, #296), log-sections (#329, #236, #496, the grouping half of #433), log-writes (#334, #335), log-filter (#330), log-feed (#457, the Log half of #398), stats-chart (#456) | T |
-| [x] | P10. Typed texts and values | done: typed-codes (#222, #431), typed-texts (#301, #482) | T |
-| [x] | P11. Startup | done: startup (#228, #336, #419, #483, bugs #246, #490, #351, and OPEN-ISSUES #548) |  |
-| [x] | P12. Android screens (Slint) | done: shared-rows (#453, #467, #461, #460's reorder half, #471's component half, and OPEN-ISSUES #463); page-stack (#404, #417, #464, #460's focus half, #471's pages half, and OPEN-ISSUES #472; #458 was already done by ring-steps, 9237d151); editors (#454, #459, #469, #471's editor half, and OPEN-ISSUES #477, #478, #517, #549's touch half; #546 dropped by Janek 2026-12-05, see its entry) | GG, T, LL |
-| [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #438, #441, #442 | FF, KK |
+| [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #468 (the Interval Bells rest, left from P2) | FF, KK |
 | [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323, #340 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
@@ -73,6 +36,14 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a Local Folder chosen: open the app: the folder is walked once without a message, then a Local Folder file starts and plays.
 - local-folder-run (2026-11-28): phone, a Local Folder on Nextcloud or Drive: revoke the app's access to it in the system settings (or take the provider offline), start a file, tap Refresh on the message: "Folder not reachable"; access back, the next start walks quietly.
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a cloud Local Folder: start a file right after opening the app, while the quiet walk runs: "not found" with Refresh is the agreed answer; once the walk ends, Start plays.
+- android-bridges (2026-12-05): phone, alarm volume at 3 of 7, "Play Bells as Alarm" on: a session bell at 100 % rings loud and the alarm slider is back at 3 afterwards; move the alarm volume while a long bell rings: your step stays after it. Again with bells as media and wired or Bluetooth headphones.
+- android-bridges (2026-12-05): phone, Void-Controls on, screen off: face down pauses, face up resumes, shaking saves, each with its short vibration; a knock or a hard set-down does nothing (the detector now runs in Rust).
+- android-bridges (2026-12-05): phone in German: a session's notification reads "Sitzung läuft" before the first minute; Android's notification settings list the channels "Sitzung" and "Sitzung beendet"; a session ending in the background posts "Meditation beendet" with its length.
+- android-bridges (2026-12-05): phone, widget on the home screen: star three presets, move the third to the top, unstar the first: each widget row starts the preset it shows (#450).
+- android-bridges (2026-12-05): phone, a cloud file picker offline (Drive or Nextcloud): pick an audio file: it imports as "Audio file" or says why the copy failed (#448). Rotate the phone while a large pick copies: the app is usable after (#445).
+- android-bridges (2026-12-05): phone, a Local Folder on a cloud provider: make one subfolder unreachable (revoke it or take it offline) and tap refresh: its files stay, "1 folder couldn't be read" in German (#534). On internal storage the system may list such a folder as empty instead.
+- android-bridges (2026-12-05): Linux, Local Folder with a subfolder made unreadable (`chmod 000`): tapped refresh says "1 folder couldn't be read" (German: "1 Ordner konnte nicht gelesen werden"), its files stay in both views; restore the permission and refresh: "Folder refreshed".
+- android-bridges (2026-12-05): phone: Stats and Log dates, the Preferences accent circles and the System accent (Android 14) look as before; About shows the version.
 - shared-rows (2026-12-04): phone: drag a row by its handle in Setup's presets, the starred files, Manage Presets and Manage Imports: it moves, the drop line shows, a quick swipe still scrolls; in Save Preset a row has no handle and a tap asks to override.
 - shared-rows (2026-12-04): phone, Stopwatch on: the End Bell header and an interval bell that can't ring read greyed (title and subtitle), their switch in its disabled look and still visible; the bell row still opens its editor.
 - editors (2026-12-05): phone, Gboard with suggestions: in Edit Session type a word into the note without a space and tap Save at once: the saved note ends with the whole word.
@@ -436,12 +407,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: ten wrappers around `list_labels_from_db` (700, 807, 845, 2603, 2615, 2670, 3230, 3280, 3294, 3420), each swallowing errors its own way; `lookup_label_uuid`, `lookup_label_name`, `first_label` scan the list for one id; the uuid-to-name map built three times (699, 806, 844); `list_starred_presets_for_mode` and `list_presets_for_mode` differ only in the query and `selected` (689-717, 798-823), and `widget_rows` is a third copy (840-871); `validate_label_name` is `validate_rename_label_name(n, 0)` (2632, 3214).
 - Fix: core `find_label_by_id` for both apps (`insert_label -> Label` landed in one-name-dialog); one `preset_items(..)`; one validator. Core's `query_one` / `uuid_by_id` (`db/mod.rs`) make the reader one line.
 
-#### #404 Pages as one enum
-- Related: #464 (closed pages drawn through; `visible` per page is the small step).
-- Related: #417 (Back calling each page's close first).
-- Where: main.slint has about 15 separate `*-page` booleans, and the list that closes them for a widget start (929-946) must name each new one or it covers the session (bug-audit #9).
-- Fix: a page enum or back stack, as `Modal` already is.
-
 #### #405 Smaller ones
 - The `local:` key is core `GuidedPick::key` since guided-choice (2026-11-28).
 - Related: #58 (the dead `let _` lines, listed earlier), #85 (`validate_label_name`, `bell_name_taken`).
@@ -459,10 +424,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 #### #416 Previews
 - Where: the pattern and bell preview toggles (7701-7772, 7773-7833) run the same `PreviewToggle` steps by hand (request, stop and start, a failure notice, a generation-guarded revert); `if dur_ms > 0` (7746) can't be false there; the guided preview stop is written three times (5762-5770, 5833-5839, `stop_all_previews` 10359), the bell delete stops the bell preview inline (6916-6923) while the pattern delete calls `stop_all_previews`; `VOLUME_PREVIEW_GEN` is a second hand counter next to `VE_PREVIEW_GEN`; the editor preview and the chooser preview each do `haptics::cancel`, `build_master_envelope`, `vibrate_waveform` and a revert timer (7665-7695, 7703-7745).
 - Fix: one `toggle_preview(..)` over `PreviewToggle`; `stop_bell_preview`, `stop_guided_preview`; one `vibrate_preview(app, &pattern) -> u32`. Linux has one preview button since library-files (`preview_button.rs`).
-
-#### #417 Back calls each page's own close
-- Where: `on_back_pressed` (9840-9938) calls `invoke_*` for diag, preferences, guided manage, local and the interval editor, but copies the bodies of edit cancel, labels back, preset, bell and pattern chooser back, interval bells back and vibration editor cancel. They already differ: Back stops all previews in the editor, Cancel only the editor's.
-- Fix: `invoke_*` for every page (check each callback does what Back does today); the step before #404's page enum.
 
 #### #420 Vibration editor
 - Related: #471 (the plot inset in Slint, the dead height handler).
@@ -503,121 +464,14 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `void_tap` computes `media_status` for every code (136-149); `media_tap`/`void_tap` allocate a Vec for a `contains`.
 - Stale docs: the module header (9-11: auto-finalise, no Add time), `Guided` "placeholder until phase 5" (29-31), `Active` holding Overtime transiently (456-461), `is_active` "Running OR Paused" (570-574), `stop` and a Done screen (642-649), "four-state" `AppState`, "Restart" in `toggle` (601).
 
-### Slice 15: android Kotlin, the other `src/` files and `res/` (swept 2026-11-10 at 9c72061)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are under `meditate-android/` unless named. No finding touches the protected build files except where marked. Ordered by gain.
-
-#### #438 One JNI call path
-- Where: about 30 `invoke_*` bodies repeat `load_class`, `new_string` per argument, `call_static_method` with a hand-typed signature, then "log FAILED, return a fallback" (`about.rs:125-195` four string getters differing in the method name and whether a Context is passed; `insets.rs:38`; `keychain.rs:97`; `audio.rs:137` and `164` twins; the `(Context)V` helpers in `audio.rs:247`, `haptics.rs:143`, `guided.rs:368`, `widget.rs:163`); the `CALLS` table and a ~190-line source parser in `app.rs:5939-6195` check that table against the code. `service.rs::call` loads the class by hand (#58) and sends a bool as `"true"`/`"false"` (`service.rs:98`, `MeditateSessionService.kt:251`) because it only knows two shapes. String returns use `""` for "none" (`keychain.rs`, `insets.rs`, `about.rs`) though `guided.rs:475-477` maps null in three lines; Kotlin `MeditateAbout` and Rust both fall back to the same values; insets come as `"top,bottom"` and the time format as `"12|AM|PM"`. Every call loads the class again (`getClassLoader`, `loadClass`); the class-loader caveat is re-explained in eight module docs. `format_date` is one JNI call per date with a new `SimpleDateFormat` each (`about.rs:59-84`, `MeditateAbout.kt:68-78`), dozens per Stats or Log refresh. `system_colors.rs:21-41` makes 94 `getIdentifier` and 94 `getColor` calls at startup.
-- Fix: one `const Method { class, name, sig }` per Kotlin method in `jni_call.rs`, one `call(app, &M, args)` and `call_string -> Option<String>` that loads (and caches) the class and logs once; each bridge one line; the table test loops over the consts and the source parser goes. That answers the earlier "merging the five `(Context)V` helpers needs a test rewrite" objection (S, open decisions). One Kotlin call returning the system colours as an `IntArray`; cache the date formatter per skeleton.
-
-#### #441 Decisions in Kotlin
-- Bell volume: raise, taken over, restore and per-output keys (`MeditateAudio.kt:474-551`) are the most data-sensitive logic here, covered only by about 230 lines of source-text tests in `alarm_volume.rs:152-382`; `LEAD_RATE`/`LATE_MS` copy core's `lead_in` constants under a grep test (366). Move the decision to a pure `alarm_volume` function tested by value; Kotlin only sets the stream and writes prefs. The first raise commits `SharedPreferences` two or three times per bell on the UI thread (410-443); the route is looked up again in `applyLocked` though `startLocked` has it.
-- Void-Controls gesture detection (`MeditateSessionService.kt:76-86, 579-639`): a state machine with seven tuning constants and no test. A pure Rust `Detector::feed(t_ms, x, y, z)`, fed through a native method in `lib.rs` (not the protected `main.rs`); Kotlin unit tests instead would need Gradle changes (**maintainer approval**).
-- Picker routing: Rust sends `"import-insight"`, Kotlin maps it to `"insight"` and writes it back (`MeditateFilePickerActivity.kt:138-156, 208-221`); the CSV targets are listed twice (64, 140-142). Name the drop file after the target.
-- Notification texts: buttons and line come translated from Rust, but the fallback title and line, the channel names and "Meditation complete" come from `res/values*/strings.xml` (9 languages), so one surface has two catalogues. Send them in the payload; `strings.xml` keeps `app_name` and `widget_empty`.
-
-#### #442 Smaller ones
-- Local Folder: every file's address is found again segment by segment with a child-list query each (`MeditateLocalFolder.kt:131-152`), though the walk had the document id: store it next to `rel_path`.
-- `MeditateAudio.kt`: `preview`, `starting`, `end` and `intervals` handled field by field in six functions (54-57, 140-178, 340-347, 428-452); `isIdleLocked()` is `levels.isEmpty()`. One slot map.
-- `MeditateSessionService.kt`: six companion functions each build the intent (130-265), the launch intent three times (also `MeditateWidgetProvider.kt:86`, `MeditateWidgetLaunchReceiver.kt:26`), `buildContentIntent()` a one-line alias (718), `SHOW_BUTTONS` and `TAP` joined then split (501); a 1024×1024 bitmap kept and rescaled each minute for the media session (412-420, 463-466): draw it at the shown size.
-- Long-lived listeners and the import thread hold the Activity context (`MeditateGuided.kt:45-90, 127-140`, `MeditateGuidedImport.kt:47-90`): capture `applicationContext`, as `MeditateAudio` does.
-- `MeditateGuidedImport.kt`: `bytesPerFrame > 0` always true (273), `SDK_INT < Q` repeats `!canConvert` (123), `Resampler.channels` aliases `outChannels` (393); the passthrough path copies each chunk into a new buffer and resampling allocates per chunk (395-445).
-- `MeditateFilePickerActivity.kt`: the copy-in block twice (160, 213), `"err:" + ..` four times (also `MeditateGuidedImport.kt:87`), `probe(f)` a one-call wrapper, `probeWith` used by `MeditateLocalFolder` but living here.
-- `MeditateKeychain.kt:104` `clearPassword` is dead (and `keychain.rs:63` explains why).
-- `theme.rs`: the 48 roles listed three times (131, 226-280, 509-525), one macro could generate `tonal_spot`; `swatch` builds full light and dark schemes for one colour (45-47); the test re-implements `to_hsl` (289-298).
-- `audio.rs:81-95`/`alarm_volume.rs:56-66`: three getter and setter pairs by method name; startup reads all three curves (about 40 binder calls) before the first frame though they are first needed at the first bell; `levels` clones all three curves per bell.
-- `guided.rs:145-158` parses `"ok"`/`"err:"` by hand next to `sound::parse_import_result`; the string-array loop twice (193-205, 436-440).
-- `lib.rs:31-32` makes `theme` `pub` to dodge host dead-code warnings, where `widget` and `alarm_volume` use `#[cfg(any(target_os = "android", test))]`.
-- `sync_runner.rs`: one function, one caller (`ui.rs:173`).
-- `res/layout/widget_root.xml:36`: `@+id/widget_lotus` unused.
-- Stale or misplaced docs: `MeditateSessionService.kt:7-11, 268-274, 327-332, 673-674` "Phase 1 has no audio yet"; `service.rs:8-11` says notification permission isn't handled; `MeditateFilePickerActivity.kt:53` and `MeditateLocalFolder.kt:4` point at a `src/local_folder.rs` that doesn't exist; `take_eos`'s doc sits on `take_focus_loss` (`guided.rs:254-265`).
-- Tests: `alarm_volume.rs` repeats the `source(rel)` and function-body slicing about 16 times (part of #432's `source_rules.rs`).
-
-### Slice 16: android `main.slint`, lines 1-5135 (swept 2026-11-10 at 9c72061)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Covers the globals, structs, shared components, the enums and `MainWindow` up to the Edit-Session overlay (Setup, Log, Stats). Paths are `meditate-android/ui/main.slint` unless named. Ordered by gain.
-
-#### #453 One reveal and one switch-row header
-- Related: #471 (a fourth Switch header copy).
-- Where: the reveal scaffold (`reveal` property, 250 ms animation, clip box, column pinned at y=0, 1px divider) is written five times: ExpanderRow (1214-1316), ExpanderGroup (1327-1439), RevealChooser (1454-1494), RevealStepper (1901-1959, which also re-declares StepperRow's nine properties), RevealVolume (2073-2149, a hand-summed `full-height: 105px`, 2090, see #463). ExpanderRow's body is RevealChooser again, and ExpanderRow is ExpanderGroup with one ChooserRow.
-- The title, subtitle and 52x32 Switch header is written three times (SwitchRow 908-967, ExpanderRow 1243-1286, ExpanderGroup 1357-1402) and has drifted: SwitchRow dims the row with `MaterialPalette.disable-opacity`, ExpanderGroup only the title with a literal 0.38 (1378), ExpanderRow has no disabled state. ExpanderGroup's "16 + 16 = 32" indent comment (1431-1433) is wrong next to ChooserRow's own 32px (48px; not checked on a screenshot).
-- CompactToggle (976-1024) is ModeToggle (1036-1085) except the segment width; one caller (CuesRow, 1121).
-- Fix: one `Reveal { in property <bool> shown; @children }` measured by `preferred-height` (ExpanderGroup's body already is that form); SwitchRow as the header ExpanderGroup embeds; ExpanderRow becomes `ExpanderGroup { ChooserRow }`; one toggle with an `equal-width` flag. About -250 lines, and the one header is where the Switch echo fix of #421 goes.
-
-#### #454 The vibration editor hears its own writes
-- Where: `changed ve-duration-tenths` / `changed ve-points` (3266-3276) bridge the steppers to Rust, saying StepperRow has "no change callback"; it has `edited()` (1746), used at 1954 and 8671. So each Rust `set_ve_duration_tenths`/`set_ve_points` (`ui.rs` 7302-7308, 7385, 7454) echoes back: the curve is rebuilt twice on open, `on_ve_points_changed` needs its `row_count() != n` guard (7470) only for the echo, and Save fires both callbacks again by hand (7355-7356).
-- StepperRow's -/+ call `clear-focus()` then `commit-text()` (1828-1829, 1867-1868), and the deferred `changed has-focus` commits again (1858); `commit-text` and `changed value` both call `sync-text`.
-- Fix: `edited => ..` on the two steppers, drop the two `changed` handlers, the guard and Save's calls; Rust resamples itself where it clamps. One commit per tap. Related: #420.
-
-#### #546 The vibration editor's curve could stretch like the Stats chart
-- Dropped 2026-12-05 (Janek, in editors): the x-axis labels need the plot's width in pixels to thin overlapping labels, so the size report stays anyway, and Bar mode fits a stretched plot only if its outer bars or dots move by up to 14 px. The #471 plot cleanups (one inset from Rust, the dead height handler) were done in editors.
-- Added 2026-12-04 by Janek's choice (an exception to "the list only shrinks"), from stats-chart.
-- Where: `ve-plot-size` and the `ve_plot_size` `Rc<Cell>` cloned into seven handlers (`ui.rs` 5482, 6004-6298) exist only so `ve_rebuild_curve` builds the paths in plot pixels; the drag callbacks pass the size themselves.
-- Hard part: the curve and dots sit 14 px (`VE_PLOT_PAD`) inside the plot, while Bar mode tiles the full width and closes at the full height, so one fixed viewbox doesn't fit both; the dots are placed by Slint and must stay on the curve.
-- Fix: Paths with a fixed viewbox and `fit: fill` (as the Stats chart since stats-chart), each in a Slint rectangle matching its coordinates (inset by the pad for Line, full width for Bar), and the area with the line's `stroke-width` so their fit insets match; drop the size report and the Cell. Check Line, Bar and dragging on the emulator.
-
-#### #458 The session ring redraws every frame
-- Where: `BellRingView` (596-601) animates `shown-filled` over 200 ms, and Rust sets `ring-filled` every 200 ms tick (`ui.rs` 482, 538), so the animation never ends while a session runs: continuous frame redraws, each re-tessellating the arc `Path`, for a glide of under a pixel per second on a 20-minute session (worse with Keep Screen Awake).
-- Fix: bind `filled` directly and let the ticks repaint; keep the glide for preparation only if it shows. Estimate from frame counts, not measured on the phone.
-
-#### #459 Whether Start is allowed is decided in Slint
-- Where: `start-enabled` (3149-3153) decides in the layout that Timer and Box Breath need Stopwatch or a non-zero duration and Guided a file with a known length; GTK leaves Start on and returns silently on a zero countdown (`timer/imp.rs:2199`), greying it only while reading (3737). The mode is compared as `setup-mode == 0/1/2` 15 times.
-- Also (one-android-session, 2026-11-11): core `SessionShape::new` gives no shape for a 0 s countdown or file; Android's Start then shows "Couldn't start playback" for Guided and returns silently otherwise (a 0 min widget preset), GTK returns silently. `can_start` can be `SessionShape::new(..).is_some()`. Decided 2026-11-12: GTK gets the same "Couldn't start playback" for an empty Guided file (a new msgid, the nine translations from "Couldn't start playback: {error}"); the 0 min widget preset waits for this item.
-- Fix: core `can_start(mode, stopwatch, target_secs, guided_ready)` for both apps; Rust sets `start-enabled`; the mode as a Slint enum.
-
-#### #460 Reorderable rows and letting go of focus
-- Related: #467 (the RowDrop copy in the preset chooser).
-- Reorder: the preset rows (3910-3947), the starred guided rows (4072-4102) and two lists after 5135 each repeat RowDrop, DragHandle, `changed dragging` and the 0.4 opacity rule; the guided list moves its rows through `preset-drag-data`/`preset-drag-uuid` (4083, 4098). Fix: a `ReorderRow` and one generic `drag-data`/`drag-key` pair.
-- Focus: closing pages let go of a focused field five ways (3683-3762: two `release-*-inputs` helpers, `edit-note.release()`, `running-note.release()`, `root-focus.focus()` for Preferences), and a new page with a field needs its own, or the cut/copy/paste popup floats over the next page. Fix: `root-focus.focus()` on every page close, which works for any field, and drop the `release()` functions of NoteField, StepperRow and RevealStepper. This weakens R15(c)'s "no bug" reason (Considered and rejected).
-
-#### #461 Smaller ones
-- Related: #467 (list rows), #471 (more stale comments and dividers).
-- `MenuItem` is imported from `material-1.0/ui/items/menu_item.slint` (20-23) with a comment saying it isn't exported; `material.slint:59` exports it.
-- `Tr.start-session()` (174) is never called (its comment cites a nonexistent `AppState::primary_action`) while "Start Session" is written at 2401 and 3876; defaults copy Tr wording instead of calling it: 2542 (`import-guided-title`), 3127 (`none-enabled`), 3206 (`ve-new-pattern`), 3359 (`edit-session-title`).
-- Material's `HorizontalDivider` is the 1px outline-variant Rectangle written about 40 times (static ones at 1481, 1941, 2104, 3905, 4068, 4277, 4787, 5098); the library's own, not the rejected new `Divider` component. The 14px/700 section heading (3893, 3999, 4058, 4207 and about 10 after 5135) and the 11px eyebrow (4653, 4692, 4775, 4883, 5086) have no component.
-- Window callbacks only Rust invokes, as an internal event bus: `stop-tap`, `save-end-tap`, `add-tap`, `save-tap` (2934-2947). Window properties Slint never reads: `delete-label-id` (2807), `rename-label-id` (2797), `filter-label-id` (3618), `ie-sound-uuid`, `ie-pattern-uuid` (3184, 3191), `guided-duration-secs` (2523, whose comment says it drives the hero).
-- ConfirmDialog builds its two buttons twice (1645-1680); PageHeader's two `if` IconButtons differ only in icon and tooltip (1530-1541); PreviewPill's only use passes `playing: true` (1686), so its Play label and two-label sizing are dead.
-- The 15 `X-offset` plus `animate 300ms` pairs (3426, 3634-3737) are R15(c), rejected; VerticalSpinBox (762-839) repeating StepperRow is R15(d), rejected, but it lacks StepperRow's `release()`, so the Duration and Prep dialogs miss the popup fix (safe today only because both are `if`-built).
-- Stale comments: no-op stubs and phase placeholders that are built (1213, 2962, 3463, 3486-3491, 3347, 3471, 3503, 4594, 3858, 3870, 3991, 2740, 2753, 3118); `ve-point-drag` (3223, no such callback); doc comments split from their item (375-378 and 401-423, 1497-1498 above ScrimArea, 42-47 above KeyboardArea instead of Tr); "select-only", "read-only", "i18n shell-deferred" (316, 393, 409).
-
 ### Slice 17: android `main.slint`, lines 5136-9540 (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Covers `MainWindow` from the Edit-Session overlay to the end: pickers, app and navigation bars, the running page, every slide-over page, the dialogs and the snackbar. Paths are `meditate-android/ui/main.slint` unless named. Ordered by gain.
-
-#### #464 Closed pages are drawn through on every frame
-- Where: 13 page roots have neither `visible` nor `clip` (Session 5644, Bells 5759, Interval Bells 6078, Labels 6642, Interval editor 6830, Bell chooser 6985, Pattern chooser 7146, Vibration editor 7306, Preset chooser 7633, Guided Manage 8035, Local Folder 8218, Preferences 8494, Diagnostics 8897); Edit-Session (5147) and Running (6257) are gated by tab only. A closed page sits at `x = parent.width`, and the renderer still walks every item of an off-screen non-clip item's subtree (`third_party/i-slint-core/item_rendering.rs:216-240`); only `visible` (lowered to a Clip) prunes it. So every frame of a session, a slide or a spinner walks all pages, including every chooser row and the whole Local Folder list, which is kept after the page closes (`on_local_back`, `ui.rs` 5643-5657).
-- Fix: `visible: root.<x>-offset > 0px;` on each page (visible while sliding, pruned when closed). One line per page, no frame rework, so not R15(c). Not measured on the phone. Related: #404, #458.
-
-#### #467 One list row
-- Create rows: six by hand (6112, 6692, 7019, 7179, 7667, 8068), text on-surface in two and primary in four, the pattern one without "+"; all draw "+" as text, and 6715-6718 says there is no add SVG, but `assets/add.svg` is used in the AppBar (5441). Five say "Create ..." with a "…" that AGENTS.md bans for Android (6129, 6709, 7033, 7681, 8082); "Testing…" and "Converting… {}%" are the accepted progress form.
-- Library rows: bell sounds (7048-7133) and patterns (7203-7293) are the same row line for line (name, fixed check slot, Play/Edit/Delete); labels (6735-6815) and Guided Manage (8097) repeat it, and the labels chooser still uses the `if item.selected` check form the pattern chooser's comment (7241-7247) says ended up behind the buttons. The divider rule differs per list.
-- Stars: presets (7766-7787) and Guided Manage (8131-8153) build a 40x40 TouchArea and Image; Local Folder (8473) and Setup (4145) use `IconButton` with a tooltip (#476).
-- The preset chooser rebuilds RowDrop (7713-7731) with `can-drop` on `save-mode` instead of `drag-index >= 0`; RowDrop works there as is.
-- Fix: `CreateRow { text; tapped }` with add.svg and without "…"; `LibraryRow` (title, subtitle, selected slot, preview, edit and delete flags, tooltips set once); the IconButton star everywhere; `RowDrop`. About -300 lines. Related: #460, #476.
 
 #### #468 Interval Bells: a tap rebuilds the list
 - Rest after one-refresh-per-change (2026-11-10), which moved the other lists to `put_rows`: the Interval Bells list (`ui.rs` `populate_interval_bells`) still gets a new `VecModel` per refresh, so a Switch tap destroys the Switch just tapped.
 - Why not `put_rows` there yet: Material's Switch fires `checked-state-changed` for a change from code too and drops its `checked: item.enabled` binding once tapped, so rows set in place would write a pulled or Stopwatch-dimmed state back as the user's toggle (the dim would store `enabled = false`).
 - Fix: a guard in `on_interval_bell_toggled` (skip when the row is insensitive or the value equals the stored one) or a two-way binding, then `put_rows`.
-#### #469 Edit Session decisions in the layout
-- Where: the Save gate `edit-original-secs > 0 || hours > 0 || minutes > 0` (5193) re-derives core's `format::log_edit_duration_secs(..).is_some()`, which GTK uses (`log/imp.rs:1115-1121`) and Save runs anyway (`ui.rs` 8804); they disagree for an edited session set to 0:00, unreachable only because the Duration dialog refuses 0 (6609). The date row builds `yyyy-mm-dd` by hand (5231-5233), the only untranslated date in the app, while the time row beside it goes through Rust (`render-time`, `ui.rs` 4260) and GTK shows `short_date` (`log/imp.rs:1315`).
-- Fix: Rust sets `edit-save-enabled` from the core call; `pure callback render-date(Date)` over `short_date`/`locale_date` (`ui.rs` 2712, 2722).
-- Also (left from #465, 2026-11-11): Custom Time's Set (the `if root.modal == Modal.duration : ConfirmDialog`) still branches on `edit-session-page` to write `edit-duration-*` or `setup-*`, its hours `max-value` has an edit-only case, and the two callers seed it differently (Slint for Edit Session, Rust `duration-tap` for Setup). One `duration-set(h, m)` routed by Rust, like `LabelTarget`, would leave the dialog not knowing its callers.
-
-#### #471 Smaller ones
-- Limits typed in Slint that core has: Prep 5..300 (8002-8003, `format::PREP_SECS_MIN/MAX`), lead-in 10..500 hundredths (8668-8669, `lead_in::MIN_MS/MAX_MS`), Points `min-value: 3` (7411, `vibration::EDITOR_POINTS_MIN`, while its max is seeded). Seed them like `bb-phase-max` (one-breath-rule).
-- The vibration plot: `changed height` is dead (fixed height, 7491-7498); the 14px/28px inset is written seven times (7507, 7560-7562, 7603-7604) and must match `VE_PLOT_PAD` (`ui.rs` 7095; the comment at 7558 says lib.rs). Seed it from Rust. The Slint half of #420.
-- The window watcher (9531-9538) is a 0x0 Rectangle with `watch-w`/`watch-h`; both fire on a rotation, so the insets are read over JNI twice. `changed width`/`changed height` on the root (which already has `changed height`, 2459), or one handler.
-- The Box Breath halo and dot each animate `x` and `y` from the same `bb-dot-x/y` (6450-6475): one 22x22 container with one `animate x, y`.
-- Three StartBars with the same seven bindings (5744, 6059, 6235).
-- AppBar: an inner Rectangle repaints the outer's colour (5380-5384); two `if root.nav-page == 2` blocks (5438, 5445); the sync state an int decoded by three `if`s (5407-5435). NavigationBar items set `selected-icon` equal to `icon` (5526, 5531, 5536), which the library already falls back to.
-- `value-text: ""` repeats DurationRow's default seven times (8715-8882); `root.height < 560px` six times on the running page (6290-6366); "Converting… {}%" twice (9089, 9109).
-- Recovery's Wipe sets `modal = none` and at once `recovery-wipe-confirm` (9346-9347). `interval-bell-delete` is the only delete confirm that closes in Slint and passes a Slint-held uuid (6223, 9190-9192).
-- The interval-bell row's 52x32 Switch box (6198-6213) is a fourth copy of #453's header.
-- BoxedList's doc says it draws dividers (2305-2321); callers write 32 here, the conditional ones repeating their row's condition (5694, 5801, 5871, 5890, 7418).
-- Stale comments: "an `if` child inside BoxedList doesn't re-render, so `if` can't be used" (5260-5269, 6881-6884), while 5688, 5694, 5793, 5812, 5880 and 7418-7422 do exactly that; phase notes for shipped work (5138-5140, 5345-5349 and 5493-5495 "Running / Done / Labels", 6073-6074, 6825-6826, 6982-6983, 7303-7305, 7630, 7735); "1000x100 viewbox" (7463) against 7512; the 28-line snackbar comment (5463-5490) 3500 lines from its element (8959).
-
 ### Slice 18: across apps, logic in both shells that belongs in core (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high, asked for places where the apps decide the same thing differently); every item re-checked against the code. `gtk` is `meditate-gtk/src/`, `android` is `meditate-android/src/`. Only items earlier slices didn't have, or a deeper form of one. Ordered by gain.
@@ -731,5 +585,5 @@ So these aren't proposed again:
 - Moving the whole sync account Save/Test into core: the keychains are per app.
 - Moving the Log edit build into core: low value; reconsider when fixing #5/#6.
 - Splitting `ui.rs` per screen or the big core files: cosmetic.
-- A `Divider` component, a page stack model, caching JNI classes, moving the CAN_DUCK policy to Rust, a typed `SettingKey` enum, a core pending-Undo queue.
+- A `Divider` component, moving the CAN_DUCK policy to Rust, a typed `SettingKey` enum, a core pending-Undo queue. (A page stack came with page-stack and cached JNI classes with android-bridges, both 2026-12-05.)
 - Back on the Done screen discarding the session (decided behaviour).
