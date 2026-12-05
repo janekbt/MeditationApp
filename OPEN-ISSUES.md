@@ -18,7 +18,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #497 | what the user typed or saved goes missing |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
-| [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #547, #551 | the user thinks it worked |
+| [ ] | FF. Failures nobody sees: Android | #409, #551 | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
@@ -110,7 +110,7 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 - `seeds.rs:92-101` doesn't ignore a duplicate name, unlike labels and presets (74-78, 127-131). If the seed runs on a database that already has a user pattern called "Pulse" (an upgrade from before the seed existed), the seed fails at startup. Not reproduced.
 
 ### #344 The database-open error points to a place the user can't reach
-- Same on Android: #425.
+- Android shows the reason with a Diagnostics button on its failure page.
 - Where: `application.rs:258-264` says "Check the diagnostics log in About → Troubleshooting", but the error window has no menu and no way to About.
 - Fix: a button that opens the diagnostics (or the About dialog) on that page.
 
@@ -139,11 +139,11 @@ With #302:
 
 With #379:
 
-#### #382 Recovery and label-conflict failures only reach the log
-- Android side: #426, #427. Same class: #489.
-- Where: `recovery_dialog.rs:66-83` (Push My Data) and `117-140` (Wipe Local) log a failed prepare or a missing DB; `labels.rs:483` logs a failed Keep Both, then marks the conflict decided.
-- Scenario: remote data lost, the user taps Push My Data while the write fails: no toast, no sync, the warning stays and the user thinks recovery ran. Keep Both failing: the same conflict dialog comes back with no word why.
-- Fix: `write_ok` (log and toast) in one `run_recovery` (#379); don't mark the conflict decided on failure.
+#### #382 Recovery failures only reach the log
+- Same class: #489.
+- Where: `recovery_dialog.rs:66-83` (Push My Data) and `117-140` (Wipe Local) log a failed prepare or a missing DB.
+- Scenario: remote data lost, the user taps Push My Data while the write fails: no toast, no sync, the warning stays and the user thinks recovery ran.
+- Fix: `write_ok` (log and toast) in one `run_recovery` (#379).
 
 With #312:
 
@@ -151,13 +151,6 @@ With #312:
 - Where: `timer/imp.rs:2863-2870` (`write_in_progress_snapshot`) and `2880-2887` (`clear_in_progress_snapshot`).
 - Scenario: the disk is full or the database locked; the session runs with no crash protection and nothing says so, so a crash loses it. A failed clear leaves a phantom session for the next start (the comment admits it). Android the same (`ui.rs:3101`).
 - Fix: tell the user once per session that recovery is off, and show a failed clear like any failed save.
-
-With #338 (one core `retry_now()` for "Sync Now" in both apps):
-
-#### #340 "Sync Now" drops a failed write without a word (Android)
-- Same class on Android: #427. GTK fixed in sync-after-real-writes (says "Save failed").
-- Where: Android `ui.rs:9734` (`let _ =`).
-- Scenario: the write fails (locked or full database); the sync runs and the popover keeps saying "Some files weren't synced" with nothing saying why. Fix: show "Save failed" as GTK does, or a core `retry_now()` (#338).
 
 ### P15. Core speed and smaller ones
 
@@ -195,33 +188,11 @@ The Android half of EE.
 - Scenario: one file in the Local Folder loses its read permission, or has a name in another encoding: it leaves both views, a starred one shows "not found", and a tapped refresh says "Folder refreshed".
 - Fix: keep such a file as it was and count it with the files that couldn't be read, as #534 does for folders.
 
-- Seen in change one-name-dialog's review (2026-11-11), there before it: the name dialog's import arm (`name_dialog_confirm`, android `ui.rs`) returns silently when the picked source, the Android app handle or its data path is missing. Each needs a message, as the conversion failure has.
-
-### #547 A damaged database floods the diagnostics log
-- Where: android `ui.rs` `names_read` logs "bells.names failed" for every bell and pattern row it renders. Found on the emulator in change startup (2026-12-04); there before it.
-- Scenario: a database file with a damaged page. Thousands of identical lines within seconds; the log keeps only its tail, so the startup lines and the damage itself are gone when the user sends it.
-- Fix: log a failed name read once per kind until a read succeeds again, as the notice already does (`NAMES_SAYING`).
 
 ### #409 A widget tap that can't start says nothing
 - Where: a deleted or not-yet-synced preset only logs "deep-link preset gone" (979), a mode mismatch logs "deep-link ignored"; a starred Local Folder file whose length isn't read yet selects the file and never starts (1058-1066: `ready` is false, and `poll_local_folder` 1571-1586 doesn't start when the length arrives).
 - Scenario: tap a widget row for a preset deleted on the other device, or a fresh local file: the app opens on Setup, nothing runs, no message. The starred-file "not found" path (1050) does tell.
 - Fix: a snackbar for each; start once the length arrives when the tap asked for it.
-
-### #411 Tapping a Local Folder file can say "Save failed" for a read
-- `select_local_file` (1401) runs the lookup through `local_save`, so a read error shows "Save failed" and marks a running folder refresh as failed. Fix: a read path with its own message.
-
-### #425 After a failed database open, Preferences, About and Diagnostics can't be opened
-- Where: `on_preferences_tap` returns at `lock_db()` = `None` (9036, 9057); the open failure itself only reaches the log (10570-10580).
-- Scenario: a corrupt file or failed migration: the user taps Preferences to read or share the log and nothing happens, with no word why. Same class as #344 (GTK).
-- Fix: say on screen that the database didn't open, and open Preferences without it.
-
-### #426 "Keep both" on a label conflict that fails to save brings the same dialog back, with no message
-- `dismiss_label_conflict` failing only logs (8396-8411), then `check_label_conflicts` shows the same conflict again; with no database the slot is already taken and nothing is said. The Android side of #382.
-
-### #427 Recovery, the daily goal and Sync Now fail silently
-- Where: the Push My Data and Wipe Local prepare steps (9213-9232, 9253-9286), the daily goal write (9347-9356) and `let _ = clear_refused_uploads` (9734) only log.
-- Scenario: the user confirms Wipe Local twice, the prepare fails: the dialog closes, no sync starts, nothing says the data wasn't reset. A failed goal write leaves Preferences showing the new goal while Stats uses the old one. Same class as #382 and #340.
-- Fix: `write_ok`/`setting_saved` for each.
 
 ## GG. Android Edit Session
 

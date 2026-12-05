@@ -1185,6 +1185,13 @@ component SwitchRow inherits ListRow {
 
     // Greyed out like DurationRow.
     property <float> dim: root.enabled ? 1.0 : MaterialPalette.disable-opacity;
+    // Material's Switch reports every change, the app's own too: it moves
+    // this copy, and only a tap (a value `checked` doesn't have yet) is
+    // passed on (and only on a row that takes taps: an accessibility
+    // action reaches a disabled Switch too). Copied back after it, so a
+    // reload inside the handler shows.
+    property <bool> shown: root.checked;
+    changed checked => { root.shown = root.checked; }
 
     RowText {
         title: root.title;
@@ -1203,9 +1210,17 @@ component SwitchRow inherits ListRow {
                 min-width: 52px;
                 min-height: 32px;
                 accessible-label: root.title;
-                checked <=> root.checked;
+                checked <=> root.shown;
                 enabled: root.enabled;
-                checked-state-changed(value) => { root.toggled(value); }
+                checked-state-changed(value) => {
+                    if value != root.checked {
+                        if root.enabled {
+                            root.checked = value;
+                            root.toggled(value);
+                        }
+                        root.shown = root.checked;
+                    }
+                }
             }
         }
     }
@@ -5386,7 +5401,7 @@ export component MainWindow inherits Window {
                             tapped => { root.interval-bell-edit(item.uuid); }
                             title: item.title;
                             subtitle: item.sound;
-                            checked: item.enabled;
+                            checked <=> item.enabled;
                             enabled: item.sensitive;
                             toggled(value) => { root.interval-bell-toggled(item.uuid, value); }
 

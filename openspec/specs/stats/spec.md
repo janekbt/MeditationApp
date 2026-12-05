@@ -30,12 +30,17 @@ Stats SHALL show the new day as today within a few seconds of midnight, or of wa
 - **MANUAL** needs a real clock change and a screen
 
 ### Requirement: A daily goal that fails to save says so
-A failed save of the daily goal on the laptop SHALL show "Save failed".
+A failed save of the daily goal SHALL show "Save failed" in both apps; on the phone the shown goal springs back to the stored one.
 
 #### Scenario: Goal changed during a sync
 - **WHEN** the user changes the daily goal and the write fails
 - **THEN** "Save failed" shows
 - **TEST** `meditate-gtk/src/db/mod.rs::no_write_result_is_dropped`
+
+#### Scenario: Goal changed on the phone
+- **WHEN** the user changes the daily goal on the phone and the write fails or the database can't be reached
+- **THEN** "Save failed" shows and Preferences shows the stored goal again; when the goal can't be read either, "Database unavailable" says so and the shown goal stays
+- **TEST** `meditate-android/src/app.rs::a_failed_goal_save_says_so`
 
 ### Requirement: Minutes on Stats round to the nearest minute, like the Log
 Every Stats figure that turns seconds into minutes SHALL round to the nearest minute, as the Log does.

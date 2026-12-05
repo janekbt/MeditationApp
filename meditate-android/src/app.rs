@@ -1227,9 +1227,9 @@ mod log_feed_tests {
         let changes: Vec<usize> = lib.match_indices("refresh_after_label_change(&ui, mode);").map(|(i, _)| i).collect();
         assert_eq!(changes.len(), 3);
         for at in changes {
-            assert!(lib[at..at + 200].contains("reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);"));
+            assert!(lib[at..at + 200].contains("reset_log_feed(&ui);"));
         }
-        assert!(fn_body("fn refresh_after_pull(").contains("if refresh.log {\n        reset_log_feed(ui, loaded, pending);"));
+        assert!(fn_body("fn refresh_after_pull(").contains("if refresh.log {\n        reset_log_feed(ui);"));
     }
 
     #[test]
@@ -1253,7 +1253,7 @@ mod log_feed_tests {
             assert!(fn_body(sig).contains("LOG_MORE.set(more);"), "{sig}");
         }
         // A failed read is an empty page: no rows of another filter stay.
-        assert!(fn_body("fn reload_log_feed(").contains("load_log_page(0, rows, filter);\n    *loaded.borrow_mut() = rows;"));
+        assert!(fn_body("fn reload_log_feed(").contains("load_log_page(0, rows, filter);\n    LOG_LOADED.set(rows);"));
     }
 
     #[test]
@@ -1752,10 +1752,7 @@ mod tests {
         let load = &lib[lib.find("fn load_lead_in(ui: &MainWindow) {").unwrap()..];
         let load = &load[..load.find("\n}\n").unwrap()];
         assert!(load.contains("ui.set_prefs_lead_in_on(") && load.contains("ui.set_prefs_lead_in_hundredths("));
-        // On open, and again after a failed save (reload_setup).
-        assert!(lib.contains("ui.set_prefs_bells_as_alarm(bells_as_alarm());\n                load_lead_in(&ui);"));
-        let reload = &lib[lib.find("fn reload_setup(").unwrap()..];
-        assert!(reload[..reload.find("\n}\n").unwrap()].contains("load_lead_in(ui);"));
+        assert!(prefs_load(&lib).contains("load_lead_in(ui);"));
         assert!(lib.contains("meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_KEY,"));
         assert!(lib.contains("&meditate_core::settings_keys::lead_in_ms(f64::from(hundredths) / 100.0).to_string(),"));
         assert!(lib.contains("play_volume_preview(&ui, VolumeSlot::LeadInTest, meditate_core::seeds::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default());"));
@@ -1793,8 +1790,7 @@ mod tests {
         assert!(lib.contains("ui.set_prefs_bells_as_alarm(bells_as_alarm());"));
         assert!(lib.contains("ui.on_bells_as_alarm_toggled("));
         // A failed save shows the stored value again, like the accent.
-        let reload = &lib[lib.find("fn reload_setup(").unwrap()..];
-        assert!(reload[..reload.find("\n}\n").unwrap()].contains("ui.set_prefs_bells_as_alarm("));
+        assert!(prefs_load(&lib).contains("ui.set_prefs_bells_as_alarm("));
         assert!(lib.contains("meditate_core::settings_keys::BELLS_AS_ALARM_KEY,\n                meditate_core::settings_keys::format_bool(v),"));
     }
 
@@ -1930,7 +1926,7 @@ mod tests {
         let bell = body("ui.on_interval_editor_save(");
         assert!(bell.contains("write_ok("), "interval bell save reports");
         assert!(bell.contains("let original = editing_ib.borrow().clone();"), "the bell edit survives a failure");
-        assert!(body("ui.on_delete_label_confirm(").contains("show_notice("), "label delete reports");
+        assert!(body("ui.on_delete_label_confirm(").contains("delete_ok("), "label delete reports");
         // Label create and rename report in the name dialog (#410).
         let name = body("ui.on_name_dialog_confirm(");
         for target in ["NameTarget::LabelCreate => {", "NameTarget::LabelRename(id) => {"] {
@@ -2130,8 +2126,8 @@ mod tests {
         assert!(slint.contains("fill: item.selected ? MaterialPalette.secondary-container : transparent;"));
         assert!(slint.contains("color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface;"));
         assert!(slint.contains("checkable: true;\n                            selected: item.selected;"));
-        let starred = &lib[lib.find("fn list_starred_presets_for_mode(").unwrap()..];
-        assert!(starred[..starred.find("\n}\n").unwrap()].contains("meditate_core::preset_config::active_presets(&db, mode, &starred)"));
+        let starred = &lib[lib.find("fn preset_items(").unwrap()..];
+        assert!(starred[..starred.find("\n}\n").unwrap()].contains("PresetList::Setup => meditate_core::preset_config::active_presets(db, mode, &presets),"));
         let watch = lib.find("if local_watch.as_mut().is_some_and(|w| w.take_new()) {").unwrap();
         assert!(lib[watch..watch + 300].contains("refresh_preset_list(&ui, current_mode.get());"));
     }
@@ -2488,9 +2484,11 @@ mod tests {
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(!lib.contains("does not consult the keychain"));
         assert!(!lib.contains("does not validate URL scheme"));
-        assert_eq!(lib.matches(".invoke_url_must_be_https()").count(), 2);
-        assert_eq!(lib.matches(".invoke_enter_a_password()").count(), 2);
-        assert_eq!(lib.matches(".invoke_keystore_read_failed()").count(), 2);
+        let text = &lib[lib.find("fn sync_settings_error_text(").unwrap()..];
+        for e in ["E::InsecureUrl => tr.invoke_url_must_be_https()", "E::NoPassword => tr.invoke_enter_a_password()", "E::KeyringFailed => tr.invoke_keystore_read_failed()"] {
+            assert!(text.contains(e), "{e}");
+        }
+        assert_eq!(lib.matches("sync_settings_error_text(&ui, e)").count(), 2, "Save and Test");
     }
 
     /// Save and Test left the keyboard up over their messages, and the
@@ -2604,7 +2602,7 @@ mod tests {
         ] {
             assert!(body.contains(step), "{step}");
         }
-        for end in ["|s| s.stop(now_since_epoch())", "|s| s.save_end(now_since_epoch())", "|s| s.add_overtime(now_since_epoch())"] {
+        for end in ["|s| s.stop(meditate_core::time::boot_time_now())", "|s| s.save_end(meditate_core::time::boot_time_now())", "|s| s.add_overtime(meditate_core::time::boot_time_now())"] {
             assert!(code.contains(&format!("apply(&ui, &state, {end})")), "{end} goes through apply");
         }
     }
@@ -3027,9 +3025,9 @@ mod tests {
 
         assert!(guided.contains("call::<()>(app, &kotlin::START_IMPORT, &args).is_some()"), "start_import reports a failure");
         let confirm = &lib[lib.find("ui.on_name_dialog_confirm(").unwrap()..];
-        let start = &confirm[confirm.find("if !guided::start_import(").expect("checks the start")..];
-        assert!(start[..400].contains("set_name_dialog_busy(false)"), "no endless spinner");
-        assert!(start[..400].contains("invoke_import_failed()"), "and the user hears why");
+        let start = &confirm[confirm.find("guided::start_import(").expect("checks the start")..];
+        assert!(start[..1200].contains("set_name_dialog_busy(false)"), "no endless spinner");
+        assert!(start[..1200].contains("invoke_import_failed()"), "and the user hears why");
     }
 
     #[test]
@@ -3046,7 +3044,7 @@ mod tests {
         };
         assert!(body("fn snapshot_setup_json(").contains("PresetTiming::box_breath_from_db("));
         let write = body("fn write_breathing(");
-        assert!(write.contains("RELOADING.get()") && write.contains("settings_keys::edit_breathing("));
+        assert!(write.contains("settings_keys::edit_breathing("));
         assert!(write.contains("setting_saved("), "a failed read or write says so");
         assert!(!code.contains("settings_keys::set_breathing("), "no write from the screen's copy");
         for handler in ["ui.on_bb_adjust(", "ui.on_duration_set("] {
@@ -3083,9 +3081,9 @@ mod tests {
         let at = code.find("fn load_setup_for_mode(").expect("one loader");
         let loader = &code[at..at + code[at..].find("\n}\n").unwrap()];
         for setter in [
-            "set_stopwatch_on(read_stopwatch_for_mode",
-            "set_keep_awake_on(read_keep_awake_for_mode",
-            "set_cues_mode(chip_index(&SIGNAL_CHIPS, read_signal_mode_for_mode",
+            "set_stopwatch_on(db.is_some_and(|db| meditate_core::bells::display_mode_from_db(db, mode).is_stopwatch()))",
+            "set_keep_awake_on(db.is_some_and(|db| meditate_core::settings_keys::keep_screen_awake_from_db(db, mode)))",
+            "set_cues_mode(chip_index(&SIGNAL_CHIPS, db.map_or(meditate_core::SignalMode::Both, |db| meditate_core::bells::signal_mode_override_from_db(db, mode))))",
             "let (pattern, breathing_secs) = read_breathing();",
             "timer_session_secs.set(read_timer_session_secs())",
         ] {
@@ -3403,11 +3401,6 @@ mod tests {
 
         let sw = code.find("ui.on_stopwatch_toggled(").unwrap();
         assert!(code[sw..sw + 600].contains("refresh_bell_rows(&ui)"), "flipping Stopwatch refreshes both");
-
-        let eb = code.find("ui.on_end_bell_toggled(").unwrap();
-        let eb = &code[eb..eb + 900];
-        let guard = eb.find("end_bell_row_sensitive(").expect("ignores the greyed row");
-        assert!(guard < eb.find("write_slot(").unwrap(), "before the write");
 
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         assert_eq!(slint.matches("enabled: root.end-bell-sensitive;").count(), 1, "the one End Bell row, shared by all modes");
@@ -3938,7 +3931,7 @@ mod tests {
         assert_eq!(lib.matches("guided_follows_pause(app, &").count(), 1);
         let at = lib.find("PlayerAction::FocusLoss => {").unwrap();
         let branch = &lib[at..at + 600];
-        assert!(branch.contains("apply(&ui, &state, |s| s.pause_or_resume(now_since_epoch()));"), "focus loss takes the Pause button's path");
+        assert!(branch.contains("apply(&ui, &state, |s| s.pause_or_resume(meditate_core::time::boot_time_now()));"), "focus loss takes the Pause button's path");
         let apply = &lib[lib.find("fn apply(").unwrap()..];
         let edge = &apply[apply.find("was_paused != is_paused").unwrap()..];
         assert!(edge[..400].contains("guided_follows_pause(app, &s);"));
@@ -3952,11 +3945,12 @@ mod tests {
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         let at = slint.find("root.interval-bell-toggled(item.uuid, value);").unwrap();
         let row = &slint[slint[..at].rfind("ib-row := SwitchRow {").expect("the shared switch row")..at];
-        assert!(row.contains("checked: item.enabled;") && row.contains("enabled: item.sensitive;"));
+        assert!(row.contains("checked <=> item.enabled;") && row.contains("enabled: item.sensitive;"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let at = lib.find("fn populate_interval_bells(").unwrap();
         let body = &lib[at..at + lib[at..].find("\n}\n").unwrap()];
         assert!(body.contains("meditate_core::bells::bell_row_switch_state("));
+        assert!(body.contains("app::put_rows(") && !body.contains("VecModel"), "a tapped switch stays: rows change in place");
         let at = lib.find("ui.on_interval_bell_toggled(").unwrap();
         let handler = &lib[at..at + lib[at..].find("\n        });").unwrap()];
         assert!(handler.contains("db.set_interval_bell_enabled(uuid.as_str(), on)"));
@@ -4153,8 +4147,7 @@ mod tests {
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(lib.contains("meditate_core::format::log_edit_duration_secs("));
         assert!(!lib.contains("(hours * 3600 + mins * 60).max(0)"));
-        assert!(lib.contains("ui.set_edit_original_secs(0);"));
-        assert!(lib.contains("ui.set_edit_original_secs(session.duration_secs as i32);"));
+        assert!(lib.contains("let secs = session.map_or(0, |s| s.duration_secs as i64);\n    ui.set_edit_original_secs(secs as i32);"), "0 when adding");
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         assert!(slint.contains("action-enabled: root.edit-can-save(root.edit-original-secs,"), "Save's gate too (#469)");
     }
@@ -4166,11 +4159,11 @@ mod tests {
         // was silently dropped. The row is captured on open.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        assert!(lib.contains("*editing_session.borrow_mut() = Some((id, session.clone()));"));
+        assert!(lib.contains("*editing_session.borrow_mut() = Some((id, session));"));
         let at = lib.find("ui.on_edit_save_tap(").unwrap();
         let save = &lib[at..at + lib[at..].find("close_page(&ui, Page::EditSession);").unwrap()];
         assert!(save.contains("Some((id, mut session)) => {"));
-        assert!(!save.contains("loaded_log_sessions\n"), "no second lookup");
+        assert!(!save.contains("LOG_LOADED"), "no second lookup");
         assert!(!save.contains(".find(|(id_, _)| *id_ == id)"));
     }
 
@@ -4562,7 +4555,7 @@ mod tests {
         let then = &tick[ask..ask + 400];
         assert!(then.contains("refresh_stats(&ui);"));
         // Only the headers changed: keep the loaded pages and the scroll.
-        assert!(then.contains("render_log_feed(&ui, &loaded_log_sessions_tick, &pending_deletes_tick);"));
+        assert!(then.contains("render_log_feed(&ui);"));
         assert!(!then[..then.find("render_log_feed").unwrap()].contains("reset_log_feed"));
     }
 
@@ -5280,7 +5273,7 @@ mod tests {
         let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let at = ui.find("app::Event::SessionTap(tap) => Some(*tap),").expect("the tick takes taps");
         let body = &ui[at..at + 1400];
-        let gesture = body.find("app::session_tap(&state.borrow(), ui.get_note_text().is_empty(), now_since_epoch(), tap)").expect("every tap goes through session_tap");
+        let gesture = body.find("app::session_tap(&state.borrow(), ui.get_note_text().is_empty(), meditate_core::time::boot_time_now(), tap)").expect("every tap goes through session_tap");
         let invoke = body.find("ui.invoke_end_button_tap(end_kind(button))").unwrap();
         assert!(gesture < invoke, "the page's own button");
         // After the button: a Save stops every signal still playing
@@ -5387,13 +5380,10 @@ mod tests {
         assert!(group.contains("checked <=> root.prefs-void-controls;"));
         assert!(group.contains("toggled(value) => { root.void-controls-toggled(value); }"));
         let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        // On open, and again after a failed save (reload_setup).
-        assert_eq!(ui.matches("load_lead_in(&ui);\n                ui.set_prefs_void_controls(void_controls());").count(), 1);
-        let reload = &ui[ui.find("fn reload_setup(").unwrap()..];
-        assert!(reload[..reload.find("\n}\n").unwrap()].contains("ui.set_prefs_void_controls(void_controls());"));
+        assert!(prefs_load(&ui).contains("ui.set_prefs_void_controls(void_controls());"));
         let toggle = &ui[ui.find("ui.on_void_controls_toggled(").unwrap()..];
         assert!(toggle[..400].contains("meditate_core::settings_keys::VOID_CONTROLS_KEY"));
-        assert!(toggle[..400].contains("write_global_setting(&ui,"));
+        assert!(toggle[..400].contains("write_setting(&ui,"));
     }
 
     #[test]
@@ -5425,7 +5415,7 @@ mod tests {
         let tap = handler(&code, "end_button_tap");
         for (button, does) in [
             ("EndKind::Save", "ui.invoke_save_tap()"),
-            ("EndKind::Add", "s.add_overtime(now_since_epoch())"),
+            ("EndKind::Add", "s.add_overtime(meditate_core::time::boot_time_now())"),
         ] {
             let at = tap.find(button).unwrap_or_else(|| panic!("{button}"));
             assert!(tap[at..].contains(does), "{button}");
@@ -5461,7 +5451,7 @@ mod tests {
         let code = ui_code();
         let at = code.find("let discard = Rc::new(move || {").unwrap();
         let discard = &code[at..at + code[at..].find("\n        });").unwrap()];
-        let stop = discard.find("apply(&ui, &state, |s| s.stop(now_since_epoch()));").expect("a running session is ended first");
+        let stop = discard.find("apply(&ui, &state, |s| s.stop(meditate_core::time::boot_time_now()));").expect("a running session is ended first");
         assert!(discard[..stop].contains("is_active()"));
         assert!(stop < discard.find("clear_session_in_progress_snapshot(&state.borrow());").unwrap());
         assert!(!discard.contains("finalize_session("), "nothing is saved");
@@ -5489,7 +5479,7 @@ mod tests {
         let code = ui_code();
         // The tick and the file's end both go through apply, which
         // saves and releases the service and the track on every end.
-        assert!(code.contains("apply(&ui, &state, |s| s.tick(now));") && code.contains("apply(&ui, &state, |s| s.enter_overtime(now_since_epoch()));"));
+        assert!(code.contains("apply(&ui, &state, |s| s.tick(now));") && code.contains("apply(&ui, &state, |s| s.enter_overtime(meditate_core::time::boot_time_now()));"));
         let apply = &code[code.find("fn apply(").unwrap()..];
         let apply = &apply[..apply.find("\n}\n").unwrap()];
         let end = apply.find("if was_active && !is_active {").unwrap();
@@ -5520,7 +5510,7 @@ mod tests {
         assert!(!slint.contains("if root.guided-mode || !root.stopwatch-on : SwitchRow"));
         let row = &slint[slint.find("title: @tr(\"Auto-Finish\");").unwrap()..];
         assert!(row[..300].contains("enabled: root.guided-mode || !root.stopwatch-on;"));
-        assert!(code.contains("auto_finish_key_for_mode(mode)"));
+        assert!(code.contains("auto_finish_key_for_mode(current_mode.get())"));
     }
 
     fn slint_code() -> String {
@@ -6207,6 +6197,14 @@ mod tests {
         lib.split("#[cfg(test)]\nmod tests").next().unwrap().to_string()
     }
 
+    /// `load_prefs`, which fills Preferences on open and again after a
+    /// failed save (`reload_setup`).
+    fn prefs_load(lib: &str) -> &str {
+        assert!(ui_fn(lib, "fn reload_setup(").contains("load_prefs(ui);"));
+        assert!(handler(lib, "preferences_tap").contains("load_prefs(&ui);"));
+        ui_fn(lib, "fn load_prefs(")
+    }
+
     /// A top-level function's body in `ui.rs`.
     fn ui_fn<'a>(code: &'a str, sig: &str) -> &'a str {
         let at = code.find(sig).unwrap_or_else(|| panic!("missing {sig}"));
@@ -6284,7 +6282,7 @@ mod tests {
     fn a_failed_stats_read_says_so_and_keeps_the_page() {
         let code = ui_code();
         let read = ui_fn(&code, "fn stats_read<");
-        assert!(read.contains("say_unreadable(ui, ui.global::<Tr>().invoke_stats_unreadable(), &STATS_SAYING, stats_still_unreadable)"), "its own guard: a waiting names notice doesn't swallow it");
+        assert!(read.contains("say_unreadable(ui, ui.global::<Tr>().invoke_stats_unreadable(), stats_still_unreadable)"), "{read}");
         assert!(read.contains("ui.get_nav_page() == 1"), "only while Stats shows");
         let refresh = ui_fn(&code, "fn refresh_stats(");
         assert!(refresh.contains("if let Some(page) = stats_read(ui, |db, now| stats_page(db, now, shown))"), "{refresh}");
@@ -6293,9 +6291,8 @@ mod tests {
         let chart = ui_fn(&code, "fn refresh_chart(");
         assert!(chart.contains("None => if let Some(shown) = SHOWN_PERIOD.get()"), "the toggle goes back to a period the bars showed");
         let due = ui_fn(&code, "fn stats_still_unreadable(");
-        let freed = due.find("STATS_SAYING.set(false);").unwrap();
         let left = due.find("ui.get_nav_page() != 1").expect("not after leaving Stats");
-        assert!(freed < left && left < due.find("show_stats(ui, page, shown);").unwrap(), "{due}");
+        assert!(left < due.find("show_stats(ui, page, shown);").unwrap(), "{due}");
     }
 
     #[test]
@@ -6305,19 +6302,133 @@ mod tests {
         let code = ui_code();
         let say = ui_fn(&code, "fn say_unreadable(");
         assert!(say.contains("ui.get_snackbar_text() == text"), "not again while it shows");
-        assert!(say.contains("saying.replace(true)"), "one at a time, per kind");
         assert!(say.contains("show_notice_when_free(text, Duration::ZERO, 4, due)"), "waits for a free snackbar");
+        // One at a time per text: a text already waiting isn't queued again.
+        let queue = ui_fn(&code, "fn show_notice_when_free(");
+        assert!(queue.contains("QUEUED_NOTICES.with_borrow(|q| q.contains(&text))"), "{queue}");
+        assert!(ui_fn(&code, "fn wait_until_free(").matches("QUEUED_NOTICES.with_borrow_mut(|q| q.retain(|t| *t != text))").count() == 1, "leaves the queue when due or dropped");
         let due = ui_fn(&code, "fn names_still_unreadable(");
-        let freed = due.find("NAMES_SAYING.set(false);").expect("free again once due, not on a timer");
-        let healed = due.find("refresh_bell_rows(ui);").expect("readable again: the names, not a false alarm");
-        assert!(freed < healed && due.contains("!readable"));
+        assert!(due.contains("refresh_bell_rows(ui);") && due.contains("!readable"), "readable again: the names, not a false alarm");
         assert!(ui_fn(&code, "fn name_or_unreadable(").contains("names_read(ui, read)"));
-        assert!(ui_fn(&code, "fn names_read<").contains("say_unreadable(ui, ui.global::<Tr>().invoke_names_unreadable(), &NAMES_SAYING, names_still_unreadable)"));
+        let names = ui_fn(&code, "fn names_read<");
+        let starts = names.find("if say_unreadable(ui, ui.global::<Tr>().invoke_names_unreadable(), names_still_unreadable) {").expect("{names}");
+        assert!(names[starts..].contains("meditate_core::log(\"bells.names\""), "#547: logged once, when the notice starts");
+        assert_eq!(names.matches("meditate_core::log(").count(), 1, "not per row");
+        assert!(say.contains("-> bool"), "says whether it started");
         for f in ["fn refresh_bell_rows(", "fn populate_interval_bells(", "fn refresh_boxbreath_cues(", "fn bell_sound_name(", "fn pattern_name("] {
             let body = ui_fn(&code, f);
             assert!(!body.contains("list_bell_sounds().unwrap_or_default()"), "{f} turns a failed read into Missing");
             assert!(body.contains("name_or_unreadable(") || body.contains("names_read("), "{f}");
         }
+    }
+
+    #[test]
+    fn a_local_file_read_that_fails_says_so() {
+        // #411: a read is no write: no "Save failed", no failed refresh.
+        let code = ui_code();
+        let select = ui_fn(&code, "fn select_local_file(");
+        assert!(!select.contains("local_save(") && !select.contains("write_failed"), "{select}");
+        assert!(select.contains("db_read(ui, "), "a read: \"Database unavailable\"");
+        let read = ui_fn(&code, "fn db_read<");
+        assert!(read.contains("say_unreadable(ui, ui.global::<Tr>().invoke_db_unavailable()"), "never over a recovered session's Undo");
+        assert!(ui_fn(&code, "fn say_unreadable(").contains("show_notice_when_free("));
+    }
+
+    #[test]
+    fn a_failed_read_says_so_and_changes_nothing() {
+        // A read that fails said nothing: a tapped label, file, bell or
+        // pattern did nothing, the interval bells emptied, the edit label
+        // was cleared, and a sprung-back goal showed the default.
+        let code = ui_code();
+        let read = ui_fn(&code, "fn db_read<");
+        assert!(read.contains("meditate_core::log(") && read.contains("invoke_db_unavailable()"), "{read}");
+        let select = ui_fn(&code, "fn select_local_file(");
+        assert!(select.contains("db_read(ui, \"guided.local\", |db| meditate_core::db::find_local_file_from_db(db, id))"), "{select}");
+        let gone = select.find("let Some(pick) = found.and_then(").expect("a row gone since the list");
+        assert!(select[gone..gone + 300].contains("invoke_file_not_found()"), "says it is gone");
+        assert!(ui_fn(&code, "fn find_label(").contains("db_read(ui, "));
+        let users = ui_fn(&code, "fn refresh_label_users(");
+        assert!(users.contains("Some(None) => {") && users.contains("None => {}"), "only a label that is gone is cleared: {users}");
+        let bells = ui_fn(&code, "fn populate_interval_bells(");
+        let listed = bells.find("let Some((bells, limits, sounds, summary)) = read else { return; };").expect("an unread list keeps its rows");
+        assert!(bells.contains("db_read(ui, \"bells.interval\"") && listed < bells.find("put_rows(").unwrap());
+        assert!(handler(&code, "interval_bell_edit").contains("db_read(&ui, \"bells.interval\", |db| db.list_interval_bells())"));
+        assert!(handler(&code, "pattern_edit").contains("db_read(&ui, \"vibration.edit\", |db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(db, uuid.as_str()))"));
+        assert!(ui_fn(&code, "fn load_prefs(").contains("if let Some(goal) = db_read(ui, \"goal.read\", meditate_core::goal::daily_goal_mins_from_db)"), "an unread goal says so and is left as shown");
+        assert!(handler(&code, "preferences_tap").contains("db_read(&ui, \"sync.account\", meditate_core::sync::settings::nextcloud_account_from_db)"), "an unread account is no empty account");
+        // One notice at a time, logged with it, as the names (#547).
+        assert!(read.contains("if say_unreadable(ui, ui.global::<Tr>().invoke_db_unavailable(), |_| true) {"), "{read}");
+        assert!(read.contains("_ => \"no database\".to_string()"), "the log says what failed");
+        // Switching an Edit Session label on with an unread list says so.
+        assert!(ui_fn(&code, "fn first_label(").contains("db_read(ui, \"labels.first\""));
+        assert!(ui_fn(&code, "fn check_label_conflicts(").contains("db_read(ui, \"label.conflict\""));
+        // A label gone since the Log loaded opens off, so Save can work.
+        let edit = ui_fn(&code, "fn open_edit_session(");
+        assert!(edit.contains("Some((id, Some(Some(label)))) => (id, label.name),") && edit.contains("Some((_, Some(None))) | None => (0, String::new()),"), "{edit}");
+        // Unread presets keep the rows shown and say so.
+        let presets = ui_fn(&code, "fn preset_items(");
+        assert!(presets.contains("-> Option<Vec<PresetItem>>") && presets.contains("db_read(ui, \"presets.list\""), "{presets}");
+        assert!(ui_fn(&code, "fn refresh_preset_list(").contains("if let Some(rows) = preset_items(ui, mode, PresetList::Setup) {"));
+        // A gone file waits for a free snackbar: it must not end an Undo.
+        assert!(select.contains("show_notice_when_free(ui.global::<Tr>().invoke_file_not_found()"), "{select}");
+        // Renaming a label a sync just deleted opens nothing.
+        assert!(handler(&code, "rename_label_tap").contains("let Some(Some(label)) = find_label(&ui, i64::from(id)) else { return; };"));
+        // The Local Folder page stays open when nothing was selected.
+        let tap = handler(&code, "local_row_tap");
+        assert!(tap.contains("if select_local_file(&ui, &guided_sel, id) {\n                    close_page(&ui, Page::Local);"), "{tap}");
+        // A failed toggle puts the switch back even when the list can't be read again.
+        let toggle = handler(&code, "interval_bell_toggled");
+        let back = toggle.find("if !write_ok(&ui, \"interval_bell.toggle\"").expect("{toggle}");
+        assert!(toggle[back..].contains("enabled: !on"), "{toggle}");
+    }
+
+    #[test]
+    fn a_failed_setup_read_shows_the_defaults() {
+        // Without the database, the reload after a failed save put no
+        // value back: the switch kept the unsaved one.
+        let code = ui_code();
+        let loader = ui_fn(&code, "fn load_setup_for_mode(");
+        assert!(loader.contains("db.map_or(meditate_core::SignalMode::Both, |db| meditate_core::bells::signal_mode_override_from_db(db, mode))"), "{loader}");
+        assert!(loader.contains("db.is_some_and(|db| meditate_core::bells::display_mode_from_db(db, mode).is_stopwatch())"));
+        let cues = ui_fn(&code, "fn refresh_boxbreath_cues(");
+        let set = cues.find("ui.set_boxbreath_cues_active(").unwrap();
+        assert!(set < cues.find("let Some(db) = db else { return; };").expect("the flag before the early return"));
+    }
+
+    #[test]
+    fn a_failed_keep_both_says_so() {
+        // #426: a failed "Keep both" brought the same dialog straight back.
+        let code = ui_code();
+        let keep = handler(&code, "conflict_keep_tap");
+        assert!(keep.contains("write_ok(&ui, \"label.conflict\", lock_db().map(|db| db.dismiss_label_conflict(&uuid)))"), "{keep}");
+        let asked = keep.find("check_label_conflicts(&ui, &slot);").expect("the next duplicate");
+        assert!(keep[..asked].contains("if write_ok("), "asked again only after a saved answer");
+        assert!(!keep.contains("dismiss FAILED"), "not only logged");
+    }
+
+    #[test]
+    fn a_failed_goal_save_says_so() {
+        // #427: a failed goal write only logged; Preferences kept the new goal.
+        let code = ui_code();
+        let goal = handler(&code, "goal_committed");
+        assert!(goal.contains("setting_saved(&ui, \"goal.write\", lock_db().map(|db| meditate_core::goal::write_daily_goal_mins(&db, mins)))"), "{goal}");
+        assert!(ui_fn(&code, "fn reload_setup(").contains("load_prefs(ui);") && ui_fn(&code, "fn load_prefs(").contains("set_prefs_goal_mins("),
+            "springs back to the stored goal");
+    }
+
+    #[test]
+    fn the_name_dialog_import_says_why_it_cannot_start() {
+        // The source, the app and its folder missing returned in silence
+        // and dropped the picked file.
+        let code = ui_code();
+        let confirm = handler(&code, "name_dialog_confirm");
+        let arm = &confirm[confirm.find("// Kick off the Kotlin transcode worker").unwrap()..];
+        assert!(!arm.contains("guided_import_src.borrow_mut().take() else { return; }"), "{arm}");
+        let failed = arm.find("invoke_import_failed()").expect("one failure message");
+        assert!(arm[..failed].contains("android_app()") && arm[..failed].contains("meditate_dir()"), "each missing piece reaches it");
+        let taken = arm.find("guided_import_src.borrow_mut().take();").expect("taken once it started");
+        assert!(failed < taken, "kept for another try until then");
+        assert!(arm[..failed].contains("meditate_core::log(\"guided.import\""), "Diagnostics says which piece was missing");
     }
 
     #[test]
@@ -6404,8 +6515,7 @@ mod tests {
         assert!(!commit.contains("delete_sessions(&["), "no delete per row");
         assert!(commit.contains("if deleted {"), "only deleted rows leave the Log");
         assert!(commit.contains("show_notice_when_free(") && commit.contains("invoke_delete_failed()"));
-        let at = code.find("fn show_notice_when_free(").expect("a deferred notice");
-        let when_free = &code[at..at + code[at..].find("\n}\n").unwrap()];
+        let when_free = ui_fn(&code, "fn wait_until_free(");
         assert!(when_free.contains("get_snackbar_visible()"), "waits while another notice shows");
     }
 
@@ -6418,10 +6528,10 @@ mod tests {
             let at = part.find(reset).unwrap_or_else(|| panic!("{what}: no Log reset"));
             assert!(part[at + reset.len()..].trim_start().starts_with("refresh_stats(&ui);"), "{what}");
         };
-        let reset = "reset_log_feed(&ui, &loaded_log_sessions, &pending_deletes);";
+        let reset = "reset_log_feed(&ui);";
         follows(handler(&code, "save_tap"), reset, "Save");
         // The Log's own dialog keeps the loaded pages (#334).
-        let reread = "reload_log_feed(&ui, &loaded_log_sessions, &pending_deletes, (loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE));";
+        let reread = "reload_log_feed(&ui, (loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE));";
         follows(handler(&code, "edit_save_tap"), reread, "Edit");
         let undo = handler(&code, "snackbar_action_tap");
         let recovery = &undo[undo.find("U::Recovery(").unwrap()..];
@@ -6697,24 +6807,17 @@ mod tests {
         let later = saved.find("Timer::single_shot").expect("reload on the next turn");
         assert!(failed < later && saved[later..].contains("reload_setup("));
         let reload = fn_body("fn reload_setup(");
-        for f in ["load_setup_for_mode(", "refresh_bell_rows(", "refresh_boxbreath_cues("] {
+        for f in ["load_setup_for_mode(", "refresh_bell_rows("] {
             assert!(reload.contains(f), "{f}");
         }
-        // The Switch reports Rust-made changes, in change handlers that
-        // Slint runs after the timers: the guard stays up until the
-        // event loop's next turn, or the reload writes again.
-        assert!(reload.contains("RELOADING.set(true)"));
-        let posted = reload.find("slint::invoke_from_event_loop(|| RELOADING.set(false))").expect("cleared on the next turn");
-        assert!(!reload[..posted].contains("RELOADING.set(false)"), "cleared too early");
+        assert!(fn_body("fn refresh_bell_rows(").contains("refresh_boxbreath_cues(ui);"), "the cues with the bells");
         for helper in [
-            "fn write_stopwatch_for_mode(", "fn write_keep_awake_for_mode(",
             "fn write_label_active_for_mode(", "fn write_label_uuid_for_mode(",
             "fn write_signal_mode_for_mode(", "fn write_breathing(",
-            "fn write_timer_session_secs(", "fn write_global_setting(", "fn write_slot(",
+            "fn write_timer_session_secs(", "fn write_setting(", "fn write_slot(",
         ] {
             let body = fn_body(helper);
             assert!(body.contains("ui: &MainWindow"), "{helper} has the window");
-            assert!(body.contains("RELOADING"), "{helper} doesn't write during a reload");
             assert!(body.contains("setting_saved("), "{helper} says so");
         }
         assert!(!code.contains("write FAILED"), "a setting failure only logged");
@@ -6731,7 +6834,7 @@ mod tests {
         assert!(volume.find("setting_saved(").unwrap() < volume.find("play_volume_preview(").unwrap());
         // The accent springs back without being applied.
         let accent = handler(&code, "accent_picked");
-        let saved = accent.find("if !write_global_setting(&ui, \"android_accent\"").expect("accent checks the save");
+        let saved = accent.find("if !write_setting(&ui, \"android_accent\"").expect("accent checks the save");
         assert!(saved < accent.find("apply_accent(").unwrap());
     }
 
@@ -6898,7 +7001,7 @@ mod tests {
         let picked_at = code.find(picked).unwrap();
         for (at, _) in code.match_indices("\"android_accent\"") {
             let in_pick = (picked_at..picked_at + picked.len()).contains(&at);
-            assert!(in_pick || code[..at].ends_with("read_global_setting("), "accent written at byte {at}");
+            assert!(in_pick || code[..at].ends_with("read_str(&db, "), "accent written at byte {at}");
         }
     }
 
@@ -6987,6 +7090,26 @@ mod tests {
             let c = component(&slint, name);
             assert!(c.contains("Reveal {") || c.contains("inherits Reveal"), "{name} uses Reveal");
         }
+    }
+
+    /// Material's Switch reports every change of `checked`, the app's own
+    /// too: SwitchRow passes on only the tap, so no writer needs a guard
+    /// against a reload or a dimmed row writing back.
+    #[test]
+    fn a_switch_reports_only_the_users_tap() {
+        let slint = slint_code();
+        let row = component(&slint, "SwitchRow");
+        assert!(row.contains("checked <=> root.shown;"), "the Switch moves a private copy");
+        let tap = row.find("checked-state-changed(value) => {").expect("the handler");
+        let tap = block(row, tap);
+        let user = tap.find("if value != root.checked {\n                        if root.enabled {").expect("only a change the app didn't make, on a row that takes taps");
+        let set = tap.find("root.checked = value;").unwrap();
+        let sent = tap.find("root.toggled(value);").unwrap();
+        let back = tap.find("root.shown = root.checked;").expect("a reload inside the handler springs back");
+        assert!(user < set && set < sent && sent < back);
+        assert!(row.contains("changed checked => { root.shown = root.checked; }"), "the app's value shows");
+        let code = ui_code();
+        assert!(!code.contains("RELOADING"), "no writer guards against its own reload");
     }
 
     /// One header with a switch: every Switch sits in SwitchRow, which

@@ -72,9 +72,11 @@ pub fn count_labels_from_db(db: &Database) -> Result<i64> {
 /// with the column's NOCASE collation so 'apple', 'Banana', 'cherry'
 /// come back in dictionary order regardless of casing.
 pub fn list_labels_from_db(db: &Database) -> Result<Vec<Label>> {
-    db.query_rows("SELECT id, name, uuid FROM labels ORDER BY name", [], |row| {
-        Ok(Label { id: row.get(0)?, name: row.get(1)?, uuid: row.get(2)? })
-    })
+    db.query_rows("SELECT id, name, uuid FROM labels ORDER BY name", [], label_row)
+}
+
+fn label_row(row: &rusqlite::Row) -> rusqlite::Result<Label> {
+    Ok(Label { id: row.get(0)?, name: row.get(1)?, uuid: row.get(2)? })
 }
 
 /// Label names by uuid, for preset subtitles: one read per list.
@@ -100,6 +102,11 @@ pub fn label_color_places_from_db(db: &Database) -> Result<std::collections::Has
         |row| row.get(0),
     )?;
     Ok(ids.into_iter().enumerate().map(|(rank, id)| (id, rank % LABEL_COLOR_COUNT)).collect())
+}
+
+/// One label by its local id; `None` when it is gone.
+pub fn find_label_by_id_from_db(db: &Database, id: i64) -> Result<Option<Label>> {
+    db.query_one("SELECT id, name, uuid FROM labels WHERE id = ?1", [id], label_row)
 }
 
 pub fn find_label_by_name_from_db(db: &Database, name: &str) -> Result<Option<i64>> {
@@ -859,6 +866,18 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.insert_label("Morning").unwrap();
         assert!(find_label_by_name_from_db(&db, "Morning").unwrap().is_some());
+    }
+
+    #[test]
+    fn a_label_is_found_by_its_id() {
+        let db = Database::open_in_memory().unwrap();
+        let morning = db.insert_label("Morning").unwrap();
+        let evening = db.insert_label("Evening").unwrap();
+        let found = find_label_by_id_from_db(&db, evening.id).unwrap().unwrap();
+        assert_eq!((found.id, found.name.as_str(), &found.uuid), (evening.id, "Evening", &evening.uuid));
+        db.delete_label(morning.id).unwrap();
+        assert_eq!(find_label_by_id_from_db(&db, morning.id).unwrap(), None, "deleted");
+        assert_eq!(find_label_by_id_from_db(&db, 0).unwrap(), None, "no label");
     }
 
     #[test]

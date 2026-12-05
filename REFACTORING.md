@@ -10,8 +10,8 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
-| [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #468 (the Interval Bells rest, left from P2) | FF, KK |
-| [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323, #340 |
+| [ ] | P13. Android Rust and Kotlin structure | #396, #416, #420, #433 | FF, KK |
+| [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
@@ -36,6 +36,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a Local Folder chosen: open the app: the folder is walked once without a message, then a Local Folder file starts and plays.
 - local-folder-run (2026-11-28): phone, a Local Folder on Nextcloud or Drive: revoke the app's access to it in the system settings (or take the provider offline), start a file, tap Refresh on the message: "Folder not reachable"; access back, the next start walks quietly.
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a cloud Local Folder: start a file right after opening the app, while the quiet walk runs: "not found" with Refresh is the agreed answer; once the walk ends, Start plays.
+- android-settings-lists (2026-12-05): phone: every settings switch (Session, Bells, Box Breath cues, Preferences, Edit Session's label, an interval bell) moves at once under the finger and stays; Stopwatch on greys End Bell, which keeps its state for when Stopwatch goes off; with TalkBack, a double tap on the greyed End Bell changes nothing.
+- android-settings-lists (2026-12-05): phone, German: tap a Local Folder file, open Edit Session, the label chooser and Preferences: each opens as before; "Datenbank nicht verfügbar" and "Speichern fehlgeschlagen" show in full when a read or save fails (needs a damaged database; simulated on the emulator).
 - android-bridges (2026-12-05): phone, alarm volume at 3 of 7, "Play Bells as Alarm" on: a session bell at 100 % rings loud and the alarm slider is back at 3 afterwards; move the alarm volume while a long bell rings: your step stays after it. Again with bells as media and wired or Bluetooth headphones.
 - android-bridges (2026-12-05): phone, Void-Controls on, screen off: face down pauses, face up resumes, shaking saves, each with its short vibration; a knock or a hard set-down does nothing (the detector now runs in Rust).
 - android-bridges (2026-12-05): phone in German: a session's notification reads "Sitzung läuft" before the first minute; Android's notification settings list the channels "Sitzung" and "Sitzung beendet"; a session ending in the background posts "Meditation beendet" with its length.
@@ -205,8 +207,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
 
 #### #299 Settings readers that bypass `read_*`
-- Related: #399 (Android's bell rows read keys by hand).
-- Where: `labels.rs:24-27` (`label_active_from_db` is `read_bool(db, key, mode == Guided)` by hand); `goal.rs:35-40` (also never clamps to `DAILY_GOAL_MAX`); `format.rs:633-646` (`prep_plan_from_db`/`parse_prep_secs`, repeated by gtk `timer/imp.rs:3249-3254` and android `ui.rs:3765-3769`); `settings_keys.rs:19-131`, ten per-mode key functions with the same three-arm match, and seven distinctness tests (391-570) where one test over all keys would also catch cross-family collisions; `set_last_mode` (302-307) and `guided::remember_guided` (47-54) share "write `sync_state` only if changed".
+- Where: `labels.rs:24-27` (`label_active_from_db` is `read_bool(db, key, mode == Guided)` by hand); `goal.rs:35-40` (also never clamps to `DAILY_GOAL_MAX`); `format.rs:633-646` (`prep_plan_from_db`/`parse_prep_secs`, repeated by gtk `timer/imp.rs:3249-3254` and android `ui.rs`, which also writes `preparation_time_active`/`_secs` and reads and writes `android_accent` by literal key); `settings_keys.rs:19-131`, ten per-mode key functions with the same three-arm match, and seven distinctness tests (391-570) where one test over all keys would also catch cross-family collisions; `set_last_mode` (302-307) and `guided::remember_guided` (47-54) share "write `sync_state` only if changed".
 - Fix: the existing readers everywhere; a `prep_secs_from_db`; one key table per suffix; `Database::set_sync_state` skips equal values itself. Related: #281 (key constants for the bell family).
 
 #### #302 The diagnostics log
@@ -397,26 +398,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `send_media_buttons` (320-337) rebuilds the whole notification payload (palette, guided name under a lock, header, a `Tr` call per button) five times a second and clones it to compare, for text that changes once a minute.
 - Fix: poll each drop file only while its action is pending (a flag set by the picker and the export; the widget launch on Resume); extract `poll_import_result`; compare without the clone and build the payload only when the minute, buttons or pause state changed. Related: #409.
 
-#### #399 Settings read and written by hand
-- Related: #85 (the same helpers listed earlier: `read_signal_mode_for_mode`, `read_global_setting`).
-- Where: `refresh_bell_rows` reads `"starting_bell_active"`, `"starting_bell_sound"`, `"starting_bell_pattern"`, `"preparation_time_secs"` and others with literal keys and defaults (3710-3800) that core's `preset_config.rs:548-611` and `bells.rs:710, 729` already read into typed structs (they return `None` when the bell is off, which is why they aren't reused); `read_global_setting(k, "false") == "true"` four times (3712, 3765, 3790, 3890) next to `settings_keys::read_bool`; `read_global_setting` is `settings_keys::read_str` (3573-3577); `read_signal_mode_for_mode` is `bells::signal_mode_override_from_db` (632-640); `read_stopwatch_for_mode` is `display_mode_from_db(..).is_stopwatch()` (603-607); `write_stopwatch/keep_awake/auto_finish/signal_mode_for_mode` repeat the `RELOADING` guard (609-630, 3432-3440) that `write_global_setting` (3580) has.
-- Fix: a core "bell config regardless of active" reader under the cue readers; the core readers; one-line writers over `write_global_setting`. Related: #299.
-
-#### #401 Labels and preset rows
-- Related: #85 (the validator and `bell_name_taken` duplicates).
-- Where: ten wrappers around `list_labels_from_db` (700, 807, 845, 2603, 2615, 2670, 3230, 3280, 3294, 3420), each swallowing errors its own way; `lookup_label_uuid`, `lookup_label_name`, `first_label` scan the list for one id; the uuid-to-name map built three times (699, 806, 844); `list_starred_presets_for_mode` and `list_presets_for_mode` differ only in the query and `selected` (689-717, 798-823), and `widget_rows` is a third copy (840-871); `validate_label_name` is `validate_rename_label_name(n, 0)` (2632, 3214).
-- Fix: core `find_label_by_id` for both apps (`insert_label -> Label` landed in one-name-dialog); one `preset_items(..)`; one validator. Core's `query_one` / `uuid_by_id` (`db/mod.rs`) make the reader one line.
-
-#### #405 Smaller ones
-- The `local:` key is core `GuidedPick::key` since guided-choice (2026-11-28).
-- Related: #58 (the dead `let _` lines, listed earlier), #85 (`validate_label_name`, `bell_name_taken`).
-- Dead: `let _ = current_mode.get();` (5241), `let _ = weak.clone();` (5421, 5460, 5518, 5595, 5624, and past 5627), with `weak` captured only for it (5410, 5511).
-- Misplaced docs: `try_widget_deep_link`'s on `close_modal` (885-905), "Snapshot of an in-flight session" alone (582-586), `present_guided_import_dialog`'s on `insert_bell_sound_import` (1613-1617), `delete_label_impact_text`'s on `check_label_conflicts` (3301-3306). Stale: "is_syncing is hard-false" (1929-1938), "i18n isn't wired" (2008-2013), "persistence lands when settings wiring arrives" (4296-4298), "Timer keeps its value in-memory only" (4305-4307), "Guided still gated .. phase 5" (4459-4461), the i18n comment above the clock code (4234-4240).
-- `current_mode` (78 uses) mirrors `ui.setup-mode`, and the action tap reads both (4463, 4524): check whether the cell can go.
-- `ticked_pattern_uuid` copied inline (4151-4156); `push_session_length_to_ui` copied (4441-4445); `refresh_setup_label_name` copied (2791-2796); the `hm(secs)` closure three times (2152, 2340, 2401); `Local::now().date_naive()` (3558-3565) for `today_local()`; `bell_name_taken` is `bell_sound_name_taken(n, "")` (1660, 4104).
-- `type Slot<T>` (1607) exists but about 14 places spell out `Rc<RefCell<Option<..>>>`; `Rc<RefCell<Vec<(i64, Session)>>>` 11 times; redundant braces (4308-4312 and others); `now_since_epoch` (500-514) is a misnamed wrapper of `boot_time_now`; `presets_supported` (681) a pass-through.
-- For slice 18: `preset_subtitle` (725-778) repeats GTK's label lookup and pattern text; the chart's month parse from ISO strings (2285-2288) is GTK's `stats/imp.rs:709`.
-
 ### Slice 13: android `ui.rs` lines 5628-10584 (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), page booleans (#404), the bell category `u8` (done in library-files), the `SyncSettingsError` mapping twice (#359), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
@@ -431,20 +412,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `ve_rebuild_curve` (7123-7241) rebuilds the x-axis labels on every drag move (7531, 7561): a `Tr::secs` per point, `select_xlabel_indices`, a new `VecModel`, so Slint re-creates every label; they depend only on count, duration and width. Path strings via `push_str(&format!(..))`.
 - Save rebuilds what `ve_transient_pattern` builds (7206-7229, 7615-7621); `ChartKind` to and from the chip index three times (7081, 7263/7274, 7594/7604); the plot inset math three times (7123, 7451-7488, 7499, 7543); the plot size in an `Rc<Cell>` while the stats chart keeps it in Slint properties.
 - Fix: build the labels in the size, duration and points handlers only; Save uses `ve_transient_pattern`; one index pair; `ve_inner(w, h)`. Related: #369.
-
-#### #421 Smaller ones
-- Related: #453 (one switch-row header, the one place for the Switch echo fix).
-- Switch echo: Material `Switch` reports Rust-made changes (`switch.slint:130`), so the writers carry a `RELOADING` guard with a next-turn reset (10185-10229, about 10 checks) and an end-bell guard (6577). Emitting `toggled` only on user input in the app's own Switch wrapper would remove both (check chips and `CuesRow` too).
-- `log` state: `loaded_log_sessions` and `pending_deletes` are clones of the `LOG_LOADED`/`LOG_PENDING_DELETES` thread-locals passed into about 12 handlers and three helpers (4347-4348, 8278-8777, 9257, 9297, 9440), where `write_import` and `commit_undo` read the thread-locals; the session lookup by id twice (8546-8552, 8699-8704); chrono to Slint `Date`/`Time` by hand twice (8659-8680, 8714-8736) and "clear the edit label" three times (2531, 8340, 8677): one `open_edit_session(ui, Option<Session>)`.
-- Interval editor create and edit fill the same nine fields (7942-7980, 7983-8010): one `show_interval_editor(ui, &bell)` with #354's `IntervalBell::new_default()`; opening the editor lists all bells to find one (7986-7992).
-- Preferences: `on_preferences_tap` locks the DB about six times (9028-9063) and repeats `reload_setup`'s loads; the keychain read and the error text twice (9115-9145, 9627-9662, #359); the `'save` block converts `SharedString` to `String` and back about ten times.
-- `if value { "true" } else { "false" }` five times (6570, 6587, 6708, 7843, 7889) next to `format_bool`; the bell setting keys have no core constants (also in `format.rs:635`, `bell_volume.rs:236`, `session/settings.rs:207`).
-- `on_local_star_tap` lists every file of the folder to read one flag, then lists again (5729-5757): pass `row.starred` or use `find_local_file_from_db`. The sort chip index mapping (5698-5704) is the inverse of `refresh_local_page`'s array (1470): one `const LIST_SORTS`.
-- The accent ring at startup (9496) re-implements `theme::accent_ring`, which `reload_setup` (10215) uses.
-- Three CSV import handlers differ only in a tag (9358-9380): one callback with the tag.
-- `on_edit_save_tap` (8885-8895) logs ad hoc and nothing on `None`, while Done-screen saves use `session_save_failure_log_message`.
-- About 60 handlers wrap their body in a block that scopes nothing; mis-indented blocks (9283-9320, 7651-7653).
-- Stale comments: 7058 "Save / Preview land in V-4", 6448 "phase-8", 6481 "phase 5", 6186 "rows inert here", 8694 "L-4a", 8963 "L-5a", 9089 "SY-4", 6146-6149/6233 a `let res = { .. }` scope that's gone, 10539 and 10567 "Phase 3", 10445 `chooser_bell_volume`'s numeric targets, 77 the `(toast_copy, diag_detail)` doc; the "Daily-goal commit" comment 50 lines above its handler (9262-9268).
 
 ### Slice 14: android `app.rs` (swept 2026-11-10 at 9c72061)
 
@@ -468,10 +435,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Covers `MainWindow` from the Edit-Session overlay to the end: pickers, app and navigation bars, the running page, every slide-over page, the dialogs and the snackbar. Paths are `meditate-android/ui/main.slint` unless named. Ordered by gain.
 
-#### #468 Interval Bells: a tap rebuilds the list
-- Rest after one-refresh-per-change (2026-11-10), which moved the other lists to `put_rows`: the Interval Bells list (`ui.rs` `populate_interval_bells`) still gets a new `VecModel` per refresh, so a Switch tap destroys the Switch just tapped.
-- Why not `put_rows` there yet: Material's Switch fires `checked-state-changed` for a change from code too and drops its `checked: item.enabled` binding once tapped, so rows set in place would write a pulled or Stopwatch-dimmed state back as the user's toggle (the dim would store `enabled = false`).
-- Fix: a guard in `on_interval_bell_toggled` (skip when the row is insensitive or the value equals the stored one) or a two-way binding, then `put_rows`.
 ### Slice 18: across apps, logic in both shells that belongs in core (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high, asked for places where the apps decide the same thing differently); every item re-checked against the code. `gtk` is `meditate-gtk/src/`, `android` is `meditate-android/src/`. Only items earlier slices didn't have, or a deeper form of one. Ordered by gain.
@@ -484,7 +447,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Media: the bar anchor rule twice (gtk `mpris.rs:95`, android `app.rs:175-182`), `MediaStatus::anchor(now)`; Android's `media_tap` (`app.rs:114-123`) finds Pause or Resume in the offered buttons where GTK uses core's `toggle_action` (`mpris.rs:97, 126-128`). Related: #339.
 - `set_breathing` (core `settings_keys.rs:234-244`) writes the length unclamped and clamps on read; GTK clamps before (`timer/imp.rs:4634`), Android doesn't (`ui.rs:1847-1855`). Clamp inside.
 - Android writes a preset snapshot to JSON to parse it back (`apply_preset_json`, `ui.rs:1809-1810`): `snapshot_setup -> PresetConfig`, `.to_json()` only where stored.
-- The default import name: GTK guided `guided.rs:142-146` copies `display_name_from_path` with an untranslated "Untitled"; Android strips the extension itself (`ui.rs:1697-1702`, #405); core's own fallback is the English "Custom sound" (`sound.rs:215-221`). Return an `Option` or a key.
+- The default import name: GTK guided `guided.rs:142-146` copies `display_name_from_path` with an untranslated "Untitled"; Android strips the extension itself (`ui.rs`); core's own fallback is the English "Custom sound" (`sound.rs:215-221`). Return an `Option` or a key.
 
 ## Bugs found
 
@@ -496,9 +459,7 @@ Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base su
 
 ### #58 Dead and duplicated code (core and Android)
 - Related: #438 (`service.rs::call` and every other JNI bridge).
-- Related: #405, #421.
-- Android: 59 `let _ = weak.clone();` in `ui.rs` (first at 5220); in 7 closures it is the only use, so their `let weak = ui.as_weak();` goes too (5209/5220, 5310/5317, 5603/5610, 7251/7255, 9064/9069, 9073/9078, 9187/9195). 4 `let _ = current_mode.get();` (5045, 7908, 7978, 8029). Other no-ops: `let _ = &weak;` 9018, `let _ = value;` 6319, 7539, 7585, `let _ = v;` 6394, 6406, `let _ = i;` 6420. `AppState::remaining` (`app.rs:640`) is test-only. Kotlin `MeditateKeychain.clearPassword` (`MeditateKeychain.kt:104-106`) has no caller.
-- gtk `keychain::delete_password` (141-156) with `Backend::delete` (313-325) has no caller (edit the source-text test at `keychain.rs:422`); core `settings::clear_nextcloud_account` (`sync/settings.rs:91-95`) has none either; then fix the comment at android `keychain.rs:63-67`. Stale `chooser_bell_volume` doc (`ui.rs:10016-10018`, talks of integer targets 0..6).
+- gtk `keychain::delete_password` (141-156) with `Backend::delete` (313-325) has no caller (edit the source-text test at `keychain.rs:422`); core `settings::clear_nextcloud_account` (`sync/settings.rs:91-95`) has none either; then fix the comment at android `keychain.rs:63-67`.
 - `service.rs::call` (105-152) repeats `jni_call::load_class` (112-125).
 
 ### #61 GTK dead code
@@ -507,11 +468,8 @@ Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base su
 - `timer/imp.rs` (related: #281, one reader per bell slot): the `starting_bell_sound` read with its `"bowl"` fallback bound to `_starting_bell_sound_legacy` (3110-3112, 3133, 3141, 3167); `apply_preferred_label_for_mode(_mode)` (4451, callers 1891, 3230); `build_breathing_setup` (4268) and `breath_elapsed` (3040; keep the public wrapper `timer/mod.rs:126`) only pass through; 2484-2486 and 2717-2719 hand-copy `From<TimerMode>` (55-61). `PKGDATADIR` (`config.rs:6-7`, `#[allow(dead_code)]`) has no reader; it is also set in `build.rs:49-50`, `src/meson.build:14` and the Flatpak manifest (37).
 
 ### #85 Dead code, duplicates and a test that cannot fail
-- Related: #399, #401, #405.
 - Core: `tick_running` rings `ring_due_bells` for Box Breath too, though core never gives Box Breath bells (test `box_breath_session_fires_interval_bells` 1541 injects them). `Stopwatch` serde derives (`timer.rs:5-12`) and the restart test (86-113) are unused and assert a false claim (`Stopwatch` is `Copy` since one-session-end). `list_box_breath_phases` (`box_breath_phases.rs:17-48`) repeats `get_box_breath_phase` (52-76; the readers of all four use the list since one-breath-rule); seed uuids hard-coded at 142, 144 (use `seeds::BUNDLED_BOWL_UUID`, `BUNDLED_PATTERN_PULSE_UUID`). `list_bell_sounds_for_category` (`bell_sounds.rs:240-264`) copies `list_bell_sounds` (206-233) except the WHERE. `count_labels_from_db` (`labels.rs:65`, export `db/mod.rs:80`) is test-only.
-- Android: `read_signal_mode_for_mode` (`ui.rs:542-550`) repeats core `bells::signal_mode_override_from_db`.
 - Test: `bell_rng_state_advances_deterministically_from_seed` (`mod.rs:1553-1584`) uses `jitter_secs: 0` (helper at 1090), so the RNG never moves a ring time; set a jitter and assert a different seed differs, or delete it.
-- Android: `validate_label_name` (2485) is `validate_rename_label_name(n, 0)` (3043); `bell_name_taken` (1535) is `bell_sound_name_taken(n, "")` (3933); `read_global_setting` (3402-3406) is core `read_str` and its four `== "true"` callers (3541, 3594, 3619, 3719) are `read_bool`; the label-name map is built three times (609, 716, 763; a helper must take `&db`, a second `lock_db()` deadlocks); 4256-4259 repeats `push_session_length_to_ui` (2435-2438); 2644-2649 repeats `refresh_setup_label_name` (1795-1802).
 
 ### #157 Wrong or misplaced docs and comments
 - `orchestrator.rs:373` says the batch file is `<batch_uuid>.json`; it is `<min_lamport:014>__<batch_uuid>.json` (as the header at 7 says).

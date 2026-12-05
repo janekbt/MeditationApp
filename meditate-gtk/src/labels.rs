@@ -359,23 +359,18 @@ pub(crate) fn ask_about_label_conflict(app: &MeditateApplication, win: &crate::w
     let decided_for_response = decided.clone();
     dialog.connect_response(None, move |_, response| {
         let app = &app_for_response;
-        match response {
-            "merge" => {
-                let merged = app.with_db(|db| db.merge_labels(conflict.suffixed_id, conflict.base_id));
-                if !matches!(merged, Some(Ok(_))) {
-                    meditate_core::log("label.merge", &format!("failed: {merged:?}"));
-                    crate::db::show_toast(&win_for_response, gettext("Save failed"));
-                    return;
-                }
-                // Also the Setup label row, shown now or when it shows.
-                app.data_changed(Refresh::ALL);
-            }
-            "keep" => {
-                if let Some(Err(e)) = app.with_db(|db| db.dismiss_label_conflict(&conflict.suffixed_uuid)) {
-                    meditate_core::log("label.conflict", &format!("dismiss failed: {e:?}"));
-                }
-            }
+        let saved = match response {
+            "merge" => app.with_db(|db| db.merge_labels(conflict.suffixed_id, conflict.base_id).map(drop)),
+            "keep" => app.with_db(|db| db.dismiss_label_conflict(&conflict.suffixed_uuid)),
             _ => return,
+        };
+        // A failure is no decision: asked again at the next check, not at once (#426).
+        if !crate::db::write_ok(&win_for_response, "label.conflict", saved, crate::db::Failed::Save) {
+            return;
+        }
+        if response == "merge" {
+            // Also the Setup label row, shown now or when it shows.
+            app.data_changed(Refresh::ALL);
         }
         decided_for_response.set(true);
     });
@@ -422,6 +417,20 @@ mod tests {
         assert!(ask.contains("db.dismiss_label_conflict(&conflict.suffixed_uuid)"));
         assert!(ask.contains("app.data_changed(Refresh::ALL)"), "the merged label leaves Setup, the Log and Stats");
         assert!(ask.contains(".close_response(\"later\")"));
+    }
+
+    /// #426 on the laptop: a "Keep Both" that failed only logged, and
+    /// the same dialog came straight back.
+    #[test]
+    fn a_failed_keep_both_says_so() {
+        let src = read("src/labels.rs");
+        let ask = body(&src, "pub(crate) fn ask_about_label_conflict(");
+        let keep = ask.find("db.dismiss_label_conflict(&conflict.suffixed_uuid)").unwrap();
+        let after = &ask[keep..];
+        let said = after.find("if !crate::db::write_ok(&win_for_response, \"label.conflict\", saved, crate::db::Failed::Save) {").expect("says so");
+        let decided = after.find("decided_for_response.set(true);").unwrap();
+        assert!(said < decided && after[said..decided].contains("return;"), "a failure is no decision: the dialog doesn't come back at once");
+        assert!(!ask.contains("dismiss failed"), "not only logged");
     }
 
     /// Undo after a delete put the item at the end of its list.
