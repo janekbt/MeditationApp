@@ -1780,6 +1780,26 @@ component StepperRow inherits Rectangle {
     }
     function commit-text() {
         let before = root.value;
+        root.take-text();
+        if (root.value != before) {
+            root.edited();
+        }
+    }
+    // A tap on - or +: the typed number and the step are one change.
+    // The field shows the stepped number at once, so the deferred
+    // focus-out commit finds nothing left to change.
+    function step(delta: int) {
+        let before = root.value;
+        input.clear-focus();
+        root.take-text();
+        root.value = Math.max(root.min-value, Math.min(root.max-value, root.value + delta));
+        root.sync-text();
+        if (root.value != before) {
+            root.edited();
+        }
+    }
+    // The typed number into `value` (clamped), without telling anyone.
+    function take-text() {
         if (root.hundredths) {
             let typed = Hundredths.parse(input.text);
             if (typed >= 0) {
@@ -1790,9 +1810,6 @@ component StepperRow inherits Rectangle {
                 Math.min(root.max-value, Math.round(input.text.to-float())));
         }
         root.sync-text();
-        if (root.value != before) {
-            root.edited();
-        }
     }
     // The initial `text:` binding severs on the first user edit, so
     // a value set from outside (the editor opening on another bell)
@@ -1839,14 +1856,7 @@ component StepperRow inherits Rectangle {
                 TonalButton {
                     text: "−";
                     enabled: root.value > root.min-value;
-                    clicked => {
-                        input.clear-focus();
-                        root.commit-text();
-                        if (root.value > root.min-value) {
-                            root.value -= 1;
-                            root.edited();
-                        }
-                    }
+                    clicked => { root.step(-1); }
                 }
                 Rectangle {
                     width: 48px;
@@ -1883,14 +1893,7 @@ component StepperRow inherits Rectangle {
                 TonalButton {
                     text: "+";
                     enabled: root.value < root.max-value;
-                    clicked => {
-                        input.clear-focus();
-                        root.commit-text();
-                        if (root.value < root.max-value) {
-                            root.value += 1;
-                            root.edited();
-                        }
-                    }
+                    clicked => { root.step(1); }
                 }
             }
             if root.has-unit: HorizontalLayout {
@@ -1901,8 +1904,9 @@ component StepperRow inherits Rectangle {
                     width: 96px;
                     labels: [@tr("s"), @tr("min")];
                     current-index <=> root.unit;
+                    // The typed number and the new unit: one change.
                     changed => {
-                        root.commit-text();
+                        root.take-text();
                         root.value = Math.max(root.min-value, Math.min(root.max-value, root.value));
                         root.edited();
                     }
@@ -2491,6 +2495,9 @@ export component MainWindow inherits Window {
     // via the `mode-changed` callback so we can refresh dependent
     // surfaces (Start enabled / Setup body / persisted mode).
     in-out property <int> setup-mode: 0;
+    property <bool> timer-mode: root.setup-mode == 0;
+    property <bool> guided-mode: root.setup-mode == 1;
+    property <bool> breath-mode: root.setup-mode == 2;
 
     // Guided mode: the picked file's display name ("" = none, so
     // Start stays off), set by Rust after the picker; `guided-open-tap`
@@ -2782,6 +2789,12 @@ export component MainWindow inherits Window {
     // order). Callbacks carry the phase's index.
     in-out property <[BbPhaseRow]> bb-phases;
     in property <int> bb-phase-max;
+    // Core's limits for Preparation, the lead-in and the editor's Points.
+    in property <int> prep-min-secs;
+    in property <int> prep-max-secs;
+    in property <int> lead-in-min-hundredths;
+    in property <int> lead-in-max-hundredths;
+    in property <int> ve-points-min;
     private property <[string]> bb-phase-titles: [@tr("Inhale"), @tr("Hold (full)"), @tr("Exhale"), @tr("Hold (empty)")];
     in-out property <bool> boxbreath-cues-active: false;
     callback boxbreath-cues-toggled(bool);
@@ -2825,6 +2838,8 @@ export component MainWindow inherits Window {
 
     in-out property <int> dialog-hours: 0;
     in-out property <int> dialog-minutes: 10;
+    // An edited session keeps hours past 23 (#5); Rust sets it on open.
+    in property <int> dialog-hours-max;
 
     // Note field on the running page, shown once the session is
     // paused or over. The Rust side reads this value on Save.
@@ -2834,14 +2849,9 @@ export component MainWindow inherits Window {
     callback end-button-tap(EndKind);
     callback duration-tap();
     callback stopwatch-toggled(bool);
-    // Fires after the Duration dialog's Set button commits new
-    // setup-hours / setup-minutes — Rust then routes the new
-    // total seconds to the active mode's storage (Timer keeps
-    // its value in-memory; Box Breath persists to
-    // `breathing_session_secs`). Mirrors GTK's separate
-    // `countdown_target_secs` / `breathing_session_secs` cells
-    // backing the otherwise-shared Adw.ActionRow.
-    callback duration-committed();
+    // Custom Time's Set comes back to Rust, which writes the opener's
+    // pair (Edit Session's, or Setup's: the mode's stored length).
+    callback duration-set(hours: int, minutes: int);
     callback save-tap();
     callback discard-tap();
     // "Discard Session?" when the note isn't empty (GTK's
@@ -3000,14 +3010,14 @@ export component MainWindow inherits Window {
     changed bells-page => {
         if !self.bells-page { root.setup-page-closed(); }
     }
-    // Start Session's state, on the main screen and in the start bars.
-    // Stopwatch Mode needs no duration; Guided needs its file read.
-    property <bool> start-enabled: ((root.setup-mode == 0 || root.setup-mode == 2)
-            && (root.stopwatch-on || root.setup-hours > 0 || root.setup-minutes > 0))
-        || (root.setup-mode == 1 && root.guided-name != "" && !root.guided-opening);
+    // Start Session's state, on the main screen and in the start bars:
+    // core's call over the mode, Stopwatch, the set length and the file.
+    pure callback can-start(mode: int, stopwatch: bool, secs: int, file-ready: bool) -> bool;
+    property <bool> start-enabled: root.can-start(root.setup-mode, root.stopwatch-on,
+        root.setup-hours * 3600 + root.setup-minutes * 60, root.guided-name != "" && !root.guided-opening);
     property <string> start-text: root.guided-opening ? @tr("Opening file") : Tr.start-session();
     // The time opens the Duration dialog where the Duration row would.
-    property <bool> time-tappable: root.setup-mode != 1 && !root.stopwatch-on;
+    property <bool> time-tappable: !root.guided-mode && !root.stopwatch-on;
     property <StartState> start-state: { time-text: root.remaining-text, time-enabled: root.time-tappable, start-enabled: root.start-enabled, start-text: root.start-text };
     // The list's Delete and its Create interval bell row, which opens
     // the editor. `ie-*` are the editor's working fields: Rust seeds
@@ -3108,21 +3118,12 @@ export component MainWindow inherits Window {
     // dots (which use plot px directly) coincide; Rust needs the
     // size anyway to map a touch to a point.
     callback ve-plot-size(float, float);
+    // The plot's inset (VE_PLOT_PAD): the curve, the dots, the
+    // gridlines, the y labels and the hit test share it.
+    in property <length> ve-pad;
     callback vibration-editor-preview-toggle();
     callback vibration-editor-cancel();
     callback vibration-editor-save();
-
-    // StepperRow mutates the bound in-out value directly (no
-    // change callback of its own), so bridge its edits to Rust
-    // here: duration → recompute the Points cap + resample;
-    // points → resample the curve. Mirrors GTK's spin-row
-    // `connect_changed` handlers.
-    changed ve-duration-tenths => {
-        root.ve-duration-changed(root.ve-duration-tenths);
-    }
-    changed ve-points => {
-        root.ve-points-changed(root.ve-points);
-    }
 
     // Preparation Time, nested in the Starting Bell as GTK's
     // (`timer_view.blp`), with its seconds dialog. Settings
@@ -3134,7 +3135,7 @@ export component MainWindow inherits Window {
     // Seconds-stepper modal. `prep-dialog-secs` is the working
     // value; Set commits it to `prep-time-secs` and fires the
     // persist callback (mirrors duration-dialog's dialog-hours
-    // → setup-hours → duration-committed flow).
+    // → duration-set flow).
     in-out property <int> prep-dialog-secs: 30;
     callback prep-secs-committed();
 
@@ -3213,6 +3214,9 @@ export component MainWindow inherits Window {
     // The phone's clock convention, for the time row and its picker.
     in property <bool> clock-24h: true;
     pure callback render-time(hour: int, minute: int) -> string;
+    pure callback render-date(date: Date) -> string;
+    // Save's gate: core's edit rule (0 s original: a new session).
+    pure callback edit-can-save(original-secs: int, hours: int, minutes: int) -> bool;
     // Label: the switch (off saves no label), the picked label's id
     // (0 none yet) and its name for the row, kept by Rust.
     in-out property <bool> edit-label-enabled: false;
@@ -3526,6 +3530,12 @@ export component MainWindow inherits Window {
 
         key-pressed(event) => {
             if event.text == Key.Escape || event.text == Key.Back {
+                // An open picker gave the focus back when shown (#549).
+                if date-popup.is-open || time-popup.is-open {
+                    date-popup.close();
+                    time-popup.close();
+                    return accept;
+                }
                 root.back-pressed();
                 return accept;
             }
@@ -3685,7 +3695,7 @@ export component MainWindow inherits Window {
 
             // Guided: the current file, the starred files and the
             // buttons, as GTK's guided_section.
-            if root.setup-mode == 1 : VerticalLayout {
+            if root.guided-mode : VerticalLayout {
                 spacing: 8px;
                 // Current file — a single NON-tappable display
                 // row (mirrors GTK's `guided_selected_group` /
@@ -3844,7 +3854,7 @@ export component MainWindow inherits Window {
             // Box Breath body — Breath Phases heading + 2×2 phase
             // tile grid. Mirrors GTK's `boxbreath_inputs` Box
             // (`timer_view.blp:189-221`).
-            if root.setup-mode == 2 : VerticalLayout {
+            if root.breath-mode : VerticalLayout {
                 spacing: 8px;
 
                 SectionHeading { text: @tr("Breath Phases"); }
@@ -4833,9 +4843,9 @@ export component MainWindow inherits Window {
             PageHeader {
                 title: root.edit-session-title;
                 action-text: @tr("Save");
-                action-enabled: root.edit-original-secs > 0 || root.edit-duration-hours > 0 || root.edit-duration-minutes > 0;
+                action-enabled: root.edit-can-save(root.edit-original-secs, root.edit-duration-hours, root.edit-duration-minutes);
                 back => { root.edit-cancel-tap(); }
-                action => { root.edit-save-tap(); }
+                action => { root.let-go(); root.edit-save-tap(); }
             }
 
             // Duration: one row that opens the Duration dialog (GTK has
@@ -4844,12 +4854,7 @@ export component MainWindow inherits Window {
                 DurationRow {
                     label: @tr("Duration");
                     value-text: Tr.hm(root.edit-duration-hours, root.edit-duration-minutes);
-                    tapped => {
-                        root.dialog-hours = root.edit-duration-hours;
-                        root.dialog-minutes = root.edit-duration-minutes;
-                        root.let-go();
-                        root.modal = Modal.duration;
-                    }
+                    tapped => { root.let-go(); root.duration-tap(); }
                 }
             }
 
@@ -4859,21 +4864,25 @@ export component MainWindow inherits Window {
             BoxedList {
                 DurationRow {
                     label: @tr("Date");
-                    value-text: root.edit-start-date.year + "-"
-                        + (root.edit-start-date.month < 10 ? "0" : "") + root.edit-start-date.month + "-"
-                        + (root.edit-start-date.day < 10 ? "0" : "") + root.edit-start-date.day;
+                    value-text: root.render-date(root.edit-start-date);
+                    // Let go before (the popup gives the focus back on close
+                    // to its holder) and after (so Back reaches the window).
                     tapped => {
                         root.let-go();
                         date-popup.show();
+                        root.let-go();
                     }
                 }
                 HorizontalDivider {}
                 DurationRow {
                     label: @tr("Time");
                     value-text: root.render-time(root.edit-start-time.hour, root.edit-start-time.minute);
+                    // Let go before (the popup gives the focus back on close
+                    // to its holder) and after (so Back reaches the window).
                     tapped => {
                         root.let-go();
                         time-popup.show();
+                        root.let-go();
                     }
                 }
             }
@@ -5057,13 +5066,13 @@ export component MainWindow inherits Window {
 
                 HorizontalDivider {}
 
-                if root.setup-mode != 1 : DurationRow {
+                if !root.guided-mode : DurationRow {
                     value-text: root.duration-text;
                     enabled: !root.stopwatch-on;
                     tapped => { root.duration-tap(); }
                 }
 
-                if root.setup-mode != 1 : HorizontalDivider {}
+                if !root.guided-mode : HorizontalDivider {}
 
                 // Label expander — mirrors `setup_label_enabled_row`.
                 // Master switch toggles per-mode label tagging;
@@ -5085,7 +5094,7 @@ export component MainWindow inherits Window {
                 SwitchRow {
                     title: @tr("Auto-Finish");
                     subtitle: @tr("Saves the session without asking when the time is up");
-                    enabled: root.setup-mode == 1 || !root.stopwatch-on;
+                    enabled: root.guided-mode || !root.stopwatch-on;
                     checked <=> root.auto-finish-on;
                     toggled(value) => { root.auto-finish-toggled(value); }
                 }
@@ -5152,7 +5161,7 @@ export component MainWindow inherits Window {
             BoxedList {
                 // Cues first, as GTK's Bells page (#20); not in
                 // Box Breath (it has phase cues).
-                if root.setup-mode != 2 : CuesRow {
+                if !root.breath-mode : CuesRow {
                     title: @tr("Cues");
                     current-index <=> root.cues-mode;
                     changed(idx) => { root.cues-changed(idx); }
@@ -5160,7 +5169,7 @@ export component MainWindow inherits Window {
 
                 // 1 px divider — mirrors GTK's `Adw.PreferencesGroup`
                 // row separator. Each hidden row hides its divider.
-                if root.setup-mode != 2 : HorizontalDivider {}
+                if !root.breath-mode : HorizontalDivider {}
 
                 // Starting Bell — an ExpanderGroup so its
                 // body can hold the Bell Sound row AND the
@@ -5168,7 +5177,7 @@ export component MainWindow inherits Window {
                 // like GTK's `starting_bell_row` with the
                 // `preparation_time_row` AdwExpanderRow
                 // nested inside it (`timer_view.blp:413`).
-                if root.setup-mode == 0 : ExpanderGroup {
+                if root.timer-mode : ExpanderGroup {
                     title: @tr("Starting Bell");
                     subtitle: @tr("Play a signal when the session begins");
                     active <=> root.starting-bell-active;
@@ -5207,13 +5216,13 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if root.setup-mode == 0 : HorizontalDivider {}
+                if root.timer-mode : HorizontalDivider {}
 
                 // Interval Bells — between Starting and End
                 // Bell, mirroring GTK's group order
                 // (`timer_view.blp:482`). Body row drills
                 // into the library page.
-                if root.setup-mode == 0 : ExpanderRow {
+                if root.timer-mode : ExpanderRow {
                     title: @tr("Interval Bells");
                     subtitle: @tr("Ring during the session");
                     body-title: @tr("Manage Bells");
@@ -5223,7 +5232,7 @@ export component MainWindow inherits Window {
                     body-tapped => { root.manage-bells-tap(); }
                 }
 
-                if root.setup-mode == 0 : HorizontalDivider {}
+                if root.timer-mode : HorizontalDivider {}
 
                 // End Bell — an ExpanderGroup (was a single-
                 // body ExpanderRow) so it can hold Type +
@@ -5257,7 +5266,7 @@ export component MainWindow inherits Window {
             }
 
             // Box Breath cues — Box Breath only, after the bells.
-            if root.setup-mode == 2 : VerticalLayout {
+            if root.breath-mode : VerticalLayout {
                 spacing: 8px;
 
                 // Box Breath cues (GTK's `boxbreath_phase_section` in
@@ -5672,28 +5681,18 @@ export component MainWindow inherits Window {
         // Never 0:00, as on Linux (#475).
         confirm-enabled: root.dialog-hours > 0 || root.dialog-minutes > 0;
         cancel => { root.modal = Modal.none; }
-        confirm => {
-            if (root.edit-session-page) {
-                // Edit Session opened it: its Save reads the edit pair.
-                root.edit-duration-hours = root.dialog-hours;
-                root.edit-duration-minutes = root.dialog-minutes;
-            } else {
-                root.setup-hours = root.dialog-hours;
-                root.setup-minutes = root.dialog-minutes;
-                root.duration-committed();
-            }
-            root.modal = Modal.none;
-        }
+        // Rust writes it where it was opened from (Setup or Edit Session).
+        confirm => { root.duration-set(root.dialog-hours, root.dialog-minutes); root.modal = Modal.none; }
 
         HorizontalLayout {
             spacing: 8px;
             alignment: center;
 
             VerticalSpinBox {
+                name: @tr("Hours");
                 value <=> root.dialog-hours;
                 min-value: 0;
-                // An edited session keeps hours past 23 (#5).
-                max-value: root.edit-session-page ? max(23, root.edit-duration-hours) : 23;
+                max-value: root.dialog-hours-max;
             }
             Text {
                 text: ":";
@@ -5702,6 +5701,7 @@ export component MainWindow inherits Window {
                 color: MaterialPalette.on-surface;
             }
             VerticalSpinBox {
+                name: @tr("Minutes");
                 value <=> root.dialog-minutes;
                 min-value: 0;
                 max-value: 59;
@@ -6084,8 +6084,6 @@ export component MainWindow inherits Window {
                     // button does not blur the stepper inputs.
                     ve-duration-stepper.commit();
                     ve-points-stepper.commit();
-                    root.ve-duration-changed(root.ve-duration-tenths);
-                    root.ve-points-changed(root.ve-points);
                     root.vibration-editor-save();
                 }
             }
@@ -6138,13 +6136,16 @@ export component MainWindow inherits Window {
                     value <=> root.ve-duration-tenths;
                     min-value: 5;
                     max-value: 100;
+                    // Duration recomputes the Points cap; Points resamples.
+                    edited => { root.ve-duration-changed(root.ve-duration-tenths); }
                 }
                 HorizontalDivider {}
                 ve-points-stepper := StepperRow {
                     label: @tr("Points");
                     value <=> root.ve-points;
-                    min-value: 3;
+                    min-value: root.ve-points-min;
                     max-value: root.ve-points-max;
+                    edited => { root.ve-points-changed(root.ve-points); }
                 }
 
                 // Bar / Line toggle — hidden on no-amplitude-
@@ -6215,23 +6216,19 @@ export component MainWindow inherits Window {
                         root.ve-plot-size(
                             self.width / 1px, self.height / 1px);
                     }
+                    // The height is fixed.
                     changed width => {
                         root.ve-plot-size(
                             self.width / 1px, self.height / 1px);
                     }
-                    changed height => {
-                        root.ve-plot-size(
-                            self.width / 1px, self.height / 1px);
-                    }
 
-                    // 100% / 50% / 0% gridlines, at the SAME 14px
-                    // inset the curve uses (VE_PLOT_PAD) so they
-                    // line up with the levels.
+                    // 100% / 50% / 0% gridlines, at the curve's
+                    // inset so they line up with the levels.
                     for gl in [1.0, 0.5, 0.0] : Rectangle {
                         x: 0;
                         width: parent.width;
                         height: 1px;
-                        y: 14px + (1.0 - gl) * (parent.height - 28px);
+                        y: root.ve-pad + (1.0 - gl) * (parent.height - 2 * root.ve-pad);
                         background: MaterialPalette.outline-variant
                             .with-alpha(0.6);
                     }
@@ -6282,11 +6279,9 @@ export component MainWindow inherits Window {
                         background: MaterialPalette.surface;
                         border-width: 2px;
                         border-color: MaterialPalette.primary;
-                        // The 14 px inset must match VE_PLOT_PAD in
-                        // ui.rs (the curve and the hit test use it).
-                        x: 14px + self.frac * (parent.width - 28px)
+                        x: root.ve-pad + self.frac * (parent.width - 2 * root.ve-pad)
                             - self.width / 2;
-                        y: 14px + (1.0 - v) * (parent.height - 28px)
+                        y: root.ve-pad + (1.0 - v) * (parent.height - 2 * root.ve-pad)
                             - self.height / 2;
                     }
 
@@ -6301,7 +6296,7 @@ export component MainWindow inherits Window {
                                     self.mouse-y / 1px,
                                     parent.width / 1px,
                                     parent.height / 1px);
-                            } else if (e.kind == PointerEventKind.up) {
+                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                                 root.ve-drag-end();
                             }
                         }
@@ -6327,8 +6322,8 @@ export component MainWindow inherits Window {
                     width: 32px;
                     x: 2px;
                     horizontal-alignment: right;
-                    y: ve-plot.y + 14px
-                        + (1.0 - yl.f) * (ve-plot.height - 28px)
+                    y: ve-plot.y + root.ve-pad
+                        + (1.0 - yl.f) * (ve-plot.height - 2 * root.ve-pad)
                         - self.height / 2;
                 }
 
@@ -6498,8 +6493,8 @@ export component MainWindow inherits Window {
             VerticalSpinBox {
                 name: @tr("Seconds");
                 value <=> root.prep-dialog-secs;
-                min-value: 5;
-                max-value: 300;
+                min-value: root.prep-min-secs;
+                max-value: root.prep-max-secs;
                 step: 5;
             }
         }
@@ -6965,8 +6960,8 @@ export component MainWindow inherits Window {
                     shown: root.prefs-lead-in-on;
                     label: @tr("Length (Seconds)");
                     value <=> root.prefs-lead-in-hundredths;
-                    min-value: 10;
-                    max-value: 500;
+                    min-value: root.lead-in-min-hundredths;
+                    max-value: root.lead-in-max-hundredths;
                     hundredths: true;
                     edited => { root.lead-in-length-changed(root.prefs-lead-in-hundredths); }
                 }

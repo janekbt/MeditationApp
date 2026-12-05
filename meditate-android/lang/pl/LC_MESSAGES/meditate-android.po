@@ -1401,3 +1401,9 @@ msgstr "Zakończ"
 
 msgid "Export"
 msgstr "Eksportuj"
+
+msgid "Hours"
+msgstr "Godziny"
+
+msgid "Minutes"
+msgstr "Minuty"

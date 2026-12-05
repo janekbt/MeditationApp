@@ -1641,8 +1641,9 @@ mod tests {
         // the old curve. Duration first: it clamps Points synchronously.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        // A commit that changes a value calls its `edited` at once (#454).
         assert!(slint.contains(
-            "ve-duration-stepper.commit();\n                    ve-points-stepper.commit();\n                    root.ve-duration-changed(root.ve-duration-tenths);\n                    root.ve-points-changed(root.ve-points);\n                    root.vibration-editor-save();"
+            "ve-duration-stepper.commit();\n                    ve-points-stepper.commit();\n                    root.vibration-editor-save();"
         ));
     }
 
@@ -1721,7 +1722,7 @@ mod tests {
         assert!(group.contains("shown: root.prefs-lead-in-on;"));
         assert!(group.contains("label: @tr(\"Length (Seconds)\");"));
         assert!(group.contains("value <=> root.prefs-lead-in-hundredths;"));
-        assert!(group.contains("min-value: 10;") && group.contains("max-value: 500;"));
+        assert!(group.contains("min-value: root.lead-in-min-hundredths;") && group.contains("max-value: root.lead-in-max-hundredths;"));
         assert!(group.contains("hundredths: true;"));
         assert!(group.contains("edited => { root.lead-in-length-changed(root.prefs-lead-in-hundredths); }"));
         assert!(group.contains("text: @tr(\"Test\");"));
@@ -1841,9 +1842,9 @@ mod tests {
             let open = before.rfind(" : ").unwrap();
             assert!(before[..open].ends_with(guard), "{row} is shown {guard}");
         };
-        guarded("CuesRow {\n                    title: @tr(\"Cues\");", "if root.setup-mode != 2");
-        guarded("DurationRow {\n                    value-text: root.duration-text;", "if root.setup-mode != 1");
-        guarded("ExpanderGroup {\n                    title: @tr(\"Starting Bell\");", "if root.setup-mode == 0");
+        guarded("CuesRow {\n                    title: @tr(\"Cues\");", "if !root.breath-mode");
+        guarded("DurationRow {\n                    value-text: root.duration-text;", "if !root.guided-mode");
+        guarded("ExpanderGroup {\n                    title: @tr(\"Starting Bell\");", "if root.timer-mode");
     }
 
     #[test]
@@ -1934,7 +1935,11 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        assert!(slint.contains("max-value: root.edit-session-page ? max(23, root.edit-duration-hours) : 23;"));
+        // Core's limit, from the session's stored length (as Linux), so a
+        // lowered 30 h can be set back.
+        assert!(slint.contains("max-value: root.dialog-hours-max;"));
+        assert!(lib.contains("let max = meditate_core::format::duration_hours_max(edit_original(ui.get_edit_original_secs()));"));
+        assert!(lib.contains("meditate_core::format::duration_hours_max(None)"), "Setup");
         let body = |sig: &str| {
             let at = lib.find(sig).unwrap();
             &lib[at..at + lib[at..].find("\n        });\n").unwrap()]
@@ -2322,7 +2327,7 @@ mod tests {
         assert_eq!(component(&slint, "ConfirmDialog").matches("clicked => { if (root.confirm-enabled) { root.confirm(); } }").count(), 2, "a grey Set never confirms");
         assert!(custom.contains("confirm-text: @tr(\"Set\");"));
         let prep = dialog("prep");
-        assert!(prep.contains("step: 5;") && prep.contains("min-value: 5;") && prep.contains("max-value: 300;"));
+        assert!(prep.contains("step: 5;") && prep.contains("min-value: root.prep-min-secs;") && prep.contains("max-value: root.prep-max-secs;"));
         let goal = dialog("goal");
         assert!(goal.contains("value <=> root.goal-dialog-mins;"));
         // TalkBack named the old Goal field; the number keeps a name.
@@ -3027,7 +3032,7 @@ mod tests {
         assert!(write.contains("RELOADING.get()") && write.contains("settings_keys::edit_breathing("));
         assert!(write.contains("setting_saved("), "a failed read or write says so");
         assert!(!code.contains("settings_keys::set_breathing("), "no write from the screen's copy");
-        for handler in ["ui.on_bb_adjust(", "ui.on_duration_committed("] {
+        for handler in ["ui.on_bb_adjust(", "ui.on_duration_set("] {
             let at = &code[code.find(handler).unwrap()..];
             let at = &at[..at.find("\n    }\n").unwrap()];
             assert!(at.contains("write_breathing("), "{handler}");
@@ -3618,7 +3623,8 @@ mod tests {
         assert!(!stepper.contains("width: 36px;"), "no fixed button boxes");
         assert!(stepper.contains("height: max(") && stepper.contains("row-layout.preferred-height)"));
         assert!(stepper.contains("alignment: end;"), "stepper flush right");
-        assert_eq!(stepper.matches("root.commit-text();").count(), 5, "commit(), −, +, blur and the unit switch commit typed text");
+        assert_eq!(stepper.matches("root.commit-text();").count(), 2, "commit() and blur commit typed text");
+        assert_eq!(stepper.matches("root.take-text();").count(), 3, "commit-text, `step` (− and +) and the unit switch take it in (`a_stepper_tap_is_one_change`)");
 
         let reveal = component("RevealStepper");
         assert!(reveal.contains("in property <string> subtitle;"));
@@ -3668,7 +3674,7 @@ mod tests {
         };
         let stepper = component("StepperRow");
         assert!(stepper.contains("public function release()"));
-        assert_eq!(stepper.matches("input.clear-focus();").count(), 3, "release(), − and +");
+        assert_eq!(stepper.matches("input.clear-focus();").count(), 2, "release(), and `step` for − and +");
         // A row that slides shut lets go of its own field (shared-rows).
         assert!(component("RevealStepper").contains("changed shown => { if (!root.shown) { stepper.release(); } }"));
 
@@ -4150,7 +4156,7 @@ mod tests {
         assert!(lib.contains("ui.set_edit_original_secs(0);"));
         assert!(lib.contains("ui.set_edit_original_secs(session.duration_secs as i32);"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        assert!(slint.contains("enabled: root.edit-original-secs > 0"));
+        assert!(slint.contains("action-enabled: root.edit-can-save(root.edit-original-secs,"), "Save's gate too (#469)");
     }
 
     #[test]
@@ -5524,9 +5530,9 @@ mod tests {
         assert!(slint.contains("title: @tr(\"Auto-Finish\");"));
         assert!(slint.contains("subtitle: @tr(\"Saves the session without asking when the time is up\");"));
         // Greyed out for a stopwatch, like the Duration row, not hidden.
-        assert!(!slint.contains("if root.setup-mode == 1 || !root.stopwatch-on : SwitchRow"));
+        assert!(!slint.contains("if root.guided-mode || !root.stopwatch-on : SwitchRow"));
         let row = &slint[slint.find("title: @tr(\"Auto-Finish\");").unwrap()..];
-        assert!(row[..300].contains("enabled: root.setup-mode == 1 || !root.stopwatch-on;"));
+        assert!(row[..300].contains("enabled: root.guided-mode || !root.stopwatch-on;"));
         assert!(code.contains("auto_finish_key_for_mode(mode)"));
     }
 
@@ -6004,6 +6010,209 @@ mod tests {
         assert_eq!(parse_clock_format("12|onlyone"), ClockFormat::H24);
     }
 
+    /// Whether Start can be tapped is core's call (#459): Slint asks
+    /// it through a pure callback over the inputs, so every start bar
+    /// follows; the mode is read by name, not by its toggle index.
+    #[test]
+    fn start_is_gated_by_core() {
+        let slint = slint_code();
+        assert!(slint.contains("property <bool> start-enabled: root.can-start("), "Slint asks core");
+        assert!(slint.contains("pure callback can-start("));
+        let by_number = slint.matches("setup-mode == ").count() + slint.matches("setup-mode != ").count();
+        assert_eq!(by_number, 3, "only the three named modes compare the index");
+        let code = ui_code();
+        assert!(handler(&code, "can_start").contains("meditate_core::session::SessionShape::can_start(mode_chip("));
+    }
+
+    /// Edit Session's Save follows core's edit rule, as Linux (#469).
+    #[test]
+    fn edit_save_follows_core() {
+        let slint = slint_code();
+        assert!(slint.contains("action-enabled: root.edit-can-save(root.edit-original-secs, root.edit-duration-hours, root.edit-duration-minutes);"));
+        let code = ui_code();
+        assert!(handler(&code, "edit_can_save").contains("meditate_core::format::log_edit_duration_secs("));
+    }
+
+    /// The Date row is the app's own short date with year, not a
+    /// hand-built yyyy-mm-dd (#469); the phone's format comes over JNI.
+    #[test]
+    fn edit_date_row_uses_the_apps_date() {
+        let slint = slint_code();
+        assert!(slint.contains("value-text: root.render-date(root.edit-start-date);"));
+        assert!(!slint.contains("root.edit-start-date.year + \"-\""));
+        let code = ui_code();
+        let render = handler(&code, "render_date");
+        assert!(render.contains("short_date(d, true)"));
+        assert!(!render.contains("unwrap_or_default()"), "an unseeded date shows nothing, not 1970");
+    }
+
+    /// Save lets go of the note first, so the word being typed is in
+    /// the text Rust reads (#478).
+    #[test]
+    fn edit_save_lets_go_of_the_note_first() {
+        assert!(slint_code().contains("action => { root.let-go(); root.edit-save-tap(); }"));
+    }
+
+    /// Back with Edit Session's date or time picker open closes the
+    /// picker (#549): the pickers give the focus back to the window
+    /// once shown, so Back reaches its handler, which closes an open
+    /// picker before anything else. Slint passes Back to a focused
+    /// popup only, and nothing there takes it (Android then closed the app).
+    #[test]
+    fn back_closes_an_open_picker() {
+        let slint = slint_code();
+        for p in ["date-popup", "time-popup"] {
+            // Before too: a popup gives the focus back on close to the
+            // field that had it when shown (the note and its keyboard).
+            assert!(slint.contains(&format!("root.let-go();\n                        {p}.show();\n                        root.let-go();")), "{p} gives the focus back");
+        }
+        let at = slint.find("        key-pressed(event) => {").unwrap();
+        let keys = &slint[at..at + slint[at..].find("            reject").unwrap()];
+        let close = keys.find("if date-popup.is-open || time-popup.is-open {").expect("an open picker first");
+        assert!(close < keys.find("root.back-pressed();").unwrap());
+        assert!(keys.contains("date-popup.close();") && keys.contains("time-popup.close();"));
+    }
+
+    /// Custom Time doesn't know its callers (#469): Set hands the two
+    /// numbers to Rust, which writes Setup or Edit Session by who
+    /// opened it; the hours' limit comes from the opener too.
+    #[test]
+    fn custom_time_is_routed_by_rust() {
+        let slint = slint_code();
+        let at = slint.find("if root.modal == Modal.duration : ConfirmDialog {").unwrap();
+        let dialog = &slint[at..at + slint[at..].find("\n    }\n").unwrap()];
+        assert!(dialog.contains("confirm => { root.duration-set(root.dialog-hours, root.dialog-minutes); root.modal = Modal.none; }"), "{dialog}");
+        assert!(dialog.contains("max-value: root.dialog-hours-max;"));
+        assert!(!dialog.contains("edit-session-page") && !dialog.contains("edit-duration"));
+        assert!(slint.contains("tapped => { root.let-go(); root.duration-tap(); }"), "Edit Session opens it like Setup");
+        // Edit Session covers the app while open, so it is the opener then.
+        let code = ui_code();
+        assert!(handler(&code, "duration_tap").contains("if ui.get_edit_session_page() {"));
+        assert!(handler(&code, "duration_set").contains("if ui.get_edit_session_page() {"));
+    }
+
+    /// The editor hears only the user (#454): the two steppers report
+    /// through `edited`, so Rust's own writes (open, a clamp) don't echo
+    /// back and rebuild the curve again; a clamp resamples itself.
+    #[test]
+    fn the_vibration_editor_hears_only_the_user() {
+        let slint = slint_code();
+        assert!(!slint.contains("changed ve-duration-tenths") && !slint.contains("changed ve-points"));
+        assert!(slint.contains("edited => { root.ve-duration-changed(root.ve-duration-tenths); }"));
+        assert!(slint.contains("edited => { root.ve-points-changed(root.ve-points); }"));
+        let code = ui_code();
+        assert!(!handler(&code, "ve_points_changed").contains("row_count() != n"));
+        assert!(ui_code().contains("fn ve_clamp_points(") && code.contains("ve_resample(ui, model, max, round);"), "a clamp resamples");
+    }
+
+    /// A tap on - or + with a typed number pending is one change: the
+    /// typed number and the step reach the caller in one `edited`, so
+    /// the vibration curve resamples once, from the old count to the
+    /// final one; the field shows the stepped number at once, so the
+    /// later focus-out commit finds nothing to change.
+    #[test]
+    fn a_stepper_tap_is_one_change() {
+        let slint = slint_code();
+        let row = component(&slint, "StepperRow");
+        assert!(row.contains("clicked => { root.step(-1); }") && row.contains("clicked => { root.step(1); }"));
+        let at = row.find("function step(delta: int) {").unwrap();
+        let step = &row[at..at + row[at..].find("\n    }\n").unwrap()];
+        assert!(step.contains("let before = root.value;") && step.contains("root.take-text();"), "{step}");
+        assert_eq!(step.matches("root.edited();").count(), 1, "{step}");
+        assert!(step.contains("root.sync-text();\n        if (root.value != before) {\n            root.edited();"), "{step}");
+        // The unit switch too: the typed number and the new unit, one `edited`.
+        let at = row.find("current-index <=> root.unit;").unwrap();
+        let unit = &row[at..at + row[at..].find("\n                    }\n").unwrap()];
+        assert!(unit.contains("root.take-text();") && unit.matches("root.edited();").count() == 1, "{unit}");
+    }
+
+    /// A pattern stored with more points than its length allows (a
+    /// sync, an import) opens clamped to the cap, as a Duration change does.
+    #[test]
+    fn an_opened_pattern_keeps_the_points_cap() {
+        let code = ui_code();
+        // Stored points load unrounded on a binary phone (#139); a
+        // Duration the user changes rounds like a drag.
+        let edit = handler(&code, "pattern_edit");
+        assert!(edit.contains("ve_clamp_points(&ui, &ve_model, false);"));
+        // The cap of the length shown (and saved), in tenths as Duration.
+        assert!(edit.contains("max_points_for_duration_s(f64::from(tenths) / 10.0)"), "{edit}");
+        assert!(handler(&code, "ve_duration_changed").contains("ve_clamp_points(&ui, &ve_model, true);"));
+        let at = code.find("fn ve_clamp_points(").unwrap();
+        let clamp = &code[at..at + code[at..].find("\n    }\n").unwrap()];
+        assert!(clamp.contains("ve_resample(ui, model, max, round);"), "{clamp}");
+        assert!(code.contains("model.set_vec(if round { ve_maybe_binarize(ui, next) } else { next });"));
+    }
+
+    /// Space, a media key or the widget in Guided without a file start
+    /// nothing and say nothing, as on Linux; only a chosen file of 0 s
+    /// says it can't play (#459).
+    #[test]
+    fn a_guided_start_without_a_file_says_nothing() {
+        let code = ui_code();
+        let tap = handler(&code, "action_tap");
+        assert!(tap.contains("if mode == meditate_core::SessionMode::Guided && guided_sel.borrow().pick().is_some() {"), "{tap}");
+    }
+
+    /// A cancelled touch (a back swipe, the shade) ends a drag (#477).
+    #[test]
+    fn a_cancelled_touch_ends_the_drag() {
+        assert!(slint_code().contains("} else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {\n                                root.ve-drag-end();"));
+    }
+
+    /// The plot's inset is Rust's one number (#471): the curve, the hit
+    /// test, the dots, the gridlines and the y labels share it, and the
+    /// fixed-height plot reports its size on width changes only.
+    #[test]
+    fn the_vibration_plot_takes_its_inset_from_rust() {
+        let slint = slint_code();
+        // From the plot's size report (its own frame margins stand above it).
+        let at = slint.find("ve-plot := Rectangle {").unwrap();
+        let at = at + slint[at..].find("init =>").unwrap();
+        let plot = &slint[at..at + slint[at..].find("// X-axis time labels").unwrap()];
+        assert!(!plot.contains("changed height"), "the plot's height is fixed");
+        assert!(!plot.contains("14px") && !plot.contains("28px"), "{plot}");
+        assert!(slint.contains("in property <length> ve-pad;"), "no second 14 in Slint");
+        assert!(ui_code().contains("ui.set_ve_pad(VE_PLOT_PAD as f32);"));
+    }
+
+    /// Preparation, lead-in and the editor's Points minimum are core's
+    /// limits, seeded like the breath limit, not typed in Slint (#471).
+    #[test]
+    fn editor_limits_come_from_core() {
+        let slint = slint_code();
+        for typed in ["min-value: 5;\n                max-value: 300;", "min-value: 10;\n                    max-value: 500;", "min-value: 3;"] {
+            assert!(!slint.contains(typed), "{typed}");
+        }
+        let code = ui_code();
+        for seed in [
+            "ui.set_prep_min_secs(meditate_core::format::PREP_SECS_MIN as i32);",
+            "ui.set_prep_max_secs(meditate_core::format::PREP_SECS_MAX as i32);",
+            "ui.set_lead_in_min_hundredths((meditate_core::lead_in::MIN_MS / 10) as i32);",
+            "ui.set_lead_in_max_hundredths((meditate_core::lead_in::MAX_MS / 10) as i32);",
+            "ui.set_ve_points_min(meditate_core::vibration::EDITOR_POINTS_MIN as i32);",
+        ] {
+            assert!(code.contains(seed), "{seed}");
+        }
+    }
+
+    /// Custom Time names its two numbers for screen readers, as
+    /// Preparation and Daily Goal do (#517), in all nine languages.
+    #[test]
+    fn custom_time_fields_are_named() {
+        let slint = slint_code();
+        let at = slint.find("if root.modal == Modal.duration : ConfirmDialog {").unwrap();
+        let dialog = &slint[at..at + slint[at..].find("\n    }\n").unwrap()];
+        assert!(dialog.contains("name: @tr(\"Hours\");") && dialog.contains("name: @tr(\"Minutes\");"));
+        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
+            let po = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("lang/{lang}/LC_MESSAGES/meditate-android.po"))).unwrap();
+            for id in ["Hours", "Minutes"] {
+                let at = po.find(&format!("\nmsgid \"{id}\"\nmsgstr \"")).unwrap_or_else(|| panic!("{lang}: {id}"));
+                assert!(!po[at..].split('\n').nth(2).unwrap().ends_with("\"\""), "{lang}: {id} untranslated");
+            }
+        }
+    }
+
     /// ui.rs without its tests, and one `ui.on_<name>(` handler of it.
     fn ui_code() -> String {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui.rs");
@@ -6363,11 +6572,9 @@ mod tests {
         for f in ["fn open_page(", "fn close_page("] {
             assert!(ui_fn(&code, f).contains("ui.invoke_let_go();"), "{f}");
         }
-        // Popups over Edit Session and the running page's buttons let go first.
-        for tap in ["root.modal = Modal.duration;", "date-popup.show();", "time-popup.show();"] {
-            let at = slint.find(tap).expect(tap);
-            assert!(slint[at - 160..at].contains("root.let-go();"), "{tap}");
-        }
+        // Popups over Edit Session and the running page's buttons let go first;
+        // the pickers right after showing (`back_closes_an_open_picker`).
+        assert!(slint.contains("tapped => { root.let-go(); root.duration-tap(); }"));
         assert!(slint.contains("tapped(kind) => { root.let-go(); root.end-button-tap(kind); }"));
         // A tap beside a field takes no focus by itself: Edit Session, the
         // running page, the interval editor and the vibration editor (its

@@ -188,3 +188,11 @@ In both apps, a number field that gets the focus SHALL let the first typed digit
 - **WHEN** the user taps any number field: Custom Time, Preparation Time, Daily Goal, an interval bell's Time, Jitter or Step, or a vibration editor stepper
 - **THEN** the field shows its old number pale; the first digit typed replaces it, and leaving without typing shows the number as before
 - **MANUAL** on the FP5: the Slint fields run only on the device; `meditate-android/src/app.rs::interval_editor_numbers_let_go_of_focus` checks both components carry the pale number.
+
+### Requirement: Custom Time's number fields carry names
+The phone's Custom Time dialog SHALL name its two number fields "Hours" and "Minutes" for screen readers, in every language, as Preparation Time and Daily Goal name theirs.
+
+#### Scenario: The names in the build
+- **WHEN** Custom Time is built
+- **THEN** its fields are named "Hours" and "Minutes", both translated in all nine languages
+- **TEST** `meditate-android/src/app.rs::custom_time_fields_are_named`

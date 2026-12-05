@@ -3586,6 +3586,24 @@ fn bell_names_changed(ui: &MainWindow) {
     ui.set_ie_pattern_name(pattern_name(ui, ui.get_ie_pattern_uuid().as_str()).into());
 }
 
+/// Edit Session's stored length; 0 is a new session.
+fn edit_original(secs: i32) -> Option<u32> {
+    u32::try_from(secs).ok().filter(|&s| s > 0)
+}
+
+/// A Slint date as chrono's; `None` for an impossible one.
+fn naive_date(d: &Date) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::from_ymd_opt(d.year, u32::try_from(d.month).ok()?, u32::try_from(d.day).ok()?)
+}
+
+/// Custom Time on `hours`:`minutes`, its hours up to `max_hours`.
+fn open_duration(ui: &MainWindow, hours: i32, minutes: i32, max_hours: u32) {
+    ui.set_dialog_hours(hours);
+    ui.set_dialog_minutes(minutes);
+    ui.set_dialog_hours_max(i32::try_from(max_hours).unwrap_or(i32::MAX));
+    ui.set_modal(Modal::Duration);
+}
+
 /// A waiting Start is off: the mode or the file changed, or the app
 /// left the screen. No session, no message.
 fn cancel_opening() {
@@ -3661,6 +3679,17 @@ fn build_ui(startup: Startup) -> MainWindow {
             ));
         }
     }
+    // Decisions Slint asks core for, and Edit Session's dates.
+    ui.on_can_start(|mode, stopwatch, secs, file_ready| {
+        meditate_core::session::SessionShape::can_start(mode_chip(mode), stopwatch, u32::try_from(secs).unwrap_or(0), file_ready)
+    });
+    ui.on_render_date(|d| {
+        // Nothing before Edit Session seeds the date.
+        naive_date(&d).map_or_else(Default::default, |d| short_date(d, true).into())
+    });
+    ui.on_edit_can_save(|original, hours, minutes| {
+        meditate_core::format::log_edit_duration_secs(edit_original(original), hours.into(), minutes.into()).is_some()
+    });
     // The Edit Session time row reads like the Log's times.
     ui.on_render_time(|hour, minute| {
         let key = meditate_core::format::TimeOfDayKey { hour: hour as u8, minute: minute as u8 };
@@ -3694,6 +3723,11 @@ fn build_ui(startup: Startup) -> MainWindow {
     // stay defined in meditate-core alone.
     ui.set_goal_min_mins(meditate_core::goal::DAILY_GOAL_MIN as i32);
     ui.set_bb_phase_max(meditate_core::breath::PHASE_MAX_SECS as i32);
+    ui.set_prep_min_secs(meditate_core::format::PREP_SECS_MIN as i32);
+    ui.set_prep_max_secs(meditate_core::format::PREP_SECS_MAX as i32);
+    ui.set_lead_in_min_hundredths((meditate_core::lead_in::MIN_MS / 10) as i32);
+    ui.set_lead_in_max_hundredths((meditate_core::lead_in::MAX_MS / 10) as i32);
+    ui.set_ve_points_min(meditate_core::vibration::EDITOR_POINTS_MIN as i32);
     edit_bb_phases(&ui, |_, _| {});
     ui.set_goal_max_mins(meditate_core::goal::DAILY_GOAL_MAX as i32);
 
@@ -3838,8 +3872,8 @@ fn build_ui(startup: Startup) -> MainWindow {
             }
             let mode = current_mode.get();
             let Some((shape, pick)) = session_shape(&ui, mode, &guided_sel.borrow()) else {
-                // Only a Guided file of 0 s gets here (Start is off otherwise).
-                if mode == meditate_core::SessionMode::Guided {
+                // A chosen Guided file of 0 s says so; no file says nothing, as on Linux.
+                if mode == meditate_core::SessionMode::Guided && guided_sel.borrow().pick().is_some() {
                     show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
                 }
                 return;
@@ -3912,9 +3946,15 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_duration_tap(move || {
             let Some(ui) = weak.upgrade() else { return; };
-            ui.set_dialog_hours(ui.get_setup_hours());
-            ui.set_dialog_minutes(ui.get_setup_minutes());
-            ui.set_modal(Modal::Duration);
+            // Edit Session covers the app while open: it is the opener then.
+            if ui.get_edit_session_page() {
+                // An edited session keeps its own hours past 23 (#5).
+                let max = meditate_core::format::duration_hours_max(edit_original(ui.get_edit_original_secs()));
+                open_duration(&ui, ui.get_edit_duration_hours(), ui.get_edit_duration_minutes(), max);
+            } else {
+                let max = meditate_core::format::duration_hours_max(None);
+                open_duration(&ui, ui.get_setup_hours(), ui.get_setup_minutes(), max);
+            }
         });
     }
 
@@ -5329,8 +5369,16 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         let current_mode = current_mode.clone();
         let timer_session_secs = timer_session_secs.clone();
-        ui.on_duration_committed(move || {
+        ui.on_duration_set(move |hours, minutes| {
             let Some(ui) = weak.upgrade() else { return; };
+            // Edit Session's Save reads its own pair.
+            if ui.get_edit_session_page() {
+                ui.set_edit_duration_hours(hours);
+                ui.set_edit_duration_minutes(minutes);
+                return;
+            }
+            ui.set_setup_hours(hours);
+            ui.set_setup_minutes(minutes);
             let total_secs = (ui.get_setup_hours().max(0) as u32) * 3600
                 + (ui.get_setup_minutes().max(0) as u32) * 60;
             match current_mode.get() {
@@ -5810,6 +5858,7 @@ fn build_ui(startup: Startup) -> MainWindow {
     // Slint handle-dot positions, and the drag hit-test so all
     // three use one coordinate space (mirrors GTK chart_rect).
     const VE_PLOT_PAD: f64 = 14.0;
+    ui.set_ve_pad(VE_PLOT_PAD as f32);
 
     // Graceful degradation: on no-amplitude-control devices the
     // editor is binary (0/100%). One control-point value after a
@@ -5830,6 +5879,23 @@ fn build_ui(startup: Startup) -> MainWindow {
                 .collect()
         } else {
             v
+        }
+    }
+    // The curve resampled onto `n` points (GTK's `resample_envelope`);
+    // `round` on a binary phone only for the user's own change, stored
+    // points load unrounded (#139).
+    fn ve_resample(ui: &MainWindow, model: &slint::VecModel<f32>, n: i32, round: bool) {
+        use slint::Model;
+        let old: Vec<f32> = model.iter().collect();
+        let next = meditate_core::vibration::resample_envelope(&old, n.max(1) as usize);
+        model.set_vec(if round { ve_maybe_binarize(ui, next) } else { next });
+    }
+    // Points down to the cap, resampled (Slint hears no echo of the write).
+    fn ve_clamp_points(ui: &MainWindow, model: &slint::VecModel<f32>, round: bool) {
+        let max = ui.get_ve_points_max();
+        if ui.get_ve_points() > max {
+            ui.set_ve_points(max);
+            ve_resample(ui, model, max, round);
         }
     }
     fn ve_device_binary() -> bool {
@@ -6072,19 +6138,21 @@ fn build_ui(startup: Startup) -> MainWindow {
                     .flatten()
                 };
                 let Some(p) = found else { return; };
+                // The length shown and saved, in tenths as Duration takes it.
+                let tenths = p.duration_ms / 100;
                 ui.set_ve_points_max(
-                    meditate_core::vibration::max_points_for_duration_s(
-                        f64::from(p.duration_ms) / 1000.0,
-                    ) as i32,
+                    meditate_core::vibration::max_points_for_duration_s(f64::from(tenths) / 10.0) as i32,
                 );
                 let binary = ve_device_binary();
                 ui.set_ve_binary(binary);
-                ui.set_ve_duration_tenths((p.duration_ms / 100) as i32);
+                ui.set_ve_duration_tenths(tenths as i32);
                 ui.set_ve_points(p.intensities.len() as i32);
                 // Stored points and kind load unrounded (#139): only a
                 // point the user drags rounds on a binary phone.
                 ui.set_ve_chart_kind(ve_kind_index(p.chart_kind));
                 ve_model.set_vec(p.intensities.clone());
+                // More points than its length allows (a sync, an import).
+                ve_clamp_points(&ui, &ve_model, false);
                 ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
                 let except = if p.is_bundled {
                     // Bundled is immutable in core — open a copy
@@ -6131,11 +6199,9 @@ fn build_ui(startup: Startup) -> MainWindow {
         });
     }
     {
-        // Duration change → recompute the Points cap; clamping
-        // ve-points fires `changed ve-points` → resample. Then
-        // rebuild regardless: the x-axis time labels are
-        // duration-derived and won't refresh on their own when
-        // the point count is unchanged.
+        // Duration change → recompute the Points cap; a clamp
+        // resamples here. Then rebuild regardless: the x-axis time
+        // labels follow the duration.
         let weak = ui.as_weak();
         let ve_model = ve_model.clone();
         let ve_plot_size = ve_plot_size.clone();
@@ -6147,9 +6213,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                         secs,
                     ) as i32;
                 ui.set_ve_points_max(max);
-                if ui.get_ve_points() > max {
-                    ui.set_ve_points(max);
-                }
+                ve_clamp_points(&ui, &ve_model, true);
                 ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
             }
         });
@@ -6162,17 +6226,8 @@ fn build_ui(startup: Startup) -> MainWindow {
         let ve_plot_size = ve_plot_size.clone();
         ui.on_ve_points_changed(move |n| {
             if let Some(ui) = weak.upgrade() {
-                use slint::Model;
-                let n = n.max(1) as usize;
-                if ve_model.row_count() != n {
-                    let old: Vec<f32> = ve_model.iter().collect();
-                    let next =
-                        meditate_core::vibration::resample_envelope(
-                            &old, n,
-                        );
-                    ve_model.set_vec(ve_maybe_binarize(&ui, next));
-                    ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
-                }
+                ve_resample(&ui, &ve_model, n, true);
+                ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
             }
         });
     }
@@ -7331,18 +7386,9 @@ fn build_ui(startup: Startup) -> MainWindow {
                 // one) falls back to "now".
                 let d = ui.get_edit_start_date();
                 let t = ui.get_edit_start_time();
-                let new_start_unix = chrono::NaiveDate::from_ymd_opt(
-                    d.year,
-                    d.month as u32,
-                    d.day as u32,
-                )
-                .and_then(|date| {
-                    date.and_hms_opt(t.hour as u32, t.minute as u32, t.second as u32)
-                })
-                .map_or_else(
-                    meditate_core::time::unix_now,
-                    meditate_core::time::local_naive_to_unix,
-                );
+                let new_start_unix = naive_date(&d)
+                    .and_then(|date| date.and_hms_opt(t.hour as u32, t.minute as u32, t.second as u32))
+                    .map_or_else(meditate_core::time::unix_now, meditate_core::time::local_naive_to_unix);
                 // Label (L-4d). Mirrors GTK's
                 // `label_expander.enables_expansion() ?
                 // selected_label_id : None` branch at

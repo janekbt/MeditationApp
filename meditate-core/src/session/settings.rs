@@ -53,6 +53,17 @@ impl SessionShape {
         (shape.target_secs() != Some(0)).then_some(shape)
     }
 
+    /// Whether Start can be tapped: Stopwatch or a length to count
+    /// down; Guided a chosen file that isn't still opening (one of 0 s
+    /// too, whose tap says it can't play).
+    pub fn can_start(mode: SessionMode, stopwatch_on: bool, target_secs: u32, file_ready: bool) -> bool {
+        match mode {
+            SessionMode::Guided => file_ready,
+            // `new`'s own rule; the breath pattern only aligns a length.
+            SessionMode::Timer | SessionMode::BoxBreath => Self::new(mode, stopwatch_on, target_secs, BreathPattern::box_breath()).is_some(),
+        }
+    }
+
     /// The legacy `SessionMode` enum tag, derived from the variant.
     /// Kept around for the small handful of code paths (notifications,
     /// stats categorisation) that key off the user-visible mode label
@@ -190,6 +201,20 @@ mod tests {
 
     use crate::bells::{self, DisplayMode};
     use crate::db::{Database, IntervalBellKind};
+
+    #[test]
+    fn start_needs_something_to_count() {
+        use SessionMode::{BoxBreath, Guided, Timer};
+        for mode in [Timer, BoxBreath] {
+            assert!(!SessionShape::can_start(mode, false, 0, false), "{mode:?} at 0:00");
+            assert!(SessionShape::can_start(mode, true, 0, false), "{mode:?} Stopwatch");
+            assert!(SessionShape::can_start(mode, false, 60, false), "{mode:?} 1 min");
+        }
+        assert!(!SessionShape::can_start(Guided, false, 600, false), "no file, or still opening");
+        assert!(SessionShape::can_start(Guided, false, 600, true), "a file");
+        // Start stays on: the tap says the file can't play.
+        assert!(SessionShape::can_start(Guided, false, 0, true), "a 0 s file");
+    }
 
     #[test]
     fn each_mode_builds_its_shape() {

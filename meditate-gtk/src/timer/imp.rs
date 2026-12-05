@@ -1307,6 +1307,7 @@ impl TimerView {
         };
         self.duration_value_label
             .set_label(&meditate_core::format::format_hhmm(mins * 60));
+        self.refresh_start_sensitive(self.current_mode());
     }
 
     /// Paused state: same layout as idle, but the hero shows the live time,
@@ -1333,17 +1334,12 @@ impl TimerView {
         // zero. When stopwatch is off the mode-specific target shows
         // (Timer's countdown, Box Breath's session duration, Guided's
         // picked file length).
-        let guided_duration_secs = self.guided.borrow().pick().map_or(0, |p| p.duration_secs);
-        let label = meditate_core::format::idle_hero_label_from_modes(
-            self.current_mode().into(),
-            meditate_core::bells::DisplayMode::from_stopwatch_flag(
-                self.stopwatch_toggle_on.get(),
-            ),
-            self.countdown_target_secs.get(),
-            self.breathing_session_secs.get(),
-            guided_duration_secs,
+        let label = meditate_core::format::idle_hero_label(
+            meditate_core::bells::DisplayMode::from_stopwatch_flag(self.stopwatch_toggle_on.get()),
+            self.setup_target_secs(self.current_mode()),
         );
         self.big_time_label.set_label(&label);
+        self.refresh_start_sensitive(self.current_mode());
         self.time_unit_label.set_label(&gettext("Hours · Minutes"));
         self.time_unit_label.set_visible(true);
     }
@@ -1442,16 +1438,12 @@ impl TimerView {
         // Prep when `prep_secs` is set.
         let stopwatch_on = self.stopwatch_toggle_on.get();
         let pick = if mode == TimerMode::Guided { self.guided.borrow().pick().cloned() } else { None };
-        let target_secs = match mode {
-            TimerMode::Timer => self.countdown_target_secs.get(),
-            TimerMode::Breathing => self.breathing_session_secs.get(),
-            TimerMode::Guided => match &pick {
-                Some(pick) => pick.duration_secs,
-                None => return,
-            },
-        };
-        // Nothing to count down (a 0 s countdown or file) starts nothing.
+        let target_secs = self.setup_target_secs(mode);
+        // Nothing to count down starts nothing; a file of 0 s says so.
         let Some(shape) = CoreSessionShape::new(mode.into(), stopwatch_on, target_secs, self.breathing_pattern.get()) else {
+            if pick.is_some() {
+                crate::db::show_in_view(gettext("Couldn't start playback"));
+            }
             return;
         };
         if let Some(pick) = pick {
@@ -2682,9 +2674,20 @@ impl TimerView {
         self.refresh_hero_for_idle();
     }
 
-    /// Start waits while an Open File pick's length is being read.
+    /// The length Setup shows for `mode`: Guided's is its file's (0 without one).
+    fn setup_target_secs(&self, mode: TimerMode) -> u32 {
+        match mode {
+            TimerMode::Timer => self.countdown_target_secs.get(),
+            TimerMode::Breathing => self.breathing_session_secs.get(),
+            TimerMode::Guided => self.guided.borrow().pick().map_or(0, |p| p.duration_secs),
+        }
+    }
+
+    /// Start as core allows it; Guided waits while a pick's length is read.
     fn refresh_start_sensitive(&self, mode: TimerMode) {
-        self.start_btn.set_sensitive(!self.guided_reading(mode));
+        let file_ready = self.guided.borrow().pick().is_some() && !self.guided_reading(mode);
+        let on = CoreSessionShape::can_start(mode.into(), self.stopwatch_toggle_on.get(), self.setup_target_secs(mode), file_ready);
+        self.start_btn.set_sensitive(on);
     }
 
     /// Guided, and the file's length is still being read: Start waits.
@@ -3486,7 +3489,7 @@ fn custom_time_dialog(h: f64, m: f64) -> (adw::AlertDialog, gtk::SpinButton, gtk
         .orientation(gtk::Orientation::Vertical)
         .numeric(true)
         .width_chars(2)
-        .adjustment(&gtk::Adjustment::new(h, 0.0, 23.0, 1.0, 1.0, 0.0))
+        .adjustment(&gtk::Adjustment::new(h, 0.0, f64::from(meditate_core::format::duration_hours_max(None)), 1.0, 1.0, 0.0))
         .tooltip_text(gettext("Hours"))
         .build();
     let minutes_spin = gtk::SpinButton::builder()
@@ -3553,6 +3556,30 @@ mod tests {
     fn production() -> String {
         let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/timer/imp.rs")).unwrap();
         src.split("#[cfg(test)]\nmod tests").next().unwrap().to_string()
+    }
+
+    /// Start greys by core's rule on the real Setup page (#459): a
+    /// Timer at 0:00 without Stopwatch or Guided without a file can't
+    /// start; Stopwatch or a length can.
+    #[test]
+    fn start_greys_when_there_is_nothing_to_start() {
+        crate::gtk_test::run(|| {
+            // Another test may have registered them already.
+            let _ = gtk::gio::resources_register_include!("compiled.gresource");
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let view: super::super::TimerView = glib::Object::new();
+            let imp = view.imp();
+            let start = |stopwatch: bool, secs: u32, mode: super::TimerMode| {
+                imp.stopwatch_toggle_on.set(stopwatch);
+                imp.countdown_target_secs.set(secs);
+                imp.refresh_start_sensitive(mode);
+                gtk::prelude::WidgetExt::is_sensitive(&*imp.start_btn)
+            };
+            assert!(!start(false, 0, super::TimerMode::Timer), "Timer at 0:00");
+            assert!(start(true, 0, super::TimerMode::Timer), "Stopwatch");
+            assert!(start(false, 60, super::TimerMode::Timer), "1 min");
+            assert!(!start(false, 60, super::TimerMode::Guided), "Guided without a file");
+        });
     }
 
     /// Set at 0:00 closed the dialog and changed nothing, without a

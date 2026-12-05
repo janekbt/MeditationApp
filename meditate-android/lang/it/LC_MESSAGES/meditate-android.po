@@ -1366,3 +1366,9 @@ msgstr "Esci"
 
 msgid "Export"
 msgstr "Esporta"
+
+msgid "Hours"
+msgstr "Ore"
+
+msgid "Minutes"
+msgstr "Minuti"

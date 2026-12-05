@@ -1366,3 +1366,9 @@ msgstr "Beenden"
 
 msgid "Export"
 msgstr "Exportieren"
+
+msgid "Hours"
+msgstr "Stunden"
+
+msgid "Minutes"
+msgstr "Minuten"

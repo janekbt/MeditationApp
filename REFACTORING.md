@@ -46,7 +46,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P9. Stats and Log | done: stats-reads (#297, #220, #332, #294, the Stats half of #398, most of #496, bug #308's Stats page, #462's Stats part), count-and-minutes (#295, #296), log-sections (#329, #236, #496, the grouping half of #433), log-writes (#334, #335), log-filter (#330), log-feed (#457, the Log half of #398), stats-chart (#456) | T |
 | [x] | P10. Typed texts and values | done: typed-codes (#222, #431), typed-texts (#301, #482) | T |
 | [x] | P11. Startup | done: startup (#228, #336, #419, #483, bugs #246, #490, #351, and OPEN-ISSUES #548) |  |
-| [ ] | P12. Android screens (Slint) | done: shared-rows (#453, #467, #461, #460's reorder half, #471's component half, and OPEN-ISSUES #463); page-stack (#404, #417, #464, #460's focus half, #471's pages half, and OPEN-ISSUES #472; #458 was already done by ring-steps, 9237d151). Open: #454, #546, #459, #469, #471's editor half (seeded limits, vibration plot) in part 3 | GG, T, LL |
+| [x] | P12. Android screens (Slint) | done: shared-rows (#453, #467, #461, #460's reorder half, #471's component half, and OPEN-ISSUES #463); page-stack (#404, #417, #464, #460's focus half, #471's pages half, and OPEN-ISSUES #472; #458 was already done by ring-steps, 9237d151); editors (#454, #459, #469, #471's editor half, and OPEN-ISSUES #477, #478, #517, #549's touch half; #546 dropped by Janek 2026-12-05, see its entry) | GG, T, LL |
 | [ ] | P13. Android Rust and Kotlin structure | #396, #399, #401, #405, #416, #420, #421, #433, #438, #441, #442 | FF, KK |
 | [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323, #340 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
@@ -75,6 +75,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a cloud Local Folder: start a file right after opening the app, while the quiet walk runs: "not found" with Refresh is the agreed answer; once the walk ends, Start plays.
 - shared-rows (2026-12-04): phone: drag a row by its handle in Setup's presets, the starred files, Manage Presets and Manage Imports: it moves, the drop line shows, a quick swipe still scrolls; in Save Preset a row has no handle and a tap asks to override.
 - shared-rows (2026-12-04): phone, Stopwatch on: the End Bell header and an interval bell that can't ring read greyed (title and subtitle), their switch in its disabled look and still visible; the bell row still opens its editor.
+- editors (2026-12-05): phone, Gboard with suggestions: in Edit Session type a word into the note without a space and tap Save at once: the saved note ends with the whole word.
+- editors (2026-12-05): phone: drag a point in the vibration editor and pull down the notification shade (or swipe Back) mid-drag: the drag ends and its preview stops; the next touch starts a new drag.
+- editors (2026-12-05): phone: in Edit Session type in the note, open the date picker and tap OK (and once press Back): the keyboard doesn't come back; Back with either picker open closes only the picker.
 - page-stack (2026-12-05): phone: open a Log card, then Save; start a session and Stop: the app and navigation bars stay put under the sliding page and come back as it slides out, no flash; a quick second tap on Start or on a tab during the slide does nothing.
 - page-stack (2026-12-05): phone, Gboard: type in the interval editor's Time and in Edit Session's note, then press Back or open the sound or label chooser: the keyboard, cursor handle and copy bar go away.
 - startup (2026-12-04): Librem 5: open the app: the first window comes noticeably sooner than with 26.11.1 (haptics are probed beside the start), and the first frames don't stutter while Stats, Log and the file check run after them.
@@ -250,7 +253,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `seeds.rs`: the same `PresetEndBell` twice (153-159, 173-179), `"sound"`/`"both"` literals instead of `SignalMode`.
 - `audio_files.rs:59-67` vs 86-98: two walkers over `<uuid>.*` with different id rules (`file_stem` vs `split('.')`).
 - Docs on the wrong item: `format.rs:619-624` (`parse_prep_secs` on `prep_plan_from_db`), `661-663`, `416-419`; `contrib.rs` still mentions the weekly goal.
-- Could be private or merged: `labels::persist_active_for_mode` (an Android test already asserts nobody calls it), `contrib::CONTRIB_COLS/ROWS`, `lead_in::is_bluetooth_sink`, `format::prep_target_duration`; `idle_hero_label` into `idle_hero_label_from_modes`; the two `parse_hms_duration` arms; `format_time` and `format_duration_brief` share their split; the empty-uuid check in `labels::resolve_label_for_mode` (266-268) can't fire.
+- Could be private or merged: `labels::persist_active_for_mode` (an Android test already asserts nobody calls it), `contrib::CONTRIB_COLS/ROWS`, `lead_in::is_bluetooth_sink`, `format::prep_target_duration`; the two `parse_hms_duration` arms; `format_time` and `format_duration_brief` share their split; the empty-uuid check in `labels::resolve_label_for_mode` (266-268) can't fire.
 
 #### #304 Tests
 - `time.rs:289-296` sleeps a real second to test `SystemTime`; delete it.
@@ -266,7 +269,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where and problem:
   - The session shape: done (#272, one-android-session: core `SessionShape::new`).
   - The saved session and the crash-recovery snapshot are built separately from the same facts: `on_save` (2609) and `write_in_progress_snapshot` (2835), with the "guided uuid only in Guided" rule now core's `SessionMode::guided_file`. Android builds both from `app::Started`, fixed at Start, with `record()` (one-android-session); that type and its snapshot builder are platform-free and belong in core for both apps (/simplify 2026-11-11), after which `guided_file` can go. The 60 s heartbeat re-reads the Setup label each time.
-  - Which length counts for a mode: `on_start` picks Timer's countdown, Box Breath's length or Guided's file length with its own match, as `format::idle_hero_label_from_modes` does; a core helper returning the seconds would leave one choice (/simplify 2026-11-11).
+  - Which length counts for a mode: `on_start` and the idle hero share GTK's `setup_target_secs` since editors (`format::idle_hero_label_from_modes` is gone); a core helper returning the seconds would leave one choice (/simplify 2026-11-11).
   - What the Save button does (`end_button_clicked` 2521-2527: Overtime finishes, Done does nothing, else stop), again in Android `AppState::save_end`.
   - Which ending gets a completion notice (`notify_complete` 2547, called from 2534, 3015, 3073), again in Android `completion_notice_secs`.
 - Fix: build the record once at Start (core already turns a snapshot into a session in `finalize_session_in_progress`); the heartbeat only updates `accumulated_secs`, Save saves it with the final seconds and note. A core `Session::press(EndButton, now)`. The notice decision is core's `Completed` (done, one-session-end). Related: slice 18.
@@ -548,6 +551,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Fix: `edited => ..` on the two steppers, drop the two `changed` handlers, the guard and Save's calls; Rust resamples itself where it clamps. One commit per tap. Related: #420.
 
 #### #546 The vibration editor's curve could stretch like the Stats chart
+- Dropped 2026-12-05 (Janek, in editors): the x-axis labels need the plot's width in pixels to thin overlapping labels, so the size report stays anyway, and Bar mode fits a stretched plot only if its outer bars or dots move by up to 14 px. The #471 plot cleanups (one inset from Rust, the dead height handler) were done in editors.
 - Added 2026-12-04 by Janek's choice (an exception to "the list only shrinks"), from stats-chart.
 - Where: `ve-plot-size` and the `ve_plot_size` `Rc<Cell>` cloned into seven handlers (`ui.rs` 5482, 6004-6298) exist only so `ve_rebuild_curve` builds the paths in plot pixels; the drag callbacks pass the size themselves.
 - Hard part: the curve and dots sit 14 px (`VE_PLOT_PAD`) inside the plot, while Bar mode tiles the full width and closes at the full height, so one fixed viewbox doesn't fit both; the dots are placed by Slint and must stay on the curve.

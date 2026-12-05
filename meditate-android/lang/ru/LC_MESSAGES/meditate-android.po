@@ -1401,3 +1401,9 @@ msgstr "Выход"
 
 msgid "Export"
 msgstr "Экспортировать"
+
+msgid "Hours"
+msgstr "Часы"
+
+msgid "Minutes"
+msgstr "Минуты"

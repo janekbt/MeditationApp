@@ -19,8 +19,8 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
 | [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #448, #534, #547 | the user thinks it worked |
-| [ ] | GG. Android Edit Session | #473, #478, #479, #549 (done: #472 in page-stack) | wrong times, lost words, an app that closes |
-| [ ] | NN. Waiting for a guided file (next, decided 2026-12-05) | #550 | a session that starts out of sight |
+| [ ] | GG. Android Edit Session | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
+| [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
 | [ ] | W. Sync that stops on one bad item | #164, #172, #173, #188, #192 | one bad file or event blocks sync |
 | [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
@@ -28,7 +28,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
 | [ ] | KK. Android screen recreate and widget (manifest: ask first) | #406, #445, #449, #450 | rotation, recreate and widget taps |
 | [ ] | T. Text that doesn't fit | #159, #434, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows) | information the user can't see |
-| [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #517, #477, #511, #147 | controls some users can't reach |
+| [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #511, #147 (done: #517, #477 in editors) | controls some users can't reach |
 | [ ] | MM. Linux small ones | #348, #492, #350, #393, #529, #530 | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
 | [ ] | X. Release pipeline (ask first) | #168, #169, #201, #209 | builds that aren't what F-Droid or users get |
@@ -229,19 +229,13 @@ The Android half of EE.
 
 ## GG. Android Edit Session
 
-One screen, one device test. REFACTORING #469 touches the same code.
+One screen, one device test.
 
 ### #473 With the 12-hour clock, an edited session time is always saved as AM
 - `time-popup` passes `use_24_hour_format: root.clock-24h` (5336) and reads `get_current_time()`, whose PM conversion runs only in keyboard mode (`material-1.0/ui/components/time_picker.slint:592-603`); a dial pick of 2 with PM saves 02:30, and 12 gives noon. The Material bug of the parked Slint AM/PM work. `material-1.0` is protected: convert at the call site, or fix it upstream and update.
 
-### #478 Save in Edit Session can drop the word still being typed (plausible)
-- The Save action calls `edit-save-tap` (5195) without `edit-note.release()`; Rust reads `get_edit_note_text()` at once (`ui.rs` 8791), and the release runs only later in `changed edit-session-page`. The running page's end buttons (6488) and Preferences Save (8586) release first for this reason. Not reproduced on the phone.
-
-### #479 A cancelled date or time pick may come back (plausible)
-- The Material pickers seed `current_date`/`current_time` from `date`/`time` by binding and re-seed only in `changed date`/`changed time` (`date_picker.slint:332, 506`; `time_picker.slint:408, 616`); after Cancel, reopening on the same session date shows the cancelled day, and OK writes it. Depends on whether the popup keeps its state between `show()`s, not checked. Fix: re-seed before `show()`.
-
-### #549 Back while Edit Session's date or time picker is open sends the app away
-- The pickers are top-level PopupWindows (`date-popup`, `time-popup` in `main.slint`); with one open, the phone's Back reaches neither it nor the root FocusScope's `back-pressed`, so nothing accepts it and Android closes the activity (the app goes to the background, the edit is lost). Seen on the emulator (API 35, 2026-12-05) on the base 7c3b81c6 and with page-stack alike. Related: #479 (the same pickers). Fix: close the popup on Back (a key handler inside each popup, or Rust checking for an open picker before the page stack).
+### #549 Back in a picker's text entry sends the app away
+- Since editors (2026-12-05) Back with Edit Session's date or time picker open closes the picker: the picker gives the focus back to the window when shown, and the window's Back closes an open one (`is-open`). Left: in the time picker's keyboard mode or the date picker's typed date the focus sits in the popup's own field; Slint passes Back only up to the popup (`StopAtPopups`), nothing there takes it, and Android closes the app (the edit is lost). Also while a picker is open a hardware keyboard no longer reaches its controls (the focus is on the window). Fix: a Slint pull request so Back closes the top popup as Escape does (decided by Janek, a separate step after editors), then drop the workaround's second `let-go()`.
 
 ## NN. Waiting for a guided file
 
@@ -352,13 +346,7 @@ Z (#147, small touch targets) is part of this package.
 - Fix: save when the value settles, as `VolumeRow` does (or on close).
 
 ### #476 TalkBack reads nothing inside the Android app
-- Every icon button, star, switch, accent swatch and picking row carries a name and a default action since shared-rows (2026-12-04), but Slint's Android backend passes no accessibility to Android: `third_party/i-slint-backend-android-activity` (1.18.1) has no accessibility code, so TalkBack sees one opaque surface. Fix upstream (Slint's Android accessibility bridge) and update; `third_party/` is protected. Same reason holds #517 back on the phone.
-
-### #517 TalkBack reads Custom Time's numbers without a name
-- The two number fields of Android's Custom Time dialog (VerticalSpinBox, no `name`) are read as just "00" and "10"; Preparation Time and Daily Goal name theirs ("Seconds", "Minutes per day"). "Hours" and "Minutes" are not Android strings yet (GTK has both): add them in nine languages and set `name`. Found in one-dialog-frame (2026-11-11).
-
-### #477 A cancelled touch leaves the vibration drag open (plausible)
-- The plot's TouchArea handles `PointerEventKind.down` and `up` only (7570-7580); a back swipe or the notification shade sends `cancel`, so `ve-drag-end` never comes and the Rust drag and preview state stays on until the next touch. Fix: treat `cancel` like `up`.
+- Every icon button, star, switch, accent swatch and picking row carries a name and a default action since shared-rows (2026-12-04), but Slint's Android backend passes no accessibility to Android: `third_party/i-slint-backend-android-activity` (1.18.1) has no accessibility code, so TalkBack sees one opaque surface. Fix upstream (Slint's Android accessibility bridge) and update; `third_party/` is protected. The names set in editors for Custom Time's fields (#517) reach TalkBack only then.
 
 ### #511 Linux: a two-finger swipe doesn't close the interval bell's sound chooser
 - Found by the maintainer, 2026-11-11 (laptop test of one-database-type-linux; there before it): a two-finger swipe right on the touchpad closes the sound chooser everywhere except when it was opened from an interval bell's edit page (`bells.rs` `push_edit_page`, chooser via `sounds.rs` `push_sounds_chooser`).
@@ -538,6 +526,7 @@ Findings of the 2026-11-10 sweep that turned out wrong, or that the maintainer c
 - Presets' name check without `COLLATE NOCASE` (`presets.rs:129`): the column itself is `COLLATE NOCASE` (`schema.rs:192`).
 - "Box Breath's first cue is lost when the first phase is short": `In` is at least 1 s and Box Breath ticks every 200 ms in both apps.
 - "`phase_at` crashes on a zero cycle in release": only test code builds that pattern; the doc was corrected in one-breath-rule.
+- #479, a cancelled date or time pick in Edit Session coming back: not reproduced on the emulator (editors, 2026-12-05); Slint builds a popup anew on each show, so the picker opens on the session every time.
 - "GTK's `d[5..7]` can panic on a short date": core always writes ten characters (goes away with REFACTORING #294).
 - "Every Guided refresh writes the remembered file": `remember_guided` skips unchanged values; only the read remains (REFACTORING #321).
 - "Syncing with Nextcloud…", "Testing…", "Converting… {}%": a progress ellipsis is fine when nothing is cut (maintainer, 2026-11-10).

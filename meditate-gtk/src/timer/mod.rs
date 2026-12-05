@@ -176,6 +176,31 @@ mod tests {
         assert_eq!(code.matches("CoreSessionSettings::from_db(").count(), 1);
     }
 
+    /// Start greys by core's rule after every input that changes it
+    /// (the hero shows the same inputs), and a Guided file of 0 s
+    /// keeps Start on and says it can't play, as on the phone.
+    #[test]
+    fn an_empty_guided_file_says_playback_failed() {
+        let imp = read("src/timer/imp.rs");
+        let start = body_of(&imp, "    fn on_start(&self) {");
+        let no_shape = start.split("CoreSessionShape::new(").nth(1).unwrap().split("};").next().unwrap();
+        // A chosen file of 0 s only; no file says nothing (as on the phone).
+        assert!(no_shape.contains("if pick.is_some() {\n                crate::db::show_in_view(gettext(\"Couldn't start playback\"));"), "{no_shape}");
+        let gate = body_of(&imp, "    fn refresh_start_sensitive(&self, mode: TimerMode) {");
+        assert!(gate.contains("CoreSessionShape::can_start("), "{gate}");
+        // Stopwatch flips the hero; every length change sets the Duration row.
+        for f in ["    fn refresh_hero_for_idle(&self) {", "    fn refresh_duration_value_label(&self) {"] {
+            assert!(body_of(&imp, f).contains("self.refresh_start_sensitive("), "{f}");
+        }
+    }
+
+    /// Custom Time's hours limit is core's, on both its dialogs (#5).
+    #[test]
+    fn custom_time_takes_its_hours_limit_from_core() {
+        assert!(read("src/log/imp.rs").contains("meditate_core::format::duration_hours_max(original_secs)"));
+        assert!(read("src/timer/imp.rs").contains("meditate_core::format::duration_hours_max(None)"));
+    }
+
     /// Start and a mode switch close every toast: an Undo left up
     /// would change the running session, or put one mode's settings
     /// into another.

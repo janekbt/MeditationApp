@@ -1331,3 +1331,9 @@ msgstr "退出"
 
 msgid "Export"
 msgstr "导出"
+
+msgid "Hours"
+msgstr "小时"
+
+msgid "Minutes"
+msgstr "分钟"

@@ -638,6 +638,10 @@ impl LogView {
             .and_then(|s| glib::DateTime::from_unix_local(s.start_time).ok())
             .map_or(0, |d| d.second());
 
+        // Core keeps the exact seconds while the spins still show the
+        // session's own length, and a new session needs a duration.
+        let original_secs = session.and_then(|s| u32::try_from(s.duration_secs).ok());
+
         // ── Duration (hours + minutes as AdwSpinRows) ─────────────────
         let hours_spin = adw::SpinRow::builder()
             .title(gettext("Hours"))
@@ -645,7 +649,7 @@ impl LogView {
             .adjustment(&gtk::Adjustment::new(
                 0.0,
                 0.0,
-                session.map_or(23.0, |s| (s.duration_secs / 3600).max(23) as f64),
+                f64::from(meditate_core::format::duration_hours_max(original_secs)),
                 1.0,
                 5.0,
                 0.0,
@@ -662,9 +666,6 @@ impl LogView {
             hours_spin.set_value((s.duration_secs / 3600) as f64);
             minutes_spin.set_value(((s.duration_secs % 3600) / 60) as f64);
         }
-        // Core keeps the exact seconds while the spins still show the
-        // session's own length, and a new session needs a duration.
-        let original_secs = session.and_then(|s| u32::try_from(s.duration_secs).ok());
 
         // ── Date row with calendar picker ──────────────────────────────
         let init_time = session.map_or_else(meditate_core::time::unix_now, |s| s.start_time);
