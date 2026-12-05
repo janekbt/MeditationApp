@@ -952,12 +952,6 @@ component NoteField inherits Rectangle {
     in property <string> label: @tr("Note");
     in-out property <string> text <=> input.text;
 
-    // A hidden page keeps its focused field: the cursor and keyboard
-    // stay, so the page's close path lets go of it.
-    public function release() {
-        input.clear-focus();
-    }
-
     // The black session screen asks for the dark scheme (#15).
     in property <bool> dark;
     property <color> surface: root.dark ? MaterialPalette.schemes.dark.surfaceContainerHighest : MaterialPalette.surface-container-highest;
@@ -1934,9 +1928,6 @@ component RevealStepper inherits Reveal {
     public function commit() {
         stepper.commit();
     }
-    public function release() {
-        stepper.release();
-    }
     changed shown => { if (!root.shown) { stepper.release(); } }
 
     stepper := StepperRow {
@@ -2313,14 +2304,19 @@ component TimeButton inherits Rectangle {
     }
 }
 
+// What a start bar shows; the window builds it once for all three.
+struct StartState {
+    time-text: string,
+    time-enabled: bool,
+    start-enabled: bool,
+    start-text: string,
+}
+
 // The bottom bar of Session, Bells and Manage Bells (GitHub #20):
 // the main screen's time and Start Session, so a session starts
 // without going back. The bottom-bar colour, as the NavigationBar.
 component StartBar inherits Rectangle {
-    in property <string> time-text;
-    in property <bool> time-enabled;
-    in property <bool> start-enabled;
-    in property <string> start-text;
+    in property <StartState> state;
     in property <length> inset;
     callback time-tap();
     callback start();
@@ -2341,11 +2337,11 @@ component StartBar inherits Rectangle {
         VerticalLayout {
             alignment: center;
             TimeButton {
-                text: root.time-text;
+                text: root.state.time-text;
                 font-size: 32px;
                 font-weight: 300;
                 alignment: left;
-                enabled: root.time-enabled;
+                enabled: root.state.time-enabled;
                 tapped => { root.time-tap(); }
             }
         }
@@ -2353,9 +2349,9 @@ component StartBar inherits Rectangle {
             alignment: center;
             horizontal-stretch: 1;
             FilledButton {
-                text: root.start-text;
+                text: root.state.start-text;
                 height: 56px;
-                enabled: root.start-enabled;
+                enabled: root.state.start-enabled;
                 clicked => { root.start(); }
             }
         }
@@ -2412,6 +2408,35 @@ export enum Modal {
     db-damaged,
 }
 
+// The AppBar's sync symbol: core's `SyncTone`.
+export enum SyncTone {
+    hidden,
+    busy,
+    warning,
+    success,
+    // Set up, no sync finished yet: no check before a success.
+    waiting,
+}
+
+// The slide-in pages. Rust keeps the open ones as a stack (`ui.rs`
+// `PAGES`) and sets each page's flag from it.
+export enum Page {
+    session,
+    bells,
+    interval-bells,
+    interval-editor,
+    bell-chooser,
+    pattern-chooser,
+    vibration-editor,
+    preset-chooser,
+    guided-manage,
+    local,
+    preferences,
+    diag,
+    labels,
+    edit-session,
+}
+
 export component MainWindow inherits Window {
     // Dark system bar symbols over a light page (#15); the session
     // screen is black in both themes; flip halfway through its slide.
@@ -2425,7 +2450,12 @@ export component MainWindow inherits Window {
         KeyboardArea.top = root.status-bar-inset + 16px;
     }
     init => { root.feed-keyboard(); }
-    changed height => { root.feed-keyboard(); }
+    // A rotation or a split-screen resize brings new insets; Rust reads them again.
+    changed width => { root.window-resized(); }
+    changed height => {
+        root.feed-keyboard();
+        root.window-resized();
+    }
     changed virtual-keyboard-size => { root.feed-keyboard(); }
     changed status-bar-inset => { root.feed-keyboard(); }
     // The keyboard goes with every dialog, however it closes.
@@ -2800,8 +2830,6 @@ export component MainWindow inherits Window {
     // paused or over. The Rust side reads this value on Save.
     in-out property <string> note-text: "";
 
-    // A notification tap lets go of the note like the page's buttons.
-    public function release-note() { running-note.release(); }
     callback action-tap();
     callback end-button-tap(EndKind);
     callback duration-tap();
@@ -2945,8 +2973,7 @@ export component MainWindow inherits Window {
     // `interval_bells_enabled_row` and `push_bells_page`.
     in-out property <bool> interval-bells-active: false;
     in property <[IntervalBellRow]> interval-bell-items: [];
-    // in-out: closes itself behind a session started from its start bar.
-    in-out property <bool> interval-bells-page: false;
+    in property <bool> interval-bells-page: false;
     // "N enabled" / "None enabled" — mirrors GTK's
     // `intervals_count_subtitle` on the Manage Bells row.
     in property <string> interval-bells-summary: Tr.none-enabled();
@@ -2957,8 +2984,12 @@ export component MainWindow inherits Window {
     // Session and Bells pages (GitHub #20): the rows that left the
     // main screen; their rows there sum them up (ui.rs
     // `refresh_setup_summaries`, from core's summaries).
-    in-out property <bool> session-page: false;
-    in-out property <bool> bells-page: false;
+    in property <bool> session-page: false;
+    in property <bool> bells-page: false;
+    // Pages Slint opens and closes itself go through the stack too.
+    callback open-page(Page);
+    callback close-page(Page);
+    callback close-pages();
     in property <string> session-summary;
     in property <string> bells-summary;
     // Either page closed, however: Rust refreshes the summaries.
@@ -2977,15 +3008,16 @@ export component MainWindow inherits Window {
     property <string> start-text: root.guided-opening ? @tr("Opening file") : Tr.start-session();
     // The time opens the Duration dialog where the Duration row would.
     property <bool> time-tappable: root.setup-mode != 1 && !root.stopwatch-on;
+    property <StartState> start-state: { time-text: root.remaining-text, time-enabled: root.time-tappable, start-enabled: root.start-enabled, start-text: root.start-text };
     // The list's Delete and its Create interval bell row, which opens
     // the editor. `ie-*` are the editor's working fields: Rust seeds
     // them on open and reads them on Save. Mirrors GTK's bell editor
     // (`meditate-gtk/src/bells.rs`).
-    callback interval-bell-delete(string);
+    // The row's trash button asks "Delete Bell?" first, like GTK's
+    // confirm_and_delete; Rust keeps which bell.
+    callback interval-bell-delete-tap(string);
+    callback interval-bell-delete-confirm();
     callback interval-bell-toggled(string, bool);
-    // "Delete Bell?" before interval-bell-delete, like GTK's
-    // confirm_and_delete. The row's trash button opens it.
-    in-out property <string> interval-bell-delete-uuid: "";
     callback interval-bell-edit(string);
     callback create-interval-bell-tap();
     in property <bool> interval-editor-page: false;
@@ -3190,9 +3222,8 @@ export component MainWindow inherits Window {
     callback edit-cancel-tap();
     callback edit-save-tap();
     // Tap on the "Selected" row inside the Edit-Session Label
-    // group → open the labels chooser (`labels-page`). Rust sets
-    // `label-target = edit` before flipping `labels-page = true` so
-    // the existing `on_label_picked` handler routes the pick back
+    // group → open the labels chooser. Rust sets `label-target = edit`
+    // before opening it, so the existing `on_label_picked` handler routes the pick back
     // to `edit-label-*` instead of Setup or Done.
     callback edit-label-row-tap();
     // Master-switch toggle on the Label expander. Rust adopts the
@@ -3246,17 +3277,9 @@ export component MainWindow inherits Window {
     in-out property <bool> filter-sheet-open: false;
     callback log-filter-tap();
 
-    // Sync status in the AppBar. Mirrors GTK's
-    // `sync_status_btn` at `meditate-gtk/data/ui/window.blp:58`
-    // + `refresh_sync_status` at
-    // `meditate-gtk/src/window/imp.rs:630`. State is derived
-    // Rust-side from core's `SyncIndicatorState::tone()`:
-    //   0 = Hidden  → not rendered (no Nextcloud account)
-    //   1 = Busy    → indeterminate CircularProgressIndicator
-    //   2 = Warning → warning glyph, error tint
-    //   3 = Success → check glyph, primary tint
-    //   4 = Waiting → sync arrows, neutral (no sync finished yet)
-    in property <int> sync-indicator-state: 0;
+    // Sync status in the AppBar, like GTK's `sync_status_btn`: core's
+    // `SyncIndicatorState::tone()`; hidden without an account.
+    in property <SyncTone> sync-tone;
     in property <string> sync-indicator-tooltip: "";
     // The status dialog: its text, and which buttons it shows.
     in property <string> sync-status-body: "";
@@ -3418,27 +3441,16 @@ export component MainWindow inherits Window {
     property <length> bells-offset: root.bells-page ? root.width : 0px;
     animate bells-offset { duration: 300ms; easing: ease-out; }
     // A session started from a start bar: the Running screen slides in
-    // over the page, then the page closes unseen behind it. The interval
+    // over the page, then every open page closes unseen behind it. The interval
     // is the Running slide's duration (`animate screen-offset`).
     Timer {
         interval: 300ms;
         running: root.running-page && (root.session-page || root.bells-page || root.interval-bells-page);
-        triggered => {
-            root.session-page = false;
-            root.bells-page = false;
-            root.interval-bells-page = false;
-        }
+        triggered => { root.close-pages(); }
     }
 
     property <length> interval-editor-offset: root.interval-editor-page ? root.width : 0px;
     animate interval-editor-offset { duration: 300ms; easing: ease-out; }
-    function release-interval-editor-inputs() {
-        time-stepper.release();
-        jitter-stepper.release();
-        step-stepper.release();
-    }
-    // Every close path (Save, Cancel, back) lets go of a focused
-    // number, or its cut/copy/paste popup floats over the next page.
     // The log is oldest-first, so the Diagnostics page opens at the
     // newest entry at the bottom.
     function scroll-diag-to-end() {
@@ -3452,20 +3464,6 @@ export component MainWindow inherits Window {
     changed diag-text => {
         root.scroll-diag-to-end();
     }
-    changed interval-editor-page => {
-        if (!root.interval-editor-page) {
-            root.release-interval-editor-inputs();
-        }
-    }
-    function release-vibration-editor-inputs() {
-        ve-duration-stepper.release();
-        ve-points-stepper.release();
-    }
-    changed vibration-editor-page => {
-        if (!root.vibration-editor-page) {
-            root.release-vibration-editor-inputs();
-        }
-    }
     property <length> vibration-editor-offset: root.vibration-editor-page ? root.width : 0px;
     animate vibration-editor-offset { duration: 300ms; easing: ease-out; }
 
@@ -3475,14 +3473,9 @@ export component MainWindow inherits Window {
     // edit dialog here is the same kind of full-window
     // destination, so push-from-the-right keeps animation
     // direction consistent with the other overlays.
-    changed edit-session-page => {
-        if (!root.edit-session-page) {
-            edit-note.release();
-        }
-    }
     changed running-page => {
         if (!root.running-page) {
-            running-note.release();
+            root.let-go();
         }
         // A session started under the damage dialog hides it; it comes
         // back when the session is over.
@@ -3493,6 +3486,13 @@ export component MainWindow inherits Window {
     }
     property <length> edit-session-offset: root.edit-session-page ? root.width : 0px;
     animate edit-session-offset { duration: 300ms; easing: ease-out; }
+    // Edit Session and the running screen are drawn on one tab each and
+    // slide over the bars there; they block the bars while drawn and
+    // hide them once fully over them.
+    property <bool> edit-session-drawn: root.nav-page == 2 && root.edit-session-offset > 0px;
+    property <bool> running-drawn: root.nav-page == 0 && root.screen-offset > 0px;
+    property <bool> bars-covered: (root.edit-session-drawn && root.edit-session-offset >= root.width)
+        || (root.running-drawn && root.screen-offset >= root.width);
 
 
     // Route initial focus into a FocusScope wrapping every page so
@@ -3512,12 +3512,12 @@ export component MainWindow inherits Window {
             root-focus.focus();
         }
     }
-    // A closed page keeps its focused field, and with it the cursor
-    // handle and the copy bar (Slint drops them on focus loss only).
-    changed preferences-page => {
-        if !self.preferences-page {
-            root-focus.focus();
-        }
+    // A field keeps its focus, and with it the cursor handle and the
+    // copy bar, until something else takes it (Slint drops them on
+    // focus loss only): every page that opens or closes, a tap beside
+    // the field, a popup or a button that acts on the typed text.
+    public function let-go() {
+        root-focus.focus();
     }
 
     root-focus := FocusScope {
@@ -3878,14 +3878,14 @@ export component MainWindow inherits Window {
                     title: @tr("Session");
                     subtitle: root.session-summary;
                     child-shade: false;
-                    tapped => { root.session-page = true; }
+                    tapped => { root.open-page(Page.session); }
                 }
                 HorizontalDivider {}
                 ChooserRow {
                     title: @tr("Bells");
                     subtitle: root.bells-summary;
                     child-shade: false;
-                    tapped => { root.bells-page = true; }
+                    tapped => { root.open-page(Page.bells); }
                 }
             }
             }   // close setup-stack VerticalLayout
@@ -4622,12 +4622,172 @@ export component MainWindow inherits Window {
         }
     }
 
+    // ── Top AppBar: title, sync status, Log actions, menu ───────
+    // On the base pages (Setup, Log, Stats). The outer Rectangle
+    // reserves `status-bar-inset` above it in the surface colour,
+    // so the status bar reads against it.
+    Rectangle {
+        visible: !root.bars-covered;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.status-bar-inset + root.header-bar-height;
+        background: MaterialPalette.surface-container;
+
+        // Hand-rolled left-aligned bar (replaces Material's
+        // `SmallAppBar`): the catalog wrapper doesn't expose
+        // `text_padding`, so its title sits ~4 px from the left
+        // edge, and its `trailing-buttons` only accepts an array
+        // value — an `if`-branched conditional array literal
+        // wouldn't type-check, so we couldn't hide the funnel
+        // outright (only dim it) via that path.
+        //
+        // Mirrors `SmallAppBar` visually (surface-container
+        // background, 22 sp title in `on-surface`, IconButton
+        // trailing children) but adds a 16 px title inset and
+        // gates the funnel on `nav-page == 2` so it only appears
+        // on the Log page. Mirrors GTK's window header at
+        // `meditate-gtk/data/ui/window.blp:87` where
+        // `log_filter_btn` is `visible: false` until the Log
+        // view is selected.
+        HorizontalLayout {
+            y: root.status-bar-inset;
+            height: root.header-bar-height;
+            padding-left: 16px;
+            padding-right: 4px;
+            spacing: 4px;
+            alignment: stretch;
+
+            Text {
+                text: @tr("Meditate");
+                font-size: 22px;
+                font-weight: 400;
+                color: MaterialPalette.on-surface;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                horizontal-alignment: left;
+                overflow: elide;
+            }
+            // Sync-status indicator — trailing side, before the Log
+            // buttons, matching GTK's `[end]` placement of
+            // `sync_status_btn` alongside the filter button.
+            if root.sync-tone != SyncTone.hidden : VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    accessible-role: button;
+                    accessible-label: root.sync-indicator-tooltip;
+
+                    sync-touch := TouchArea {
+                        clicked => { root.sync-indicator-tap(); }
+                    }
+
+                    if root.sync-tone == SyncTone.busy : CircularProgressIndicator {
+                        width: 22px;
+                        height: 22px;
+                        indeterminate: true;
+                    }
+                    if root.sync-tone != SyncTone.busy : Image {
+                        source: root.sync-tone == SyncTone.warning ? @image-url("assets/warning.svg")
+                            : root.sync-tone == SyncTone.success ? Icons.check
+                            : @image-url("assets/sync.svg");
+                        colorize: root.sync-tone == SyncTone.warning ? MaterialPalette.error
+                            : root.sync-tone == SyncTone.success ? MaterialPalette.primary
+                            : MaterialPalette.on-surface-variant;
+                        width: 22px;
+                        height: 22px;
+                    }
+                }
+            }
+            if root.nav-page == 2 : HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: @image-url("assets/add.svg");
+                        tooltip: @tr("Add Session");
+                        clicked => { root.log-add-tap(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: @image-url("assets/filter.svg");
+                        tooltip: @tr("Filter Sessions");
+                        clicked => { root.log-filter-tap(); }
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.menu;
+                    tooltip: @tr("Main Menu");
+                    clicked => { root.preferences-tap(); }
+                }
+            }
+        }
+    }
+
+    // ── Bottom NavigationBar ─────────────────────────────────
+    // Pinned at y = parent.height - nav-bar-height. The running page
+    // and Edit Session slide over it (declared after). Selecting an item updates `nav-page` (in-out)
+    // and fires `nav-changed` so Rust can refresh per-page
+    // state (e.g. reload the Log feed when entering it).
+    Rectangle {
+        visible: !root.bars-covered;
+        x: 0;
+        y: parent.height - root.nav-bar-height - root.bottom-bar-inset;
+        width: parent.width;
+        height: root.nav-bar-height + root.bottom-bar-inset;
+        // Background extends across the bottom inset so the
+        // strip below the NavigationBar reads as part of the
+        // bar rather than a gap to the screen edge.
+        background: MaterialPalette.surface-container;
+
+        // A colour doesn't block input: without this, a bottom-edge
+        // swipe (switch apps) reached the Log card behind the bar
+        // and its release opened Edit Session.
+        TouchArea {}
+
+        NavigationBar {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: root.nav-bar-height;
+            // Order mirrors GTK's ViewSwitcher at
+            // `meditate-gtk/data/ui/window.blp:133`: Timer (0),
+            // Stats (1), Log (2).
+            items: [
+                {
+                    icon: Icons.schedule,
+                    text: @tr("Timer"),
+                },
+                {
+                    icon: @image-url("assets/bar_chart.svg"),
+                    text: @tr("Stats"),
+                },
+                {
+                    icon: Icons.calendar-today,
+                    text: @tr("Log"),
+                },
+            ];
+            current-index <=> root.nav-page;
+            index-changed(idx) => { root.nav-changed(idx); }
+        }
+    }
+
+    // Edit Session slides in over the bars for 300 ms; meanwhile no tap
+    // reaches a tab or a bar button.
+    if root.edit-session-drawn : TouchArea {}
+
     // ── Edit-Session overlay (slides over the Log page) ─────────
     // GTK's `show_session_dialog` in `log/imp.rs`. Declared after
-    // the Log page so it draws over the feed. The header is the
+    // the Log page and the bars so it slides over them. The header is the
     // dialog's (Cancel, title, Save).
     Rectangle {
-        visible: root.nav-page == 2;
+        visible: root.edit-session-drawn;
         x: parent.width - root.edit-session-offset;
         width: parent.width;
         height: parent.height;
@@ -4648,7 +4808,7 @@ export component MainWindow inherits Window {
             TouchArea {
                 width: parent.content-width;
                 height: parent.content-height;
-                clicked => { edit-note.release(); }
+                clicked => { root.let-go(); }
             }
 
             es-scroll := VerticalLayout {
@@ -4687,7 +4847,7 @@ export component MainWindow inherits Window {
                     tapped => {
                         root.dialog-hours = root.edit-duration-hours;
                         root.dialog-minutes = root.edit-duration-minutes;
-                        edit-note.release();
+                        root.let-go();
                         root.modal = Modal.duration;
                     }
                 }
@@ -4703,7 +4863,7 @@ export component MainWindow inherits Window {
                         + (root.edit-start-date.month < 10 ? "0" : "") + root.edit-start-date.month + "-"
                         + (root.edit-start-date.day < 10 ? "0" : "") + root.edit-start-date.day;
                     tapped => {
-                        edit-note.release();
+                        root.let-go();
                         date-popup.show();
                     }
                 }
@@ -4712,7 +4872,7 @@ export component MainWindow inherits Window {
                     label: @tr("Time");
                     value-text: root.render-time(root.edit-start-time.hour, root.edit-start-time.minute);
                     tapped => {
-                        edit-note.release();
+                        root.let-go();
                         time-popup.show();
                     }
                 }
@@ -4729,10 +4889,7 @@ export component MainWindow inherits Window {
                     body-subtitle: root.edit-label-name;
                     active <=> root.edit-label-enabled;
                     toggled(value) => { root.edit-label-toggled(value); }
-                    body-tapped => {
-                        edit-note.release();
-                        root.edit-label-row-tap();
-                    }
+                    body-tapped => { root.edit-label-row-tap(); }
                 }
             }
 
@@ -4743,7 +4900,7 @@ export component MainWindow inherits Window {
             // TextInput; binding `text` directly to
             // `root.edit-note-text` keeps the editor's content in
             // sync with the Rust-side property both ways.
-            edit-note := NoteField {
+            NoteField {
                 label: @tr("Note (optional)");
                 text <=> root.edit-note-text;
             }
@@ -4795,185 +4952,8 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ── Top AppBar: title, sync status, Log actions, menu ───────
-    // On the base pages (Setup, Log, Stats). The outer Rectangle
-    // reserves `status-bar-inset` above it in the surface colour,
-    // so the status bar reads against it.
-    Rectangle {
-        visible: !root.running-page && !root.edit-session-page;
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: root.status-bar-inset + root.header-bar-height;
-        background: MaterialPalette.surface-container;
-
-        // Hand-rolled left-aligned bar (replaces Material's
-        // `SmallAppBar`): the catalog wrapper doesn't expose
-        // `text_padding`, so its title sits ~4 px from the left
-        // edge, and its `trailing-buttons` only accepts an array
-        // value — an `if`-branched conditional array literal
-        // wouldn't type-check, so we couldn't hide the funnel
-        // outright (only dim it) via that path.
-        //
-        // Mirrors `SmallAppBar` visually (surface-container
-        // background, 22 sp title in `on-surface`, IconButton
-        // trailing children) but adds a 16 px title inset and
-        // gates the funnel on `nav-page == 2` so it only appears
-        // on the Log page. Mirrors GTK's window header at
-        // `meditate-gtk/data/ui/window.blp:87` where
-        // `log_filter_btn` is `visible: false` until the Log
-        // view is selected.
-        Rectangle {
-            x: 0;
-            y: root.status-bar-inset;
-            width: 100%;
-            height: root.header-bar-height;
-            background: MaterialPalette.surface-container;
-
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 4px;
-                spacing: 4px;
-                alignment: stretch;
-
-                Text {
-                    text: @tr("Meditate");
-                    font-size: 22px;
-                    font-weight: 400;
-                    color: MaterialPalette.on-surface;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    horizontal-alignment: left;
-                    overflow: elide;
-                }
-                // Sync-status indicator — trailing side, before
-                // the funnel, matching GTK's `[end]` placement of
-                // `sync_status_btn` alongside the filter button.
-                // Not rendered in the Hidden state (no account).
-                if root.sync-indicator-state != 0 : VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 40px;
-                        height: 40px;
-                        accessible-role: button;
-                        accessible-label: root.sync-indicator-tooltip;
-
-                        sync-touch := TouchArea {
-                            clicked => { root.sync-indicator-tap(); }
-                        }
-
-                        if root.sync-indicator-state == 1 : CircularProgressIndicator {
-                            width: 22px;
-                            height: 22px;
-                            indeterminate: true;
-                        }
-                        if root.sync-indicator-state == 2 : Image {
-                            source: @image-url("assets/warning.svg");
-                            colorize: MaterialPalette.error;
-                            width: 22px;
-                            height: 22px;
-                        }
-                        if root.sync-indicator-state == 3 : Image {
-                            source: Icons.check;
-                            colorize: MaterialPalette.primary;
-                            width: 22px;
-                            height: 22px;
-                        }
-                        // Set up, no sync finished yet: no check before a success.
-                        if root.sync-indicator-state == 4 : Image {
-                            source: @image-url("assets/sync.svg");
-                            colorize: MaterialPalette.on-surface-variant;
-                            width: 22px;
-                            height: 22px;
-                        }
-                    }
-                }
-                if root.nav-page == 2 : VerticalLayout {
-                    alignment: center;
-                    IconButton {
-                        icon: @image-url("assets/add.svg");
-                        tooltip: @tr("Add Session");
-                        clicked => { root.log-add-tap(); }
-                    }
-                }
-                if root.nav-page == 2 : VerticalLayout {
-                    alignment: center;
-                    IconButton {
-                        icon: @image-url("assets/filter.svg");
-                        tooltip: @tr("Filter Sessions");
-                        clicked => { root.log-filter-tap(); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    IconButton {
-                        icon: Icons.menu;
-                        tooltip: @tr("Main Menu");
-                        clicked => { root.preferences-tap(); }
-                    }
-                }
-            }
-        }
-    }
-
-    // ── Bottom NavigationBar — visible on base pages only ───────
-    // Pinned at y = parent.height - nav-bar-height. Hidden on the
-    // running page and Edit Session, so no tab switch happens
-    // mid-session or mid-edit. Selecting an item updates `nav-page` (in-out)
-    // and fires `nav-changed` so Rust can refresh per-page
-    // state (e.g. reload the Log feed when entering it).
-    Rectangle {
-        visible: !root.running-page && !root.edit-session-page;
-        x: 0;
-        y: parent.height - root.nav-bar-height - root.bottom-bar-inset;
-        width: parent.width;
-        height: root.nav-bar-height + root.bottom-bar-inset;
-        // Background extends across the bottom inset so the
-        // strip below the NavigationBar reads as part of the
-        // bar rather than a gap to the screen edge.
-        background: MaterialPalette.surface-container;
-
-        // A colour doesn't block input: without this, a bottom-edge
-        // swipe (switch apps) reached the Log card behind the bar
-        // and its release opened Edit Session.
-        TouchArea {}
-
-        NavigationBar {
-            x: 0;
-            y: 0;
-            width: 100%;
-            height: root.nav-bar-height;
-            // Order mirrors GTK's ViewSwitcher at
-            // `meditate-gtk/data/ui/window.blp:133`: Timer (0),
-            // Stats (1), Log (2).
-            items: [
-                {
-                    icon: Icons.schedule,
-                    selected-icon: Icons.schedule,
-                    text: @tr("Timer"),
-                },
-                {
-                    icon: @image-url("assets/bar_chart.svg"),
-                    selected-icon: @image-url("assets/bar_chart.svg"),
-                    text: @tr("Stats"),
-                },
-                {
-                    icon: Icons.calendar-today,
-                    selected-icon: Icons.calendar-today,
-                    text: @tr("Log"),
-                },
-            ];
-            current-index <=> root.nav-page;
-            index-changed(idx) => { root.nav-changed(idx); }
-        }
-    }
-
-    // NOTE (bug-audit relocation): the Duration dialog and the Log
-    // filter sheet were declared BEFORE the AppBar + NavigationBar,
-    // which therefore rendered ON TOP of their modal scrims — tabs
-    // and AppBar buttons stayed tappable under an open modal and
-    // could strand it over another page. Both now live here, after
-    // the app chrome, so the scrim really is modal.
+    // Every dialog and sheet is declared after the app bars, so its
+    // scrim covers them and nothing under it takes a tap.
     // ── Filter sheet ──────────────────────────────────────
     // Modal overlay over the Log feed. Has Notes SwitchRow +
     // Label DropDownMenu; same scrim-tap-dismiss + card-tap-stop
@@ -5036,6 +5016,7 @@ export component MainWindow inherits Window {
     // row, with a start bar. Mirrors GTK's `session_page`. Declared
     // before the Running screen, which slides in over it.
     Rectangle {
+        visible: root.session-offset > 0px;
         x: parent.width - root.session-offset;
         width: parent.width;
         height: parent.height;
@@ -5061,7 +5042,7 @@ export component MainWindow inherits Window {
 
             PageHeader {
                 title: @tr("Session");
-                back => { root.session-page = false; }
+                back => { root.close-page(Page.session); }
             }
 
             // Today's Session group without Cues (core `setup_visibility`:
@@ -5126,10 +5107,7 @@ export component MainWindow inherits Window {
         session-bar := StartBar {
             y: parent.height - self.height;
             width: parent.width;
-            time-text: root.remaining-text;
-            time-enabled: root.time-tappable;
-            start-enabled: root.start-enabled;
-            start-text: root.start-text;
+            state: root.start-state;
             inset: root.bottom-bar-inset;
             time-tap => { root.duration-tap(); }
             start => { root.action-tap(); }
@@ -5140,6 +5118,7 @@ export component MainWindow inherits Window {
     // Cues, the bells and the Box Breath cues, opened from the main
     // screen's Bells row, with a start bar. Mirrors GTK's `bells_page`.
     Rectangle {
+        visible: root.bells-offset > 0px;
         x: parent.width - root.bells-offset;
         width: parent.width;
         height: parent.height;
@@ -5165,7 +5144,7 @@ export component MainWindow inherits Window {
 
             PageHeader {
                 title: @tr("Bells");
-                back => { root.bells-page = false; }
+                back => { root.close-page(Page.bells); }
             }
 
             // Starting and Interval Bells are Timer-only (core
@@ -5328,10 +5307,7 @@ export component MainWindow inherits Window {
         bells-bar := StartBar {
             y: parent.height - self.height;
             width: parent.width;
-            time-text: root.remaining-text;
-            time-enabled: root.time-tappable;
-            start-enabled: root.start-enabled;
-            start-text: root.start-text;
+            state: root.start-state;
             inset: root.bottom-bar-inset;
             time-tap => { root.duration-tap(); }
             start => { root.action-tap(); }
@@ -5342,6 +5318,7 @@ export component MainWindow inherits Window {
     // Opened from the Bells group's Manage Bells row; declared after
     // the choosers so it covers the chrome. GTK's `push_bells_page`.
     Rectangle {
+        visible: root.interval-bells-offset > 0px;
         x: parent.width - root.interval-bells-offset;
         width: parent.width;
         height: parent.height;
@@ -5397,10 +5374,7 @@ export component MainWindow inherits Window {
                             // GTK's destructive delete on each bell row.
                             LibraryButtons {
                                 has-delete: true;
-                                delete => {
-                                    root.interval-bell-delete-uuid = item.uuid;
-                                    root.modal = Modal.interval-bell-delete;
-                                }
+                                delete => { root.interval-bell-delete-tap(item.uuid); }
                             }
                         }
                 }
@@ -5411,15 +5385,17 @@ export component MainWindow inherits Window {
         ib-bar := StartBar {
             y: parent.height - self.height;
             width: parent.width;
-            time-text: root.remaining-text;
-            time-enabled: root.time-tappable;
-            start-enabled: root.start-enabled;
-            start-text: root.start-text;
+            state: root.start-state;
             inset: root.bottom-bar-inset;
             time-tap => { root.duration-tap(); }
             start => { root.action-tap(); }
         }
     }
+
+    // The running screen slides in over the bars and a start bar's page
+    // for 300 ms; meanwhile no tap reaches them (a second tap on Start
+    // would pause the session it started).
+    if root.running-drawn : TouchArea {}
 
     // ── Running screen ──────────────────────────────────────────
     // Hero + controls vertically centered on a pure-black canvas.
@@ -5431,13 +5407,15 @@ export component MainWindow inherits Window {
     // Declared after the Session, Bells and Interval Bells pages: a
     // session started from their start bar slides in over them (#20).
     running-canvas := Rectangle {
-        visible: root.nav-page == 0;
+        visible: root.running-drawn;
         x: parent.width - root.screen-offset;
         width: parent.width;
         height: parent.height;
         background: #000000;
         // Black in both themes, so the dark scheme's accent (#15).
         property <color> accent: MaterialPalette.schemes.dark.primary;
+        // A short window (landscape, split screen) packs the page tighter.
+        property <bool> short: root.height < 560px;
 
         // Swallow taps on empty areas so they never reach the
         // page underneath (a background colour does not block input).
@@ -5453,7 +5431,7 @@ export component MainWindow inherits Window {
             TouchArea {
                 width: parent.content-width;
                 height: parent.content-height;
-                clicked => { running-note.release(); }
+                clicked => { root.let-go(); }
             }
 
             running-stack := VerticalLayout {
@@ -5464,7 +5442,7 @@ export component MainWindow inherits Window {
                 // 220px Box Breath square itself stays fixed — its
                 // perimeter-dot coordinates are Rust-computed for that
                 // exact geometry (see bb-dot-x/y).
-                spacing: root.height < 560px ? 10px : 24px;
+                spacing: running-canvas.short ? 10px : 24px;
                 padding-left: 24px;
                 padding-right: 24px;
                 // Centres the time and the buttons between the bars, note or
@@ -5480,14 +5458,14 @@ export component MainWindow inherits Window {
                     // ring when the session has a known length.
                     if !root.bb-running-active && !root.ring-on : Text {
                         text: root.remaining-text;
-                        font-size: root.height < 560px ? 56px : 80px;
+                        font-size: running-canvas.short ? 56px : 80px;
                         horizontal-alignment: center;
                         color: #ffffff;
                     }
                     if !root.bb-running-active && root.ring-on : HorizontalLayout {
                         alignment: center;
                         BellRingView {
-                            width: min(root.height < 560px ? 220px : 320px, running-stack.width - 48px);
+                            width: min(running-canvas.short ? 220px : 320px, running-stack.width - 48px);
                             height: self.width;
                             page: running-canvas.background;
                             filled: root.ring-filled;
@@ -5500,8 +5478,8 @@ export component MainWindow inherits Window {
                                 text: root.remaining-text;
                                 // Hours don't fit inside the ring at the full size.
                                 font-size: root.remaining-text.character-count > 5
-                                    ? (root.height < 560px ? 40px : 56px)
-                                    : (root.height < 560px ? 48px : 72px);
+                                    ? (running-canvas.short ? 40px : 56px)
+                                    : (running-canvas.short ? 48px : 72px);
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                                 color: #ffffff;
@@ -5541,7 +5519,7 @@ export component MainWindow inherits Window {
                     // buttons live in `running-block`, shared with
                     // Timer mode).
                     if root.bb-running-active : VerticalLayout {
-                        spacing: root.height < 560px ? 10px : 24px;
+                        spacing: running-canvas.short ? 10px : 24px;
                         alignment: center;
 
                         // Top strip: "Box Breathing" eyebrow + counter.
@@ -5616,15 +5594,11 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            // Halo — semi-transparent accent disc behind
-                            // the dot. Drawn before the dot so the dot
-                            // body sits on top. `animate x, y` smooths the
-                            // 200 ms tick-driven steps into glide-y motion;
-                            // linear easing because the perimeter is
-                            // axis-aligned (only one of x / y changes per
-                            // phase) and corner crossings always land on
-                            // the same coordinate before / after, so
-                            // linear interpolation never cuts inside.
+                            // The dot (white with an accent ring, GTK's
+                            // `imp.rs:374-380`) on its halo, moving as one.
+                            // `animate x, y` glides the 200 ms ticks; linear,
+                            // as only one of x / y changes per side and a
+                            // corner lands on the same point either way.
                             Rectangle {
                                 x: root.bb-dot-x - 11px;
                                 y: root.bb-dot-y - 11px;
@@ -5632,24 +5606,16 @@ export component MainWindow inherits Window {
                                 height: 22px;
                                 border-radius: 11px;
                                 background: running-canvas.accent.with-alpha(0.30);
-                                animate x { duration: 200ms; easing: linear; }
-                                animate y { duration: 200ms; easing: linear; }
-                            }
+                                animate x, y { duration: 200ms; easing: linear; }
 
-                            // Dot — white fill with accent ring. Matches
-                            // GTK's "white-filled, accent-bordered" dot
-                            // at `imp.rs:374-380`.
-                            Rectangle {
-                                x: root.bb-dot-x - 7px;
-                                y: root.bb-dot-y - 7px;
-                                width: 14px;
-                                height: 14px;
-                                border-radius: 7px;
-                                background: #ffffff;
-                                border-width: 2.5px;
-                                border-color: running-canvas.accent;
-                                animate x { duration: 200ms; easing: linear; }
-                                animate y { duration: 200ms; easing: linear; }
+                                Rectangle {
+                                    width: 14px;
+                                    height: 14px;
+                                    border-radius: 7px;
+                                    background: #ffffff;
+                                    border-width: 2.5px;
+                                    border-color: running-canvas.accent;
+                                }
                             }
                         }
                         }
@@ -5663,14 +5629,14 @@ export component MainWindow inherits Window {
                         for kind in root.end-row : EndButtonView {
                             kind: kind;
                             add-label: root.overtime-add-label;
-                            tapped(kind) => { running-note.release(); root.end-button-tap(kind); }
+                            tapped(kind) => { root.let-go(); root.end-button-tap(kind); }
                         }
                     }
                     HorizontalLayout {
                         alignment: center;
                         EndButtonView {
                             kind: EndKind.discard;
-                            tapped => { running-note.release(); root.discard-tap(); }
+                            tapped => { root.let-go(); root.discard-tap(); }
                         }
                     }
                 }
@@ -5755,6 +5721,7 @@ export component MainWindow inherits Window {
     // and either underlying surface stays visible behind the
     // slide-in.
     Rectangle {
+        visible: root.labels-offset > 0px;
         x: parent.width - root.labels-offset;
         width: parent.width;
         height: parent.height;
@@ -5819,6 +5786,7 @@ export component MainWindow inherits Window {
     // Create and edit, opened from the list. Declared after the list
     // so it covers it. GTK's `push_bell_editor` (`bells.rs`).
     Rectangle {
+        visible: root.interval-editor-offset > 0px;
         x: parent.width - root.interval-editor-offset;
         width: parent.width;
         height: parent.height;
@@ -5838,7 +5806,7 @@ export component MainWindow inherits Window {
             TouchArea {
                 width: parent.content-width;
                 height: parent.content-height;
-                clicked => { root.release-interval-editor-inputs(); }
+                clicked => { root.let-go(); }
             }
 
         ie-scroll := VerticalLayout {
@@ -5950,6 +5918,7 @@ export component MainWindow inherits Window {
     // Opened from a bell's Sound row: a tap picks and goes back.
     // Declared after the labels chooser so it covers Setup.
     Rectangle {
+        visible: root.bell-chooser-offset > 0px;
         x: parent.width - root.bell-chooser-offset;
         width: parent.width;
         height: parent.height;
@@ -6007,6 +5976,7 @@ export component MainWindow inherits Window {
     // Like the sound chooser, each row previews its pattern.
     // Declared after the sound chooser so it covers Setup.
     Rectangle {
+        visible: root.pattern-chooser-offset > 0px;
         x: parent.width - root.pattern-chooser-offset;
         width: parent.width;
         height: parent.height;
@@ -6065,6 +6035,7 @@ export component MainWindow inherits Window {
     // GTK's `push_pattern_editor`, opened from the pattern chooser
     // and declared after it so it covers it.
     Rectangle {
+        visible: root.vibration-editor-offset > 0px;
         x: parent.width - root.vibration-editor-offset;
         width: parent.width;
         height: parent.height;
@@ -6074,7 +6045,7 @@ export component MainWindow inherits Window {
         // page underneath (a background colour does not block input),
         // and let go of a typed number.
         TouchArea {
-            clicked => { root.release-vibration-editor-inputs(); }
+            clicked => { root.let-go(); }
         }
 
         VerticalLayout {
@@ -6097,7 +6068,7 @@ export component MainWindow inherits Window {
                 TouchArea {
                     width: parent.content-width;
                     height: parent.content-height;
-                    clicked => { root.release-vibration-editor-inputs(); }
+                    clicked => { root.let-go(); }
                 }
 
             ve-top := VerticalLayout {
@@ -6383,6 +6354,7 @@ export component MainWindow inherits Window {
     // `preset-chooser-save-mode`). Declared after the sound and
     // pattern choosers so it covers Setup.
     Rectangle {
+        visible: root.preset-chooser-offset > 0px;
         x: parent.width - root.preset-chooser-offset;
         width: parent.width;
         height: parent.height;
@@ -6538,6 +6510,7 @@ export component MainWindow inherits Window {
     // dialog so the Create→import name dialog z-stacks above it.
     // Mirrors GTK's `push_guided_files_chooser` page.
     Rectangle {
+        visible: root.guided-manage-offset > 0px;
         x: parent.width - root.guided-manage-offset;
         width: parent.width;
         height: parent.height;
@@ -6613,6 +6586,7 @@ export component MainWindow inherits Window {
     // titles as the user opens folders and goes back. Mirrors GTK's
     // src/local_folder.rs pages.
     Rectangle {
+        visible: root.local-offset > 0px;
         x: parent.width - root.local-offset;
         width: parent.width;
         height: parent.height;
@@ -6847,6 +6821,7 @@ export component MainWindow inherits Window {
     // choosers and before the snackbar so its toasts show on top.
     // The Sync group mirrors GTK's preferences.rs (copy included).
     Rectangle {
+        visible: root.preferences-offset > 0px;
         x: parent.width - root.preferences-offset;
         width: parent.width;
         height: parent.height;
@@ -6929,14 +6904,14 @@ export component MainWindow inherits Window {
                 // a word still being composed lands in the field.
                 FilledButton {
                     text: @tr("Save");
-                    clicked => { root-focus.focus(); root.prefs-save-tap(); }
+                    clicked => { root.let-go(); root.prefs-save-tap(); }
                 }
                 OutlineButton {
                     text: root.prefs-test-busy
                         ? @tr("Testing")
                         : @tr("Test connection");
                     enabled: !root.prefs-test-busy;
-                    clicked => { root-focus.focus(); root.prefs-test-tap(); }
+                    clicked => { root.let-go(); root.prefs-test-tap(); }
                 }
             }
 
@@ -7212,6 +7187,7 @@ export component MainWindow inherits Window {
     // AdwAboutDialog debug-info pane equivalent, reachable
     // WITHOUT adb.
     Rectangle {
+        visible: root.diag-offset > 0px;
         x: parent.width - root.diag-offset;
         width: parent.width;
         height: parent.height;
@@ -7365,10 +7341,7 @@ export component MainWindow inherits Window {
         confirm-text: @tr("Delete");
         destructive: true;
         cancel => { root.modal = Modal.none; }
-        confirm => {
-            root.modal = Modal.none;
-            root.interval-bell-delete(root.interval-bell-delete-uuid);
-        }
+        confirm => { root.interval-bell-delete-confirm(); }
     }
 
     // ── The one name dialog ─────────────────────────────────────
@@ -7563,10 +7536,7 @@ export component MainWindow inherits Window {
                 ConfirmButton {
                     text: @tr("Wipe Local");
                     destructive: true;
-                    clicked => {
-                        root.modal = Modal.none;
-                        root.modal = Modal.recovery-wipe-confirm;
-                    }
+                    clicked => { root.modal = Modal.recovery-wipe-confirm; }
                 }
             }
             HorizontalLayout {
@@ -7707,17 +7677,6 @@ export component MainWindow inherits Window {
             root.modal = Modal.none;
             root.data-export-tap();
         }
-    }
-
-    // P8: watch the window size — rotation / split-screen resize
-    // means new insets; Rust re-queries on this callback.
-    Rectangle {
-        width: 0;
-        height: 0;
-        property <length> watch-w: root.width;
-        property <length> watch-h: root.height;
-        changed watch-w => { root.window-resized(); }
-        changed watch-h => { root.window-resized(); }
     }
     } // root-focus FocusScope
 }

@@ -789,22 +789,77 @@ fn dismiss_modal(ui: &MainWindow) {
 /// preview stops too, so none plays into that session.
 fn close_transient_overlays(ui: &MainWindow) {
     stop_all_previews(ui);
-    ui.set_preferences_page(false);
-    ui.set_diag_page(false);
-    ui.set_guided_manage_page(false);
-    ui.set_local_page(false);
-    ui.set_preset_chooser_page(false);
-    ui.set_bell_chooser_page(false);
-    ui.set_pattern_chooser_page(false);
-    ui.set_vibration_editor_page(false);
-    ui.set_interval_editor_page(false);
-    ui.set_interval_bells_page(false);
-    ui.set_bells_page(false);
-    ui.set_session_page(false);
-    ui.set_labels_page(false);
-    ui.set_edit_session_page(false);
+    close_all_pages(ui);
     ui.set_filter_sheet_open(false);
     dismiss_modal(ui);
+}
+
+thread_local! {
+    static PAGES: RefCell<app::PageStack<Page>> = RefCell::default();
+}
+
+/// Each page's flag, which slides it in or out; set only from `PAGES`.
+fn set_page_flag(ui: &MainWindow, page: Page, open: bool) {
+    match page {
+        Page::Session => ui.set_session_page(open),
+        Page::Bells => ui.set_bells_page(open),
+        Page::IntervalBells => ui.set_interval_bells_page(open),
+        Page::IntervalEditor => ui.set_interval_editor_page(open),
+        Page::BellChooser => ui.set_bell_chooser_page(open),
+        Page::PatternChooser => ui.set_pattern_chooser_page(open),
+        Page::VibrationEditor => ui.set_vibration_editor_page(open),
+        Page::PresetChooser => ui.set_preset_chooser_page(open),
+        Page::GuidedManage => ui.set_guided_manage_page(open),
+        Page::Local => ui.set_local_page(open),
+        Page::Preferences => ui.set_preferences_page(open),
+        Page::Diag => ui.set_diag_page(open),
+        Page::Labels => ui.set_labels_page(open),
+        Page::EditSession => ui.set_edit_session_page(open),
+    }
+}
+
+/// Opening or closing a page takes the focus from any field, so no
+/// cursor or cut/copy/paste bar stays over the next page.
+fn open_page(ui: &MainWindow, page: Page) {
+    PAGES.with_borrow_mut(|p| p.open(page));
+    set_page_flag(ui, page, true);
+    ui.invoke_let_go();
+}
+
+fn close_page(ui: &MainWindow, page: Page) {
+    PAGES.with_borrow_mut(|p| p.close(page));
+    set_page_flag(ui, page, false);
+    ui.invoke_let_go();
+}
+
+/// Every open page, top first, through its own close, so nothing typed
+/// or half-edited outlives it. Local Folder forgets its subfolder first,
+/// so its back closes instead of going up.
+fn close_all_pages(ui: &MainWindow) {
+    LOCAL_DIR.with_borrow_mut(String::clear);
+    while let Some(page) = PAGES.with_borrow(app::PageStack::top) {
+        back_page(ui, page);
+        close_page(ui, page);
+    }
+}
+
+/// What Back does on a page: the page's own back arrow or Cancel.
+fn back_page(ui: &MainWindow, page: Page) {
+    match page {
+        Page::Labels => ui.invoke_labels_back(),
+        Page::EditSession => ui.invoke_edit_cancel_tap(),
+        Page::Diag => ui.invoke_diag_back(),
+        Page::Preferences => ui.invoke_preferences_back(),
+        Page::GuidedManage => ui.invoke_guided_manage_back(),
+        Page::Local => ui.invoke_local_back(),
+        Page::PresetChooser => ui.invoke_preset_chooser_back(),
+        Page::BellChooser => ui.invoke_bell_chooser_back(),
+        Page::PatternChooser => ui.invoke_pattern_chooser_back(),
+        Page::VibrationEditor => ui.invoke_vibration_editor_cancel(),
+        Page::IntervalEditor => ui.invoke_interval_editor_cancel(),
+        Page::IntervalBells => ui.invoke_interval_bells_back(),
+        Page::Session | Page::Bells => close_page(ui, page),
+    }
 }
 
 fn try_widget_deep_link(
@@ -1640,19 +1695,12 @@ fn refresh_setup_label_name(ui: &MainWindow, mode: meditate_core::SessionMode) {
 }
 
 /// Read the persisted sync state and push it into the
-/// sync-indicator Slint properties. `is_syncing` is hard-false
-/// on Android — the sync loop lands in Phase 7, so there's no
-/// in-flight sync to report yet; the indicator still resolves
-/// to Hidden / Error / Ok from the DB-persisted last-sync
-/// fields once an account exists. Mirrors GTK's
-/// `refresh_sync_status` at `meditate-gtk/src/window/imp.rs:630`
-/// and `sync_indicator_state_now`. Maps the core
-/// `SyncIndicatorState` enum to the int the Slint surface
-/// switches on (0 Hidden / 1 Syncing / 2 Error / 3 Ok).
+/// sync-indicator Slint properties, like GTK's
+/// `refresh_sync_status` (`meditate-gtk/src/window/imp.rs`).
 fn refresh_sync_indicator(ui: &MainWindow) {
     use meditate_core::sync::indicator::{state_from_db, status_buttons, StatusButton, SyncIndicatorState};
     let Some(db) = lock_db() else {
-        ui.set_sync_indicator_state(0);
+        ui.set_sync_tone(SyncTone::Hidden);
         close_modal(ui, Modal::SyncStatus);
         return;
     };
@@ -1675,15 +1723,14 @@ fn refresh_sync_indicator(ui: &MainWindow) {
         SyncIndicatorState::OkWithTs(ts) => (sync_ago_text(ui, *ts), String::new()),
         SyncIndicatorState::OkNoTs => (tr.invoke_sync_waiting_first().to_string(), String::new()),
     };
-    use meditate_core::sync::indicator::SyncTone;
-    let icon = match state.tone() {
-        SyncTone::Hidden => 0,
-        SyncTone::Busy => 1,
-        SyncTone::Warning => 2,
-        SyncTone::Success => 3,
-        SyncTone::Waiting => 4,
-    };
-    ui.set_sync_indicator_state(icon);
+    use meditate_core::sync::indicator::SyncTone as Tone;
+    ui.set_sync_tone(match state.tone() {
+        Tone::Hidden => SyncTone::Hidden,
+        Tone::Busy => SyncTone::Busy,
+        Tone::Warning => SyncTone::Warning,
+        Tone::Success => SyncTone::Success,
+        Tone::Waiting => SyncTone::Waiting,
+    });
     ui.set_sync_indicator_tooltip(title.into());
     ui.set_sync_status_body(body.into());
     ui.set_sync_status_prefs(buttons.contains(&StatusButton::Preferences));
@@ -3300,7 +3347,7 @@ fn setup_slot_bell(slot: BellSlot) -> meditate_core::bells::SlotBell {
 fn open_bell_chooser(ui: &MainWindow, target: ChooserTarget) {
     BELL_CHOOSER_TARGET.set(target);
     refill_bell_chooser(ui);
-    ui.set_bell_chooser_page(true);
+    open_page(ui, Page::BellChooser);
 }
 
 /// Open the pattern chooser for `target`, its pattern ticked.
@@ -3311,7 +3358,7 @@ fn open_pattern_chooser(ui: &MainWindow, target: ChooserTarget, at: &Cell<Choose
     };
     at.set(target);
     populate_pattern_chooser(ui, &uuid);
-    ui.set_pattern_chooser_page(true);
+    open_page(ui, Page::PatternChooser);
 }
 
 /// Push every Box-Breath phase's stored cue (switch, Type, sound and
@@ -4168,7 +4215,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     for tap in taps.filter(|_| state.borrow().is_active()) {
                         let tap = app::session_tap(&state.borrow(), ui.get_note_text().is_empty(), now_since_epoch(), tap);
                         let Some((button, pulse)) = tap else { continue };
-                        ui.invoke_release_note();
+                        ui.invoke_let_go();
                         ui.invoke_end_button_tap(end_kind(button));
                         // After the button: a Save stops the signals still playing.
                         if pulse {
@@ -4586,7 +4633,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     };
                     let created = lock_db().map(|db| db.insert_preset(&name, mode, &json).map(drop));
                     if name_saved(&ui, "preset.save", created) {
-                        ui.set_preset_chooser_page(false);
+                        close_page(&ui, Page::PresetChooser);
                         presets_changed(&ui, mode);
                     }
                 }
@@ -4615,7 +4662,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                             refresh_label_state(&ui, mode);
                         }
                     }
-                    ui.set_labels_page(false);
+                    close_page(&ui, Page::Labels);
                 }
                 NameTarget::LabelRename(id) => {
                     let renamed = lock_db().map(|db| db.update_label(id, &name));
@@ -4717,7 +4764,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             if let Some(ui) = weak.upgrade() {
                 LOCAL_DIR.with_borrow_mut(String::clear);
                 refresh_local_page(&ui);
-                ui.set_local_page(true);
+                open_page(&ui, Page::Local);
             }
         });
     }
@@ -4735,7 +4782,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 if up {
                     refresh_local_page(&ui);
                 } else {
-                    ui.set_local_page(false);
+                    close_page(&ui, Page::Local);
                 }
             }
         });
@@ -4790,7 +4837,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             }
             if let Ok(id) = key.parse() {
                 select_local_file(&ui, &guided_sel, id);
-                ui.set_local_page(false);
+                close_page(&ui, Page::Local);
             }
         });
     }
@@ -4813,7 +4860,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         ui.on_manage_guided_tap(move || {
             if let Some(ui) = weak.upgrade() {
                 refresh_guided_manage(&ui);
-                ui.set_guided_manage_page(true);
+                open_page(&ui, Page::GuidedManage);
             }
             let _ = weak.clone();
         });
@@ -4832,7 +4879,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     }
                     ui.set_guided_manage_preview_uuid("".into());
                 }
-                ui.set_guided_manage_page(false);
+                close_page(&ui, Page::GuidedManage);
             }
             let _ = weak.clone();
         });
@@ -5057,7 +5104,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 *pending_save_snapshot.borrow_mut() = Some((snap, mode));
                 populate_preset_chooser(&ui, mode);
                 ui.set_preset_chooser_save_mode(true);
-                ui.set_preset_chooser_page(true);
+                open_page(&ui, Page::PresetChooser);
             }
         });
     }
@@ -5073,7 +5120,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 }
                 populate_preset_chooser(&ui, mode);
                 ui.set_preset_chooser_save_mode(false);
-                ui.set_preset_chooser_page(true);
+                open_page(&ui, Page::PresetChooser);
             }
         });
     }
@@ -5081,7 +5128,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_preset_chooser_back(move || {
             if let Some(ui) = weak.upgrade() {
-                ui.set_preset_chooser_page(false);
+                close_page(&ui, Page::PresetChooser);
             }
             let _ = weak.clone();
         });
@@ -5133,7 +5180,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 if !write_ok(&ui, "preset.override", written) {
                     return;
                 }
-                ui.set_preset_chooser_page(false);
+                close_page(&ui, Page::PresetChooser);
                 presets_changed(&ui, mode);
 
                 show_notice(
@@ -5379,7 +5426,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 let Some(ui) = weak.upgrade() else { return; };
                 ui.set_label_target(LabelTarget::Setup);
                 refresh_label_state(&ui, current_mode.get());
-                ui.set_labels_page(true);
+                open_page(&ui, Page::Labels);
             }
         });
     }
@@ -5593,7 +5640,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                         refresh_bell_rows(&ui);
                     }
                 }
-                ui.set_bell_chooser_page(false);
+                close_page(&ui, Page::BellChooser);
             }
         });
     }
@@ -5651,7 +5698,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         ui.on_bell_chooser_back(move || {
             if let Some(ui) = weak.upgrade() {
                 stop_all_previews(&ui);
-                ui.set_bell_chooser_page(false);
+                close_page(&ui, Page::BellChooser);
             }
             let _ = weak.clone();
         });
@@ -5724,7 +5771,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                         refresh_bell_rows(&ui);
                     }
                 }
-                ui.set_pattern_chooser_page(false);
+                close_page(&ui, Page::PatternChooser);
             }
         });
     }
@@ -5734,7 +5781,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             {
                 let Some(ui) = weak.upgrade() else { return; };
                 stop_all_previews(&ui);
-                ui.set_pattern_chooser_page(false);
+                close_page(&ui, Page::PatternChooser);
             }
             let _ = weak.clone();
         });
@@ -5962,7 +6009,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     meditate_core::vibration::resample_envelope(&[], pts);
                 ve_model.set_vec(ve_maybe_binarize(&ui, seed));
                 ve_rebuild_curve(&ui, &ve_model, ve_plot_size.get());
-                ui.set_vibration_editor_page(true);
+                open_page(&ui, Page::VibrationEditor);
             }
             let _ = weak.clone();
         });
@@ -6054,7 +6101,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     uuid.to_string()
                 };
                 ve_recompute_save(&ui, &except);
-                ui.set_vibration_editor_page(true);
+                open_page(&ui, Page::VibrationEditor);
             }
         });
     }
@@ -6062,10 +6109,10 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_vibration_editor_cancel(move || {
             if let Some(ui) = weak.upgrade() {
-                // Stop any preview, then close — the pattern
-                // chooser is still underneath (stays page=true).
-                ve_stop_preview(&ui);
-                ui.set_vibration_editor_page(false);
+                // Every preview stops, as Back always did; the
+                // pattern chooser underneath stays open.
+                stop_all_previews(&ui);
+                close_page(&ui, Page::VibrationEditor);
             }
             let _ = weak.clone();
         });
@@ -6280,7 +6327,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 match saved {
                     Some(Ok(_)) => {
                         ve_stop_preview(&ui);
-                        ui.set_vibration_editor_page(false);
+                        close_page(&ui, Page::VibrationEditor);
                         // The chooser underneath keeps its tick: saving a
                         // pattern doesn't pick it for the bell (as GTK).
                         bell_names_changed(&ui);
@@ -6555,7 +6602,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             {
                 let Some(ui) = weak.upgrade() else { return; };
                 populate_interval_bells(&ui);
-                ui.set_interval_bells_page(true);
+                open_page(&ui, Page::IntervalBells);
             }
             let _ = weak.clone();
         });
@@ -6564,7 +6611,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_interval_bells_back(move || {
             if let Some(ui) = weak.upgrade() {
-                ui.set_interval_bells_page(false);
+                close_page(&ui, Page::IntervalBells);
             }
             let _ = weak.clone();
         });
@@ -6599,7 +6646,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 ui.set_ie_pattern_uuid(bell.vibration_pattern_uuid.as_str().into());
                 ui.set_ie_pattern_name(pattern_name(&ui, bell.vibration_pattern_uuid.as_str()).into());
                 ui.set_ie_volume(bell.volume.percent().into());
-                ui.set_interval_editor_page(true);
+                open_page(&ui, Page::IntervalEditor);
             }
             let _ = weak.clone();
         });
@@ -6630,19 +6677,28 @@ fn build_ui(startup: Startup) -> MainWindow {
                 ui.set_ie_pattern_uuid(pu.into());
                 ui.set_ie_volume(bell.volume.percent().into());
                 *editing_ib.borrow_mut() = Some(bell);
-                ui.set_interval_editor_page(true);
+                open_page(&ui, Page::IntervalEditor);
             }
         });
     }
     {
+        let delete_uuid: Rc<RefCell<Option<String>>> = Rc::default();
         let weak = ui.as_weak();
-        ui.on_interval_bell_delete(move |uuid| {
-            {
-                let Some(ui) = weak.upgrade() else { return; };
-                let deleted = lock_db().map(|db| db.delete_interval_bell(uuid.as_str()));
-                delete_ok(&ui, "interval_bell.delete", deleted);
-                populate_interval_bells(&ui);
+        let uuid_ = delete_uuid.clone();
+        ui.on_interval_bell_delete_tap(move |uuid| {
+            if let Some(ui) = weak.upgrade() {
+                *uuid_.borrow_mut() = Some(uuid.to_string());
+                ui.set_modal(Modal::IntervalBellDelete);
             }
+        });
+        let weak = ui.as_weak();
+        ui.on_interval_bell_delete_confirm(move || {
+            let Some(ui) = weak.upgrade() else { return; };
+            let Some(uuid) = delete_uuid.borrow().clone() else { return; };
+            close_modal(&ui, Modal::IntervalBellDelete);
+            let deleted = lock_db().map(|db| db.delete_interval_bell(&uuid));
+            delete_ok(&ui, "interval_bell.delete", deleted);
+            populate_interval_bells(&ui);
         });
     }
     {
@@ -6679,7 +6735,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 // clean.
                 editing_ib.borrow_mut().take();
                 stop_volume_preview(&ui);
-                ui.set_interval_editor_page(false);
+                close_page(&ui, Page::IntervalEditor);
             }
             let _ = weak.clone();
         });
@@ -6737,7 +6793,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 }
                 editing_ib.borrow_mut().take();
                 stop_volume_preview(&ui);
-                ui.set_interval_editor_page(false);
+                close_page(&ui, Page::IntervalEditor);
                 populate_interval_bells(&ui);
             }
             let _ = weak.clone();
@@ -6751,7 +6807,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_labels_back(move || {
             if let Some(ui) = weak.upgrade() {
-                ui.set_labels_page(false);
+                close_page(&ui, Page::Labels);
             }
         });
     }
@@ -6913,7 +6969,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                         refresh_setup_label_name(&ui, mode);
                     }
                 }
-                ui.set_labels_page(false);
+                close_page(&ui, Page::Labels);
             }
         });
     }
@@ -7135,7 +7191,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 ui.set_edit_label_enabled(false);
                 ui.set_edit_label_id(0);
                 ui.set_edit_label_name("".into());
-                ui.set_edit_session_page(true);
+                open_page(&ui, Page::EditSession);
             }
             let _ = weak.clone();
         });
@@ -7202,7 +7258,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 ui.set_edit_label_enabled(lbl_enabled);
                 ui.set_edit_label_id(lbl_id);
                 ui.set_edit_label_name(lbl_name.into());
-                ui.set_edit_session_page(true);
+                open_page(&ui, Page::EditSession);
             }
         });
     }
@@ -7218,7 +7274,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 let Some(ui) = weak.upgrade() else { return; };
                 hide_soft_keyboard();
                 *editing_session.borrow_mut() = None;
-                ui.set_edit_session_page(false);
+                close_page(&ui, Page::EditSession);
             }
             let _ = weak.clone();
         });
@@ -7356,7 +7412,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     return;
                 }
                 *editing_session.borrow_mut() = None;
-                ui.set_edit_session_page(false);
+                close_page(&ui, Page::EditSession);
                 // The loaded pages stay (#334).
                 let loaded = loaded_log_sessions.borrow().len();
                 reload_log_feed(&ui, &loaded_log_sessions, &pending_deletes, (loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE));
@@ -7382,7 +7438,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     &ui,
                     if current > 0 { Some(current) } else { None },
                 );
-                ui.set_labels_page(true);
+                open_page(&ui, Page::Labels);
             }
             let _ = weak.clone();
         });
@@ -7505,7 +7561,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                         about::version_name(app).into(),
                     );
                 }
-                ui.set_preferences_page(true);
+                open_page(&ui, Page::Preferences);
             }
             let _ = weak.clone();
         });
@@ -7516,7 +7572,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             if let Some(ui) = weak.upgrade() {
                 // Drop any typed-but-unsaved password on leave.
                 ui.set_prefs_password(slint::SharedString::new());
-                ui.set_preferences_page(false);
+                close_page(&ui, Page::Preferences);
             }
             let _ = weak.clone();
         });
@@ -7968,7 +8024,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     None => full,
                 };
                 ui.set_diag_text(text.into());
-                ui.set_diag_page(true);
+                open_page(&ui, Page::Diag);
             }
             let _ = weak.clone();
         });
@@ -7977,7 +8033,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_diag_back(move || {
             if let Some(ui) = weak.upgrade() {
-                ui.set_diag_page(false);
+                close_page(&ui, Page::Diag);
                 // Drop the big string so it isn't resident while
                 // the page is closed.
                 ui.set_diag_text(slint::SharedString::new());
@@ -8200,29 +8256,37 @@ fn build_ui(startup: Startup) -> MainWindow {
         });
     }
 
-    // Android back gesture / hardware back button — Slint maps
-    // `Keycode::Back` to `Key.Back`, dispatched via the normal
-    // key-event path. We catch it in the root FocusScope inside
-    // main.slint and surface it here so "back" consistently means
-    // "go up one level":
-    //   * Labels chooser open → close the chooser
-    //   * Done screen open → discard (same as the Discard button)
-    //   * Running overlay up → swallow (don't kill an in-flight
-    //     session via stray gesture)
-    //   * On the Log page → switch back to Timer
-    //   * Otherwise: do nothing (the OS will close the app at the
-    //     next press if no Slint handler accepted — or the user
-    //     can swipe-up to Home).
+    // The pages Slint opens and closes itself (Session, Bells, and all
+    // of them once a start bar's session has slid over).
     {
         let weak = ui.as_weak();
-        let editing_session = editing_session.clone();
-        // The system back gesture closes the chooser overlays
-        // here, bypassing their in-app back-button handlers — so
-        // it must silence any in-flight preview too, or the
-        // bell / vibration keeps playing after the page is gone.
+        ui.on_open_page(move |page| {
+            if let Some(ui) = weak.upgrade() {
+                open_page(&ui, page);
+            }
+        });
+        let weak = ui.as_weak();
+        ui.on_close_page(move |page| {
+            if let Some(ui) = weak.upgrade() {
+                close_page(&ui, page);
+            }
+        });
+        let weak = ui.as_weak();
+        ui.on_close_pages(move || {
+            if let Some(ui) = weak.upgrade() {
+                close_all_pages(&ui);
+            }
+        });
+    }
+    // The phone's Back (Slint's `Key.Back`, caught by the root
+    // FocusScope): a dialog first, then the filter sheet, then the page
+    // opened last, by its own back or Cancel; on Stats or the Log it
+    // goes to Timer. The running screen swallows it, so a stray
+    // gesture never ends a session.
+    {
+        let weak = ui.as_weak();
         ui.on_back_pressed(move || {
             let Some(ui) = weak.upgrade() else { return; };
-            // A dialog is above every page; then pages, topmost first.
             if ui.get_modal() != Modal::None {
                 // Back closes the damage dialog for good, like Close.
                 if ui.get_modal() == Modal::DbDamaged {
@@ -8235,73 +8299,8 @@ fn build_ui(startup: Startup) -> MainWindow {
                 ui.set_filter_sheet_open(false);
                 return;
             }
-            // Bug-audit #8: the labels chooser is declared AFTER
-            // the Edit-Session overlay (stacks above it) and can
-            // be pushed FROM it — so it must be closed first, or
-            // back during a label pick tears down the edit page
-            // (and its unsaved edits) underneath the chooser.
-            if ui.get_labels_page() {
-                ui.set_labels_page(false);
-                return;
-            }
-            if ui.get_edit_session_page() {
-                hide_soft_keyboard();
-                *editing_session.borrow_mut() = None;
-                ui.set_edit_session_page(false);
-                return;
-            }
-            if ui.get_diag_page() {
-                ui.invoke_diag_back();
-                return;
-            }
-            if ui.get_preferences_page() {
-                ui.invoke_preferences_back();
-                return;
-            }
-            if ui.get_guided_manage_page() {
-                ui.invoke_guided_manage_back();
-                return;
-            }
-            if ui.get_local_page() {
-                ui.invoke_local_back();
-                return;
-            }
-            if ui.get_preset_chooser_page() {
-                ui.set_preset_chooser_page(false);
-                return;
-            }
-            if ui.get_bell_chooser_page() {
-                stop_all_previews(&ui);
-                ui.set_bell_chooser_page(false);
-                return;
-            }
-            // Vibration editor sits ABOVE the pattern chooser
-            // (declared after it) — back closes the editor first,
-            // returning to the chooser still underneath.
-            if ui.get_vibration_editor_page() {
-                stop_all_previews(&ui);
-                ui.set_vibration_editor_page(false);
-                return;
-            }
-            if ui.get_pattern_chooser_page() {
-                stop_all_previews(&ui);
-                ui.set_pattern_chooser_page(false);
-                return;
-            }
-            if ui.get_interval_editor_page() {
-                ui.invoke_interval_editor_cancel(); // stops its preview, like Cancel
-                return;
-            }
-            if ui.get_interval_bells_page() {
-                ui.set_interval_bells_page(false);
-                return;
-            }
-            if ui.get_bells_page() {
-                ui.set_bells_page(false);
-                return;
-            }
-            if ui.get_session_page() {
-                ui.set_session_page(false);
+            if let Some(page) = PAGES.with_borrow(app::PageStack::top) {
+                back_page(&ui, page);
                 return;
             }
             if ui.get_nav_page() != 0 {

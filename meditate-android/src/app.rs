@@ -851,6 +851,30 @@ pub struct LogCardItemData {
     pub color_index: i32,
 }
 
+/// The open slide-in pages, in the order they opened; the last is on
+/// top. Back closes the top one, a widget start closes them all.
+pub struct PageStack<P>(Vec<P>);
+
+impl<P> Default for PageStack<P> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<P: Copy + PartialEq> PageStack<P> {
+    pub fn open(&mut self, page: P) {
+        if !self.0.contains(&page) {
+            self.0.push(page);
+        }
+    }
+    pub fn close(&mut self, page: P) {
+        self.0.retain(|p| *p != page);
+    }
+    pub fn top(&self) -> Option<P> {
+        self.0.last().copied()
+    }
+}
+
 /// Changes a model's rows in place, so a repeater keeps its items:
 /// the shared rows updated, the rest added or removed at the end; a
 /// new model only when the property holds no `VecModel` yet.
@@ -1478,6 +1502,43 @@ pub fn translation_candidates(tag: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum P { Edit, Labels }
+
+    /// Edit Session, then the label chooser from it: Back closes the
+    /// chooser first, then Edit Session.
+    #[test]
+    fn back_closes_the_page_opened_last() {
+        let mut s = super::PageStack::default();
+        s.open(P::Edit);
+        s.open(P::Labels);
+        s.open(P::Labels); // a second tap during the slide
+        assert_eq!(s.top(), Some(P::Labels));
+        s.close(P::Labels);
+        assert_eq!(s.top(), Some(P::Edit), "opened once, closed once");
+        // A page closed from under another leaves the one above on top.
+        s.open(P::Labels);
+        s.close(P::Edit);
+        assert_eq!(s.top(), Some(P::Labels));
+        s.close(P::Labels);
+        assert_eq!(s.top(), None);
+    }
+
+    /// Bells, Interval Bells and the editor open, then the widget starts
+    /// a session: each closes through its own close, top first, so
+    /// nothing is left over the session and nothing typed survives.
+    #[test]
+    fn a_widget_start_closes_every_open_page() {
+        let code = ui_code();
+        assert!(ui_fn(&code, "fn close_transient_overlays(").contains("close_all_pages(ui);"));
+        let all = ui_fn(&code, "fn close_all_pages(");
+        assert!(all.contains("while let Some(page) = PAGES.with_borrow(app::PageStack::top) {\n        back_page(ui, page);\n        close_page(ui, page);"));
+        assert!(all.contains("LOCAL_DIR.with_borrow_mut(String::clear);"), "Local Folder closes instead of going up");
+        // And a start bar's session, once the running screen has slid over.
+        assert!(handler(&code, "close_pages").contains("close_all_pages(&ui);"));
+        let slint = slint_code();
+        assert!(slint.contains("running: root.running-page && (root.session-page || root.bells-page || root.interval-bells-page);\n        triggered => { root.close-pages(); }"));
+    }
     use super::RunButton as R;
 
     #[test]
@@ -1830,12 +1891,8 @@ mod tests {
         let at = slint.find("root.vibration-editor-save();").unwrap();
         let before = &slint[at - 300..at];
         assert!(before.contains("ve-duration-stepper.commit();") && before.contains("ve-points-stepper.commit();"));
-        let release = slint.find("function release-vibration-editor-inputs() {").expect("one release");
-        let release = &slint[release..release + 160];
-        assert!(release.contains("ve-duration-stepper.release();") && release.contains("ve-points-stepper.release();"));
-        let closed = slint.find("changed vibration-editor-page => {").expect("closing releases");
-        assert!(slint[closed..closed + 160].contains("root.release-vibration-editor-inputs();"));
-        assert!(slint.contains("clicked => { root.release-vibration-editor-inputs(); }"), "a background tap releases");
+        // Closing lets go through the page stack (`every_page_close_lets_go_of_focus`).
+        assert!(slint.contains("clicked => { root.let-go(); }"), "a background tap releases");
     }
 
     /// A write that failed closed its page or dialog as if it had
@@ -2193,31 +2250,6 @@ mod tests {
         assert!(slint[bar..nav].contains("TouchArea {}"), "behind the NavigationBar, over the page");
     }
 
-    /// A focused note kept its cursor (and keyboard) after Edit
-    /// Session or the Done screen closed. Closing lets go of it.
-    #[test]
-    fn closing_a_page_releases_its_note() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        let at = slint.find("component NoteField inherits Rectangle {").unwrap();
-        assert!(slint[at..at + 600].contains("public function release() {\n        input.clear-focus();"));
-        for (field, page) in [("edit-note := NoteField {", "edit-session-page"), ("running-note := NoteField {", "running-page")] {
-            assert!(slint.contains(field), "{field}");
-            let name = &field[..field.find(" :=").unwrap()];
-            let changed = slint.find(&format!("changed {page} => {{")).expect(page);
-            assert!(slint[changed..changed + 160].contains(&format!("{name}.release();")), "{page} releases {name}");
-            // A tap on empty space or another row doesn't take focus,
-            // so those let go of the note too.
-            let blank = format!("TouchArea {{\n                width: parent.content-width;\n                height: parent.content-height;\n                clicked => {{ {name}.release(); }}");
-            assert!(slint.contains(&blank), "{page}: a background tap releases {name}");
-        }
-        for tap in ["root.modal = Modal.duration;", "date-popup.show();", "time-popup.show();", "root.edit-label-row-tap();"] {
-            let at = slint.find(tap).expect(tap);
-            assert!(slint[at - 160..at].contains("edit-note.release();"), "{tap} releases the note");
-        }
-        assert!(slint.contains("tapped(kind) => { running-note.release(); root.end-button-tap(kind); }"), "a running-page button lets go of the note");
-    }
-
     /// Eight dialogs drew their scrim and card by hand and drifted
     /// apart: three widths, six titles cut instead of wrapped (#465,
     /// #474). Every dialog now sits in one frame.
@@ -2449,11 +2481,9 @@ mod tests {
     fn preferences_let_go_of_the_text_fields() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        assert!(slint.contains("clicked => { root-focus.focus(); root.prefs-save-tap(); }"));
-        assert!(slint.contains("clicked => { root-focus.focus(); root.prefs-test-tap(); }"));
-        assert!(slint.contains(
-            "changed preferences-page => {\n        if !self.preferences-page {\n            root-focus.focus();"
-        ));
+        assert!(slint.contains("clicked => { root.let-go(); root.prefs-save-tap(); }"));
+        assert!(slint.contains("clicked => { root.let-go(); root.prefs-test-tap(); }"));
+        // Closing lets go through the page stack (`every_page_close_lets_go_of_focus`).
     }
 
     /// A pick re-read the labels, so one a sync added after the sheet
@@ -3639,7 +3669,8 @@ mod tests {
         let stepper = component("StepperRow");
         assert!(stepper.contains("public function release()"));
         assert_eq!(stepper.matches("input.clear-focus();").count(), 3, "release(), − and +");
-        assert!(component("RevealStepper").contains("public function release()"));
+        // A row that slides shut lets go of its own field (shared-rows).
+        assert!(component("RevealStepper").contains("changed shown => { if (!root.shown) { stepper.release(); } }"));
 
         // Selecting the number on tap summons that same popup over the
         // number being edited; empty the field instead (blur restores it).
@@ -3656,15 +3687,9 @@ mod tests {
         let tap = editor.find("TouchArea {").expect("background tap target");
         let layout = editor.find("VerticalLayout {").unwrap();
         assert!(tap < layout, "declared behind the form so rows keep their taps");
-        assert!(editor[tap..layout].contains("root.release-interval-editor-inputs();"));
-
-        let closed = slint.find("changed interval-editor-page =>").expect("close hook");
-        assert!(slint[closed..closed + 200].contains("root.release-interval-editor-inputs();"));
-        let helper = slint.find("function release-interval-editor-inputs()").unwrap();
-        let body = &slint[helper..helper + 200];
-        assert!(body.contains("time-stepper.release();"));
-        assert!(body.contains("jitter-stepper.release();"));
-        assert!(body.contains("step-stepper.release();"));
+        assert!(editor[tap..layout].contains("root.let-go();"));
+        // Closing the editor lets go through the page stack
+        // (`every_page_close_lets_go_of_focus`).
     }
 
     #[test]
@@ -3678,7 +3703,7 @@ mod tests {
         let pages: Vec<usize> = slint.match_indices("x: parent.width - root.").map(|(i, _)| i).collect();
         assert!(pages.len() >= 13, "found {}", pages.len());
         for at in pages {
-            let page = &slint[at..at + 600];
+            let page = &slint[at..at + 800];
             let name = page.lines().next().unwrap();
             let content = ["VerticalLayout {", "Flickable {"]
                 .iter()
@@ -4073,11 +4098,11 @@ mod tests {
         assert!(!back.contains("invoke_discard_tap"), "a stray Back never discards");
         assert!(slint.contains("if root.modal == Modal.discard : ConfirmDialog {"));
         assert!(slint.contains("if root.modal == Modal.interval-bell-delete : ConfirmDialog {"));
-        assert!(!slint.contains("clicked => { root.interval-bell-delete(item.uuid); }"));
+        assert!(slint.contains("delete => { root.interval-bell-delete-tap(item.uuid); }"), "asks first");
         // Declared after the running page and the bell list they cover.
         let dialogs = slint.find("if root.modal == Modal.discard : ConfirmDialog {").unwrap();
         assert!(slint.find("running-note := NoteField {").unwrap() < dialogs);
-        assert!(slint.find("root.modal = Modal.interval-bell-delete;").unwrap() < dialogs);
+        assert!(slint.find("root.interval-bell-delete-tap(item.uuid);").unwrap() < dialogs);
     }
 
     #[test]
@@ -4137,7 +4162,7 @@ mod tests {
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(lib.contains("*editing_session.borrow_mut() = Some((id, session.clone()));"));
         let at = lib.find("ui.on_edit_save_tap(").unwrap();
-        let save = &lib[at..at + lib[at..].find("ui.set_edit_session_page(false);").unwrap()];
+        let save = &lib[at..at + lib[at..].find("close_page(&ui, Page::EditSession);").unwrap()];
         assert!(save.contains("Some((id, mut session)) => {"));
         assert!(!save.contains("loaded_log_sessions\n"), "no second lookup");
         assert!(!save.contains(".find(|(id_, _)| *id_ == id)"));
@@ -5189,7 +5214,7 @@ mod tests {
         let body = &ui[at..at + 1400];
         assert!(body.contains("for tap in taps.filter(|_| state.borrow().is_active())"), "only a live session takes taps");
         assert!(body.contains("app::session_tap("));
-        assert!(body.contains("ui.invoke_release_note()"), "the note lets go, like the page's buttons");
+        assert!(body.contains("ui.invoke_let_go()"), "the note lets go, like the page's buttons");
         assert!(!body.contains("invoke_discard_tap"), "Discard too goes through the page's button tap");
         assert!(body.contains("ui.invoke_end_button_tap(end_kind(button));"));
         assert!(at < ui.find("PlayerAction::StartSession =>").unwrap(), "taps go before a session starts this tick");
@@ -6127,7 +6152,7 @@ mod tests {
             ("guided_manage_star_tap", "write_ok("),
             ("vibration_editor_save", "write_ok("),
             ("interval_bell_toggled", "write_ok("),
-            ("interval_bell_delete", "delete_ok("),
+            ("interval_bell_delete_confirm", "delete_ok("),
         ] {
             let h = handler(&code, name);
             let gate = h.find(check).unwrap_or_else(|| panic!("{name}: the result decides"));
@@ -6282,13 +6307,126 @@ mod tests {
         assert!(code[at..at + 600].contains("session.completion_duration_secs()"));
     }
 
+    /// Back copied most pages' close and the copies drifted (#417);
+    /// a new page had to be added to Back and to the widget start's
+    /// list by hand (#404, bug-audit #9).
     #[test]
-    fn back_from_the_interval_editor_cancels_it() {
-        // #140: Back left a volume preview ringing with no Stop on screen.
+    fn back_runs_each_pages_own_close() {
         let code = ui_code();
         let back = handler(&code, "back_pressed");
-        let at = back.find("if ui.get_interval_editor_page() {").unwrap();
-        assert!(back[at..at + 120].contains("ui.invoke_interval_editor_cancel();"));
+        assert!(back.contains("if let Some(page) = PAGES.with_borrow(app::PageStack::top) {\n                back_page(&ui, page);"), "Back closes the top page");
+        assert!(!back.contains("_page() {"), "no page list in Back");
+        let close = ui_fn(&code, "fn back_page(");
+        for (page, call) in [
+            ("Labels", "ui.invoke_labels_back()"),
+            ("EditSession", "ui.invoke_edit_cancel_tap()"),
+            ("Diag", "ui.invoke_diag_back()"),
+            ("Preferences", "ui.invoke_preferences_back()"),
+            ("GuidedManage", "ui.invoke_guided_manage_back()"),
+            ("Local", "ui.invoke_local_back()"),
+            ("PresetChooser", "ui.invoke_preset_chooser_back()"),
+            ("BellChooser", "ui.invoke_bell_chooser_back()"),
+            ("PatternChooser", "ui.invoke_pattern_chooser_back()"),
+            ("VibrationEditor", "ui.invoke_vibration_editor_cancel()"),
+            ("IntervalEditor", "ui.invoke_interval_editor_cancel()"),
+            ("IntervalBells", "ui.invoke_interval_bells_back()"),
+        ] {
+            assert!(close.contains(&format!("Page::{page} => {call},")), "{page}");
+        }
+        assert!(close.contains("Page::Session | Page::Bells => close_page(ui, page),"));
+        // Exhaustive matches: a new page fails to build until it is named.
+        let flags = ui_fn(&code, "fn set_page_flag(");
+        assert!(!close.contains("_ =>") && !flags.contains("_ =>"));
+        // Only the stack sets a page's flag, in Rust and in Slint.
+        let outside = code.replace(flags, "");
+        assert!(!outside.contains("_page(true)") && !outside.contains("_page(false)"), "pages open and close through the stack");
+        let slint = slint_code();
+        assert!(!slint.contains("-page = true") && !slint.contains("-page = false"));
+        assert!(!slint.contains("in-out property <bool> session-page") && !slint.contains("in-out property <bool> bells-page") && !slint.contains("in-out property <bool> interval-bells-page"));
+        // The vibration editor's Cancel stops every preview, as Back did.
+        assert!(handler(&code, "vibration_editor_cancel").contains("stop_all_previews(&ui);"));
+    }
+
+    /// A closed page kept its focused field: the cursor handle and
+    /// the cut/copy/paste bar floated over the next page, and each
+    /// page let go its own way (#460).
+    #[test]
+    fn every_page_close_lets_go_of_focus() {
+        let slint = slint_code();
+        assert!(slint.contains("public function let-go() {\n        root-focus.focus();\n    }"));
+        assert!(!component(&slint, "NoteField").contains("release()"));
+        for gone in ["-note.release()", "release-interval-editor-inputs", "release-vibration-editor-inputs", "changed preferences-page", "release-note()"] {
+            assert!(!slint.contains(gone), "{gone}");
+        }
+        let code = ui_code();
+        // Closing all goes through `close_page` (`a_widget_start_closes_every_open_page`).
+        for f in ["fn open_page(", "fn close_page("] {
+            assert!(ui_fn(&code, f).contains("ui.invoke_let_go();"), "{f}");
+        }
+        // Popups over Edit Session and the running page's buttons let go first.
+        for tap in ["root.modal = Modal.duration;", "date-popup.show();", "time-popup.show();"] {
+            let at = slint.find(tap).expect(tap);
+            assert!(slint[at - 160..at].contains("root.let-go();"), "{tap}");
+        }
+        assert!(slint.contains("tapped(kind) => { root.let-go(); root.end-button-tap(kind); }"));
+        // A tap beside a field takes no focus by itself: Edit Session, the
+        // running page, the interval editor and the vibration editor (its
+        // form and its plot) let go on a background tap.
+        assert_eq!(slint.matches("clicked => { root.let-go(); }").count(), 5);
+        let changed = slint.find("changed running-page => {").unwrap();
+        assert!(slint[changed..changed + 120].contains("root.let-go();"), "the running page lets go when it closes");
+    }
+
+    /// Every closed page was walked on every frame of a session (#464).
+    #[test]
+    fn closed_pages_are_not_drawn() {
+        let slint = slint_code();
+        assert_eq!(slint.matches("x: parent.width - root.").count(), 15, "fifteen slide-in pages");
+        let mut at = 0;
+        while let Some(i) = slint[at..].find("x: parent.width - root.") {
+            at += i + 1;
+            let off = &slint[at + 22..];
+            let off = &off[..off.find(';').unwrap()];
+            let el = element(&slint, at).1;
+            // Edit Session and the running screen name their drawn state.
+            let el = match off {
+                "edit-session-offset" if el.contains("visible: root.edit-session-drawn;") => slint.as_str(),
+                "screen-offset" if el.contains("visible: root.running-drawn;") => slint.as_str(),
+                _ => el,
+            };
+            assert!(el.contains(&format!("root.{off} > 0px;")), "{off} draws only while open");
+        }
+    }
+
+    /// The bars vanished at once while Edit Session slid in and painted
+    /// over it while it slid out (#472); the running screen did the same.
+    #[test]
+    fn full_screen_pages_cover_the_bars() {
+        let slint = slint_code();
+        let app_bar = slint.find("height: root.status-bar-inset + root.header-bar-height;").unwrap();
+        let nav = slint.find("height: root.nav-bar-height + root.bottom-bar-inset;").unwrap();
+        let edit = slint.find("x: parent.width - root.edit-session-offset;").unwrap();
+        let run = slint.find("x: parent.width - root.screen-offset;").unwrap();
+        assert!(app_bar < edit && nav < edit && nav < run, "declared under both");
+        // Hidden only once a page lies fully over them, never while it slides.
+        for bar in [app_bar, nav] {
+            let head = &slint[element(&slint, bar).0..bar];
+            assert_eq!(head.matches("visible:").count(), 1);
+            assert!(head.contains("visible: !root.bars-covered;"));
+        }
+        assert!(slint.contains("property <bool> bars-covered: (root.edit-session-drawn && root.edit-session-offset >= root.width)\n        || (root.running-drawn && root.screen-offset >= root.width);"));
+        // Each page is drawn on its own tab only: a Guided session that
+        // starts late on the Log tab must not leave the Log dead.
+        assert!(slint.contains("property <bool> edit-session-drawn: root.nav-page == 2 && root.edit-session-offset > 0px;"));
+        assert!(slint.contains("property <bool> running-drawn: root.nav-page == 0 && root.screen-offset > 0px;"));
+        // While either is drawn, the uncovered part of the bars takes no tap
+        // (a tab switch hid the page still opening).
+        let block = slint.find("if root.edit-session-drawn : TouchArea {}").expect("the bars are blocked");
+        assert!(nav < block && block < edit);
+        // The running screen also slides over a start bar's page.
+        let block = slint.find("if root.running-drawn : TouchArea {}").expect("start bars are blocked");
+        let ib = slint.find("x: parent.width - root.interval-bells-offset;").unwrap();
+        assert!(nav < block && ib < block && block < run);
     }
 
     /// A session bell's vibration waits for its sound: with a lead-in

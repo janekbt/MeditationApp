@@ -127,7 +127,7 @@ On the phone, a bell preview SHALL play only while its editor is open and a soun
 #### Scenario: Back pressed during a volume preview
 - **WHEN** the user drags Volume in the interval-bell editor and presses the phone's Back
 - **THEN** the bell stops and the editor closes as with Cancel
-- **TEST** `meditate-android/src/app.rs::back_from_the_interval_editor_cancels_it`
+- **TEST** `meditate-android/src/app.rs::back_runs_each_pages_own_close`
 
 #### Scenario: A sound whose file hasn't arrived yet
 - **WHEN** the user taps Play on a sound or pattern that cannot play

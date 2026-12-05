@@ -19,7 +19,8 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
 | [ ] | FF. Failures nobody sees: Android | #409, #411, #425, #426, #427, #448, #534, #547 | the user thinks it worked |
-| [ ] | GG. Android Edit Session | #472, #473, #478, #479 | wrong times, lost words, popping bars |
+| [ ] | GG. Android Edit Session | #473, #478, #479, #549 (done: #472 in page-stack) | wrong times, lost words, an app that closes |
+| [ ] | NN. Waiting for a guided file (next, decided 2026-12-05) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
 | [ ] | W. Sync that stops on one bad item | #164, #172, #173, #188, #192 | one bad file or event blocks sync |
 | [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
@@ -230,9 +231,6 @@ The Android half of EE.
 
 One screen, one device test. REFACTORING #469 touches the same code.
 
-### #472 The app and navigation bars pop over the sliding Edit Session page
-- The overlay (5146) is declared before the AppBar (5356) and NavigationBar (5499), so both bars are hidden with `visible: !root.running-page && !root.edit-session-page` (5357, 5500), which AGENTS.md forbids. The bool flips at once while the page slides for 300 ms: on open the bars vanish before the page arrives, on Save or Cancel they paint over it while it slides out. Fix: declare the overlay after the NavigationBar (still before the Duration dialog and the label chooser), drop both gates; check Edit then Duration and Edit then Label on the phone.
-
 ### #473 With the 12-hour clock, an edited session time is always saved as AM
 - `time-popup` passes `use_24_hour_format: root.clock-24h` (5336) and reads `get_current_time()`, whose PM conversion runs only in keyboard mode (`material-1.0/ui/components/time_picker.slint:592-603`); a dial pick of 2 with PM saves 02:30, and 12 gives noon. The Material bug of the parked Slint AM/PM work. `material-1.0` is protected: convert at the call site, or fix it upstream and update.
 
@@ -241,6 +239,16 @@ One screen, one device test. REFACTORING #469 touches the same code.
 
 ### #479 A cancelled date or time pick may come back (plausible)
 - The Material pickers seed `current_date`/`current_time` from `date`/`time` by binding and re-seed only in `changed date`/`changed time` (`date_picker.slint:332, 506`; `time_picker.slint:408, 616`); after Cancel, reopening on the same session date shows the cancelled day, and OK writes it. Depends on whether the popup keeps its state between `show()`s, not checked. Fix: re-seed before `show()`.
+
+### #549 Back while Edit Session's date or time picker is open sends the app away
+- The pickers are top-level PopupWindows (`date-popup`, `time-popup` in `main.slint`); with one open, the phone's Back reaches neither it nor the root FocusScope's `back-pressed`, so nothing accepts it and Android closes the activity (the app goes to the background, the edit is lost). Seen on the emulator (API 35, 2026-12-05) on the base 7c3b81c6 and with page-stack alike. Related: #479 (the same pickers). Fix: close the popup on Back (a key handler inside each popup, or Rust checking for an open picker before the page stack).
+
+## NN. Waiting for a guided file
+
+Decided 2026-12-05 (maintainer): once Start is tapped, the session screen opens at once and the wait for the file happens there; nothing behind it can be tapped meanwhile. How it looks, how the wait is cancelled and what the 30 s timeout shows are settled in that change's step 1.
+
+### #550 A Guided session that opens slowly starts under whatever page was opened meanwhile
+- A Local Folder file not yet on the phone (Nextcloud, Drive) opens for up to 30 s; meanwhile Start reads "Opening file" and the app stays usable (local-folder-job, 2026-11-28). Opening Preferences, Manage Imports, the preset chooser or Local Folder then, the session starts under that page (they are declared after the running screen): it plays while the page shows, until Back. The start bar's delayed close covers only the Session, Bells and Interval Bells pages. Found in page-stack's review (G2); same on the base. The fix is the decision above, not a wider page close.
 
 ## W. Sync that stops on one bad item
 
