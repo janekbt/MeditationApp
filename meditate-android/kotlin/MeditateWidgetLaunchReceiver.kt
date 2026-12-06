@@ -19,8 +19,8 @@ class MeditateWidgetLaunchReceiver : BroadcastReceiver() {
         }
         // Foreground the app (cold start: this is the first
         // launch; warm: brings the running task forward). The
-        // Rust side picks the uuid up from the drop file at
-        // android_main and on every tick.
+        // Rust side picks the uuid up from the drop file on its
+        // "drop" event, or after the resume this start brings.
         try {
             MeditateSessionService.appLaunch(context, Intent.FLAG_ACTIVITY_NEW_TASK)?.let { context.startActivity(it) }
         } catch (e: Exception) {

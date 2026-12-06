@@ -108,8 +108,10 @@ are fine.
   lacks them. Use ASCII or a bundled SVG.
 - No long dash (—) in new UI text or translations; use a comma or
   colon.
-- No cut-off text and no "…" ellipsis: every text shows in full at
-  phone width (360 px) in every language. Wrap, stack or shorten.
+- No cut-off text and no "…" from cutting text off: every text shows
+  in full at phone width (360 px) in every language. Wrap, stack or
+  shorten. The only exception is a short preview the maintainer chose
+  case by case: the Log card's note shows two lines, as on Linux (#434).
 - A real trade-off that belongs to the moment of use is the user's
   choice in the app, not a hidden default.
 

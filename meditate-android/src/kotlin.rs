@@ -78,7 +78,7 @@ methods! {
     SCAN = LOCAL "scan" "(Landroid/content/Context;Ljava/lang/String;)V";
     READ_LENGTHS = LOCAL "readLengths" "(Landroid/content/Context;Ljava/lang/String;[J[Ljava/lang/String;)V";
     HAS_AMPLITUDE_CONTROL = HAPTICS "hasAmplitudeControl" "(Landroid/content/Context;)Z";
-    VIBRATE_WAVEFORM = HAPTICS "vibrateWaveform" "(Landroid/content/Context;[J[I)V";
+    VIBRATE_WAVEFORM = HAPTICS "vibrateWaveform" "(Landroid/content/Context;[J[I)Z";
     HAPTICS_CANCEL = HAPTICS "cancel" "(Landroid/content/Context;)V";
     GET_INSETS = INSETS "getInsets" "(Landroid/app/Activity;)[F";
     STORE_PASSWORD = KEYCHAIN "storePassword" "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z";

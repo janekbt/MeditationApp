@@ -16,8 +16,9 @@ object MeditateLocalFolder {
     private const val TAG = "MeditateLocalFolder"
 
     // Walk the tree on a worker thread. Event "scan": "ok" then one
-    // "rel_path\tsize\tmtime_secs\tdocument_id" line per file and one
-    // "\tfolder/" line per subfolder it couldn't read, or "err" when
+    // "rel_path\tsize\tmtime_secs\tdocument_id" line per file, one
+    // "\tfolder/" line per subfolder it couldn't read and one "\tfile"
+    // line per file listed without a document id, or "err" when
     // the folder can't be read.
     @JvmStatic
     fun scan(context: Context, tree: String) {
@@ -52,11 +53,17 @@ object MeditateLocalFolder {
         val folders = ArrayList<Pair<String, String>>()
         cursor.use { c ->
             while (c.moveToNext()) {
-                val id = c.getString(0) ?: continue
                 val name = c.getString(1) ?: continue
-                if (listOf(name, id).any { it.contains('\t') || it.contains('\n') }) continue
+                val id = c.getString(0)
+                if (listOf(name, id.orEmpty()).any { it.contains('\t') || it.contains('\n') }) continue
                 val rel = prefix + name
-                if (c.getString(2) == Document.MIME_TYPE_DIR) {
+                val dir = c.getString(2) == Document.MIME_TYPE_DIR
+                if (id == null) {
+                    // Listed but can't be opened: named, so Rust keeps its files as they were.
+                    out.append('\t').append(if (dir) "$rel/" else rel).append('\n')
+                    continue
+                }
+                if (dir) {
                     folders.add(id to "$rel/")
                 } else {
                     val size = if (c.isNull(3)) 0L else c.getLong(3)

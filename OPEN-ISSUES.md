@@ -18,7 +18,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #497 | what the user typed or saved goes missing |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
-| [ ] | FF. Failures nobody sees: Android | #409, #551, #552 | the user thinks it worked |
+| [x] | FF. Failures nobody sees: Android | #409, #551, #552 (done in android-tick-loop) | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
@@ -26,8 +26,8 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
-| [ ] | KK. Android screen recreate and widget | #406 | rotation, recreate and widget taps |
-| [ ] | T. Text that doesn't fit | #159, #434, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows) | information the user can't see |
+| [ ] | KK. Android screen recreate and widget | #553 (done: #406 in android-tick-loop) | rotation, recreate and widget taps |
+| [ ] | T. Text that doesn't fit | #159, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows, #434 in android-tick-loop) | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #511, #147 (done: #517, #477 in editors) | controls some users can't reach |
 | [ ] | MM. Linux small ones | #348, #492, #350, #393, #529, #530 | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
@@ -41,7 +41,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 
 Answer these once; each batch waits only for its own.
 - #387 (DD): when the Linux keyring can't be opened, keep the file fallback (and how to protect it), or refuse and ask the user?
-- #434, #452 (T): may a Log card note preview and a widget row be cut after two lines (as GTK does), or must they show in full?
+- #452 (T): may a widget row be cut (as the Log card note is after two lines, #434), or must it show in full?
 - #436 (T): should pt-PT get the pt_BR translation, and zh-Hant/zh-TW the zh_CN one, or stay English?
 - #473 (GG): fix the 12-hour AM/PM at Meditate's call site now, or wait for the Slint AM/PM fix upstream (parked)?
 - #164 (W): should a newer peer's unknown value keep blocking the pull on purpose, or be skipped and kept for a later build?
@@ -181,23 +181,7 @@ With #299: the daily goal is never capped at 1440 on write or read (`goal.rs:38-
 
 ## FF. Failures nobody sees: Android
 
-The Android half of EE.
-
-### #551 A file that can't be looked at inside a readable folder goes missing without a word
-- Where: core `walk_folder` (`db/local_guided_files.rs`) skips an entry whose `file_type()` or `metadata()` fails, or whose name isn't UTF-8; Android's walk (`MeditateLocalFolder.kt`) skips a row with no id or name. The scan then marks such a file missing. Found in change android-bridges's planning (2026-12-05), the single-file form of #534; there before it.
-- Scenario: one file in the Local Folder loses its read permission, or has a name in another encoding: it leaves both views, a starred one shows "not found", and a tapped refresh says "Folder refreshed".
-- Fix: keep such a file as it was and count it with the files that couldn't be read, as #534 does for folders.
-
-### #552 A pattern preview on a phone without a vibrator shows Stop in silence
-- Where: Kotlin `MeditateHaptics.vibrateWaveform` returns early on `hasVibrator() == false` and only logs; Rust `haptics::vibrate_waveform` returns nothing, so `toggle_preview` (`ui.rs`) takes the pattern's length as playing. Found in change android-previews-editor's review (2026-12-05); there before it.
-- Scenario: a tablet without a vibrator: Play on a pattern shows Stop for its length, nothing buzzes, no message.
-- Fix: `vibrateWaveform` reports whether it buzzed (a JNI signature change, so its table test too); a pattern that didn't says "Playback failed".
-
-
-### #409 A widget tap that can't start says nothing
-- Where: a deleted or not-yet-synced preset only logs "deep-link preset gone" (979), a mode mismatch logs "deep-link ignored"; a starred Local Folder file whose length isn't read yet selects the file and never starts (1058-1066: `ready` is false, and `poll_local_folder` 1571-1586 doesn't start when the length arrives).
-- Scenario: tap a widget row for a preset deleted on the other device, or a fresh local file: the app opens on Setup, nothing runs, no message. The starred-file "not found" path (1050) does tell.
-- Fix: a snackbar for each; start once the length arrives when the tap asked for it.
+The Android half of EE. Done 2026-12-06 (change android-tick-loop, with P13 part 3).
 
 ## GG. Android Edit Session
 
@@ -265,12 +249,12 @@ Mostly core, host-testable.
 
 ## KK. Android screen recreate and widget
 
-What breaks when Android rebuilds the screen, and the home-screen widget. #445, #449 and #450 were fixed in android-bridges (2026-12-05).
+What breaks when Android rebuilds the screen, and the home-screen widget. #445, #449 and #450 were fixed in android-bridges (2026-12-05), #406 in android-tick-loop (2026-12-06).
 
-### #406 Every recreate of the activity leaks a running tick loop
-- Where: `build_ui` `Box::leak`s the tick `Timer` (4708) and the snapshot timer (4413), and `android_main` runs again on every activity recreate (the comment at 15-32 says so). The leaked closure holds the old `AppState`, the guided selection and the import slots.
-- Scenario (plausible, not traced): after a USB attach or a low-memory recreate, the old timer keeps its state alive; if the new event loop runs on the same thread, the old tick still fires and runs `state.tick`, effects and `on_state_changed` on stale state, next to the new one.
-- Fix: let the timers live as long as the window (return them from `build_ui` and hold them next to `ui`), never leaked.
+### #553 A widget tap during a session closes an open Name dialog and deletes its converted file
+- Where: `try_widget_deep_link` (`ui.rs`) on a running or unsaved session calls `show_timer_tab`, whose `close_transient_overlays` dismisses the Name dialog through `invoke_name_dialog_cancel`, which removes the converted file. Found by android-tick-loop's review (2026-12-06); there before it.
+- Scenario: a Timer runs, the user imports a guided file and types its name, then taps a widget row: the dialog closes and the import must be repeated from the pick.
+- Fix: a widget tap leaves an open Name dialog alone (or keeps its converted file), and shows the session once it closes.
 
 ## T. Text that doesn't fit
 
@@ -281,11 +265,8 @@ What breaks when Android rebuilds the screen, and the home-screen widget. #445, 
 - Both apps, check 2, a test: slots that can't wrap (buttons, toasts, toggle and tab labels, dialog buttons, header titles, GTK row titles that ellipsize) have every translation measured with the real font at its real size against the slot's width at 360 px, and the test lists each one that doesn't fit. The work is the list of fixed slots and their widths; measuring needs nothing new (Pango in the GTK tests, the same font files for Android).
 - Fix what the first run lists: wrap, give the slot room, or shorten the translation; never "…". Changing how buttons are arranged (stacking them, moving them) is the last resort and needs Janek's yes each time (2026-10-18).
 
-### #434 Long Log notes end in "…", a glyph the phone's font lacks
-- `truncate_note_for_card` (1113-1122) cuts notes over 120 characters and appends "…"; the test (1280-1284) pins it. On the FP5 the card ends in a box. Against both Android text rules. GTK cuts the same notes with `lines: 2; ellipsize: end`. Decide whether a card preview may be cut (then elide in Slint, #433) or must show in full. Same class: #452 (widget).
-
 ### #452 Widget rows cut long names with "…"
-- `res/layout/widget_item.xml:22-23, 31-32` (`maxLines="1"`, `ellipsize="end"`). A long preset name or a German subtitle is cut on the home screen. Same class as #434.
+- `res/layout/widget_item.xml:22-23, 31-32` (`maxLines="1"`, `ellipsize="end"`). A long preset name or a German subtitle is cut on the home screen. Same class as #434 (the Log note: two lines, Janek's call, done in android-tick-loop).
 
 ### #436 A Chinese or Portuguese phone outside zh-CN and pt-BR gets English
 - `translation_candidates` (1344-1357) tries `lang_REGION`, then `lang`; only `zh_CN` and `pt_BR` exist, so zh-Hans, zh-Hans-SG, pt-PT and pt fall to English. Fix: map the script (`Hans`) and the bare language to the bundled one (whether pt-PT should get pt_BR is the maintainer's call).

@@ -257,8 +257,8 @@ fn on_state_changed(
 }
 
 thread_local! {
-    /// What the media control was last told; resent only on change.
-    static MEDIA_SENT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// The `app::media_key` of what the media control was last told.
+    static MEDIA_SENT: std::cell::RefCell<Option<app::MediaKey>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Slint's name for a running-page button.
@@ -281,17 +281,21 @@ fn send_media_buttons(app: &slint::android::AndroidApp, ui: &MainWindow, state: 
     let Some(status) = state.media_status(now) else {
         return;
     };
-    let mut payload = ui.global::<MaterialPalette>().get_schemes().light.primary.as_argb_encoded().to_string();
+    let accent = ui.global::<MaterialPalette>().get_schemes().light.primary.as_argb_encoded();
     let title = meditate_core::session::media_title(state.started().and_then(|s| s.guided_name.as_deref()));
-    payload += "\n";
-    payload += &app::media_header(title, &media_line_text(ui, status), status, now);
-    for button in app::media_buttons(state, ui.get_note_text().is_empty()) {
-        let label = ui.global::<Tr>().invoke_end_button(end_kind(button), ui.get_overtime_add_label());
+    let buttons = app::media_buttons(state, ui.get_note_text().is_empty());
+    let add_label = ui.get_overtime_add_label();
+    let key = app::media_key(title, status, now, &buttons, &add_label, accent);
+    if MEDIA_SENT.with_borrow(|sent| sent.as_ref() == Some(&key)) {
+        return;
+    }
+    let mut payload = format!("{accent}\n{}", app::media_header(title, &media_line_text(ui, status), status, now));
+    for button in buttons {
+        let label = ui.global::<Tr>().invoke_end_button(end_kind(button), add_label.clone());
         payload += &format!("\n{}\t{label}", button.code());
     }
-    if MEDIA_SENT.replace(payload.clone()) != payload {
-        service::show_buttons(app, &payload);
-    }
+    service::show_buttons(app, &payload);
+    MEDIA_SENT.set(Some(key));
 }
 
 /// The media control's line in the app's language, in whole minutes.
@@ -346,6 +350,10 @@ fn stop_active_signals() {
 /// Whether the activity is resumed (in front). Starts true: the
 /// first resume arrives right after launch.
 static APP_IN_FOREGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The tick reads the drop files next (`poll_drop_files`). Starts
+/// true, so a pick or tap left by a process that died is read.
+static DROPS_DUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Post "Meditation complete" when a session reached its planned end
 /// while the app is in the background (`app::completion_notice_secs`).
@@ -602,8 +610,10 @@ fn widget_rows(ui: &MainWindow) -> Vec<widget::WidgetRow> {
     use meditate_core::SessionMode;
     let files = starred_file_items(ui);
     widget::order_rows(|mode| match mode {
+        // A starred file that can't start now (not found, no length) waits in Starred Files.
         SessionMode::Guided => files
             .iter()
+            .filter(|f| !f.missing)
             .map(|f| widget::WidgetRow {
                 launch: widget::launch_value(&widget::Launch::Guided(
                     meditate_core::local_folder::StarredGuidedId::from_key(&f.uuid),
@@ -731,107 +741,49 @@ fn back_page(ui: &MainWindow, page: Page) {
     }
 }
 
-/// Consume a pending widget-tap deep-link, if one is waiting
-/// (W-3/W-4). The widget's broadcast receiver dropped the tapped
-/// preset's uuid in `<files>/meditate/widget_launch` and
-/// foregrounded us; this picks it up, switches to that preset's
-/// mode, applies it, and starts the session — driving the exact
-/// same `invoke_mode_changed` / `invoke_action_tap` a manual
-/// chip-switch + Start tap would, so there is no behaviour fork.
-///
-/// Called from two places, both reading the single-consumption
-/// file so they can't double-fire: `build_ui` once at startup
-/// (cold launch — app was dead) and the tick loop every frame
-/// (warm — NativeActivity gives native code no `onNewIntent`,
-/// so polling the drop file is the only channel). Returns
-/// `true` when it consumed a tap *this call* (the tick loop
-/// then skips its normal body for that frame to avoid touching
-/// the `state` borrow `invoke_action_tap` just took).
-///
-/// A tap arriving mid-session is dropped (logged): silently
-/// pausing a running meditation because a stray widget tap
-/// landed would be worse than ignoring it.
+/// Start what a widget tap asked for: the receiver dropped the row's
+/// launch value in `widget_launch` and brought the app forward. It
+/// switches mode, applies the preset and starts, through the same
+/// `invoke_mode_changed` / `invoke_action_tap` a user's taps run. A
+/// tap during a session (or one waiting to be saved) only shows it:
+/// pausing a meditation for a stray tap would be worse.
 fn try_widget_deep_link(
     ui: &MainWindow,
     timer_session_secs: &std::rc::Rc<std::cell::Cell<u32>>,
     state: &std::rc::Rc<std::cell::RefCell<AppState>>,
-) -> bool {
-    let Some(app) = android_app() else { return false; };
-    let Some(uuid) = widget::take_pending_launch(app) else {
-        return false;
-    };
-    // Bug-audit #1: an ended, unsaved session counts as one: a widget
-    // tap would otherwise start a new session and overwrite it.
-    if !state.borrow().is_idle() {
-        // No new session — but the tap still means "show me the
-        // timer": bring the Timer tab forward so the already-
-        // running / Done view is visible (it only renders on nav 0).
-        ui.set_nav_page(0);
-        close_transient_overlays(ui);
-        meditate_core::log(
-            "widget",
-            &format!("deep-link ignored (session/done active) uuid={uuid}"),
-        );
-        return true;
-    }
-    let uuid = match widget::parse_launch(&uuid) {
-        widget::Launch::Preset(uuid) => uuid,
-        widget::Launch::Guided(id) => {
-            start_guided_from_widget(ui, &id);
-            return true;
+) {
+    use widget::Tap;
+    let Some(app) = android_app() else { return };
+    let Some(value) = widget::take_pending_launch(app) else { return };
+    let idle = state.borrow().is_idle();
+    let find = |uuid: &str| db_read(ui, "presets.find", |db| meditate_core::db::find_preset_by_uuid_from_db(db, uuid));
+    meditate_core::log("widget", &format!("deep-link {value} idle={idle}"));
+    let Some(tap) = widget::decide_tap(&value, idle, find) else { return };
+    let tr = ui.global::<Tr>();
+    match tap {
+        Tap::ShowSession => show_timer_tab(ui),
+        Tap::Guided(id) => start_guided_from_widget(ui, &id),
+        Tap::PresetGone => show_notice(ui, tr.invoke_preset_gone(), None, 4),
+        Tap::PresetUnreadable => show_notice(ui, tr.invoke_preset_unreadable(), None, 4),
+        // Applied first: one that can't be (unreadable, not saved) says
+        // why itself and leaves what the user has open.
+        Tap::Start(preset) => {
+            if apply_preset_json(ui, &preset.config_json, preset.mode, timer_session_secs) {
+                show_timer_tab(ui);
+                select_mode(ui, preset.mode);
+                ui.invoke_action_tap();
+            }
         }
-    };
-    let Some(preset) = find_preset_by_uuid(ui, &uuid) else {
-        meditate_core::log(
-            "widget",
-            &format!("deep-link preset gone uuid={uuid}"),
-        );
-        return true;
-    };
-    // Guided has no presets (mode_supports_presets); a uuid
-    // landing here is a corrupt link: ignore, don't mis-start.
-    if meditate_core::preset_config::mode_supports_presets(preset.mode) {
-        // The Running view only renders on the Timer tab
-        // (`visible: nav-page == 0`) — if the app was left on
-        // Stats/Log, the autostarted session would run
-        // invisibly behind that tab until the user pressed
-        // back. A widget tap means "start and SHOW me the
-        // session", so force the tab first — and close every
-        // overlay page/dialog too: the Running view is the
-        // LOWEST overlay layer, so a stale Preferences page or
-        // chooser left open would otherwise cover the running
-        // session entirely (bug-audit #9).
-        show_setup_for_launch(ui, preset.mode);
-        if apply_preset_json(
-            ui,
-            &preset.config_json,
-            preset.mode,
-            timer_session_secs,
-        ) {
-            ui.invoke_action_tap();
-            meditate_core::log(
-                "widget",
-                &format!("deep-link autostart uuid={uuid}"),
-            );
-        } else {
-            meditate_core::log(
-                "widget",
-                &format!("deep-link apply FAILED uuid={uuid}"),
-            );
-        }
-    } else {
-        meditate_core::log("widget", &format!("deep-link ignored (mode) uuid={uuid}"));
     }
-    true
 }
 
-/// A widget start shows the Setup of `mode` on the Timer tab with no
-/// page or dialog over it: the Running view is the lowest overlay
-/// layer and renders only on that tab.
-fn show_setup_for_launch(ui: &MainWindow, mode: meditate_core::SessionMode) {
+/// A widget tap that starts or shows a session: the Running view is
+/// the lowest overlay layer and renders only on the Timer tab, so that
+/// tab with nothing over it. Never for a tap that starts nothing: it
+/// would close a dialog the user was filling in.
+fn show_timer_tab(ui: &MainWindow) {
     ui.set_nav_page(0);
     close_transient_overlays(ui);
-    select_mode(ui, mode);
 }
 
 /// Switch Setup to `mode` the way the user's chip tap does.
@@ -845,18 +797,22 @@ fn select_mode(ui: &MainWindow, mode: meditate_core::SessionMode) {
 /// through the Starred Files tap, and starts it. A file that is gone,
 /// or being read again, says so and starts nothing.
 fn start_guided_from_widget(ui: &MainWindow, id: &meditate_core::local_folder::StarredGuidedId) {
-    show_setup_for_launch(ui, meditate_core::SessionMode::Guided);
+    // Gone since the widget was drawn: said, and what the user has open stays.
     if let meditate_core::local_folder::StarredGuidedId::Library(uuid) = id {
         if guided_file_by_uuid(uuid).is_none() {
             show_notice(ui, ui.global::<Tr>().invoke_file_not_found(), None, 4);
             return;
         }
     }
+    // The Starred Files tap: it selects the file, or says why it can't
+    // (a local file not found or without a length, a failed read).
     let key = id.key();
     ui.invoke_guided_file_tap(key.as_str().into());
     let ready = ui.get_guided_selected_key() == key.as_str() && ui.get_guided_duration_secs() > 0;
-    meditate_core::log("widget", &format!("deep-link guided {} ready={ready}", id.key()));
+    meditate_core::log("widget", &format!("deep-link guided {key} ready={ready}"));
     if ready {
+        show_timer_tab(ui);
+        select_mode(ui, meditate_core::SessionMode::Guided);
         ui.invoke_action_tap();
     }
 }
@@ -1300,7 +1256,7 @@ fn refresh_local_page(ui: &MainWindow) {
     ui.set_local_has_folder(true);
     ui.set_local_unreachable(unreachable);
     ui.set_local_top(dir.is_empty());
-    let folder_name = crate::app::tree_folder_name(&root);
+    let folder_name = meditate_core::local_folder::tree_folder_name(&root);
     if dir.is_empty() {
         ui.set_local_title(ui.global::<Tr>().invoke_local_folder_title());
         ui.set_local_path("".into());
@@ -1357,16 +1313,150 @@ fn refresh_local_page(ui: &MainWindow) {
     app::put_rows(ui.get_local_rows(), rows, |m| ui.set_local_rows(m));
 }
 
+/// A guided or bell import's conversion: its progress while it runs,
+/// then the result. A converted file is stored under the typed name
+/// (the starred `guided_files` row and the selection, or the bell
+/// chooser's category, as GTK's import on_done); a failed store keeps
+/// the dialog open with the name and the converted file for a retry. A
+/// failed conversion closes it: its picked source is used up, so a
+/// retry starts from a fresh pick (as GTK).
+fn poll_import_result(
+    ui: &MainWindow,
+    events: &[app::Event],
+    finalize: &Slot<GuidedImportFinalize>,
+    converted: &Slot<ImportConverted>,
+    guided_sel: &Rc<RefCell<GuidedChoice>>,
+) {
+    let Some(app) = android_app() else { return };
+    // A clone, so no borrow is held while the slot is cleared below.
+    let Some((kind, uuid, name, dest, secs)) = finalize.borrow().clone() else { return };
+    let result = events.iter().find_map(|event| match event {
+        app::Event::ImportResult(run, raw) if *run == uuid => Some(meditate_core::sound::parse_import_result(raw)),
+        _ => None,
+    });
+    let Some(res) = result else {
+        // Still converting: feed the Converting button's fill.
+        if let Some(pct) = guided::import_progress(app, &uuid) {
+            ui.set_name_dialog_progress(f32::from(pct) / 100.0);
+        }
+        return;
+    };
+    // A guided file sync couldn't carry is refused, and removed, like GTK's.
+    let res = if kind == ImportKind::Bell {
+        res
+    } else {
+        res.and_then(|()| meditate_core::sound::keep_if_syncable(std::path::Path::new(&dest)))
+    };
+    *finalize.borrow_mut() = None;
+    ui.set_name_dialog_busy(false);
+    let tag = kind.log_tag();
+    match res {
+        Ok(()) => {
+            ui.set_name_dialog_progress(1.0);
+            let stored = finish_import(ui, kind, (&uuid, &name, &dest, secs), guided_sel);
+            if !name_saved(ui, tag, stored) {
+                *converted.borrow_mut() = Some((uuid, dest, secs));
+            }
+        }
+        Err(e) => {
+            meditate_core::log(tag, &format!("import failed: {e:?}"));
+            NAME_DIALOG.set(None);
+            close_modal(ui, Modal::Name);
+            show_notice(ui, audio_file_error_text(ui, &e), None, 4);
+        }
+    }
+}
+
+/// Every drop file (`drop_file`): the widget tap, the Guided, bell and
+/// folder picks, the export and the CSV results. Returns the folder
+/// pick for `poll_local_folder`.
+fn poll_drop_files(
+    ui: &MainWindow,
+    state: &Rc<RefCell<AppState>>,
+    timer_session_secs: &Rc<Cell<u32>>,
+    guided_sel: &Rc<RefCell<GuidedChoice>>,
+    create_import: &Rc<Cell<bool>>,
+    guided_import_src: &Slot<(String, u32)>,
+) -> Option<String> {
+    let app = android_app()?;
+    try_widget_deep_link(ui, timer_session_secs, state);
+    let tr = ui.global::<Tr>();
+    let mut pick_error = try_guided_pick(ui, guided_sel, create_import, guided_import_src);
+    // A bell-sound pick goes straight into the shared import dialog.
+    match guided::take_pending_sound_pick(app) {
+        Some(Ok(pick)) => {
+            meditate_core::log("sound.import", &format!("pick: {} ({}s)", pick.display_name, pick.duration_secs));
+            // Core's 10 MB cap, checked before the name dialog like GTK:
+            // sync never uploads a bigger bell sound.
+            let size = std::fs::metadata(&pick.path).map_or(0, |m| m.len());
+            if meditate_core::sound::is_within_size_limit(size) {
+                present_guided_import_dialog(ui, guided_import_src, &pick.path, &pick.display_name, pick.duration_secs, ImportKind::Bell);
+            } else {
+                meditate_core::log("sound.import", &format!("pick refused: {size} bytes over the cap"));
+                let _ = std::fs::remove_file(&pick.path);
+                pick_error = Some(tr.invoke_file_too_large());
+            }
+        }
+        Some(Err(e)) => {
+            meditate_core::log("sound.import", &format!("pick refused: {e:?}"));
+            pick_error = Some(audio_file_error_text(ui, &e));
+        }
+        None => {}
+    }
+    if let Some(text) = pick_error {
+        show_notice(ui, text, None, 4);
+    }
+    if let Some(res) = guided::take_export_result(app) {
+        let text = match res {
+            Ok(()) => tr.invoke_exported(),
+            Err(e) => {
+                meditate_core::log("data.export", &format!("copy failed: {e:?}"));
+                tr.invoke_export_failed()
+            }
+        };
+        show_notice(ui, text, None, 4);
+    }
+    // A CSV import: read it whole, ask when lines can't be read, then
+    // write it in one go, like GTK's main-loop import.
+    if let Some(pick) = guided::take_csv_pick(app) {
+        let read = match pick {
+            // The copy into app storage failed: there is no file, but
+            // the user still hears about it.
+            Err(e) => Err(format!("copy FAILED: {e}")),
+            Ok((path, kind)) => {
+                let p = std::path::PathBuf::from(&path);
+                let parsed = app::read_picked_csv(&p, &kind);
+                let _ = std::fs::remove_file(&p);
+                parsed.map_err(|e| format!("kind={kind} {e:?}"))
+            }
+        };
+        match read {
+            Err(e) => {
+                meditate_core::log("data.import", &format!("FAILED: {e}"));
+                show_notice(ui, tr.invoke_import_failed(), None, 4);
+            }
+            Ok(parsed) => match parsed.question() {
+                None => write_import(ui, &parsed),
+                Some(question) => {
+                    ui.set_import_question(import_question_text(ui, &question).into());
+                    ui.set_import_can_write(question.can_import);
+                    PENDING_IMPORT.set(Some(parsed));
+                    ui.set_modal(Modal::ImportUnreadable);
+                }
+            },
+        }
+    }
+    guided::take_folder_pick(app)
+}
+
 /// Each tick: adopt a chosen folder, a finished walk and read
 /// lengths, then say how a finished scan went.
-fn poll_local_folder(ui: &MainWindow, events: &[app::Event]) {
+fn poll_local_folder(ui: &MainWindow, events: &[app::Event], picked: Option<String>) {
     use meditate_core::local_folder::Read;
-    let Some(app) = android_app() else { return };
     let mut changed = false;
     // A new folder or walk: its rows change, not only lengths.
     let mut rows = false;
     // Not saved ("Save failed"): the old folder stays as it was, as on Linux.
-    let picked = guided::take_folder_pick(app);
     if picked.is_some_and(|tree| local_save(ui, "set folder", |db| db.set_local_folder(&tree)).is_some()) {
         LOCAL_DIR.with_borrow_mut(String::clear);
         LOCAL_JOB.with_borrow_mut(|j| j.folder_chosen());
@@ -2607,6 +2697,8 @@ thread_local! {
     /// The crash-recovery heartbeat: every 60 s of a live session,
     /// like GTK's `start_snapshot_tick`.
     static SNAPSHOT_TIMER: slint::Timer = slint::Timer::default();
+    /// The tick loop (`TICK`), started by `build_ui`.
+    static TICK_TIMER: slint::Timer = slint::Timer::default();
     /// Auto-Finish ended the session: its save says "Session saved"
     /// with Undo.
     static AUTO_FINISHED: Cell<bool> = const { Cell::new(false) };
@@ -3761,10 +3853,8 @@ fn build_ui(startup: Startup) -> MainWindow {
         });
     }
 
-    // Tick loop — drives the live countdown and the auto-finish
-    // edge. Leaked so it lives for the lifetime of the process; the
-    // app has exactly one timer and we never want to drop it.
-    let timer = Box::leak(Box::new(slint::Timer::default()));
+    // Tick loop: drives the live countdown and the auto-finish edge.
+    // A thread-local, so a recreated screen's thread drops its own.
     {
         let weak = ui.as_weak();
         let state = state.clone();
@@ -3780,82 +3870,20 @@ fn build_ui(startup: Startup) -> MainWindow {
         let guided_follow_due = Cell::new(false);
         let mut local_watch = local_change_watch();
         let mut day_watch = meditate_core::time::DayWatch::new(meditate_core::time::today_local());
-        timer.start(slint::TimerMode::Repeated, TICK, move || {
-            // Warm-process widget deep-link (W-4). Polled here
-            // because NativeActivity never hands native code an
-            // onNewIntent; the drop file is single-consumption so
-            // this is a no-op syscall on every normal frame. Done
-            // before the `state` borrow below — the helper's
-            // invoke_action_tap takes its own borrow — and the
-            // frame is skipped when it consumed a tap.
+        TICK_TIMER.with(|timer| timer.start(slint::TimerMode::Repeated, TICK, move || {
             if let Some(ui) = weak.upgrade() {
-                if try_widget_deep_link(&ui, &timer_session_secs, &state) {
-                    return;
-                }
                 // Every Kotlin signal since the last tick (MeditateEvents).
                 let events = android_app().map(guided::take_events).unwrap_or_default();
-                // Guided SAF-pick result (GM-2): the picker
-                // Activity dropped a file → adopt it as the
-                // current selection. Single-consumption file, so
-                // this is a no-op syscall on every normal frame.
-                let mut pick_error = try_guided_pick(
-                    &ui,
-                    &guided_sel,
-                    &guided_create_import,
-                    &guided_import_src_tick,
-                );
+                // Drop files outlive the process: read after each resume
+                // (the launch too) and after Kotlin says one was written.
+                let folder_pick = if DROPS_DUE.swap(false, std::sync::atomic::Ordering::Relaxed) || events.contains(&app::Event::Drop) {
+                    poll_drop_files(&ui, &state, &timer_session_secs, &guided_sel, &guided_create_import, &guided_import_src_tick)
+                } else {
+                    None
+                };
                 // Local Folder: a chosen folder, a finished walk,
                 // lengths read.
-                poll_local_folder(&ui, &events);
-                // Bell-sound pick (BI): a target="bell" pick
-                // routes straight into the shared import dialog.
-                if let Some(app) = android_app() {
-                    match guided::take_pending_sound_pick(app) {
-                        Some(Ok(pick)) => {
-                            meditate_core::log(
-                                "sound.import",
-                                &format!(
-                                    "pick: {} ({}s)",
-                                    pick.display_name,
-                                    pick.duration_secs,
-                                ),
-                            );
-                            // Core's 10 MB cap, checked before the
-                            // name dialog like GTK: sync never
-                            // uploads a bigger bell sound.
-                            let size = std::fs::metadata(&pick.path).map_or(0, |m| m.len());
-                            if meditate_core::sound::is_within_size_limit(size) {
-                                present_guided_import_dialog(
-                                    &ui,
-                                    &guided_import_src_tick,
-                                    &pick.path,
-                                    &pick.display_name,
-                                    pick.duration_secs,
-                                    ImportKind::Bell,
-                                );
-                            } else {
-                                meditate_core::log(
-                                    "sound.import",
-                                    &format!("pick refused: {size} bytes over the cap"),
-                                );
-                                let _ = std::fs::remove_file(&pick.path);
-                                pick_error = Some(ui.global::<Tr>().invoke_file_too_large());
-                            }
-                        }
-                        Some(Err(e)) => {
-                            meditate_core::log(
-                                "sound.import",
-                                &format!("pick refused: {e:?}"),
-                            );
-                            pick_error =
-                                Some(audio_file_error_text(&ui, &e));
-                        }
-                        None => {}
-                    }
-                }
-                if let Some(text) = pick_error {
-                    show_notice(&ui, text, None, 4);
-                }
+                poll_local_folder(&ui, &events, folder_pick);
                 // Midnight passed (or the phone woke up after it):
                 // "today" on Stats and the Log headers are stale.
                 if day_watch.new_day(meditate_core::time::today_local()) {
@@ -3917,131 +3945,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     ui.set_prefs_test_busy(false);
                     show_notice(&ui, toast.into(), None, 4);
                 }
-                // Export outcome (DP): toast success/failure.
-                if let Some(res) = android_app().and_then(guided::take_export_result) {
-                    let text = match res {
-                        Ok(()) => ui
-                            .global::<Tr>()
-                            .invoke_exported()
-                            .to_string(),
-                        Err(e) => {
-                            meditate_core::log(
-                                "data.export",
-                                &format!("copy failed: {e:?}"),
-                            );
-                            ui.global::<Tr>()
-                                .invoke_export_failed()
-                                .to_string()
-                        }
-                    };
-                    show_notice(&ui, text.into(), None, 4);
-                }
-                // CSV import landed (DP): read it whole, ask when
-                // lines can't be read, then write it in one go. On
-                // the tick like GTK's main-loop import: thousands of
-                // rows take well under a second.
-                if let Some(pick) =
-                    android_app().and_then(guided::take_csv_pick)
-                {
-                    let read = match pick {
-                        // The copy into app storage failed: there is
-                        // no file, but the user still hears about it.
-                        Err(e) => Err(format!("copy FAILED: {e}")),
-                        Ok((path, kind)) => {
-                            let p = std::path::PathBuf::from(&path);
-                            let parsed = app::read_picked_csv(&p, &kind);
-                            let _ = std::fs::remove_file(&p);
-                            parsed.map_err(|e| format!("kind={kind} {e:?}"))
-                        }
-                    };
-                    match read {
-                        Err(e) => {
-                            meditate_core::log("data.import", &format!("FAILED: {e}"));
-                            show_notice(&ui, ui.global::<Tr>().invoke_import_failed(), None, 4);
-                        }
-                        Ok(parsed) => match parsed.question() {
-                            None => write_import(&ui, &parsed),
-                            Some(question) => {
-                                ui.set_import_question(import_question_text(&ui, &question).into());
-                                ui.set_import_can_write(question.can_import);
-                                PENDING_IMPORT.set(Some(parsed));
-                                ui.set_modal(Modal::ImportUnreadable);
-                            }
-                        },
-                    }
-                }
-                // Guided import transcode finished (GM-F2): the
-                // Kotlin worker dropped a result file. A converted
-                // file is stored under the typed name (the starred
-                // `guided_files` row and the selection, or the bell
-                // chooser's category, as GTK's import on_done); a
-                // failed store keeps the dialog open with the name and
-                // the converted file for a retry. A failed conversion
-                // closes it: its picked source is used up, so a retry
-                // starts from a fresh pick (as GTK).
-                // Clone the pending tuple out into its own `let`
-                // FIRST so the immutable borrow is dropped before
-                // the `borrow_mut()` below — an `if let
-                // x.borrow()…` keeps the temporary alive for the
-                // whole block (RefCell double-borrow panic).
-                let pending_finalize =
-                    guided_import_finalize.borrow().clone();
-                if let Some((kind, uuid, name, dest, secs)) =
-                    pending_finalize
-                {
-                    if let Some(app) = android_app() {
-                        let result = events.iter().find_map(|event| match event {
-                            app::Event::ImportResult(run, raw) if *run == uuid => {
-                                Some(meditate_core::sound::parse_import_result(raw))
-                            }
-                            _ => None,
-                        });
-                        if result.is_none() {
-                            // Still transcoding — feed the
-                            // Converting button's fill.
-                            if let Some(pct) =
-                                guided::import_progress(app, &uuid)
-                            {
-                                ui.set_name_dialog_progress(
-                                    f32::from(pct) / 100.0,
-                                );
-                            }
-                        }
-                        if let Some(res) = result {
-                            // A guided file sync couldn't carry is
-                            // refused, and removed, like GTK's.
-                            let res = if kind == ImportKind::Bell {
-                                res
-                            } else {
-                                res.and_then(|()| meditate_core::sound::keep_if_syncable(std::path::Path::new(&dest)))
-                            };
-                            *guided_import_finalize.borrow_mut() =
-                                None;
-                            ui.set_name_dialog_busy(false);
-                            let tag = kind.log_tag();
-                            match res {
-                                Ok(()) => {
-                                    ui.set_name_dialog_progress(1.0);
-                                    let stored = finish_import(
-                                        &ui,
-                                        kind,
-                                        (&uuid, &name, &dest, secs),
-                                        &guided_sel,
-                                    );
-                                    if !name_saved(&ui, tag, stored) {
-                                        *guided_import_converted_tick.borrow_mut() = Some((uuid, dest, secs));
-                                    }
-                                }
-                                Err(e) => {
-                                    meditate_core::log(tag, &format!("import failed: {e:?}"));
-                                    NAME_DIALOG.set(None);
-                                    close_modal(&ui, Modal::Name);
-                                    show_notice(&ui, audio_file_error_text(&ui, &e), None, 4);
-                                }
-                            }
-                        }
-                    }
-                }
+                poll_import_result(&ui, &events, &guided_import_finalize, &guided_import_converted_tick, &guided_sel);
                 if let Some(app) = android_app() {
                     // A button in the media control, or the headphones'
                     // play/pause, goes through the running page's own buttons;
@@ -4207,7 +4111,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     ui.set_bb_running_active(false);
                 }
             }
-        });
+        }));
     }
 
     // Save tap on the Done screen: commit the pending session as a
@@ -7485,13 +7389,6 @@ fn build_ui(startup: Startup) -> MainWindow {
         }
     });
 
-    // Cold-start widget deep-link: all callbacks are registered
-    // by here, so the helper's `invoke_*` calls run the real
-    // chip-switch + Start closures. Warm starts go through the
-    // tick loop instead (NativeActivity gives native code no
-    // onNewIntent — see `try_widget_deep_link`).
-    try_widget_deep_link(&ui, &timer_session_secs, &state);
-
     refresh(&ui, &state.borrow(), meditate_core::time::boot_time_now());
     ui
 }
@@ -7543,6 +7440,9 @@ fn android_main(android_app: slint::android::AndroidApp) {
         match event {
             PollEvent::Main(MainEvent::Resume { .. }) => {
                 APP_IN_FOREGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
+                // Every drop file is written by a picker or receiver that
+                // brings the app back: a lost "drop" event can't strand one.
+                DROPS_DUE.store(true, std::sync::atomic::Ordering::Relaxed);
                 // `self::`: the `android_app` parameter shadows it here.
                 if let Some(app) = self::android_app() {
                     service::clear_complete(app);
@@ -7990,11 +7890,10 @@ fn stop_preview(ui: &MainWindow, kind: PreviewKind, only: Option<&str>) {
 /// in ms, 0 when it has nothing to buzz.
 fn vibrate_pattern(app: &slint::android::AndroidApp, p: &meditate_core::db::VibrationPattern) -> u32 {
     haptics::cancel(app);
-    let envelope = meditate_core::vibration::build_master_envelope(p);
-    if envelope.is_empty() {
+    // Nothing to buzz (no points), or the phone didn't (no vibrator).
+    if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(p)) {
         return 0;
     }
-    haptics::vibrate_waveform(app, &envelope);
     p.duration_ms
 }
 
@@ -8201,7 +8100,6 @@ fn open_database(android_app: &slint::android::AndroidApp) -> Startup {
     );
     match opened {
         Ok(opened) => {
-            crate::app::remove_stale_import_files(&dir);
             let _ = DATABASE.set(std::sync::Mutex::new(opened.db));
             Startup { recovered: opened.recovered, notices: opened.notices, check: Some(db_path), failure: None }
         }

@@ -10,7 +10,6 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
-| [ ] | P13. Android Rust and Kotlin structure | #396, #433 | FF, KK |
 | [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
@@ -38,6 +37,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - local-folder-run (2026-11-28): phone, updated over 26.11.1 with a cloud Local Folder: start a file right after opening the app, while the quiet walk runs: "not found" with Refresh is the agreed answer; once the walk ends, Start plays.
 - android-previews-editor (2026-12-05): phone, pattern chooser: preview a long pattern, tap it again: the buzz stops; preview another: only the second buzzes. Open the editor on top and tap its Preview while a chooser row buzzes: only the editor's buzzes, and after Back the chooser row shows Play. In the editor, Preview, then Save: the buzz stops.
 - android-previews-editor (2026-12-05): phone, a session with a vibration cue and the lead-in on: the buzz comes with the sound, and Stop before it drops the buzz.
+- android-tick-loop (2026-12-06): FP5, a Log card with a note of five lines: two lines show, the second ends in "…", not a box.
+- android-tick-loop (2026-12-06): phone, home-screen widget: pick a guided file, a bell sound and a CSV, export a backup, tap a widget preset with the app open and with it swiped away: each lands as before. A widget preset deleted on the laptop and synced: "This preset no longer exists", a dialog that was open stays.
+- android-tick-loop (2026-12-06): phone, a session running: the notification's minutes, Pause/Resume and the Add button's seconds in overtime follow the session as before.
 - android-previews-editor (2026-12-05): phone, interval bell editor: release Volume twice on a long bell: it rings again from the start each time, the Stop pill stays until the second ring ends. Open the sound chooser on top, preview a sound: only that one plays; delete the sound the Volume row rang: it goes quiet.
 - android-settings-lists (2026-12-05): phone: every settings switch (Session, Bells, Box Breath cues, Preferences, Edit Session's label, an interval bell) moves at once under the finger and stays; Stopwatch on greys End Bell, which keeps its state for when Stopwatch goes off; with TalkBack, a double tap on the greyed End Bell changes nothing.
 - android-settings-lists (2026-12-05): phone, German: tap a Local Folder file, open Edit Session, the label chooser and Preferences: each opens as before; "Datenbank nicht verfügbar" and "Speichern fehlgeschlagen" show in full when a read or save fails (needs a damaged database; simulated on the emulator).
@@ -395,12 +397,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the session shape (#272), the saved session and snapshot built separately (#312). Ordered by gain.
 
-#### #396 The tick loop
-- Where: six drop files are still polled every 200 ms in every state, idle and in the background too (`drop_file::take` builds the path and fails an `open` each): widget launch, guided pick, sound pick, folder pick, export result, CSV pick. The short-lived signals moved to the in-memory `MeditateEvents` queue, one JNI `take` per tick (local-folder-job, 2026-11-28).
-- The import-finalize branch sits 8+ levels deep in the tick closure (4939-5043) and reads the kind twice.
-- `send_media_buttons` (320-337) rebuilds the whole notification payload (palette, guided name under a lock, header, a `Tr` call per button) five times a second and clones it to compare, for text that changes once a minute.
-- Fix: poll each drop file only while its action is pending (a flag set by the picker and the export; the widget launch on Resume); extract `poll_import_result`; compare without the clone and build the payload only when the minute, buttons or pause state changed. Related: #409.
-
 ### Slice 13: android `ui.rs` lines 5628-10584 (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), page booleans (#404), the bell category `u8` (done in library-files), the `SyncSettingsError` mapping twice (#359), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
@@ -413,15 +409,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Related: #438 (the JNI table and its source parser), #441 (`alarm_volume.rs` source tests).
 - Where: about 250 of 255 tests check the text of ui.rs, main.slint, Kotlin, `.po` and `res/` (about 600 `.contains`, call counts like `code.matches("end_session(").count() == 4` at 2282). They break on renames and miss regressions spelled differently. They reopen files inline (`Path::new(env!("CARGO_MANIFEST_DIR"))` 112 times, `read_to_string` 181 times) next to the helpers `slint_code`, `ui_code`, `res`, `source`/`code` (5052, 5461, 5821, 5988); `ui_code` and about 25 tests split ui.rs on `#[cfg(test)]\nmod tests`, which ui.rs doesn't have; the nine languages are listed about 8 times; byte-offset slices (`&slint[at - 300..at]`, 1720, 1891, 1895, 2058, 2063, 2071, 3077, 3080, 4760, 4837) panic when the offset lands in a multibyte character (`─`, `→`, `·` are in these files); a test's doc sits on the wrong test (2538, belongs to 4117).
 - Fix: lift each guarded decision (end steps, failure reporting, snapshot order) into a function in app.rs or core and test its behaviour; move the remaining real structure rules (JNI table 5934, no long dash, translations) into their own `source_rules.rs` with one `source(rel)` helper and one language list; slice on char boundaries. Related: #322, #339, #361, #380.
-
-#### #433 Smaller ones
-- `truncate_note_for_card` (1113-1122) is a hand-written cut that appends "…" (#434); Slint 1.18 has `max-lines` with `overflow: elide`, matching GTK's `lines: 2; ellipsize: end`.
-- `day_header` (212-221) converts "now" per section; `local_date` uses `.earliest()` where core uses `.single()`. (The grouping went to core's `log_days` in log-sections.)
-- `tree_folder_name` (929-950) is a third percent-decoder (core `sync/webdav.rs:440`) guessing a name Kotlin could write from `DocumentFile.fromTreeUri(..).name`.
-- `remove_stale_import_files` (955-964) hard-codes the three prefixes of `guided.rs:37-44` and Kotlin; a subfolder per run wiped at startup would need none.
-- `month_day_count` (247-257) where chrono has `num_days_in_month()`; `arc_param` is a closure called once (1157-1168).
-- `void_tap` computes `media_status` for every code (136-149); `media_tap`/`void_tap` allocate a Vec for a `contains`.
-- Stale docs: the module header (9-11: auto-finalise, no Add time), `Guided` "placeholder until phase 5" (29-31), `Active` holding Overtime transiently (456-461), `is_active` "Running OR Paused" (570-574), `stop` and a Done screen (642-649), "four-state" `AppState`, "Restart" in `toggle` (601).
 
 ### Slice 17: android `main.slint`, lines 5136-9540 (swept 2026-11-10 at 9c72061)
 

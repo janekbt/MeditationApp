@@ -116,6 +116,7 @@ export global Tr {
     public pure function names-unreadable() -> string { return @tr("Sounds and patterns can't be read"); }
     public pure function stats-unreadable() -> string { return @tr("Stats can't be read"); }
     public pure function preset-unreadable() -> string { return @tr("This preset can't be read"); }
+    public pure function preset-gone() -> string { return @tr("This preset no longer exists"); }
     public pure function no-audio-track() -> string { return @tr("This file has no audio track"); }
     public pure function recovered-min(n: int) -> string { return @tr("Recovered {} min session", n); }
     // Test connection, and the sync status's reasons (`failure_reason_text`)
@@ -4128,19 +4129,14 @@ export component MainWindow inherits Window {
                                 color: MaterialPalette.on-surface-variant;
                                 horizontal-alignment: left;
                             }
-                            // Note text. Truncation to ~120
-                            // chars + "…" happens Rust-side
-                            // (`truncate_note_for_card`) so
-                            // we don't have to coax Slint's
-                            // multi-line elide. The Text
-                            // grows naturally with `wrap:
-                            // word-wrap`; the card's
-                            // 84 px floor keeps short notes
-                            // visually balanced.
+                            // Note text: two lines, then "…", as
+                            // GTK's `lines: 2; ellipsize: end`.
                             WrapText {
                                 text: row.card.note != ""
                                     ? row.card.note
                                     : @tr("No note added");
+                                max-lines: 2;
+                                overflow: elide;
                                 font-size: 14px;
                                 color: row.card.note != ""
                                     ? MaterialPalette.on-surface

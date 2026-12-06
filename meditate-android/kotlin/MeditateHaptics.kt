@@ -32,18 +32,19 @@ object MeditateHaptics {
         context: Context,
         timings: LongArray,
         amplitudes: IntArray,
-    ) {
-        if (timings.isEmpty() || timings.size != amplitudes.size) return
+    ): Boolean {
+        if (timings.isEmpty() || timings.size != amplitudes.size) return false
         val vibrator = resolveVibrator(context)
         if (vibrator == null) {
             Log.w(TAG, "no Vibrator service resolved")
-            return
+            return false
         }
         if (!vibrator.hasVibrator()) {
             Log.w(TAG, "device reports hasVibrator()=false")
-            return
+            return false
         }
         emit(vibrator, VibrationEffect.createWaveform(timings, amplitudes, -1))
+        return true
     }
 
     // Whether the device's vibrator can render graded amplitude.

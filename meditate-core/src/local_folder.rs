@@ -192,8 +192,10 @@ pub fn walk_at_start(db: &Database) -> bool {
 struct Walk {
     root: String,
     tapped: bool,
+    /// The guided files it couldn't look at, once it ended.
+    unseen: u32,
     /// The subfolders it couldn't read, once it ended.
-    skipped: u32,
+    folders: u32,
 }
 
 /// One refresh as the button and the end of a scan show it; it starts
@@ -210,6 +212,8 @@ struct Run {
     unreadable: HashSet<i64>,
     /// A tapped walk found the folder unreachable.
     unreachable: bool,
+    /// The files a tapped walk couldn't look at.
+    unseen: u32,
     /// The subfolders a tapped walk couldn't read.
     folders: u32,
 }
@@ -261,7 +265,7 @@ impl LocalFolderJob {
         }
         let tapped = tapped || std::mem::take(&mut self.next_tapped);
         self.clean = false;
-        self.walk = Some(Walk { root: root.to_string(), tapped, skipped: 0 });
+        self.walk = Some(Walk { root: root.to_string(), tapped, unseen: 0, folders: 0 });
         true
     }
 
@@ -287,8 +291,10 @@ impl LocalFolderJob {
         let chosen = crate::db::local_folder_from_db(db);
         // Unreadable counts as no folder chosen: no success, no walk.
         let chosen_now = chosen.as_ref().ok().cloned().flatten();
-        if let (Some(walk), crate::db::FolderScan::Found(_, skipped)) = (self.walk.as_mut(), scan) {
-            walk.skipped = skipped.len() as u32;
+        if let (Some(walk), crate::db::FolderScan::Found(_, folders, unseen)) = (self.walk.as_mut(), scan) {
+            // Only a guided file counts: an unreadable cover.jpg is no news.
+            walk.unseen = unseen.iter().filter(|s| crate::db::local_guided_files::is_guided_audio(s)).count() as u32;
+            walk.folders = folders.len() as u32;
         }
         let again = self.scan_done(stored.as_ref().map_err(drop), chosen_now.as_deref());
         match stored.err() {
@@ -332,7 +338,7 @@ impl LocalFolderJob {
         };
         // A stored walk kept the files it couldn't read; a tap hears of it.
         if walk.tapped {
-            self.run.folders = walk.skipped;
+            (self.run.unseen, self.run.folders) = (walk.unseen, walk.folders);
         }
         // A stored scan asks again for every file still without a length.
         self.clean = unread.is_some();
@@ -486,7 +492,7 @@ impl LocalFolderJob {
         if run.unreachable && self.unreachable {
             return Some(ScanReport::Unreachable);
         }
-        match (run.unreadable.len() as u32, run.folders) {
+        match (run.unreadable.len() as u32 + run.unseen, run.folders) {
             (0, 0) => refreshed.then_some(ScanReport::Refreshed),
             (files, folders) => Some(ScanReport::Unreadable { files, folders }),
         }
@@ -547,6 +553,16 @@ pub fn starred_guided_from_db(db: &Database) -> Result<Vec<StarredGuided>> {
     unkeyed.sort_by(by_name);
     keyed.extend(unkeyed.into_iter().map(local));
     Ok(keyed)
+}
+
+/// The chosen folder's name from its Android tree address: the last
+/// part of the document id, `Meditations` in
+/// `.../tree/primary%3AMusic%2FMeditations`.
+pub fn tree_folder_name(tree: &str) -> String {
+    let encoded = tree.rsplit('/').next().unwrap_or(tree);
+    let doc_id = percent_encoding::percent_decode_str(encoded).decode_utf8_lossy();
+    let doc_id = doc_id.trim_end_matches(['/', ':']);
+    doc_id.rsplit(['/', ':']).next().unwrap_or(doc_id).to_string()
 }
 
 /// Synced `settings` keys, like the rest of the UI state.
@@ -712,7 +728,7 @@ mod tests {
     fn a_starred_file_being_read_again_is_not_offered() {
         let db = Database::open_in_memory().unwrap();
         db.set_local_folder("/m").unwrap();
-        let one = |size| FolderScan::Found(vec![ScannedFile { size, ..scanned("a.ogg") }], vec![]);
+        let one = |size| FolderScan::Found(vec![ScannedFile { size, ..scanned("a.ogg") }], vec![], vec![]);
         db.apply_local_scan("/m", &one(1)).unwrap();
         let id = crate::db::list_local_files_from_db(&db, "/m").unwrap()[0].id;
         db.set_local_file_starred(id, true).unwrap();
@@ -1361,7 +1377,7 @@ mod tests {
         let mut job = LocalFolderJob::default();
         assert!(job.start_walk(&db, "/m", false).unwrap());
         let at = |rel: &str| ScannedFile { doc_id: Some(format!("doc:{rel}")), ..scanned(rel) };
-        job.walk_finished(&db, &FolderScan::Found(vec![at("b.ogg"), at("Sub/c.ogg")], vec![])).unwrap();
+        job.walk_finished(&db, &FolderScan::Found(vec![at("b.ogg"), at("Sub/c.ogg")], vec![], vec![])).unwrap();
         for u in job.take_all() {
             job.finish_read(&db, u.id, Some(60)).unwrap();
         }
@@ -1414,7 +1430,7 @@ mod tests {
             let mut job = LocalFolderJob::default();
             assert!(job.start_walk(&db, "/m", tapped).unwrap());
             let found = files.iter().map(|f| scanned(f)).collect();
-            job.walk_finished(&db, &FolderScan::Found(found, folders.iter().map(|f| f.to_string()).collect()))
+            job.walk_finished(&db, &FolderScan::Found(found, folders.iter().map(|f| f.to_string()).collect(), vec![]))
                 .unwrap();
             for u in job.take_all() {
                 job.length_done(u.id, Read::Failed);
@@ -1432,8 +1448,28 @@ mod tests {
         let mut job = LocalFolderJob::default();
         assert!(job.start_walk(&db, "/m", true).unwrap());
         crate::db::test_helpers::sql(&db, "DROP TABLE local_guided_files;");
-        assert!(job.walk_finished(&db, &FolderScan::Found(vec![], vec!["A/".into()])).is_err());
+        assert!(job.walk_finished(&db, &FolderScan::Found(vec![], vec!["A/".into()], vec![])).is_err());
         assert_eq!(job.settle(&db), None);
+    }
+
+    #[test]
+    fn a_file_the_walk_cannot_look_at_is_counted() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_local_folder("/m").unwrap();
+        let mut job = LocalFolderJob::default();
+        assert!(job.start_walk(&db, "/m", true).unwrap());
+        // Two files the walk couldn't look at, one of them guided audio,
+        // and one folder it couldn't read.
+        job.walk_finished(&db, &FolderScan::Found(vec![], vec!["Talks/".into()], vec!["Body scan.ogg".into(), "cover.jpg".into()])).unwrap();
+        assert_eq!(job.settle(&db), Some(ScanReport::Unreadable { files: 1, folders: 1 }));
+    }
+
+    #[test]
+    fn the_folder_name_comes_from_the_tree_address() {
+        let base = "content://com.android.externalstorage.documents/tree/";
+        assert_eq!(tree_folder_name(&format!("{base}primary%3AMusic%2FMeditations")), "Meditations");
+        assert_eq!(tree_folder_name(&format!("{base}primary%3AM%C3%BCsik")), "Müsik");
+        assert_eq!(tree_folder_name(&format!("{base}1234-ABCD%3A")), "1234-ABCD");
     }
 
     #[test]
@@ -1514,7 +1550,7 @@ mod tests {
         }
         db.set_local_folder("/m").unwrap();
         let files = locals.iter().map(|n| scanned(&format!("{n}.ogg"))).collect();
-        db.apply_local_scan("/m", &FolderScan::Found(files, vec![])).unwrap();
+        db.apply_local_scan("/m", &FolderScan::Found(files, vec![], vec![])).unwrap();
         for file in crate::db::list_local_files_from_db(db, "/m").unwrap() {
             db.set_local_file_starred(file.id, true).unwrap();
         }

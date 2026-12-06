@@ -202,7 +202,7 @@ class MeditateFilePickerActivity : Activity() {
     }
 
     // Import: copy the chosen document into app storage and drop
-    // `csv_pick` = "<path>\n<kind>" for the Rust tick poll, or
+    // `csv_pick` = "<path>\n<kind>" for the Rust tick, or
     // "err:<msg>\n<kind>" when the copy failed, so the user hears
     // about it instead of nothing happening (app::parse_csv_pick).
     private fun copyInCsv(uri: Uri, kind: String) {

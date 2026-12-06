@@ -23,17 +23,18 @@ static AMP_CONTROL: OnceLock<bool> = OnceLock::new();
 /// Mapped to Android's `createWaveform(long[] timings, int[]
 /// amplitudes, -1)`: durations clamped ≥1 ms (0-length
 /// segments are rejected by the platform), amplitude →
-/// 0 (off) or 1..=255. Failures are logged, never propagated.
-pub fn vibrate_waveform(app: &AndroidApp, segments: &[(f64, u32)]) {
+/// 0 (off) or 1..=255. False when the phone didn't buzz: nothing to
+/// play, no vibrator, or the call failed (logged).
+pub fn vibrate_waveform(app: &AndroidApp, segments: &[(f64, u32)]) -> bool {
     if segments.is_empty() {
-        return;
+        return false;
     }
     let timings: Vec<i64> = segments.iter().map(|(_, ms)| i64::from((*ms).max(1))).collect();
     let amplitudes: Vec<i32> = segments
         .iter()
         .map(|(a, _)| if *a <= 0.0 { 0 } else { ((a * 255.0).round() as i32).clamp(1, 255) })
         .collect();
-    call::<()>(app, &kotlin::VIBRATE_WAVEFORM, &[Arg::Ctx, Arg::Longs(&timings), Arg::Ints(&amplitudes)]);
+    call(app, &kotlin::VIBRATE_WAVEFORM, &[Arg::Ctx, Arg::Longs(&timings), Arg::Ints(&amplitudes)]).unwrap_or(false)
 }
 
 /// Whether the vibrator can render graded amplitude, asked once and

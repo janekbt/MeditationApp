@@ -1323,6 +1323,9 @@ msgstr "Les statistiques sont illisibles"
 msgid "This preset can't be read"
 msgstr "Ce préréglage est illisible"
 
+msgid "This preset no longer exists"
+msgstr "Ce préréglage n'existe plus"
+
 msgid "Opening file"
 msgstr "Ouverture du fichier"
 

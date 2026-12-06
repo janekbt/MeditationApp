@@ -1289,6 +1289,9 @@ msgstr "无法读取统计数据"
 msgid "This preset can't be read"
 msgstr "无法读取此预设"
 
+msgid "This preset no longer exists"
+msgstr "此预设已不存在"
+
 msgid "Opening file"
 msgstr "正在打开文件"
 

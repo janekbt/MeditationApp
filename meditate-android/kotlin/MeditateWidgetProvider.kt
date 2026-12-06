@@ -12,7 +12,7 @@
 // launch: NativeActivity never forwards onNewIntent to native
 // code, so a warm process could never read the tapped uuid off
 // an Intent. Instead the receiver writes the uuid to the drop file
-// the Rust side polls (`<filesDir>/meditate/widget_launch`) and
+// the Rust side reads (`<filesDir>/meditate/widget_launch`) and
 // then foregrounds the app — one channel that works whether the
 // app was dead or already running.
 //

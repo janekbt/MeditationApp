@@ -4,8 +4,8 @@
 //! code (same wall as the widget `onNewIntent`), so a tiny Kotlin
 //! Activity (`MeditateFilePickerActivity`) runs
 //! `ACTION_OPEN_DOCUMENT`, copies the pick into app storage,
-//! probes its duration, and writes a drop-file the Rust tick loop
-//! polls — exactly the channel the widget launch uses.
+//! probes its duration, and writes a drop file the Rust tick loop
+//! reads on its "drop" event, the channel the widget launch uses.
 //!
 
 #![cfg(target_os = "android")]
@@ -32,9 +32,8 @@ const EXPORT_RESULT_FILENAME: &str = "export_result";
 const CSV_PICK_FILENAME: &str = "csv_pick";
 
 /// Launch the system audio picker (fire-and-forget). The result
-/// arrives asynchronously via the drop-file; poll
-/// `take_pending_pick`. Best-effort: a JNI hiccup is logged, the
-/// Guided row just stays unset.
+/// arrives later as a drop file (`take_pending_pick`). Best-effort:
+/// a JNI hiccup is logged, the Guided row just stays unset.
 pub fn open_picker(app: &AndroidApp) {
     open_for(app, "guided", meditate_core::sound::ANDROID_PICKER_MIME_TYPES);
 }
@@ -51,8 +50,8 @@ pub fn take_pending_sound_pick(app: &AndroidApp) -> Option<PickResult> {
     take_pick_file(app, SOUND_PICK_FILENAME)
 }
 
-/// Take the pending pick and delete the drop-file (single
-/// consumption, so the tick poll doesn't re-apply it). `None`
+/// Take the pending pick and delete the drop file, so it applies
+/// once. `None`
 /// when nothing is pending / the file is malformed / blank path;
 /// `Some(Err(NoAudioTrack))` when the picked file has no audio.
 pub fn take_pending_pick(app: &AndroidApp) -> Option<PickResult> {

@@ -66,6 +66,35 @@ pub fn parse_launch(value: &str) -> Launch {
     }
 }
 
+/// What a widget tap does, decided before anything on screen changes.
+#[derive(Debug, PartialEq)]
+pub enum Tap {
+    /// A session runs or waits to be saved: show it, start nothing.
+    ShowSession,
+    /// A starred file: the Starred Files tap selects it or says why not.
+    Guided(meditate_core::local_folder::StarredGuidedId),
+    /// Deleted on another device since the widget was drawn.
+    PresetGone,
+    /// A Guided preset link (Guided has none): corrupt.
+    PresetUnreadable,
+    /// Apply it, then start.
+    Start(meditate_core::db::Preset),
+}
+
+/// The tap `value` while the app is `idle` or not; `find` reads a
+/// preset, None when the read failed (it says so itself).
+pub fn decide_tap(value: &str, idle: bool, find: impl FnOnce(&str) -> Option<Option<meditate_core::db::Preset>>) -> Option<Tap> {
+    Some(match (idle, parse_launch(value)) {
+        (false, _) => Tap::ShowSession,
+        (true, Launch::Guided(id)) => Tap::Guided(id),
+        (true, Launch::Preset(uuid)) => match find(&uuid)? {
+            None => Tap::PresetGone,
+            Some(p) if !meditate_core::preset_config::mode_supports_presets(p.mode) => Tap::PresetUnreadable,
+            Some(p) => Tap::Start(p),
+        },
+    })
+}
+
 /// The widget's rows: each mode's own rows, Timer, Guided, Box Breath.
 pub fn order_rows(rows: impl FnMut(&meditate_core::SessionMode) -> Vec<WidgetRow>) -> Vec<WidgetRow> {
     use meditate_core::SessionMode;
@@ -128,17 +157,14 @@ pub fn publish(app: &AndroidApp, rows: Vec<WidgetRow>) {
 /// the tapped preset's uuid here, then foregrounds the app. This
 /// is the cross-context channel: NativeActivity does not forward
 /// `onNewIntent` to native code, so a warm process can't read the
-/// tap off an Intent — but it can poll this file. Cold start reads
-/// it the same way, so there is one path for both.
+/// tap off an Intent; the tick reads this file on its "drop" event,
+/// or after the resume the tap brings: one path, warm or cold.
 #[cfg(target_os = "android")]
 const LAUNCH_FILENAME: &str = "widget_launch";
 
 /// Take the pending widget-launch uuid, if any: read the drop
-/// file and delete it (single-consumption — the next poll/start
-/// won't re-fire the same tap). `None` when no tap is pending /
-/// blank / unreadable. Called from `android_main` (cold start)
-/// and the tick loop (warm process), so it must be cheap when
-/// the common case is "no file": a failed open is one syscall.
+/// file and delete it, so the same tap never fires twice. `None`
+/// when no tap is pending, blank or unreadable.
 #[cfg(target_os = "android")]
 pub fn take_pending_launch(app: &AndroidApp) -> Option<String> {
     crate::drop_file::take_line(app, LAUNCH_FILENAME)

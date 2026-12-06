@@ -150,6 +150,33 @@ pub fn media_header(title: &str, line: &str, status: meditate_core::session::Med
     format!("{title}\t{line}\t{total}\t{bar}")
 }
 
+/// What the media control shows, with the line in whole minutes: its
+/// payload is built (and translated) again only when this changes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaKey {
+    accent: u32,
+    title: String,
+    line: (std::mem::Discriminant<meditate_core::session::MediaLine>, u64),
+    standing: bool,
+    /// The bar's length and its start (moving) or position (standing),
+    /// as `media_header` sends them.
+    bar: Option<(u64, Duration)>,
+    buttons: Vec<RunButton>,
+    add_label: String,
+}
+
+pub fn media_key(title: &str, status: meditate_core::session::MediaStatus, now: Duration, buttons: &[RunButton], add_label: &str, accent: u32) -> MediaKey {
+    MediaKey {
+        accent,
+        title: title.to_string(),
+        line: (std::mem::discriminant(&status.line), media_minutes(status.line)),
+        standing: status.standing,
+        bar: status.bar.map(|b| (b.total_secs, if status.standing { b.elapsed } else { now.saturating_sub(b.elapsed) })),
+        buttons: buttons.to_vec(),
+        add_label: add_label.to_string(),
+    }
+}
+
 /// Length for the "Meditation complete" notification, or None when
 /// none is due: core says when a session reached its end by itself;
 /// the phone posts it only while the app is in the background,
@@ -174,7 +201,7 @@ pub enum DayHeader {
 /// The local calendar day of a unix time.
 pub fn local_date(unix_secs: i64) -> chrono::NaiveDate {
     use chrono::TimeZone;
-    chrono::Local.timestamp_opt(unix_secs, 0).earliest().map(|t| t.date_naive()).unwrap_or_default()
+    chrono::Local.timestamp_opt(unix_secs, 0).single().map(|t| t.date_naive()).unwrap_or_default()
 }
 
 pub fn day_header(unix_secs: i64, now_unix: i64) -> DayHeader {
@@ -191,15 +218,11 @@ pub fn day_header(unix_secs: i64, now_unix: i64) -> DayHeader {
 /// Days in a month; out-of-range input falls back to 30 so the
 /// calendar grid still renders.
 pub fn month_day_count(month: i32, year: i32) -> i32 {
-    use chrono::NaiveDate;
-    // Last day of month = (1st of next month) - 1 day.
-    let (ny, nm) = if month >= 12 { (year + 1, 1) } else { (year, month + 1) };
-    let first_next = NaiveDate::from_ymd_opt(ny, nm as u32, 1);
-    let first_this = NaiveDate::from_ymd_opt(year, month as u32, 1);
-    match (first_this, first_next) {
-        (Some(a), Some(b)) => b.signed_duration_since(a).num_days() as i32,
-        _ => 30,
-    }
+    use chrono::Datelike;
+    u32::try_from(month)
+        .ok()
+        .and_then(|m| chrono::NaiveDate::from_ymd_opt(year, m, 1))
+        .map_or(30, |d| i32::from(d.num_days_in_month()))
 }
 
 /// The date picker's years: this year back to 2000, newest first.
@@ -577,6 +600,8 @@ pub fn parse_local_scan(raw: &str) -> meditate_core::db::FolderScan {
         return FolderScan::Unreachable;
     }
     let (skipped, files): (Vec<&str>, Vec<&str>) = lines.partition(|line| line.starts_with('\t'));
+    // "\tsub/" a folder it couldn't read, "\tname" a file it couldn't look at.
+    let (folders, unseen): (Vec<String>, Vec<String>) = skipped.into_iter().map(|line| line[1..].to_string()).partition(|p| p.ends_with('/'));
     FolderScan::Found(
         files
             .into_iter()
@@ -589,7 +614,8 @@ pub fn parse_local_scan(raw: &str) -> meditate_core::db::FolderScan {
                 Some(ScannedFile { rel_path, size, mtime, doc_id: Some(doc_id) })
             })
             .collect(),
-        skipped.into_iter().map(|line| line[1..].to_string()).collect(),
+        folders,
+        unseen,
     )
 }
 
@@ -617,6 +643,8 @@ pub enum Event {
     ImportResult(String, String),
     Scan(String),
     Length(i64, Option<u32>),
+    /// Kotlin wrote a drop file (`MeditateDropFile.write`).
+    Drop,
 }
 
 /// The queue's text: events split by U+001E, each `kind\tdata`.
@@ -645,6 +673,7 @@ pub fn parse_events(raw: &str) -> Vec<Event> {
                     Event::ImportResult(uuid.into(), result.into())
                 }
                 "scan" => Event::Scan(data.into()),
+                "drop" => Event::Drop,
                 "length" => {
                     let (id, secs) = data.split_once('\t')?;
                     // 0, negative or past u32: the read failed.
@@ -736,45 +765,6 @@ impl GuidedPlayer {
         };
         self.state = next;
         action
-    }
-}
-
-/// The chosen folder's name from its tree address: the last part of
-/// the document id, `Meditations` in `.../tree/primary%3AMusic%2FMeditations`.
-pub fn tree_folder_name(tree: &str) -> String {
-    let encoded = tree.rsplit('/').next().unwrap_or(tree);
-    let mut bytes = Vec::with_capacity(encoded.len());
-    let raw = encoded.as_bytes();
-    let mut i = 0;
-    while i < raw.len() {
-        let hex = raw.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok());
-        match (raw[i], hex.and_then(|h| u8::from_str_radix(h, 16).ok())) {
-            (b'%', Some(byte)) => {
-                bytes.push(byte);
-                i += 3;
-            }
-            (byte, _) => {
-                bytes.push(byte);
-                i += 1;
-            }
-        }
-    }
-    let doc_id = String::from_utf8_lossy(&bytes);
-    let doc_id = doc_id.trim_end_matches(['/', ':']);
-    doc_id.rsplit(['/', ':']).next().unwrap_or(doc_id).to_string()
-}
-
-/// Remove the import worker's per-run files (cancel flag, progress,
-/// result) from `dir`. At startup no run is waiting for them: an
-/// import that was interrupted left them behind.
-pub fn remove_stale_import_files(dir: &std::path::Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for path in entries.flatten().map(|e| e.path()) {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        let per_run = ["guided_import_cancel.", "guided_import_result.", "guided_import_progress."];
-        if per_run.iter().any(|p| name.starts_with(p)) {
-            let _ = std::fs::remove_file(&path);
-        }
     }
 }
 
@@ -975,7 +965,7 @@ pub fn group_log_sessions(
             )
             .unwrap_or_default()
             .to_string(),
-            note: truncate_note_for_card(s.notes.as_deref().unwrap_or_default()),
+            note: s.notes.clone().unwrap_or_default(),
             color_index,
         }
     };
@@ -992,24 +982,6 @@ pub fn group_log_sessions(
         items: day.rows.iter().map(|&i| card(&rows[i])).collect(),
     })
     .collect()
-}
-
-/// Truncate a session note to ~120 characters + "…" so a long
-/// rant doesn't unbound-expand its Log card. Slint's `overflow:
-/// elide` doesn't reliably clip multi-line wrapped Text against
-/// a `max-height`, so we cap at the data level instead. GTK's
-/// `lines: 2; ellipsize: end` solves the same problem at the
-/// view layer; an Android-only deviation that yields the same
-/// outcome.
-fn truncate_note_for_card(note: &str) -> String {
-    const MAX_CHARS: usize = 120;
-    let chars: Vec<char> = note.chars().collect();
-    if chars.len() <= MAX_CHARS {
-        return note.to_string();
-    }
-    let mut head: String = chars.into_iter().take(MAX_CHARS - 1).collect();
-    head.push('…');
-    head
 }
 
 /// Position on a rounded-rect perimeter for the given phase +
@@ -1043,20 +1015,6 @@ pub fn rounded_perimeter_point(
     let arc_len = FRAC_PI_2 * radius;
     let total = straight_len + arc_len;
     let s = t * total;
-    // Returns (cx, cy, start_angle) for the trailing arc of each
-    // phase. Arc sweeps `FRAC_PI_2` from start_angle clockwise.
-    let arc_param = |phase: Phase| -> (f64, f64, f64) {
-        match phase {
-            // Top-left corner: angle sweeps π → 3π/2.
-            Phase::In => (pad + radius, pad + radius, std::f64::consts::PI),
-            // Top-right corner: 3π/2 → 2π.
-            Phase::HoldIn => (pad + side - radius, pad + radius, 3.0 * FRAC_PI_2),
-            // Bottom-right corner: 0 → π/2.
-            Phase::Out => (pad + side - radius, pad + side - radius, 0.0),
-            // Bottom-left corner: π/2 → π.
-            Phase::HoldOut => (pad + radius, pad + side - radius, FRAC_PI_2),
-        }
-    };
     if s < straight_len {
         // Straight portion of this phase's edge.
         match phase {
@@ -1067,7 +1025,18 @@ pub fn rounded_perimeter_point(
         }
     } else {
         let arc_t = ((s - straight_len) / arc_len).clamp(0.0, 1.0);
-        let (cx, cy, start_angle) = arc_param(phase);
+        // The trailing corner's centre and start angle; the arc sweeps
+        // FRAC_PI_2 clockwise from there.
+        let (cx, cy, start_angle) = match phase {
+            // Top-left corner: angle sweeps π → 3π/2.
+            Phase::In => (pad + radius, pad + radius, std::f64::consts::PI),
+            // Top-right corner: 3π/2 → 2π.
+            Phase::HoldIn => (pad + side - radius, pad + radius, 3.0 * FRAC_PI_2),
+            // Bottom-right corner: 0 → π/2.
+            Phase::Out => (pad + side - radius, pad + side - radius, 0.0),
+            // Bottom-left corner: π/2 → π.
+            Phase::HoldOut => (pad + radius, pad + side - radius, FRAC_PI_2),
+        };
         let angle = start_angle + arc_t * FRAC_PI_2;
         (cx + radius * angle.cos(), cy + radius * angle.sin())
     }
@@ -1282,14 +1251,6 @@ mod log_feed_tests {
         assert_eq!(cards[1].guided_name, "");
     }
 
-    #[test]
-    fn long_notes_are_shortened_for_the_card() {
-        assert_eq!(truncate_note_for_card("short"), "short");
-        let exact = "ä".repeat(120);
-        assert_eq!(truncate_note_for_card(&exact), exact);
-        assert_eq!(truncate_note_for_card(&"ä".repeat(121)), format!("{}…", "ä".repeat(119)));
-    }
-
     fn close(a: (f64, f64), b: (f64, f64)) -> bool {
         (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9
     }
@@ -1338,6 +1299,11 @@ mod guided_event_tests {
             "in order, an unknown kind skipped"
         );
         assert_eq!(parse_events(""), vec![]);
+    }
+
+    #[test]
+    fn a_drop_event_is_parsed() {
+        assert_eq!(parse_events("drop\twidget_launch\u{1e}drop\tcsv_pick"), vec![Event::Drop, Event::Drop]);
     }
 
     #[test]
@@ -1462,8 +1428,8 @@ mod local_folder_tests {
     fn a_scan_drop_becomes_the_folder_files() {
         let scan = parse_local_scan("ok\nSleep/Body scan.ogg\t1200\t1700000000\td1\nb.mp3\t5\t7\td2\nbroken line\n");
         let at = |rel: &str, size, mtime, doc: &str| ScannedFile { rel_path: rel.into(), size, mtime, doc_id: Some(doc.into()) };
-        assert_eq!(scan, FolderScan::Found(vec![at("Sleep/Body scan.ogg", 1200, 1_700_000_000, "d1"), at("b.mp3", 5, 7, "d2")], vec![]));
-        assert_eq!(parse_local_scan("ok\n"), FolderScan::Found(vec![], vec![]));
+        assert_eq!(scan, FolderScan::Found(vec![at("Sleep/Body scan.ogg", 1200, 1_700_000_000, "d1"), at("b.mp3", 5, 7, "d2")], vec![], vec![]));
+        assert_eq!(parse_local_scan("ok\n"), FolderScan::Found(vec![], vec![], vec![]));
         assert_eq!(parse_local_scan("err"), FolderScan::Unreachable);
         assert_eq!(parse_local_scan(""), FolderScan::Unreachable);
     }
@@ -1471,15 +1437,28 @@ mod local_folder_tests {
     #[test]
     fn a_scan_drop_names_the_folders_it_skipped() {
         let scan = parse_local_scan("ok\na.ogg\t1\t2\td1\n\tSleep/\n\tTalks/Old/\n");
-        let FolderScan::Found(files, skipped) = scan else { panic!("found") };
+        let FolderScan::Found(files, skipped, unseen) = scan else { panic!("found") };
         assert_eq!(files.len(), 1);
         assert_eq!(skipped, vec!["Sleep/".to_string(), "Talks/Old/".to_string()]);
+        assert!(unseen.is_empty());
+    }
+
+    /// A row the provider lists without a document id is named like an
+    /// unreadable folder, so core keeps the file as it was (#551).
+    #[test]
+    fn a_scan_drop_names_a_file_without_a_document() {
+        let scan = parse_local_scan("ok\na.ogg\t1\t2\td1\n\tSleep/b.ogg\n\tTalks/\n");
+        let FolderScan::Found(files, skipped, unseen) = scan else { panic!("found") };
+        assert_eq!(files.len(), 1);
+        assert_eq!((skipped, unseen), (vec!["Talks/".to_string()], vec!["Sleep/b.ogg".to_string()]));
+        let kt = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kotlin/MeditateLocalFolder.kt")).unwrap();
+        assert!(kt.contains("out.append('\\t').append(if (dir) \"$rel/\" else rel).append('\\n')"), "it is named, a folder with its slash");
     }
 
     #[test]
     fn the_walk_event_carries_each_files_document_id() {
         let scan = parse_local_scan("ok\na.ogg\t1\t2\tprimary:Music/a.ogg\nno id.ogg\t1\t2\n");
-        let FolderScan::Found(files, _) = scan else { panic!("found") };
+        let FolderScan::Found(files, ..) = scan else { panic!("found") };
         assert_eq!(files.len(), 1, "a line without its id is not a file of this walk");
         assert_eq!(files[0].doc_id.as_deref(), Some("primary:Music/a.ogg"));
     }
@@ -1491,14 +1470,6 @@ mod local_folder_tests {
             parse_events("length\t5\t-9223372036854\u{1e}length\t6\t99999999999"),
             vec![Event::Length(5, None), Event::Length(6, None)]
         );
-    }
-
-    #[test]
-    fn the_folder_name_comes_from_the_tree_address() {
-        let base = "content://com.android.externalstorage.documents/tree/";
-        assert_eq!(tree_folder_name(&format!("{base}primary%3AMusic%2FMeditations")), "Meditations");
-        assert_eq!(tree_folder_name(&format!("{base}primary%3AM%C3%BCsik")), "Müsik");
-        assert_eq!(tree_folder_name(&format!("{base}1234-ABCD%3A")), "1234-ABCD");
     }
 }
 
@@ -1588,7 +1559,7 @@ mod tests {
         assert!(years.windows(2).all(|w| w[1] == w[0] - 1), "{years:?}");
     }
 
-    use super::{remove_stale_import_files, Notice, PendingUndo};
+    use super::{Notice, PendingUndo};
 
     fn apply() -> PendingUndo {
         PendingUndo::PresetApply("{}".into())
@@ -2367,7 +2338,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
-        assert!(code.contains("match parsed.question() {\n                            None => write_import(&ui, &parsed),"));
+        assert!(code.contains("match parsed.question() {\n                None => write_import(ui, &parsed),"));
         assert!(code.contains("ui.set_modal(Modal::ImportUnreadable);"));
         assert_eq!(code.matches("data_io::import_parsed(").count(), 1, "one write");
         let at = code.find("ui.on_import_unreadable_confirm(").unwrap();
@@ -2403,26 +2374,13 @@ mod tests {
         let open = &lib[at..at + lib[at..].find("\n}\n").unwrap()];
         // Core's startup sweeps the leftover files of these folders.
         assert!(open.contains("meditate_core::startup::open_for_app(") && open.contains("&sounds_dir,\n        &dir.join(\"guided\"),"));
-        assert!(open.contains("crate::app::remove_stale_import_files(&dir);"));
         // A screen rebuild finds the database open and only rescues: no
         // sweep under a running sync or import (#424, #435).
         let rebuild = &open[open.find("if let Some(db) = DATABASE.get() {").expect("rebuild branch")..];
         let rebuild = &rebuild[..rebuild.find("\n    }\n").unwrap()];
         assert!(rebuild.contains("meditate_core::startup::rescue(") && rebuild.contains("return Startup {"));
-        assert!(open.find("DATABASE.get()") < open.find("open_for_app(") && open.find("DATABASE.get()") < open.find("remove_stale_import_files("));
+        assert!(open.find("DATABASE.get()") < open.find("open_for_app("));
 
-        // No tempfile crate here: a scratch folder of our own.
-        let dir = std::env::temp_dir().join(format!("meditate-stale-imports-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        for name in ["guided_import_cancel.u1", "guided_import_result.u2", "guided_import_progress.u3", "meditate.db", "guided"] {
-            std::fs::write(dir.join(name), b"1").unwrap();
-        }
-        remove_stale_import_files(&dir);
-        let mut left: Vec<String> =
-            std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-        left.sort();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(left, ["guided", "meditate.db"]);
     }
 
     /// A full disk showed as an unreadable server reply (#266).
@@ -2990,9 +2948,10 @@ mod tests {
 
         assert!(!code.contains("slint::android::init(android_app)"), "init must listen to lifecycle events");
         let init = code.find("slint::android::init_with_event_listener(").expect("listener init");
-        let listener = &code[init..init + 600];
-        let resume = listener.find("MainEvent::Resume").expect("reacts to resume");
-        assert!(listener[resume..].contains("trigger_sync(\"app resume\")"), "a resume starts a sync");
+        let listener = &code[init..];
+        let resume = &listener[listener.find("MainEvent::Resume").expect("reacts to resume")..];
+        let resume = &resume[..resume.find("PollEvent::Main(MainEvent::Pause)").unwrap()];
+        assert!(resume.contains("trigger_sync(\"app resume\")"), "a resume starts a sync");
         assert!(!code.contains("trigger_sync(\"app launch\")"), "launch is a resume; no second trigger");
     }
 
@@ -4057,8 +4016,8 @@ mod tests {
         let at = lib.find("let tag = kind.log_tag();").unwrap();
         let rest = &lib[at..at + 3000];
         let failed = rest.find("Err(e) => {").unwrap();
-        assert!(rest[failed..].starts_with("Err(e) => {\n                                    meditate_core::log(tag, &format!(\"import failed: {e:?}\"));\n                                    NAME_DIALOG.set(None);\n                                    close_modal(&ui, Modal::Name);\n                                    show_notice(&ui, audio_file_error_text(&ui, &e), None, 4);"));
-        assert!(rest[..failed].contains("if !name_saved(&ui, tag, stored) {\n                                        *guided_import_converted_tick.borrow_mut() = Some((uuid, dest, secs));"));
+        assert!(rest[failed..].starts_with("Err(e) => {\n            meditate_core::log(tag, &format!(\"import failed: {e:?}\"));\n            NAME_DIALOG.set(None);\n            close_modal(ui, Modal::Name);\n            show_notice(ui, audio_file_error_text(ui, &e), None, 4);"));
+        assert!(rest[..failed].contains("if !name_saved(ui, tag, stored) {\n                *converted.borrow_mut() = Some((uuid, dest, secs));"));
         let cancel = &lib[lib.find("ui.on_name_dialog_cancel(").unwrap()..];
         assert!(cancel[..2000].contains("if let Some((_, dest, _)) = guided_import_converted.borrow_mut().take() {\n                let _ = std::fs::remove_file(dest);"));
     }
@@ -5183,6 +5142,26 @@ mod tests {
     }
 
     #[test]
+    fn the_media_key_changes_once_a_minute() {
+        use meditate_core::session::{MediaBar, MediaLine, MediaStatus};
+        use RunButton as B;
+        let status = |line, standing| MediaStatus { line, bar: Some(MediaBar { elapsed: Duration::from_secs(5), total_secs: 1200 }), standing };
+        let key = |line, standing, buttons: &[B], add: &str| media_key("Meditate", status(line, standing), Duration::from_secs(100), buttons, add, 0xff00_00ff);
+        let at = |left| key(MediaLine::Left(left), false, &[B::Pause], "");
+        assert_eq!(at(600), at(541), "10 min left the whole minute");
+        assert_ne!(at(600), at(540), "9 min left");
+        assert_ne!(at(600), key(MediaLine::SoFar(600), false, &[B::Pause], ""), "another line");
+        assert_ne!(at(600), key(MediaLine::Left(600), true, &[B::Pause], ""), "paused");
+        let no_bar = |standing| media_key("Meditate", MediaStatus { line: MediaLine::SoFar(600), bar: None, standing }, Duration::from_secs(100), &[B::Save], "", 1);
+        assert_ne!(no_bar(false), no_bar(true), "a paused stopwatch, same buttons");
+        assert_ne!(at(600), key(MediaLine::Left(600), false, &[B::Pause, B::Save], ""), "a button more");
+        let over = |add| key(MediaLine::Overtime(61), true, &[B::Add], add);
+        assert_ne!(over("+ 01:01 and Save"), over("+ 01:02 and Save"), "the Add button counts on");
+        assert_ne!(media_key("Meditate", status(MediaLine::Left(600), false), Duration::from_secs(100), &[B::Pause], "", 1), at(600), "the accent");
+        assert_ne!(media_key("Body scan", status(MediaLine::Left(600), false), Duration::from_secs(100), &[B::Pause], "", 0xff00_00ff), at(600), "the title");
+    }
+
+    #[test]
     fn a_notification_tap_goes_through_the_session_buttons() {
         let t0 = Duration::from_secs(100);
         let shape = timer_countdown(Duration::from_secs(60));
@@ -5619,7 +5598,7 @@ mod tests {
             assert!(!ui.contains(gone), "{gone}");
         }
         // The media control's label and line: Slint's name, Kotlin's code.
-        assert!(ui.contains("ui.global::<Tr>().invoke_end_button(end_kind(button), ui.get_overtime_add_label())"));
+        assert!(ui.contains("ui.global::<Tr>().invoke_end_button(end_kind(button), add_label.clone())"));
         assert!(ui.contains("format!(\"\\n{}\\t{label}\", button.code())"));
     }
 
@@ -5715,7 +5694,9 @@ mod tests {
         assert_eq!(kept, vec![1; exempt.len()], "each exception is one Text");
         let uses = slint.match_indices("WrapText {").map(|(at, w)| element(&slint, at + w.len()).1).collect::<Vec<_>>();
         for text in &uses {
-            assert!(!text.contains("overflow: elide") && !text.contains("min-width:") && !text.contains("wrap:"), "{text}");
+            // The Log note's two lines are a chosen preview (#434, a_log_note_shows_two_lines).
+            let elide_ok = text.contains("@tr(\"No note added\")");
+            assert!((elide_ok || !text.contains("overflow: elide")) && !text.contains("min-width:") && !text.contains("wrap:"), "{text}");
         }
         assert!(uses.len() > 60, "{}", uses.len());
     }
@@ -6230,6 +6211,38 @@ mod tests {
     fn ui_fn<'a>(code: &'a str, sig: &str) -> &'a str {
         let at = code.find(sig).unwrap_or_else(|| panic!("missing {sig}"));
         &code[at..at + code[at..].find("\n}\n").unwrap()]
+    }
+
+    /// Each drop file is read in one place, and only when Kotlin
+    /// said one was written, or after a resume.
+    #[test]
+    fn drop_files_are_read_on_their_event() {
+        let code = ui_code();
+        let body = ui_fn(&code, "fn poll_drop_files(");
+        for take in ["try_widget_deep_link(", "try_guided_pick(", "guided::take_folder_pick(", "guided::take_pending_sound_pick(", "guided::take_export_result", "guided::take_csv_pick"] {
+            let calls = code.matches(take).count() - code.matches(&format!("fn {take}")).count();
+            assert_eq!(calls, 1, "{take} read in one place");
+            assert!(body.contains(take), "{take} in poll_drop_files");
+        }
+        let call = code.find("poll_drop_files(&ui").expect("the tick calls it");
+        let guard = &code[code[..call].rfind("if ").unwrap()..call];
+        assert!(guard.contains("app::Event::Drop") && guard.contains("DROPS_DUE.swap(false"), "only on a drop event or after a resume: {guard}");
+        let resume = &code[code.find("PollEvent::Main(MainEvent::Resume").unwrap()..];
+        assert!(resume[..resume.find("PollEvent::Main(MainEvent::Pause)").unwrap()].contains("DROPS_DUE.store(true"), "a lost event can't strand a file");
+    }
+
+    #[test]
+    fn drop_files_announce_themselves() {
+        let kt = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kotlin/MeditateDropFile.kt")).unwrap();
+        let write = &kt[kt.find("fun write(context").unwrap()..];
+        let write = &write[..write.find("\n    }\n").unwrap()];
+        assert!(write.contains("MeditateEvents.post(\"drop\", name)"), "{write}");
+    }
+
+    #[test]
+    fn the_tick_timer_is_not_leaked() {
+        let code = ui_code();
+        assert!(code.contains("static TICK_TIMER: slint::Timer"));
     }
 
     fn handler<'a>(code: &'a str, name: &str) -> &'a str {
@@ -6844,8 +6857,15 @@ mod tests {
         assert!(failed.contains("invoke_playback_failed()") && failed.contains("return;"));
         // A pattern gone (deleted by a sync) plays nothing.
         assert!(code.contains(".map_or(0, |p| vibrate_pattern(app, &p).into()),"));
-        // So does one with nothing to buzz (no points, from a sync or an import).
-        assert!(ui_fn(&code, "fn vibrate_pattern(").contains("if envelope.is_empty() {\n        return 0;\n    }"));
+        // So does one with nothing to buzz (no points, from a sync or an
+        // import), and a phone that didn't buzz (no vibrator, #552).
+        assert!(ui_fn(&code, "fn vibrate_pattern(").contains("if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(p)) {\n        return 0;\n    }"));
+        let haptics = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/haptics.rs")).unwrap();
+        assert!(haptics.contains("if segments.is_empty() {\n        return false;\n    }") && haptics.contains(".unwrap_or(false)"));
+        let kt = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kotlin/MeditateHaptics.kt")).unwrap();
+        let wave = &kt[kt.find("fun vibrateWaveform(").unwrap()..];
+        let wave = &wave[..wave.find("\n    }\n").unwrap()];
+        assert!(wave.contains("): Boolean {") && wave.contains("hasVibrator()) {") && wave.matches("return false").count() == 3, "{wave}");
     }
 
     #[test]
@@ -7307,6 +7327,79 @@ mod tests {
             let at = po.find("msgid \"{n} folder couldn't be read\"\nmsgid_plural").unwrap_or_else(|| panic!("{lang}"));
             assert!(!po[at..].lines().nth(2).unwrap().ends_with("\"\""), "{lang}");
         }
+    }
+
+    /// A Log card shows two lines of its note, then "…", like GTK's
+    /// `lines: 2; ellipsize: end` (#434); Slint can't run on the host.
+    #[test]
+    fn a_log_note_shows_two_lines() {
+        let slint = slint_code();
+        let at = slint.find(": @tr(\"No note added\");").expect("the note");
+        let note = &slint[slint[..at].rfind("WrapText {").unwrap()..];
+        let note = &note[..note.find('}').unwrap()];
+        assert!(note.contains("max-lines: 2;") && note.contains("overflow: elide;"), "{note}");
+    }
+
+    #[test]
+    fn the_widget_messages_are_translated() {
+        assert_eq!(untranslated(&pos(), "This preset no longer exists"), Vec::<&str>::new());
+        assert!(slint_code().contains("@tr(\"This preset no longer exists\")"));
+    }
+
+    /// A widget tap that can't start says why (#409), decided before
+    /// anything on screen changes.
+    #[test]
+    fn a_widget_tap_that_cannot_start_says_why() {
+        use crate::widget::{decide_tap, Tap};
+        use meditate_core::local_folder::StarredGuidedId;
+        let preset = |mode| meditate_core::db::Preset {
+            id: 1,
+            uuid: "p1".into(),
+            name: "Sitting".into(),
+            mode,
+            config_json: "{}".into(),
+            is_starred: true,
+            created_iso: String::new(),
+            updated_iso: String::new(),
+        };
+        let timer = preset(meditate_core::SessionMode::Timer);
+        assert_eq!(decide_tap("p1", false, |_| unreachable!()), Some(Tap::ShowSession), "a session runs: only shown");
+        assert_eq!(decide_tap("guided:local:7", true, |_| unreachable!()), Some(Tap::Guided(StarredGuidedId::Local(7))));
+        assert_eq!(decide_tap("p1", true, |_| Some(None)), Some(Tap::PresetGone));
+        assert_eq!(decide_tap("p1", true, |_| None), None, "a failed read says so itself");
+        assert_eq!(decide_tap("p1", true, |_| Some(Some(preset(meditate_core::SessionMode::Guided)))), Some(Tap::PresetUnreadable));
+        assert_eq!(decide_tap("p1", true, |u| { assert_eq!(u, "p1"); Some(Some(timer.clone())) }), Some(Tap::Start(timer.clone())));
+        // The shell: a notice for each, the Timer tab only to show or start.
+        let code = ui_code();
+        let tap = ui_fn(&code, "fn try_widget_deep_link(");
+        assert!(tap.contains("Tap::PresetGone => show_notice(ui, tr.invoke_preset_gone(), None, 4),"));
+        assert!(tap.contains("Tap::PresetUnreadable => show_notice(ui, tr.invoke_preset_unreadable(), None, 4),"));
+        assert_eq!(tap.matches("show_timer_tab(ui)").count(), 2, "show the session, or start");
+        assert!(tap.contains("if apply_preset_json(ui, &preset.config_json, preset.mode, timer_session_secs) {\n                show_timer_tab(ui);"), "the tab only after the apply worked");
+        // A widget file gone since drawing: said before anything closes.
+        let file = ui_fn(&code, "fn start_guided_from_widget(");
+        let start = file.find("if ready {\n        show_timer_tab(ui);").expect("the tab only for a start");
+        assert_eq!(file.matches("show_timer_tab").count(), 1);
+        assert!(file[..start].contains("invoke_file_not_found()") && file[..start].contains("ui.invoke_guided_file_tap("));
+    }
+
+    /// The widget lists only files that start (#409); a row that went bad
+    /// after the widget was drawn says "File not found".
+    #[test]
+    fn the_widget_lists_only_files_that_can_start() {
+        let code = ui_code();
+        let rows = ui_fn(&code, "fn widget_rows(");
+        assert!(rows.contains(".filter(|f| !f.missing)"), "{rows}");
+        // `missing` is core's `found` (not found, or no length: core's
+        // a_starred_file_being_read_again_is_not_offered); Starred Files
+        // lists every starred file.
+        let items = ui_fn(&code, "fn starred_file_items(");
+        assert!(items.contains("missing: !found,") && !items.contains(".filter("), "{items}");
+        // The tap selects through the Starred Files tap, which says it.
+        assert!(ui_fn(&code, "fn start_guided_from_widget(").contains("ui.invoke_guided_file_tap("));
+        let select = ui_fn(&code, "fn select_local_file(");
+        let none = &select[select.find("GuidedPick::from_local(").unwrap()..];
+        assert!(none[..none.find("return false;").unwrap()].contains("invoke_file_not_found()"));
     }
 
     /// The notifications speak the app's language: every text comes

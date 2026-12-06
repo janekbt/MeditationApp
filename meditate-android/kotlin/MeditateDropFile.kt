@@ -1,7 +1,8 @@
 // Drop files: how another activity or receiver hands a result (a
 // picked file, an export or CSV result, a widget tap) to the Rust tick
-// loop, which polls every 200 ms, reads the file and deletes it; they
-// survive the process. Signals that don't go through MeditateEvents. Written to a sibling
+// loop, which reads the file and deletes it after this posts its
+// "drop" event or the app resumes. Unlike MeditateEvents' signals,
+// they survive the process. Written to a sibling
 // temp file and renamed into place, so a tick can never read a file
 // that is created but not written yet (and lose the event).
 
@@ -18,6 +19,8 @@ object MeditateDropFile {
         val f = file(context, name)
         f.parentFile?.mkdirs()
         write(f, text)
+        // The tick reads drop files on this event, or after a resume.
+        MeditateEvents.post("drop", name)
     }
 
     // A failure as the drop files say it: "err:" and the message.

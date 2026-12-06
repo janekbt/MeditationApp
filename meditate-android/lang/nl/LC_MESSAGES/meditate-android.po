@@ -1323,6 +1323,9 @@ msgstr "De statistieken zijn niet leesbaar"
 msgid "This preset can't be read"
 msgstr "Deze voorinstelling is niet leesbaar"
 
+msgid "This preset no longer exists"
+msgstr "Deze voorinstelling bestaat niet meer"
+
 msgid "Opening file"
 msgstr "Bestand openen"
 

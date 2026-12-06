@@ -164,3 +164,11 @@ On the phone, starting a pattern preview in the pattern chooser or the vibration
 - **WHEN** a pattern previews in the pattern chooser, the user opens the vibration editor and taps its Preview
 - **THEN** only the editor's pattern vibrates, and the chooser's row shows Play again at once
 - **TEST** `meditate-android/src/app.rs::previews_on_one_output_stop_each_other`
+
+### Requirement: A pattern preview that can't vibrate says so
+On the phone, a pattern preview SHALL say "Playback failed" and show Play when the phone did not vibrate, as on a device without a vibrator.
+
+#### Scenario: A tablet without a vibrator
+- **WHEN** the user taps Play on a pattern on a device whose vibrator refuses the pattern
+- **THEN** "Playback failed" shows and the row shows Play, not Stop
+- **TEST** `meditate-android/src/app.rs::a_preview_that_cannot_play_says_so`
