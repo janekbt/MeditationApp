@@ -272,11 +272,7 @@ impl Database {
     /// plus created_iso so they self-suffice if the corresponding
     /// insert event hasn't arrived yet (out-of-order delivery).
     pub(super) fn recompute_preset(&self, preset_uuid: &str) -> Result<Option<String>> {
-        let Some(v) = self.winning_mutate(
-            preset_uuid,
-            [EventKind::PresetInsert, EventKind::PresetUpdate],
-            EventKind::PresetDelete,
-        )? else {
+        let Some(v) = self.winning_mutate(preset_uuid, [EventKind::PresetInsert, EventKind::PresetUpdate], EventKind::PresetDelete)? else {
             self.delete_row("presets", preset_uuid)?;
             return Ok(None);
         };

@@ -11,7 +11,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
 | [x] | P14. GTK structure (five parts, the Timer page, the choosers, vibration, the window with Preferences, and the keychain with the small ones, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook, gtk-window-prefs and gtk-keychain-and-small-ones 2026-12-06) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
-| [ ] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232) | #219, #221, #223, #227, #232 (the device row), #238, #299, #303, #487, #494, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499 (preset apply), #308, the daily goal cap |
+| [ ] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232; part 2a in core-sync-statements 2026-12-06: #219, #232, #494, #503, most of #221 and #223) | #221 (reclaim), #223 (`winning_mutate`, two passes), #227, #238, #299, #303, #487, #502, #504, #289 (three kept items, from P6) | bugs #498, #499 (preset apply), #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
 
@@ -99,27 +99,12 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high) on the whole files; every item below re-checked against the code. Ordered by gain.
 
-#### #219 The `guided_file_name` fallback
-- Where: `recompute_session` (`sessions.rs`, the "newest event that named the file" query) and `update_session_in`, which keeps the stored name for an edit without one so the local row matches. The column fill in `schema.rs` is gone (2026-11-10, change writes-keep-peer-edits: the start-up rebuild fills old rows).
-- Problem: an explicit JSON `null` counts like a missing key, so an edit that clears the name would bring the old one back. Latent: both Log editors keep the original name today (`log/imp.rs:1259`, android `ui.rs:8849`).
-- Fix: fall back only when the key is missing (`v.get("guided_file_name").is_none()`), in both places.
-
 #### #221 Statements per event on imports and wipes
-- Where: `events.rs:490-500` (`emit_event`, `device_id()` twice, bump, re-read, insert), `442` (`mark_events_synced`, one UPDATE per id); `sessions.rs:574-575` (one label SELECT per imported row), `514-519` (two full scans before an import); plain `prepare` on paths that run often (`sessions.rs:641, 839`, `events.rs:209, 816`).
-- Related: #232's device note; do the batching for both together. The sync side (#258) is done: a pull's records and a push's marks are one write each.
-- Problem: clearing or importing 5,000 sessions runs about 25k statements; `reclaim_suffixed_names` re-parses four statements on every sync.
-- Fix: read the device id once per batch and bump the clock with `UPDATE ... RETURNING`; one cached insert statement; memoise label uuids during import; one scan for uuids and start/duration pairs; `prepare_cached`; chunked `WHERE id IN (...)` for `mark_events_synced`.
+- Left (done in core-sync-statements part 2a, 2026-12-06: the device id read once, the clock one `UPDATE ... RETURNING`, `mark_events_synced` one statement, the import one scan, `prepare_cached` in `delete_all_sessions` and the start-up rebuild scan): `reclaim_suffixed_names` (`events.rs`) re-parses four statements on every sync; it goes with the conflict names in part 2b.
 
 #### #223 Smaller ones
-- `uuid::Uuid::new_v4().to_string()` at `events.rs:493`, `sessions.rs:441, 557`: use `crate::db::mint_uuid()`.
-- `wipe_local_event_log` (`events.rs:413-418`) copies the box-breath seed from `seeds.rs:45-58`, and its doc (389-391) says it calls the seed; share one helper that takes the connection.
-- `query_sessions_from_db` (`sessions.rs:340-396`) builds SQL from clause and param vectors kept in step by hand; one fixed SQL with `?1 IS NULL OR ...` as at 839.
-- Forwarding pairs: `best_streak`, `daily_totals`, `streak`, `list_sessions_filtered` (`sessions.rs:145-147, 179-181, 217-219, 397-402`) are free functions that only call private methods; move the bodies.
-- `winning_mutate` (`events.rs:657-662`) takes three kinds every caller derives from one entity: take `EntityKind`. `row_should_exist` (693-705) is a match guard.
-- `session_start_duration_pairs` (`sessions.rs:481`) can be private. Extra block in `recompute_session` (885-932); `let rows = ...; rows` (640-646); blank runs (822-835 and others).
-- Docs on the wrong item or stale: `sessions.rs:473-478` (bulk insert's doc above `session_start_duration_pairs`), `events.rs:301-304` (`pending_events`' doc above `all_events`), `sessions.rs:310` (`total_minutes`, gone), `182` (`get_daily_totals`), `344-348` (history, not why).
-- `note_or_none` already drops blank notes on every insert; the same check in `data_io.rs:316, 433` is redundant.
-- To check, then maybe: the two-pass recompute in `replay_events` (`events.rs:740-756`) looks unnecessary, since `recompute_label` re-links sessions itself (`labels.rs:371-395`); only with a test that shows the order no longer matters.
+- Left: `winning_mutate` (`events.rs`) takes the kinds every caller derives from one entity. Part 2a tried taking `EntityKind` three ways and kept none (a table derived from `EventKind`'s declaration order, a second hand-kept table with a dead error branch, an unnamed `[insert, update, delete]` a caller could swap); do it with part 2b's generic rebuild, where one place passes them.
+- Left (the rest done in core-sync-statements part 2a, 2026-12-06): the two-pass recompute in `replay_events` looks unnecessary, since `recompute_label` re-links sessions itself; only with a test that shows the order no longer matters, together with #227 (part 2b).
 
 #### #224 Tests
 - `sessions.rs` tests: 117 `Session { ... }` literals with all fields, next to helpers `sit` (1023), `guided_named` (945), `session_on` (3294); use those with `..base`, so the next field isn't 117 edits.
@@ -135,9 +120,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Problem: every label insert and rename runs an UPDATE that `json_extract`s every session event with a correlated `NOT EXISTS`. A rename keeps the label's id, so nothing needs re-linking. During the cache-upgrade walk (#218) that's one full scan per label event.
 - Related: worst inside the cache-upgrade walk; do after #218.
 - Fix: re-link only when this recompute created the row (a deleted and re-created label counts). Needs a test that sessions still link when the label arrives later.
-
-#### #232 The device row
-- `device`: seed the row once in `init`, then `UPDATE ... RETURNING` (part of #221; do it there); `observe_remote_lamport` runs three statements per pulled event; a single-row CHECK as `session_in_progress` has. (The rest of #232 done in core-one-write-path, 2026-12-06.)
 
 #### #233 Tests
 - `labels.rs` tests 1130-1325: nine hand-built `Event` literals; `synth_event`/`synth_label_insert` exist (also `error.rs:206`). `presets.rs:595`: use `test_helpers::event_payload`.
@@ -340,9 +322,7 @@ Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base su
 Only together with other work in the same area; none has a bug behind it.
 
 - **#533, the Bluetooth answer from device-change messages** (2026-11-28, /simplify of change guided-choice): `sound.rs` keeps the last "is the output Bluetooth" answer and refreshes it at app start, Preferences, a session start and after each bell; a running `DeviceMonitor` with its device-changed messages would keep it current and drop the refresh calls and the one-stale-bell trade-off. Changes Janek's #389 decision (2026-11-28): ask first.
-- **#494, one index for the winner of a target** (2026-11-10, /simplify of change writes-keep-peer-edits): `winning_mutate` (`db/events.rs`) and the Box Breath recompute sort every event of a target to pick one, with only `events_target_idx ON events(target_id)` (`db/schema.rs`); every local write now runs it. An additive `CREATE INDEX IF NOT EXISTS events(target_id, lamport_ts, device_id)` makes it one index seek, for replay and the start-up rebuild too. No migration.
 - **#502, readers that return `Result`** (2026-11-10, /simplify of change writes-all-or-nothing; one-breath-rule 2026-11-27: the four Box Breath phase rows are now one read, so a failed read gives a session no phase cues at all and leaves both apps' cue rows as they were, silently): `settings_keys` now has `read_bool`/`try_read_bool`, `read_u32`/`try_read_u32`, `breathing_from_db`/`try_breathing_from_db`, two ways to read every setting. Readers returning `Result`, with `.unwrap_or(default)` at the callers that want a default, would leave one; touches every caller in both apps.
-- **#503, savepoints through the statement cache** (2026-11-10, /simplify of change writes-all-or-nothing): `tx()`, `commit` and `Drop` send `SAVEPOINT w` / `RELEASE w` / `ROLLBACK TO w` through `execute_batch`, parsed each time; `prepare_cached` would skip the parse. Microseconds per nested write today; matters for a label merge over thousands of sessions.
 - **#504, presets carry a real label uuid** (2026-11-10, /simplify of change writes-all-or-nothing): "label on, none picked" means "the mode's default", a rule now in `apply`, `retarget_label` and `resolve_label_for_mode`. Storing the default's uuid when a preset is saved (and once for stored presets) would leave one rule; changes stored presets, so it needs a migration and is the root fix for OPEN-ISSUES #498.
 - **#508, the widget built once per change** (2026-11-10, /simplify of change one-refresh-per-change): `refresh_guided_files` (android `ui.rs`) rebuilds the widget inside itself, so the pull can't combine `presets_changed` and `guided_files_changed` without building it twice and still writes the preset refresh out by hand (a third copy of what a preset change refreshes). Take `refresh_widget` out of `refresh_guided_files`, let the change helpers refresh lists only, and build the widget once at the end of each change; every `refresh_guided_files` caller (the Local star, the unstar, the moves) then calls it. Gain: one list of what a preset change refreshes.
 - **#510, one seeded opener in core** (2026-11-11, /simplify of change one-database-type-linux): GTK `db::open` (`meditate-gtk/src/db/mod.rs`) and Android `ui.rs` (~10302) each create the folder, call core's `Database::open`, seed the bells from their own path table and then `seed_all_non_audio`; a mkdir failure is squeezed into `DbError::Decode`. A core `Database::open_seeded(path, bells)` that creates the folder (an `Io` variant) and seeds would remove both copies and the GTK source test `the_app_opens_its_database_with_the_bundled_bells`. Related: #410 (a core create-label that returns the `Label`, also from this /simplify).

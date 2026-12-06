@@ -268,11 +268,7 @@ impl Database {
     /// field plus created_iso so they self-suffice if the corresponding
     /// insert event hasn't arrived yet.
     pub(super) fn recompute_bell_sound(&self, sound_uuid: &str) -> Result<()> {
-        let Some(v) = self.winning_mutate(
-            sound_uuid,
-            [EventKind::BellSoundInsert, EventKind::BellSoundUpdate],
-            EventKind::BellSoundDelete,
-        )? else {
+        let Some(v) = self.winning_mutate(sound_uuid, [EventKind::BellSoundInsert, EventKind::BellSoundUpdate], EventKind::BellSoundDelete)? else {
             self.delete_row("bell_sounds", sound_uuid)?;
             return Ok(());
         };

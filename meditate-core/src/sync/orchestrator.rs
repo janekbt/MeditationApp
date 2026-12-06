@@ -1368,7 +1368,7 @@ mod tests {
         let our_event_lamport = us_db.pending_events().unwrap()
             .iter()
             .find(|(_, e)| e.kind == "session_insert"
-                       && e.device_id == us_db.device_id().unwrap())
+                       && e.device_id == us_db.device_id())
             .map(|(_, e)| e.lamport_ts)
             .unwrap();
         assert!(our_event_lamport > peer_max_lamport,

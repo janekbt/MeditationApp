@@ -52,7 +52,8 @@ row to the `events` table:
 - `event_uuid`: random v4, the idempotency key
 - `lamport_ts`: local Lamport clock at emission time
 - `device_id`: this device's stable v4 uuid (assigned on first
-  open, stored in the `device` table)
+  open, stored in the one-row `device` table, which a trigger keeps
+  at one row; two rows an older build left become one at open)
 - `kind`: string discriminant (`session_insert`, `label_rename`,
   and so on; full catalogue in `EVENTS.md`)
 - `target_id`: the affected row's cross-device identity (uuid for
@@ -247,9 +248,14 @@ The mechanisms in `db/schema.rs`:
   learns a new event kind or changes the columns a kind fills. On
   open, a lower stored value rebuilds every target once. Unknown kinds are
   recorded but not applied until then.
+- **Additive schema objects** (an index, a trigger) are
+  `IF NOT EXISTS` in `schema()` and run on every open; an index they
+  replace goes with `DROP INDEX IF EXISTS` (the previous release
+  creates its own again when it opens the file).
 - **Upgrade tests** start from a frozen schema of an earlier release
   in `db/fixtures/` (`schema_v26_8_5.sql` in `db/mod.rs`,
-  `schema_v26_10_1.sql` through `test_helpers::release_v26_10_1_database`);
+  `schema_v26_10_1.sql` through `test_helpers::release_v26_10_1_database`,
+  `schema_v26_11_1.sql` through `release_v26_11_1_database`);
   add the last release's schema when a change needs it.
 
 ## Decisions in core, mechanisms in shell

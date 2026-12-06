@@ -5,8 +5,6 @@
 //! composes the platform-agnostic seed steps; `seed_bundled_bell_sounds`
 //! seeds core's bell list at the paths each app gives.
 
-use rusqlite::params;
-
 use super::{BellSoundCategory, Phase, Database, DbError, Result};
 
 impl Database {
@@ -54,12 +52,7 @@ impl Database {
         };
         let mut new_rows = 0;
         self.write_if(missing, |_, ()| {
-            for phase in Phase::all() {
-                new_rows += self.conn.execute(
-                    "INSERT OR IGNORE INTO box_breath_phases (phase) VALUES (?1)",
-                    params![phase.as_db_str()],
-                )?;
-            }
+            new_rows = self.insert_box_breath_defaults()?;
             Ok(())
         })?;
         // Inside an open write the rows land with it, or not at all.
@@ -67,6 +60,14 @@ impl Database {
             crate::diag::log("seed.box_breath_phases", &format!("rows={new_rows}"));
         }
         Ok(())
+    }
+
+    /// The four phase rows at their defaults, where missing (also after
+    /// Wipe Local); returns the rows added.
+    pub(super) fn insert_box_breath_defaults(&self) -> Result<usize> {
+        Ok(self.conn
+            .prepare_cached("INSERT OR IGNORE INTO box_breath_phases (phase) VALUES (?1), (?2), (?3), (?4)")?
+            .execute(rusqlite::params_from_iter(Phase::all().iter().map(|p| p.as_db_str())))?)
     }
 
     /// Seed the two default labels ("Meditation", "Box-Breathing")

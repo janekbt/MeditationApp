@@ -222,11 +222,7 @@ impl Database {
     /// (lamport, device_id) mutate event drives the row. Update events
     /// carry every field so they self-suffice on out-of-order delivery.
     pub(super) fn recompute_vibration_pattern(&self, pattern_uuid: &str) -> Result<Option<String>> {
-        let Some(v) = self.winning_mutate(
-            pattern_uuid,
-            [EventKind::VibrationPatternInsert, EventKind::VibrationPatternUpdate],
-            EventKind::VibrationPatternDelete,
-        )? else {
+        let Some(v) = self.winning_mutate(pattern_uuid, [EventKind::VibrationPatternInsert, EventKind::VibrationPatternUpdate], EventKind::VibrationPatternDelete)? else {
             self.delete_row("vibration_patterns", pattern_uuid)?;
             return Ok(None);
         };

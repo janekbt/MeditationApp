@@ -421,44 +421,25 @@ pub fn log_page_from_db(db: &Database, filter: &SessionFilter, limit: u32) -> Re
     Ok((rows, more))
 }
 
+/// The WHERE term for an optional label `?1`. Not `?1 IS NULL OR
+/// label_id = ?1`: that would lose the partial `sessions_label_idx`.
+fn label_clause(label: Option<i64>) -> &'static str {
+    if label.is_some() { "label_id = ?1" } else { "?1 IS NULL" }
+}
+
 /// Rich-filter session query for the log feed: pagination, label
 /// filter, notes-only. Rows are ordered `start_iso DESC` so the
 /// caller's first page is the newest sessions.
 pub fn query_sessions_from_db(db: &Database, filter: &SessionFilter) -> Result<Vec<(i64, Session)>> {
-    let limit_val: i64 = filter.limit.map_or(-1, i64::from);
-    let offset_val: i64 = filter.offset.map_or(0, i64::from);
-
-    // Build the WHERE clause from the filter. `prepare_cached`
-    // dedupes by generated SQL text, so the four possible
-    // (label_id, only_with_notes) combinations each end up with
-    // their own cached statement just like the previous hand-
-    // unrolled branches.
-    let mut sql = format!("SELECT {SESSION_COLUMNS} FROM sessions");
-    let mut clauses: Vec<&'static str> = Vec::new();
-    if filter.label_id.is_some() {
-        clauses.push("label_id = ?");
-    }
-    if filter.only_with_notes {
-        clauses.push("notes IS NOT NULL AND notes != ''");
-    }
-    if !clauses.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&clauses.join(" AND "));
-    }
-    sql.push_str(" ORDER BY start_iso DESC, uuid ASC LIMIT ? OFFSET ?");
-
-    // Param order matches positional `?` placement: optional
-    // label_id first (only when the clause is included), then
-    // limit, then offset.
-    let mut params: Vec<&dyn rusqlite::ToSql> = Vec::new();
-    if let Some(lid) = filter.label_id.as_ref() {
-        params.push(lid);
-    }
-    params.push(&limit_val);
-    params.push(&offset_val);
-
+    let limit: i64 = filter.limit.map_or(-1, i64::from);
+    let offset: i64 = filter.offset.map_or(0, i64::from);
+    let label = label_clause(filter.label_id);
+    let sql = format!(
+        "SELECT {SESSION_COLUMNS} FROM sessions WHERE {label} AND (?2 = 0 OR notes != '')
+         ORDER BY start_iso DESC, uuid ASC LIMIT ?3 OFFSET ?4"
+    );
     let mut s = db.conn.prepare_cached(&sql)?;
-    let rows = s.query_map(rusqlite::params_from_iter(params), session_from_row)?;
+    let rows = s.query_map(params![filter.label_id, filter.only_with_notes, limit, offset], session_from_row)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 pub fn list_sessions_from_db(db: &Database) -> Result<Vec<(i64, Session)>> {
@@ -493,14 +474,6 @@ impl Database {
         Ok(row)
     }
 
-    /// Every `(start_iso, duration_secs)` pair currently in the
-    /// log — the CSV-import dedupe key (see `insert_imported`).
-    pub fn session_start_duration_pairs(
-        &self,
-    ) -> Result<std::collections::HashSet<(String, u32)>> {
-        self.query_rows("SELECT start_iso, duration_secs FROM sessions", [], |row| Ok((row.get(0)?, row.get(1)?)))
-    }
-
     /// Write an import in one transaction, so it lands whole or not at
     /// all. A row whose session is already here (same id, or same start
     /// and duration) or came earlier in `rows` is skipped; a row keeps
@@ -513,8 +486,9 @@ impl Database {
         rows: &[(Session, Option<usize>)],
     ) -> Result<usize> {
         let tx = self.tx()?;
-        let mut ids: std::collections::HashSet<String> = self.query_rows("SELECT uuid FROM sessions", [], |row| row.get(0))?;
-        let mut seen = self.session_start_duration_pairs()?;
+        let stored: Vec<(String, (String, u32))> =
+            self.query_rows("SELECT uuid, start_iso, duration_secs FROM sessions", [], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
+        let (mut ids, mut seen): (std::collections::HashSet<_>, std::collections::HashSet<_>) = stored.into_iter().unzip();
         let mut label_ids: std::collections::HashMap<usize, i64> = std::collections::HashMap::new();
         let mut write = Vec::new();
         for (s, label) in rows {
@@ -593,7 +567,7 @@ impl Database {
     /// same set we cleared locally.
     pub fn delete_all_sessions(&self) -> Result<usize> {
         let tx = self.tx()?;
-        let uuids: Vec<String> = self.conn.prepare("DELETE FROM sessions RETURNING uuid")?
+        let uuids: Vec<String> = self.conn.prepare_cached("DELETE FROM sessions RETURNING uuid")?
             .query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
         for uuid in &uuids {
             self.emit_tombstone(&tx, EventKind::SessionDelete, uuid)?;
@@ -609,13 +583,10 @@ impl Database {
         let change = || {
             let Some(stored) = session_by_id(self, id)? else { return Ok(None) };
             let (label_id, label_uuid) = self.session_label(session.label_id)?;
-            // An edit without the file name keeps the stored one, as a peer
-            // rebuilding the row from this event does.
             let session = Session {
                 label_id,
                 notes: note_or_none(&session.notes).map(str::to_owned),
                 uuid: stored.uuid.clone(),
-                guided_file_name: session.guided_file_name.clone().or_else(|| stored.guided_file_name.clone()),
                 ..session.clone()
             };
             // Unchanged as stored: a fresh event would undo an edit another
@@ -652,11 +623,8 @@ impl Database {
     }
 
     fn list_sessions_filtered(&self, label_filter: Option<i64>) -> Result<Vec<(i64, Session)>> {
-        self.query_rows(
-            &format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE ?1 IS NULL OR label_id = ?1 ORDER BY id"),
-            params![label_filter],
-            session_from_row,
-        )
+        let label = label_clause(label_filter);
+        self.query_rows(&format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE {label} ORDER BY id"), params![label_filter], session_from_row)
     }
 
     /// Recompute the `sessions` row for `session_uuid` from the events
@@ -666,11 +634,7 @@ impl Database {
     /// so they self-suffice if the corresponding insert event hasn't
     /// arrived yet.
     pub(super) fn recompute_session(&self, session_uuid: &str) -> Result<()> {
-        let Some(v) = self.winning_mutate(
-            session_uuid,
-            [EventKind::SessionInsert, EventKind::SessionUpdate],
-            EventKind::SessionDelete,
-        )? else {
+        let Some(v) = self.winning_mutate(session_uuid, [EventKind::SessionInsert, EventKind::SessionUpdate], EventKind::SessionDelete)? else {
             // Tombstoned (or no mutate event yet) → ensure absent.
             self.delete_row("sessions", session_uuid)?;
             return Ok(());
@@ -686,19 +650,19 @@ impl Database {
             let notes = v["notes"].as_str();
             let mode = v["mode"].as_str().unwrap_or("timer");
             let guided_file_uuid = v["guided_file_uuid"].as_str();
-            // An edit from a release before the name existed carries
-            // none: keep the newest name any event gave the session.
-            let guided_file_name: Option<String> = match v["guided_file_name"].as_str() {
-                Some(name) => Some(name.to_string()),
+            // An edit from a release before the name existed carries no
+            // key: the newest event that has one decides (a null clears).
+            let guided_file_name: Option<String> = match v.get("guided_file_name") {
+                Some(name) => name.as_str().map(str::to_string),
                 None => self.conn.prepare_cached(
                     "SELECT json_extract(payload, '$.guided_file_name') FROM events
                      WHERE target_id = ?1 AND kind IN (?2, ?3)
-                       AND json_extract(payload, '$.guided_file_name') IS NOT NULL
+                       AND json_type(payload, '$.guided_file_name') IS NOT NULL
                      ORDER BY lamport_ts DESC, device_id DESC LIMIT 1",
                 )?.query_row(
                     params![session_uuid, EventKind::SessionInsert.as_db_str(), EventKind::SessionUpdate.as_db_str()],
                     |row| row.get(0),
-                ).optional()?,
+                ).optional()?.flatten(),
             };
 
             // UPSERT — first time materialising creates the row, later
@@ -752,16 +716,36 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_without_a_file_name_keeps_it_here_as_on_a_peer() {
+    fn a_cleared_file_name_stays_cleared_on_every_device() {
         let db = Database::open_in_memory().unwrap();
         let id = db.insert_session(&guided_named("Body Scan")).unwrap();
         let (_, stored) = list_sessions_from_db(&db).unwrap().remove(0);
-        db.update_session(id, &Session { notes: Some("calm".into()), guided_file_name: None, ..stored }).unwrap();
+        db.update_session(id, &Session { guided_file_name: None, ..stored }).unwrap();
         let peer = Database::open_in_memory().unwrap();
         exchange(&db, &peer);
         for db in [&db, &peer] {
-            assert_eq!(list_sessions_from_db(db).unwrap()[0].1.guided_file_name.as_deref(), Some("Body Scan"));
+            assert_eq!(list_sessions_from_db(db).unwrap()[0].1.guided_file_name, None);
         }
+    }
+
+    #[test]
+    fn an_older_apps_edit_after_a_clear_keeps_it_cleared() {
+        let db = Database::open_in_memory().unwrap();
+        let payload = |notes: Option<&str>| serde_json::json!({
+            "uuid": SESSION_X, "start_iso": "2026-10-12T07:00:00", "duration_secs": 600,
+            "label_uuid": null, "notes": notes, "mode": "guided", "guided_file_uuid": null,
+        });
+        let mut named = payload(None);
+        named["guided_file_name"] = "Body Scan".into();
+        let mut cleared = payload(None);
+        cleared["guided_file_name"] = serde_json::Value::Null;
+        db.apply_event(&synth_event("session_insert", SESSION_X, 1, DEVICE_A, named)).unwrap();
+        db.apply_event(&synth_event("session_update", SESSION_X, 2, DEVICE_A, cleared)).unwrap();
+        // A device on 26.10.1 edits the note; it knows no name.
+        db.apply_event(&synth_event("session_update", SESSION_X, 3, DEVICE_B, payload(Some("calm")))).unwrap();
+        let rows = list_sessions_from_db(&db).unwrap();
+        assert_eq!(rows[0].1.notes.as_deref(), Some("calm"));
+        assert_eq!(rows[0].1.guided_file_name, None);
     }
 
     #[test]
@@ -1353,7 +1337,7 @@ mod tests {
     #[test]
     fn session_insert_event_carries_this_devices_id() {
         let db = Database::open_in_memory().unwrap();
-        let device_id = db.device_id().unwrap();
+        let device_id = db.device_id().to_string();
         db.insert_session(&Session {
             start_iso: "2026-04-30T10:00:00".to_string(),
             duration_secs: 600,

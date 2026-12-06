@@ -8,7 +8,7 @@ use rusqlite::{params, OptionalExtension};
 
 use super::{
     conflict_suffixed_name, is_unique_constraint_error, strip_conflict_suffix,
-    target_id_is_well_formed_for, Phase, Database, DbError, Result,
+    target_id_is_well_formed_for, Database, DbError, Result,
     CACHE_SCHEMA_VERSION, CACHE_SCHEMA_VERSION_KEY,
 };
 
@@ -265,6 +265,15 @@ fn dispatchable(kind: &str, target_id: &str) -> Option<EntityKind> {
     EventKind::from_db_str(kind).map(EventKind::entity)
 }
 
+/// The payload of a target's newest mutate event (`?2`, `?3`), unless a
+/// delete (`?4`) is as new or newer: a tie goes to the delete
+/// (`winning_mutate`). The delete is checked once, for the newest only.
+const LATEST_MUTATE: &str = "SELECT payload FROM (
+         SELECT payload, lamport_ts FROM events WHERE target_id = ?1 AND kind IN (?2, ?3)
+         ORDER BY lamport_ts DESC, device_id DESC LIMIT 1
+     ) AS m
+     WHERE NOT EXISTS (SELECT 1 FROM events WHERE target_id = ?1 AND kind = ?4 AND lamport_ts >= m.lamport_ts)";
+
 impl Database {
     /// Rebuild what an older build applied: the targets of every event
     /// above the last one this build applied. An older version stores
@@ -290,7 +299,7 @@ impl Database {
         let tx = self.tx()?;
         // Each target once, skipping what applying the event skipped.
         let touched: std::collections::HashSet<(EntityKind, String)> = self.conn
-            .prepare("SELECT DISTINCT kind, target_id FROM events WHERE id > ?1")?
+            .prepare_cached("SELECT DISTINCT kind, target_id FROM events WHERE id > ?1")?
             .query_map(params![marker], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
@@ -439,9 +448,8 @@ impl Database {
     /// authoritative state is the empty remote — drop my local copy."
     ///
     /// All DELETEs run inside one transaction so the wipe is atomic.
-    /// box_breath_phases re-seeds inline to its 4 default rows —
-    /// Box-Breath mode requires those rows to render, and the seed
-    /// is gate-less so it's safe to call directly.
+    /// box_breath_phases goes back to its 4 default rows: Box-Breath
+    /// mode needs them to render.
     pub(crate) fn wipe_local_event_log(&self) -> Result<()> {
         let tx = self.tx()?;
         // The trackers and failed uploads go with the log they describe.
@@ -462,12 +470,7 @@ impl Database {
         tx.execute("DELETE FROM guided_files", [])?;
         tx.execute("DELETE FROM vibration_patterns WHERE is_bundled = 0", [])?;
         tx.execute("DELETE FROM box_breath_phases", [])?;
-        for phase in Phase::all() {
-            tx.execute(
-                "INSERT OR IGNORE INTO box_breath_phases (phase) VALUES (?1)",
-                params![phase.as_db_str()],
-            )?;
-        }
+        self.insert_box_breath_defaults()?;
         // Reset the Lamport clock. A value of N means "observed N
         // prior events"; with the log gone, that justification is
         // gone too. A subsequent pull from a peer advances the clock
@@ -479,26 +482,16 @@ impl Database {
     }
 
     /// Flip the `synced` flag on every event with one of the given local
-    /// rowids so they drop out of `pending_events`. Used by the bulk-
-    /// push path: after one PUT covers all pending events, a single
-    /// transaction flips the synced flag on every contained event_id.
-    /// Marking N rows one-at-a-time would fire N autocommit fsyncs;
-    /// batching them folds into the WAL's usual one-fsync-per-commit.
-    /// Unknown ids are silently no-ops (SQLite's UPDATE-on-no-match
-    /// behaviour) so a stale id from a partial sync doesn't escalate.
-    /// Empty input is a no-op.
+    /// rowids so they drop out of `pending_events`: after one PUT covers
+    /// all pending events, one statement marks them. Unknown ids are
+    /// no-ops, so a stale id from a partial sync doesn't escalate.
     pub fn mark_events_synced(&self, ids: &[i64]) -> Result<()> {
         if ids.is_empty() { return Ok(()); }
+        let ids = format!("[{}]", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
         let tx = self.tx()?;
-        {
-            let mut stmt = tx.prepare(
-                "UPDATE events SET synced = 1 WHERE id = ?1")?;
-            for id in ids {
-                stmt.execute(params![id])?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
+        tx.prepare_cached("UPDATE events SET synced = 1 WHERE id IN (SELECT value FROM json_each(?1))")?
+            .execute(params![ids])?;
+        tx.commit()
     }
 
     /// Emit a locally-authored event: bumps the Lamport clock, mints a
@@ -537,10 +530,10 @@ impl Database {
     ) -> Result<()> {
         // Witness only — same underlying connection as self.conn.
         let _ = tx;
-        let device_id = self.device_id()?;
+        let device_id = self.device_id().to_string();
         let lamport_ts = self.bump_lamport_clock()?;
         let event = Event {
-            event_uuid: uuid::Uuid::new_v4().to_string(),
+            event_uuid: super::mint_uuid(),
             lamport_ts,
             device_id,
             kind: kind.as_db_str().to_string(),
@@ -698,52 +691,17 @@ impl Database {
     pub(super) fn winning_mutate(
         &self,
         target_id: &str,
-        mutate_kinds: [EventKind; 2],
-        delete_kind: EventKind,
+        [insert, update]: [EventKind; 2],
+        delete: EventKind,
     ) -> Result<Option<serde_json::Value>> {
-        // `prepare_cached`: replay_events fires this helper once per
-        // event during recovery (~30k events on a wipe-and-pull),
-        // each call running the same two SQL strings. Caching the
-        // prepared statements turns 60k parse-and-plan cycles into
-        // 2 — dominates the eMMC budget on the Librem 5.
-        let mut delete_stmt = self.conn.prepare_cached(
-            "SELECT MAX(lamport_ts) FROM events
-             WHERE target_id = ?1 AND kind = ?2",
-        )?;
-        let delete_ts: Option<i64> = delete_stmt.query_row(
-            params![target_id, delete_kind.as_db_str()],
-            |row| row.get::<_, Option<i64>>(0),
-        )?;
-        let mut mutate_stmt = self.conn.prepare_cached(
-            "SELECT lamport_ts, payload FROM events
-             WHERE target_id = ?1
-               AND kind IN (?2, ?3)
-             ORDER BY lamport_ts DESC, device_id DESC
-             LIMIT 1",
-        )?;
-        let mutate: Option<(i64, String)> = mutate_stmt
-            .query_row(
-                params![
-                    target_id,
-                    mutate_kinds[0].as_db_str(),
-                    mutate_kinds[1].as_db_str(),
-                ],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-            )
+        // Cached: replay runs this once per event (~30k on a wipe-and-pull).
+        let payload: Option<String> = self.conn
+            .prepare_cached(LATEST_MUTATE)?
+            .query_row(params![target_id, insert.as_db_str(), update.as_db_str(), delete.as_db_str()], |row| row.get(0))
             .optional()?;
-        let row_should_exist = match (mutate.as_ref(), delete_ts) {
-            (Some(_), None) => true,
-            (None, _) => false,
-            (Some((m_ts, _)), Some(d_ts)) => *m_ts > d_ts,
-        };
-        if let Some((_, payload)) = mutate.filter(|_| row_should_exist) {
-            let v: serde_json::Value = serde_json::from_str(&payload)
-                .map_err(|e| DbError::Decode(
-                    format!("event payload not valid JSON: {e}")))?;
-            Ok(Some(v))
-        } else {
-            Ok(None)
-        }
+        payload
+            .map(|p| serde_json::from_str(&p).map_err(|e| DbError::Decode(format!("event payload not valid JSON: {e}"))))
+            .transpose()
     }
 
     /// Apply a batch of events to the materialized cache. Events are
@@ -1082,6 +1040,36 @@ mod tests {
     }
 
     #[test]
+    fn the_winner_of_a_target_is_found_without_sorting() {
+        let db = Database::open_in_memory().unwrap();
+        let plan: Vec<String> = db
+            .query_rows(&format!("EXPLAIN QUERY PLAN {LATEST_MUTATE}"), params!["t", "a", "b", "c"], |r| r.get(3))
+            .unwrap();
+        assert!(!plan.iter().any(|step| step.contains("TEMP B-TREE")), "{plan:?}");
+        assert!(
+            plan.iter().filter(|step| step.contains("events")).all(|step| step.contains("SEARCH events USING INDEX events_target_ts_idx (target_id=?")),
+            "{plan:?}",
+        );
+        // The delete check reads only the events at the winner's clock or later.
+        assert!(plan.iter().any(|step| step.contains("(target_id=? AND lamport_ts>?)")), "{plan:?}");
+    }
+
+    #[test]
+    fn a_delete_with_the_same_clock_as_an_edit_wins() {
+        // Either order, and the edit from the larger device id.
+        for events in [
+            [synth_label_delete("l-1", 5, DEVICE_A), synth_label_insert("l-1", 5, DEVICE_B, "Zen")],
+            [synth_label_insert("l-1", 5, DEVICE_B, "Zen"), synth_label_delete("l-1", 5, DEVICE_A)],
+        ] {
+            let db = Database::open_in_memory().unwrap();
+            for event in &events {
+                db.apply_event(event).unwrap();
+            }
+            assert!(crate::db::list_labels_from_db(&db).unwrap().is_empty());
+        }
+    }
+
+    #[test]
     fn mark_events_synced_marks_a_single_id() {
         let db = Database::open_in_memory().unwrap();
         let id_a = db.append_event(&sample_event(1)).unwrap();
@@ -1385,11 +1373,11 @@ mod tests {
         // would create a new identity for the same physical device,
         // confusing peers' replay.
         let db = Database::open_in_memory().unwrap();
-        let device_before = db.device_id().unwrap();
+        let device_before = db.device_id().to_string();
 
         db.wipe_local_event_log().unwrap();
 
-        assert_eq!(db.device_id().unwrap(), device_before,
+        assert_eq!(db.device_id(), device_before,
             "device_id must survive wipe — it's this device's identity");
     }
 
@@ -1781,7 +1769,7 @@ mod tests {
         // lamport. The next local edit must still order after them,
         // or it loses to our own stale edit on every device.
         let db = Database::open_in_memory().unwrap();
-        let our_device_id = db.device_id().unwrap();
+        let our_device_id = db.device_id().to_string();
         let our_event = synth_session_insert(
             SESSION_X, 999, &our_device_id,
             "_", 1, None, None, SessionMode::Timer,
@@ -1858,7 +1846,7 @@ mod tests {
         }).unwrap();
         let local_event = db.pending_events().unwrap()
             .into_iter()
-            .find(|(_, e)| e.kind == "session_insert" && e.device_id == db.device_id().unwrap())
+            .find(|(_, e)| e.kind == "session_insert" && e.device_id == db.device_id())
             .map(|(_, e)| e)
             .expect("local session_insert must be in pending events");
         assert!(local_event.lamport_ts > 20,

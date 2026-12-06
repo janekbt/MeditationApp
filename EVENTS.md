@@ -182,8 +182,10 @@ field with the new value. There is no "patch" semantics.
   `null`. The Log shows the library name when `guided_file_uuid`
   resolves, otherwise this. Optional: older writers omit it.
   The one exception to full overwrite: when the winning event has no
-  name, the newest event of the session that has one supplies it, so
-  an older peer's edit doesn't erase it.
+  `guided_file_name` key (a release before file names), the newest
+  event of the session that has the key supplies it, so an older
+  peer's edit doesn't erase it. A `null` clears the name (26.11.0 and
+  26.11.1 read it as missing and keep their old name).
 
 ### `session_delete`
 

@@ -17,8 +17,8 @@ fn main() {
     let phone = Database::open_in_memory().expect("open phone db");
     let laptop = Database::open_in_memory().expect("open laptop db");
 
-    println!("Phone  device_id: {}", phone.device_id().unwrap());
-    println!("Laptop device_id: {}\n", laptop.device_id().unwrap());
+    println!("Phone  device_id: {}", phone.device_id());
+    println!("Laptop device_id: {}\n", laptop.device_id());
 
     // ── Round 1: each device authors independently ──────────────────────
     println!("--- Round 1: each device authors independently ---");
@@ -277,7 +277,7 @@ fn main() {
     let (saved_device_id, saved_lamport, saved_session_uuid, saved_event_uuid);
     {
         let db = Database::open(&path).unwrap();
-        saved_device_id = db.device_id().unwrap();
+        saved_device_id = db.device_id().to_string();
         db.insert_label("Persistent").unwrap();
         db.insert_session(&Session {
             start_iso: "2026-05-02T09:00:00".into(),
@@ -302,12 +302,12 @@ fn main() {
 
     let db = Database::open(&path).unwrap();
     println!("Post-reopen: device_id={}, lamport={}, sessions={}, pending_events={}",
-        &db.device_id().unwrap()[..8],
+        &db.device_id()[..8],
         db.lamport_clock().unwrap(),
         meditate_core::db::list_sessions_from_db(&db).unwrap().len(),
         db.pending_events().unwrap().len(),
     );
-    assert_eq!(db.device_id().unwrap(), saved_device_id,
+    assert_eq!(db.device_id(), saved_device_id,
         "device_id must persist across reopens");
     assert_eq!(db.lamport_clock().unwrap(), saved_lamport,
         "lamport clock must persist across reopens");

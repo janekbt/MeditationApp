@@ -154,6 +154,8 @@ pub struct Database {
     /// A nested write's undo failed, so its writes may still be there:
     /// the outer write must not commit.
     broken: std::cell::Cell<bool>,
+    /// This database's device id, read once at open (`device_id`).
+    device_id: String,
 }
 
 impl std::fmt::Debug for Database {
@@ -184,7 +186,7 @@ impl Tx<'_> {
             // Drop undoes all of it.
             return Err(aborted("a part of this write could not be undone"));
         }
-        self.db.conn.execute_batch(if self.outer { "COMMIT" } else { "RELEASE w" })?;
+        self.db.run(if self.outer { "COMMIT" } else { "RELEASE w" })?;
         self.committed = true;
         if self.outer {
             let changed = self.db.changed.take();
@@ -206,8 +208,8 @@ impl Drop for Tx<'_> {
         // Drop can't return it; the write's own error already went up.
         // Back in autocommit, SQLite undid it all itself (disk full).
         if !self.db.conn.is_autocommit() {
-            let undo = if self.outer { "ROLLBACK" } else { "ROLLBACK TO w; RELEASE w" };
-            if let Err(e) = self.db.conn.execute_batch(undo) {
+            let undo = if self.outer { self.db.run("ROLLBACK") } else { self.db.run("ROLLBACK TO w").and_then(|()| self.db.run("RELEASE w")) };
+            if let Err(e) = undo {
                 crate::diag::log("db.tx", &format!("undo failed: {e}"));
                 self.db.broken.set(!self.outer);
             }
@@ -387,7 +389,8 @@ impl Database {
         // Log queries. rusqlite's 16 is too small; 128 fits them with
         // headroom at negligible memory.
         conn.set_prepared_statement_cache_capacity(128);
-        let db = Self { conn, local_changes: LocalChanges::default(), changed: std::cell::Cell::default(), committed: std::cell::Cell::default(), depth: std::cell::Cell::new(0), broken: std::cell::Cell::new(false) };
+        let device_id = device::seed_device(&conn)?;
+        let db = Self { device_id, conn, local_changes: LocalChanges::default(), changed: std::cell::Cell::default(), committed: std::cell::Cell::default(), depth: std::cell::Cell::new(0), broken: std::cell::Cell::new(false) };
         db.rebuild_events_from_older_builds()?;
         db.rename_unrebuilt_kansho()?;
         // A move that fails waits for the next open; the data stays.
@@ -442,16 +445,21 @@ impl Database {
             // Left open by an undo that failed (its write already said
             // so); nesting in it would lose every later write.
             crate::diag::log("db.tx", "ending a transaction no write owns");
-            self.conn.execute_batch("ROLLBACK")?;
+            self.run("ROLLBACK")?;
         }
         if !outer && self.conn.is_autocommit() {
             // SQLite undid the write this one is part of (disk full);
             // a savepoint now would commit on its own.
             return Err(aborted("the write this belongs to was undone"));
         }
-        self.conn.execute_batch(if outer { "BEGIN IMMEDIATE" } else { "SAVEPOINT w" })?;
+        self.run(if outer { "BEGIN IMMEDIATE" } else { "SAVEPOINT w" })?;
         self.depth.set(self.depth.get() + 1);
         Ok(Tx { db: self, outer, changed_before: self.changed.get(), committed: false })
+    }
+
+    /// Run one statement without parameters, parsed once per connection.
+    fn run(&self, sql: &str) -> rusqlite::Result<()> {
+        self.conn.prepare_cached(sql)?.execute([]).map(drop)
     }
 
     /// No write is open on this connection.
@@ -530,9 +538,9 @@ impl Database {
         if !self.conn.is_autocommit() {
             return read();
         }
-        self.conn.execute_batch("BEGIN DEFERRED")?;
+        self.run("BEGIN DEFERRED")?;
         let value = read();
-        let ended = self.conn.execute_batch("COMMIT").or_else(|_| self.conn.execute_batch("ROLLBACK"));
+        let ended = self.run("COMMIT").or_else(|_| self.run("ROLLBACK"));
         let value = value?;
         ended?;
         Ok(value)
@@ -949,6 +957,17 @@ mod tests {
     }
 
     #[test]
+    fn a_database_from_the_last_release_gets_the_new_index_and_the_trigger() {
+        let db = test_helpers::release_v26_11_1_database("");
+        let objects: Vec<String> = db
+            .query_rows("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger')", [], |r| r.get(0))
+            .unwrap();
+        assert!(objects.iter().any(|o| o == "events_target_ts_idx"), "{objects:?}");
+        assert!(objects.iter().any(|o| o == "device_single_row"), "{objects:?}");
+        assert!(!objects.iter().any(|o| o == "events_target_idx"), "{objects:?}");
+    }
+
+    #[test]
     fn the_release_can_still_open_an_upgraded_database() {
         // Going back to the F-Droid release must keep working: the
         // version stamp stays, and the release's writes (which don't
@@ -1307,6 +1326,34 @@ mod tests {
         db.set_setting("k", "v").unwrap();
         assert!(db.conn.is_autocommit(), "the write committed");
         assert_eq!(kv(&db, "k").as_deref(), Some("v"));
+    }
+
+    #[test]
+    fn two_device_rows_fold_at_the_next_open_when_a_sync_holds_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two_rows.db");
+        let id = Database::open(&path).unwrap().device_id().to_string();
+        // A second row as an older build could leave it, past the trigger.
+        let older = Connection::open(&path).unwrap();
+        let trigger: String =
+            older.query_row("SELECT sql FROM sqlite_master WHERE name = 'device_single_row'", [], |r| r.get(0)).unwrap();
+        older.execute_batch("DROP TRIGGER device_single_row;
+             INSERT INTO device (device_id, lamport_clock) VALUES ('zzz', 7);").unwrap();
+        older.execute_batch(&trigger).unwrap();
+        drop(older);
+        let sync = hold_write(&path);
+        let db = Database::open_waiting(&path, Duration::ZERO).expect("opens while a sync writes");
+        assert_eq!(db.device_id(), id);
+        assert_eq!(db.query_one("SELECT COUNT(*) FROM device", [], |r| r.get::<_, i64>(0)).unwrap(), Some(2));
+        assert_eq!(db.lamport_clock().unwrap(), 7);
+        drop(sync);
+        // Still two rows: the next stamp is past the larger clock.
+        assert_eq!(db.bump_lamport_clock().unwrap(), 8);
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        let rows: Vec<(String, i64)> =
+            db.query_rows("SELECT device_id, lamport_clock FROM device", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(rows, vec![(id, 8)]);
     }
 
     #[test]

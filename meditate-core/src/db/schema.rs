@@ -237,6 +237,10 @@ pub(super) fn schema() -> String {
         device_id     TEXT PRIMARY KEY,
         lamport_clock INTEGER NOT NULL DEFAULT 0
     );
+    -- The one row, held by a trigger: a CHECK would need a table rebuild.
+    CREATE TRIGGER IF NOT EXISTS device_single_row BEFORE INSERT ON device
+        WHEN EXISTS (SELECT 1 FROM device)
+        BEGIN SELECT RAISE(ABORT, 'one device row'); END;
     -- Append-only event log for Nextcloud sync. Every row is a
     -- self-contained description of a state-changing operation. Reads
     -- (replay, push) sort by `lamport_ts` for causal ordering;
@@ -267,11 +271,12 @@ pub(super) fn schema() -> String {
     -- write amplification on every event append.
     CREATE INDEX IF NOT EXISTS events_pending_idx
         ON events(synced) WHERE synced = 0;
-    -- Index on `target_id` makes the apply_event recompute query
-    -- (all events touching one uuid/key) fast even when the log has
-    -- thousands of entries.
-    CREATE INDEX IF NOT EXISTS events_target_idx
-        ON events(target_id);
+    -- The events of one uuid/key in winner order: the recompute's
+    -- newest event is one index seek. Replaces `events_target_idx`,
+    -- which the last release creates again when it opens the file.
+    CREATE INDEX IF NOT EXISTS events_target_ts_idx
+        ON events(target_id, lamport_ts, device_id);
+    DROP INDEX IF EXISTS events_target_idx;
     -- Sync-loop bookkeeping: server URL, last-pull cursor, last
     -- successful sync timestamp, etc. Separate namespace from `settings`
     -- so user-facing prefs and sync internals don't share a key space.

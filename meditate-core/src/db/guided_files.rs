@@ -200,11 +200,7 @@ impl Database {
     /// (name, file_path, duration, is_starred, both timestamps) so they
     /// self-suffice on out-of-order delivery.
     pub(super) fn recompute_guided_file(&self, file_uuid: &str) -> Result<Option<String>> {
-        let Some(v) = self.winning_mutate(
-            file_uuid,
-            [EventKind::GuidedFileInsert, EventKind::GuidedFileUpdate],
-            EventKind::GuidedFileDelete,
-        )? else {
+        let Some(v) = self.winning_mutate(file_uuid, [EventKind::GuidedFileInsert, EventKind::GuidedFileUpdate], EventKind::GuidedFileDelete)? else {
             self.delete_row("guided_files", file_uuid)?;
             return Ok(None);
         };

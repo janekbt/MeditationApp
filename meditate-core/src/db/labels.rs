@@ -309,11 +309,7 @@ impl Database {
     /// Same precedence rules as sessions: tombstone wins on tie/precedence,
     /// else the highest-(lamport, device_id) mutate event drives the name.
     pub(super) fn recompute_label(&self, label_uuid: &str) -> Result<Option<String>> {
-        let Some(v) = self.winning_mutate(
-            label_uuid,
-            [EventKind::LabelInsert, EventKind::LabelRename],
-            EventKind::LabelDelete,
-        )? else {
+        let Some(v) = self.winning_mutate(label_uuid, [EventKind::LabelInsert, EventKind::LabelRename], EventKind::LabelDelete)? else {
             // Tombstoned. `ON DELETE SET NULL` on the FK clears
             // label_id on any cached sessions that referenced this row.
             self.delete_row("labels", label_uuid)?;

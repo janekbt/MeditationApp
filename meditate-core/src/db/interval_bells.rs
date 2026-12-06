@@ -178,11 +178,7 @@ impl Database {
     /// mutable field plus created_iso so they're self-sufficient if
     /// the corresponding insert event hasn't arrived yet.
     pub(super) fn recompute_interval_bell(&self, bell_uuid: &str) -> Result<()> {
-        let Some(v) = self.winning_mutate(
-            bell_uuid,
-            [EventKind::IntervalBellInsert, EventKind::IntervalBellUpdate],
-            EventKind::IntervalBellDelete,
-        )? else {
+        let Some(v) = self.winning_mutate(bell_uuid, [EventKind::IntervalBellInsert, EventKind::IntervalBellUpdate], EventKind::IntervalBellDelete)? else {
             self.delete_row("interval_bells", bell_uuid)?;
             return Ok(());
         };
