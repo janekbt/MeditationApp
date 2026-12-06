@@ -280,6 +280,11 @@ fn build_section(unix_secs: i64, caption: &str, feed: &gtk::Box) -> gtk::Box {
     cards_box
 }
 
+/// The Log a card's widget is shown in.
+fn log_of(widget: &impl IsA<gtk::Widget>) -> Option<crate::log::LogView> {
+    Some(widget.root().and_downcast::<crate::window::MeditateWindow>()?.log_view())
+}
+
 /// One session card. Uses bare Gtk widgets (not AdwActionRow) so we can
 /// render a colored left stripe + hero duration + label chip + quoted
 /// note in a single, cheap widget tree — critical for 2000+ session logs.
@@ -415,10 +420,8 @@ fn build_card(
         .build();
     let session_id = session.id;
     delete_btn.connect_clicked(move |btn| {
-        if let Some(win) = btn.root()
-            .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
-        {
-            win.imp().log_view.imp().on_delete_clicked(session_id);
+        if let Some(log) = log_of(btn) {
+            log.imp().on_delete_clicked(session_id);
         }
     });
 
@@ -439,8 +442,8 @@ fn build_card(
     click.connect_released(clone!(
         #[weak] card,
         move |_, _, _, _| {
-            if let Some(win) = card.root().and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok()) {
-                win.imp().log_view.imp().show_edit_dialog(session_id);
+            if let Some(log) = log_of(&card) {
+                log.imp().show_edit_dialog(session_id);
             }
         }
     ));
@@ -452,10 +455,8 @@ fn build_card(
         #[weak] card,
         #[upgrade_or] glib::Propagation::Proceed,
         move |_, keyval, _, _| {
-            let Some(win) = card.root()
-                .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
-            else { return glib::Propagation::Proceed; };
-            let imp = win.imp().log_view.imp();
+            let Some(log) = log_of(&card) else { return glib::Propagation::Proceed; };
+            let imp = log.imp();
             match keyval {
                 gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter | gtk::gdk::Key::space => {
                     imp.show_edit_dialog(session_id);
@@ -805,42 +806,8 @@ impl LogView {
         if let Some(s) = session {
             note_buffer.set_text(s.note.as_deref().unwrap_or(""));
         }
-        let note_view = gtk::TextView::builder()
-            .buffer(&note_buffer)
-            .wrap_mode(gtk::WrapMode::WordChar)
-            .top_margin(8)
-            .bottom_margin(8)
-            .left_margin(12)
-            .right_margin(12)
-            .build();
-        let note_scroll = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            // Fixed taller starting size — GtkTextView reports a small
-            // natural height (one line-ish) when empty, so
-            // propagate_natural_height wasn't actually letting it grow.
-            // Just force the height via height_request.
-            .height_request(240)
-            .child(&note_view)
-            .css_classes(["log-note-editor"])
-            .build();
-        let note_caption = gtk::Label::builder()
-            .label(gettext("Note (optional)"))
-            .halign(gtk::Align::Start)
-            .margin_start(12)
-            .css_classes(["caption", "dimmed"])
-            .build();
-        // Programmatically associate the caption with the text view so
-        // screen readers announce "Note (optional) text entry" when the
-        // user tabs into the editor.
-        note_view.update_relation(&[gtk::accessible::Relation::LabelledBy(
-            &[note_caption.upcast_ref::<gtk::Accessible>()],
-        )]);
-        let note_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(6)
-            .build();
-        note_box.append(&note_caption);
-        note_box.append(&note_scroll);
+        let (note_box, note_view) = crate::window::note_editor(240);
+        note_view.set_buffer(Some(&note_buffer));
 
         // ── Assemble dialog ────────────────────────────────────────────
         let duration_group = adw::PreferencesGroup::builder()
@@ -1062,11 +1029,7 @@ impl LogView {
 
 impl LogView {
     pub(crate) fn get_app(&self) -> Option<crate::application::MeditateApplication> {
-        self.obj()
-            .root()
-            .and_then(|r| r.downcast::<gtk::Window>().ok())
-            .and_then(|w| w.application())
-            .and_then(|a| a.downcast::<crate::application::MeditateApplication>().ok())
+        crate::application::MeditateApplication::of(&*self.obj())
     }
 }
 

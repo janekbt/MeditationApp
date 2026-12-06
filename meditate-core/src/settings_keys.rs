@@ -336,6 +336,17 @@ pub fn bluetooth_wake_lead_in(db: &Database) -> Option<u32> {
     bluetooth_wake_lead_in_from_db(db).then(|| bluetooth_wake_lead_in_ms_from_db(db))
 }
 
+/// Switch the lead-in on or off.
+pub fn write_bluetooth_wake_lead_in(db: &Database, on: bool) -> crate::db::Result<()> {
+    db.set_setting(BLUETOOTH_WAKE_LEAD_IN_KEY, format_bool(on))
+}
+
+/// Store the lead-in's length as typed or stepped, in seconds
+/// (`lead_in_ms` clamps and rounds it).
+pub fn write_bluetooth_wake_lead_in_secs(db: &Database, secs: f64) -> crate::db::Result<()> {
+    db.set_setting(BLUETOOTH_WAKE_LEAD_IN_MS_KEY, &lead_in_ms(secs).to_string())
+}
+
 /// Void-Controls (Android, Experimental, #17): turning the phone over
 /// pauses and resumes, shaking it saves. Off until set.
 pub const VOID_CONTROLS_KEY: &str = "void_controls";
@@ -419,9 +430,15 @@ mod tests {
         assert!(!bluetooth_wake_lead_in_from_db(&db));
         assert_eq!(bluetooth_wake_lead_in_ms_from_db(&db), 100);
         assert_eq!(bluetooth_wake_lead_in(&db), None, "what a bell plays: nothing while off");
-        db.set_setting("bluetooth_wake_lead_in", "true").unwrap();
+        write_bluetooth_wake_lead_in(&db, true).unwrap();
+        assert_eq!(db.get_setting("bluetooth_wake_lead_in", "").unwrap(), "true");
         assert!(bluetooth_wake_lead_in_from_db(&db));
         assert_eq!(bluetooth_wake_lead_in(&db), Some(100));
+        // Both apps write the length as typed or stepped, in seconds.
+        write_bluetooth_wake_lead_in_secs(&db, 1.235).unwrap();
+        assert_eq!(db.get_setting("bluetooth_wake_lead_in_ms", "").unwrap(), "1240");
+        write_bluetooth_wake_lead_in_secs(&db, 7.0).unwrap();
+        assert_eq!(db.get_setting("bluetooth_wake_lead_in_ms", "").unwrap(), "5000");
         assert_eq!(lead_in_ms(1.234), 1230);
         assert_eq!(lead_in_ms(1.235), 1240);
         assert_eq!(lead_in_ms(0.05), 100);

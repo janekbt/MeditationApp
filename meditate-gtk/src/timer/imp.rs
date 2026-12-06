@@ -1388,6 +1388,7 @@ impl TimerView {
         let n = gtk::gio::Notification::new(&gettext("Meditation Complete"));
         n.set_body(Some(&gettext("Session: {duration}").replace("{duration}", &format_time(Duration::from_secs(planned_secs)))));
         app.send_notification(Some("timer-done"), &n);
+        super::COMPLETE_SENT.set(true);
     }
 
     /// The meditation seconds to record now (core's `saved_secs`): what
@@ -2488,11 +2489,7 @@ impl TimerView {
     }
 
     fn get_app(&self) -> Option<crate::application::MeditateApplication> {
-        self.obj()
-            .root()
-            .and_then(|r| r.downcast::<gtk::Window>().ok())
-            .and_then(|w| w.application())
-            .and_then(|a| a.downcast::<crate::application::MeditateApplication>().ok())
+        crate::application::MeditateApplication::of(&*self.obj())
     }
 
     pub fn current_display_secs(&self) -> u64 {

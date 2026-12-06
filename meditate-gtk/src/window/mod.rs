@@ -3,6 +3,8 @@ pub(crate) use imp::failure_reason_text;
 
 use glib::prelude::IsA;
 use gtk::{gio, glib};
+use gtk::glib::subclass::prelude::ObjectSubclassIsExt;
+use crate::i18n::gettext;
 
 glib::wrapper! {
     pub struct MeditateWindow(ObjectSubclass<imp::MeditateWindow>)
@@ -23,7 +25,6 @@ impl MeditateWindow {
     /// visible page's, else the main page's.
     pub fn overlay_in_view(&self) -> adw::ToastOverlay {
         use adw::prelude::*;
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         let dialogs = self.dialogs();
         let from_dialog = (0..dialogs.n_items()).rev()
             .filter_map(|i| dialogs.item(i).and_downcast::<gtk::Widget>())
@@ -34,7 +35,6 @@ impl MeditateWindow {
     }
 
     pub fn dismiss_toasts(&self) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         self.imp().toast_overlay.dismiss_all();
     }
 
@@ -45,7 +45,6 @@ impl MeditateWindow {
     /// any add / toggle inside the library so the timer's count
     /// subtitle stays in sync without the user having to leave + return.
     pub fn push_bells_page(&self, app: &crate::application::MeditateApplication) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         // A second tap during the push: the page is already there.
         if self.imp().nav_view.find_page("interval-bells").is_some() {
             return;
@@ -63,13 +62,15 @@ impl MeditateWindow {
 
     /// Push one of the timer's settings pages (Session, Bells).
     pub fn push_page(&self, page: &adw::NavigationPage) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         self.imp().nav_view.push(page);
     }
 
     pub fn timer_view(&self) -> crate::timer::TimerView {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         self.imp().timer_view.get()
+    }
+
+    pub fn log_view(&self) -> crate::log::LogView {
+        self.imp().log_view.get()
     }
 
     /// Push the bell-sound chooser onto the navigation view.
@@ -85,7 +86,6 @@ impl MeditateWindow {
         volume: meditate_core::bell_volume::BellVolume,
         on_selected: impl Fn(String) + 'static,
     ) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         clear_focus_before_push(self);
         crate::sounds::push_sounds_chooser(
             &self.imp().nav_view,
@@ -107,7 +107,6 @@ impl MeditateWindow {
         current_uuid: Option<String>,
         on_selected: impl Fn(String) + 'static,
     ) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         clear_focus_before_push(self);
         crate::vibrations::push_vibrations_chooser(
             &self.imp().nav_view,
@@ -128,7 +127,6 @@ impl MeditateWindow {
         current_label_id: Option<i64>,
         on_selected: impl Fn(crate::db::Label) + 'static,
     ) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         crate::labels::push_labels_chooser(
             &self.imp().nav_view,
             app,
@@ -146,7 +144,6 @@ impl MeditateWindow {
         mode: crate::db::SessionMode,
         chooser_mode: crate::presets::ChooserMode,
     ) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         crate::presets::push_presets_chooser(
             &self.imp().nav_view,
             app,
@@ -161,7 +158,6 @@ impl MeditateWindow {
         app: &crate::application::MeditateApplication,
         on_pick: std::rc::Rc<dyn Fn(crate::guided::GuidedPick)>,
     ) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         clear_focus_before_push(self);
         crate::local_folder::push_page(&self.imp().nav_view, app, on_pick);
     }
@@ -177,7 +173,6 @@ impl MeditateWindow {
         app: &crate::application::MeditateApplication,
         on_changed: impl Fn() + Clone + 'static,
     ) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         crate::guided::push_guided_files_chooser(
             &self.imp().nav_view,
             app,
@@ -279,6 +274,43 @@ fn select_number_on_click_with_dialogs(window: &adw::ApplicationWindow) {
             .any(|c| c.ok().and_downcast::<gtk::EventController>().is_some_and(|c| c.name().as_deref() == Some("select-number")));
         if !ours { select_number_on_click(&dialog); }
     });
+}
+
+/// The note editor of the running page and the Log's edit dialog:
+/// "Note (optional)" over a framed, wrapping text view that names it to
+/// screen readers. Tab leaves it, as in every other field.
+pub(crate) fn note_editor(height: i32) -> (gtk::Box, gtk::TextView) {
+    use gtk::prelude::*;
+    let caption = gtk::Label::builder()
+        .label(gettext("Note (optional)"))
+        .css_classes(["caption", "dimmed"])
+        .halign(gtk::Align::Start)
+        .margin_start(12)
+        .build();
+    let view = gtk::TextView::builder()
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .accepts_tab(false)
+        .top_margin(8).bottom_margin(8).left_margin(12).right_margin(12)
+        .build();
+    view.update_relation(&[gtk::accessible::Relation::LabelledBy(&[caption.upcast_ref()])]);
+    // A fixed height: an empty text view asks for about one line.
+    let frame = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .height_request(height)
+        .css_classes(["log-note-editor"])
+        .child(&view)
+        .build();
+    let note = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+    note.append(&caption);
+    note.append(&frame);
+    (note, view)
+}
+
+/// The accent colour as cairo takes it: the user's system accent
+/// (GNOME 46+), as libadwaita resolves it.
+pub(crate) fn accent_rgb() -> (f64, f64, f64) {
+    let rgba = adw::StyleManager::default().accent_color_rgba();
+    (f64::from(rgba.red()), f64::from(rgba.green()), f64::from(rgba.blue()))
 }
 
 #[cfg(test)]

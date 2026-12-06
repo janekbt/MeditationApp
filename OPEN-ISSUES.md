@@ -28,8 +28,8 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
 | [ ] | KK. Android screen recreate and widget | #553 (done: #406 in android-tick-loop) | rotation, recreate and widget taps |
 | [ ] | T. Text that doesn't fit | #159, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows, #434 in android-tick-loop) | information the user can't see |
-| [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #511, #147 (done: #517, #477 in editors) | controls some users can't reach |
-| [ ] | MM. Linux small ones | #348, #492, #350, #393, #529 | stale screens, leaks, warnings |
+| [ ] | LL. Keyboard, touch and screen reader | #343, #345, #476, #511, #147 (done: #517, #477 in editors; #363 in gtk-window-prefs) | controls some users can't reach |
+| [ ] | MM. Linux small ones | #350 (waits for libadwaita 1.8), #393, #529 (done: #348, #492 in gtk-window-prefs) | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
 | [ ] | X. Release pipeline (ask first) | #168, #169, #201, #209 | builds that aren't what F-Droid or users get |
 | [ ] | Y2. Slint text fields (upstream) | #196, #198, #210 | a long press that selects nothing, a key that does nothing |
@@ -283,11 +283,6 @@ Z (#147, small touch targets) is part of this package.
 - Scenario: a keyboard or screen-reader user can't load anything past the first 15 sessions.
 - Fix: keep it focusable and fix the focus restore where the dialog closes.
 
-### #363 Holding + on a Preferences number writes hundreds of synced events
-- Where: the lead-in Length (`preferences.rs:132-144`, 0.01 s steps) and Daily goal (77-88) write `set_setting` and trigger a sync on every value change; the bell edit page's time rows the same (`bells.rs:795-806`, plus a list rebuild, #353).
-- Scenario: holding + from 0.10 to 5.00 s writes up to about 490 `setting_changed` events, kept in the event log and uploaded to every device.
-- Fix: save when the value settles, as `VolumeRow` does (or on close).
-
 ### #476 TalkBack reads nothing inside the Android app
 - Every icon button, star, switch, accent swatch and picking row carries a name and a default action since shared-rows (2026-12-04), but Slint's Android backend passes no accessibility to Android: `third_party/i-slint-backend-android-activity` (1.18.1) has no accessibility code, so TalkBack sees one opaque surface. Fix upstream (Slint's Android accessibility bridge) and update; `third_party/` is protected. The names set in editors for Custom Time's fields (#517) reach TalkBack only then.
 
@@ -304,19 +299,12 @@ Z (#147, small touch targets) is part of this package.
 
 
 
-### #348 A paused Box Breath session redraws at full frame rate
-- Where: `window/imp.rs:496-501`: the tick callback continues for `Paused`, so the canvas and three labels are redrawn every frame though nothing moves; battery on the Librem 5. The bell ring already stops when nothing changes.
-- Fix: return `Break` while paused and restart on resume.
-
-### #492 Linux never withdraws "Meditation Complete"
-- It is sent with the id `timer-done` (`timer/imp.rs:2559`) and never withdrawn; Android clears it when the app comes back (`service::clear_complete`). After saving, the notification stays in GNOME's list (plausible: not checked on the desktop).
-
 ### #529 A bell file without an extension is stored as WAV on Linux
 - Where: `sounds.rs::do_import_io` defaults a missing extension to `wav`, so the file is copied unchanged as `<uuid>.wav` with `audio/wav`, whatever it holds; the phone (`app.rs::import_dest`) converts it to `.ogg`. Found by /code-review of library-files (2026-11-28).
 - Fix: default to an empty extension, so it is converted as on the phone.
 
-### #350 Two `#[allow(deprecated)]`, against the no-suppression rule
-- `window/imp.rs:1065` (`set_help_overlay`/`ShortcutsWindow`) and `application.rs:215` (`style_context_add_provider_for_display`, which is the non-deprecated function, so that one is stale). Fix the cause or drop it. Same class: #393.
+### #350 `#[allow(deprecated)]` on the shortcuts window
+- `window/imp.rs` (`setup_help_overlay`): `GtkShortcutsWindow` and `set_help_overlay` are deprecated since GTK 4.18; their replacement, `AdwShortcutsDialog`, needs libadwaita 1.8, and Debian trixie has 1.7. Waits for the libadwaita floor to reach 1.8 (Janek, 2026-12-06); then switch and drop the allow. Same class: #393.
 
 ### #393 `#[allow(dead_code)]` on `PKGDATADIR`
 - `config.rs:6`, against the no-suppression rule; the constant has no user. Delete it (#379). Same class as #350.

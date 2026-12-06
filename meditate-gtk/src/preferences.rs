@@ -20,6 +20,11 @@ pub fn show_preferences(app: &MeditateApplication) {
 /// Open Preferences; with a field, scrolled to Nextcloud Sync with that
 /// field focused (the headerbar sync status).
 pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncField>) {
+    preferences_dialog(app, sync_field).present(app.active_window().as_ref());
+}
+
+/// The Preferences dialog, not yet shown.
+fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) -> adw::PreferencesDialog {
     let app = app.clone();
     // The Bluetooth Test should hear the current output.
     crate::sound::refresh_bluetooth(&app);
@@ -36,20 +41,6 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
     // One page: a single page hides the dialog's tab switcher.
     let page = adw::PreferencesPage::new();
 
-    // The legacy Sound group held a "Vibrate on session end" toggle
-    // (vibrate_on_end setting). The full vibration system that
-    // replaced it lives on the timer setup's per-bell rows + the
-    // per-phase Box Breath rows + the per-mode Cues toggle, so
-    // there's nothing in Preferences to wire here anymore. The
-    // group disappears entirely; the "Manage vibration patterns"
-    // entry on its own (in the Vibration group below) is enough.
-
-    // ── Vibration group ───────────────────────────────────────────────────────
-    // Always-present "Manage vibration patterns" entry — works on
-    // laptop where per-bell vibration toggles are greyed (no haptic
-    // motor), so the user can still author and sync patterns. Tapping
-    // closes the Preferences dialog and pushes the chooser onto the
-    // main window's nav view.
     // ── Statistics group ──────────────────────────────────────────────────────
 
     let stats_group = adw::PreferencesGroup::builder()
@@ -77,17 +68,19 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
         .climb_rate(5.0)
         .digits(0)
         .build();
-    goal_row.connect_notify_local(
-        Some("value"),
-        clone!(
-            #[weak] app,
-            move |row, _| {
-                let val = row.value() as i64;
+    // Held + saves once the number rests, and on close (#363).
+    let settle = crate::volume_row::Settle::default();
+    goal_row.connect_notify_local(Some("value"), clone!(
+        #[weak] app,
+        #[strong] settle,
+        move |row, _| {
+            let (app, row, val) = (app.clone(), row.clone(), row.value() as i64);
+            settle.later(move || {
                 let written = app.with_db(|db| write_daily_goal_mins(db, val));
-                crate::db::write_ok(row, "goal.write", written, crate::db::Failed::Save);
-            }
-        ),
-    );
+                crate::db::write_ok(&row, "goal.write", written, crate::db::Failed::Save);
+            });
+        }
+    ));
     stats_group.add(&goal_row);
 
     page.add(&stats_group);
@@ -117,33 +110,29 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
     lead_switch.connect_active_notify(clone!(
         #[weak] app,
         move |row| {
-            let written = app.with_db(|db| db.set_setting(
-                meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_KEY,
-                meditate_core::format_bool(row.is_active()),
-            ));
+            let written = app.with_db(|db| meditate_core::settings_keys::write_bluetooth_wake_lead_in(db, row.is_active()));
             crate::db::write_ok(row, "lead_in.write", written, crate::db::Failed::Save);
         }
     ));
     let length_row = adw::SpinRow::builder()
         .title(gettext("Length (Seconds)"))
-        .adjustment(&gtk::Adjustment::new(f64::from(lead_ms) / 1000.0, ms(lead_in::MIN_MS), ms(lead_in::MAX_MS), 0.01, 0.10, 0.0))
+        .adjustment(&gtk::Adjustment::new(ms(lead_ms), ms(lead_in::MIN_MS), ms(lead_in::MAX_MS), 0.01, 0.10, 0.0))
         .climb_rate(0.01)
         .digits(2)
         .build();
     lead_switch.bind_property("active", &length_row, "sensitive").sync_create().build();
-    length_row.connect_notify_local(
-        Some("value"),
-        clone!(
-            #[weak] app,
-            move |row, _| {
-                let written = app.with_db(|db| db.set_setting(
-                    meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_MS_KEY,
-                    &meditate_core::settings_keys::lead_in_ms(row.value()).to_string(),
-                ));
-                crate::db::write_ok(row, "lead_in.write", written, crate::db::Failed::Save);
-            }
-        ),
-    );
+    let length_settle = crate::volume_row::Settle::default();
+    length_row.connect_notify_local(Some("value"), clone!(
+        #[weak] app,
+        #[strong] length_settle,
+        move |row, _| {
+            let (app, row, secs) = (app.clone(), row.clone(), row.value());
+            length_settle.later(move || {
+                let written = app.with_db(|db| meditate_core::settings_keys::write_bluetooth_wake_lead_in_secs(db, secs));
+                crate::db::write_ok(&row, "lead_in.write", written, crate::db::Failed::Save);
+            });
+        }
+    ));
     // The woodblock as a bell would ring, with the lead-in; Play turns
     // into Stop while it waits and rings.
     let test_button = gtk::Button::builder()
@@ -153,11 +142,15 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
     let playing = std::rc::Rc::new(std::cell::Cell::new(false));
     test_button.connect_clicked(clone!(
         #[weak] app,
+        #[strong] length_settle,
         move |button| {
             if playing.get() {
                 crate::sound::stop_preview();
                 return;
             }
+            // The lead-in is read from the database: a length still
+            // waiting to be saved goes first.
+            length_settle.flush();
             let Some(media) = crate::sound::play_bell_preview(&app, crate::db::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default()) else {
                 return;
             };
@@ -281,50 +274,13 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
         #[weak] password_row,
         #[weak] test_btn,
         move |_| {
-            use meditate_core::sync::credentials::{prepare_test, SyncSettingsError};
-            // Snapshot the raw fields so the keychain-lookup closure
-            // can use the trimmed url/username if it fires.
+            use meditate_core::sync::credentials::prepare_test;
             let raw_url = url_row.text().to_string();
             let raw_username = username_row.text().to_string();
             let typed_pw = password_row.text().to_string();
-            let creds = prepare_test(&raw_url, &raw_username, &typed_pw, || {
-                let url = raw_url.trim();
-                let username = raw_username.trim();
-                // `Result::inspect_err` would be the idiomatic shape
-                // here, but it's stable since Rust 1.76 and the crate
-                // pins MSRV at 1.75 — match-then-log keeps the floor.
-                match crate::keychain::read_password(url, username) {
-                    Ok(opt) => Ok(opt),
-                    Err(e) => {
-                        meditate_core::log(
-                            "test_connection",
-                            &format!("keychain read failed: {e:?}"),
-                        );
-                        Err(e)
-                    }
-                }
-            });
-            let creds = match creds {
+            let creds = match prepare_test(&raw_url, &raw_username, &typed_pw, || stored_password(&raw_url, &raw_username)) {
                 Ok(c) => c,
-                Err(SyncSettingsError::EmptyUrl)
-                | Err(SyncSettingsError::EmptyUsername) => {
-                    crate::db::show_toast(&dialog, gettext("Enter URL and username"));
-                    return;
-                }
-                Err(SyncSettingsError::NoPassword) => {
-                    crate::db::show_toast(&dialog, gettext("Enter a password"));
-                    return;
-                }
-                Err(SyncSettingsError::KeyringFailed) => {
-                    crate::db::show_toast(&dialog, gettext("Keyring read failed"));
-                    return;
-                }
-                // Before sending anything: http would carry the
-                // password in the clear.
-                Err(SyncSettingsError::InsecureUrl) => {
-                    crate::db::show_toast(&dialog, gettext("URL must start with https://"));
-                    return;
-                }
+                Err(e) => return crate::db::show_toast(&dialog, settings_error_text(e)),
             };
             let url = creds.url;
             let username = creds.username;
@@ -386,7 +342,7 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
         #[weak] username_row,
         #[weak] password_row,
         move |_| {
-            use meditate_core::sync::credentials::{prepare_save, PasswordAction, SyncSettingsError};
+            use meditate_core::sync::credentials::{prepare_save, PasswordAction};
             let url = url_row.text().to_string();
             let username = username_row.text().to_string();
             let password = password_row.text().to_string();
@@ -395,30 +351,9 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
             // Password is taken verbatim — Nextcloud app-passwords are
             // hex blobs that don't need trimming. An empty field keeps
             // the stored password, so there must be one for this account.
-            let plan = prepare_save(&url, &username, &password, || {
-                crate::keychain::read_password(url.trim(), username.trim()).map_err(|e| {
-                    meditate_core::log("keychain", &format!("read failed: {e:?}"));
-                })
-            });
-            let plan = match plan {
+            let plan = match prepare_save(&url, &username, &password, || stored_password(&url, &username)) {
                 Ok(p) => p,
-                Err(SyncSettingsError::EmptyUrl)
-                | Err(SyncSettingsError::EmptyUsername) => {
-                    crate::db::show_toast(&dialog, gettext("Enter URL and username"));
-                    return;
-                }
-                Err(SyncSettingsError::InsecureUrl) => {
-                    crate::db::show_toast(&dialog, gettext("URL must start with https://"));
-                    return;
-                }
-                Err(SyncSettingsError::NoPassword) => {
-                    crate::db::show_toast(&dialog, gettext("Enter a password"));
-                    return;
-                }
-                Err(SyncSettingsError::KeyringFailed) => {
-                    crate::db::show_toast(&dialog, gettext("Keyring read failed"));
-                    return;
-                }
+                Err(e) => return crate::db::show_toast(&dialog, settings_error_text(e)),
             };
             let url_trimmed: &str = &plan.url;
             let username_trimmed: &str = &plan.username;
@@ -502,14 +437,25 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
     dialog.add(&page);
 
     // Wire the data actions.
-    wire_data_actions(
-        &app, &dialog,
-        &export_btn, &import_btn, &it_btn, &ma_btn, &delete_btn,
-    );
+    // Export, the imports and Delete All, each a data job.
+    on_click(&export_btn, &app, &dialog, |app, dialog| async move { export_session_log(&app, dialog.upcast_ref()).await });
+    let imports: [(&gtk::Button, String, Parse); 3] = [
+        (&import_btn, gettext("Import Session Log"), crate::data_io::parse_csv),
+        (&it_btn, gettext("Import from Insight Timer"), crate::data_io::parse_insighttimer),
+        (&ma_btn, gettext("Import from Meditation Assistant"), crate::data_io::parse_meditation_assistant),
+    ];
+    for (button, title, parse) in imports {
+        on_click(button, &app, &dialog, move |app, dialog| {
+            let title = title.clone();
+            async move { import_file(&app, &dialog, &title, parse).await }
+        });
+    }
+    on_click(&delete_btn, &app, &dialog, |app, dialog| async move { delete_all(&app, &dialog).await });
 
     dialog.connect_closed(clone!(
         #[weak] app,
         move |_| {
+            crate::volume_row::Settle::flush_all();
             // The Bluetooth Test plays as a preview.
             crate::sound::stop_preview();
             // Any pref can touch Setup; a shown Stats re-reads only if
@@ -517,9 +463,6 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
             app.data_changed(Refresh::SETUP);
         }
     ));
-
-    let parent = app.active_window();
-    dialog.present(parent.as_ref());
 
     if let Some(field) = sync_field {
         let row = match field { SyncField::Url => url_row, SyncField::Password => password_row.upcast() };
@@ -533,6 +476,26 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
                 text.grab_focus_without_selecting();
             }
         });
+    }
+    dialog
+}
+
+/// The stored password for the trimmed fields; a failed read is logged.
+fn stored_password(url: &str, username: &str) -> Result<Option<String>, ()> {
+    crate::keychain::read_password(url.trim(), username.trim()).map_err(|e| {
+        meditate_core::log("keychain", &format!("read failed: {e:?}"));
+    })
+}
+
+/// What a Test or Save that can't start says.
+fn settings_error_text(e: meditate_core::sync::credentials::SyncSettingsError) -> String {
+    use meditate_core::sync::credentials::SyncSettingsError;
+    match e {
+        SyncSettingsError::EmptyUrl | SyncSettingsError::EmptyUsername => gettext("Enter URL and username"),
+        SyncSettingsError::NoPassword => gettext("Enter a password"),
+        SyncSettingsError::KeyringFailed => gettext("Keyring read failed"),
+        // Before sending anything: http would carry the password in the clear.
+        SyncSettingsError::InsecureUrl => gettext("URL must start with https://"),
     }
 }
 
@@ -554,179 +517,202 @@ fn file_row(group: &adw::PreferencesGroup, title: &str, subtitle: &str, icon: &s
     btn
 }
 
-/// The CSV export, from its file dialog to the toast on `anchor`.
-pub fn export_session_log(app: &MeditateApplication, anchor: &gtk::Widget) {
-    use crate::data_io;
+/// The CSV export, from its file dialog to the toast on `anchor`; the
+/// writing runs off the main thread.
+pub async fn export_session_log(app: &MeditateApplication, anchor: &gtk::Widget) {
     let file_dialog = gtk::FileDialog::builder()
         .title(gettext("Export Session Log"))
-        .initial_name(data_io::suggested_export_filename())
+        .initial_name(crate::data_io::suggested_export_filename())
+        .default_filter(&csv_filter())
         .build();
+    let parent = app.active_window();
+    let Ok(file) = file_dialog.save_future(parent.as_ref()).await else { return; };
+    let Some(path) = file.path() else { return; };
+    match while_busy(app, anchor, true, crate::data_io::export_csv(app, path)).await {
+        Ok(n) => crate::db::show_toast(anchor, ngettext(
+            "Exported 1 session",
+            "Exported {n} sessions",
+            n as u32,
+        ).replace("{n}", &n.to_string())),
+        Err(e) => crate::db::show_toast(anchor, gettext("Export failed: {error}")
+            .replace("{error}", &e.to_string())),
+    }
+}
+
+fn csv_filter() -> gtk::FileFilter {
     let filter = gtk::FileFilter::new();
     filter.set_name(Some(&gettext("CSV files")));
     filter.add_suffix("csv");
-    file_dialog.set_default_filter(Some(&filter));
-
-    let parent = app.active_window().and_downcast::<gtk::Window>();
-    file_dialog.save(
-        parent.as_ref(),
-        None::<&gio::Cancellable>,
-        clone!(
-            #[weak] app,
-            #[weak] anchor,
-            move |result| {
-                let Ok(file) = result else { return; };
-                let Some(path) = file.path() else { return; };
-                match data_io::export_csv(&app, &path) {
-                    Ok(n) => crate::db::show_toast(&anchor, ngettext(
-                        "Exported 1 session",
-                        "Exported {n} sessions",
-                        n as u32,
-                    ).replace("{n}", &n.to_string())),
-                    Err(e) => crate::db::show_toast(&anchor, gettext("Export failed: {error}")
-                        .replace("{error}", &e.to_string())),
-                }
-            }
-        ),
-    );
+    filter
 }
 
-fn wire_data_actions(
+thread_local! {
+    /// How many data job steps run, how many of them write, and the
+    /// window they keep grey.
+    static BUSY: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static WRITING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static GREY: std::cell::RefCell<Option<gtk::Window>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether a data job writes now: the window then refuses to close, so
+/// the write and its message end in view. A read can be left: nothing
+/// is written yet.
+pub(crate) fn data_job_writing() -> bool {
+    WRITING.get() > 0
+}
+
+/// One step of a data job: the main window (or the anchor's) stays grey
+/// until the last step ends; released when the step's future is dropped.
+struct Busy {
+    writes: bool,
+}
+
+impl Busy {
+    fn new(app: &MeditateApplication, anchor: &gtk::Widget, writes: bool) -> Self {
+        // A value still settling writes now, not while the job holds the database.
+        crate::volume_row::Settle::flush_all();
+        if BUSY.get() == 0 {
+            let window = app.main_window().map(Cast::upcast).or_else(|| anchor.root().and_downcast::<gtk::Window>());
+            if let Some(w) = &window {
+                w.set_sensitive(false);
+            }
+            GREY.set(window);
+        }
+        BUSY.set(BUSY.get() + 1);
+        WRITING.set(WRITING.get() + u32::from(writes));
+        Busy { writes }
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        WRITING.set(WRITING.get() - u32::from(self.writes));
+        BUSY.set(BUSY.get() - 1);
+        if BUSY.get() == 0 {
+            if let Some(w) = GREY.take() {
+                w.set_sensitive(true);
+            }
+        }
+    }
+}
+
+/// The reading (`writes` false) or database work of an export, import or
+/// Delete All, off the main thread (#359): the window stays drawn but
+/// takes no clicks, so nothing waits on the database and no second job
+/// starts. File choosers and questions run between these steps.
+async fn while_busy<R>(app: &MeditateApplication, anchor: &gtk::Widget, writes: bool, work: impl std::future::Future<Output = R>) -> R {
+    let _busy = Busy::new(app, anchor, writes);
+    work.await
+}
+
+/// `job` runs on the main loop after a click on `button`.
+fn on_click<F: std::future::Future<Output = ()> + 'static>(
+    button: &gtk::Button,
     app: &MeditateApplication,
     dialog: &adw::PreferencesDialog,
-    export_btn: &gtk::Button,
-    import_btn: &gtk::Button,
-    it_btn: &gtk::Button,
-    ma_btn: &gtk::Button,
-    delete_btn: &gtk::Button,
+    job: impl Fn(MeditateApplication, adw::PreferencesDialog) -> F + 'static,
 ) {
-    use crate::data_io;
-
-    // ── Export to CSV ────────────────────────────────────────────────────
-    export_btn.connect_clicked(clone!(
-        #[weak] app,
-        #[weak] dialog,
-        move |_| export_session_log(&app, dialog.upcast_ref())
-    ));
-
-    // ── Import from Meditate CSV ─────────────────────────────────────────
-    import_btn.connect_clicked(clone!(
-        #[weak] app,
-        #[weak] dialog,
-        move |_| {
-            open_import_dialog(&app, &dialog, &gettext("Import Session Log"), data_io::parse_csv);
-        }
-    ));
-
-    // ── Import from Insight Timer ────────────────────────────────────────
-    it_btn.connect_clicked(clone!(
-        #[weak] app,
-        #[weak] dialog,
-        move |_| {
-            open_import_dialog(&app, &dialog, &gettext("Import from Insight Timer"), data_io::parse_insighttimer);
-        }
-    ));
-
-    ma_btn.connect_clicked(clone!(
-        #[weak] app,
-        #[weak] dialog,
-        move |_| {
-            open_import_dialog(&app, &dialog, &gettext("Import from Meditation Assistant"), data_io::parse_meditation_assistant);
-        }
-    ));
-
-    // ── Delete all (with confirmation) ───────────────────────────────────
-    delete_btn.connect_clicked(clone!(
-        #[weak] app,
-        #[weak] dialog,
-        move |_| {
-            let alert = adw::AlertDialog::builder()
-                .heading(gettext("Delete Every Session?"))
-                .body(gettext("This permanently removes every session in your log. Export a backup first if you want to keep any history."))
-                .default_response("cancel")
-                .close_response("cancel")
-                .build();
-            alert.add_response("cancel", &gettext("Cancel"));
-            alert.add_response("delete", &gettext("Delete All"));
-            alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-            alert.connect_response(
-                Some("delete"),
-                clone!(
-                    #[weak] app,
-                    #[weak] dialog,
-                    move |_, _| {
-                        match data_io::delete_all(&app) {
-                            Ok(n) => {
-                                crate::db::show_toast(&dialog, ngettext(
-                                    "Deleted 1 session",
-                                    "Deleted {n} sessions",
-                                    n as u32,
-                                ).replace("{n}", &n.to_string()));
-                                app.data_changed(Refresh::ALL);
-                            }
-                            Err(e) => crate::db::show_toast(&dialog, gettext("Delete failed: {error}")
-                                .replace("{error}", &e.to_string())),
-                        }
-                    }
-                ),
-            );
-            alert.present(Some(&dialog));
-        }
-    ));
+    let (app, dialog) = (app.downgrade(), dialog.downgrade());
+    button.connect_clicked(move |_| {
+        let (Some(app), Some(dialog)) = (app.upgrade(), dialog.upgrade()) else { return; };
+        glib::spawn_future_local(job(app, dialog));
+    });
 }
 
-fn open_import_dialog<F>(
+/// A reader of one kind of CSV file.
+type Parse = fn(&std::path::Path) -> Result<meditate_core::data_io::ParsedImport, crate::data_io::DataIoError>;
+
+/// After an import or Delete All: the page behind Preferences re-reads
+/// once, as Preferences closes (it refreshes the shown page then), or
+/// now when it has closed meanwhile.
+fn refresh_after_job(app: &MeditateApplication, dialog: &adw::PreferencesDialog) {
+    if dialog.parent().is_some() {
+        app.mark_stale(Refresh::ALL);
+    } else {
+        app.data_changed(Refresh::ALL);
+    }
+}
+
+/// Delete every session once the user confirms.
+async fn delete_all(app: &MeditateApplication, dialog: &adw::PreferencesDialog) {
+    let alert = adw::AlertDialog::builder()
+        .heading(gettext("Delete Every Session?"))
+        .body(gettext("This permanently removes every session in your log. Export a backup first if you want to keep any history."))
+        .default_response("cancel")
+        .close_response("cancel")
+        .build();
+    alert.add_response("cancel", &gettext("Cancel"));
+    alert.add_response("delete", &gettext("Delete All"));
+    alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    if alert.choose_future(Some(dialog)).await != "delete" {
+        return;
+    }
+    match while_busy(app, dialog.upcast_ref(), true, crate::data_io::delete_all(app)).await {
+        Ok(n) => {
+            crate::db::show_toast(dialog, ngettext(
+                "Deleted 1 session",
+                "Deleted {n} sessions",
+                n as u32,
+            ).replace("{n}", &n.to_string()));
+            refresh_after_job(app, dialog);
+        }
+        Err(e) => crate::db::show_toast(dialog, gettext("Delete failed: {error}")
+            .replace("{error}", &e.to_string())),
+    }
+}
+
+/// Pick a file, read it off the main thread, ask before importing
+/// part of it, then write it off the main thread.
+async fn import_file(
     app: &MeditateApplication,
     dialog: &adw::PreferencesDialog,
     title: &str,
-    parse: F,
-)
-where F: FnOnce(&std::path::Path) -> Result<meditate_core::data_io::ParsedImport, crate::data_io::DataIoError>
-    + 'static,
-{
-    let file_dialog = gtk::FileDialog::builder()
-        .title(title)
-        .build();
-    let filter = gtk::FileFilter::new();
-    filter.set_name(Some(&gettext("CSV files")));
-    filter.add_suffix("csv");
-    file_dialog.set_default_filter(Some(&filter));
-
-    let parent = app.active_window().and_downcast::<gtk::Window>();
-    let app = app.clone();
-    let dialog = dialog.clone();
-    file_dialog.open(
-        parent.as_ref(),
-        None::<&gio::Cancellable>,
-        move |result| {
-            let Ok(file) = result else { return; };
-            let Some(path) = file.path() else { return; };
-            let parsed = match parse(&path) {
-                Ok(parsed) => parsed,
-                Err(e) => {
-                    crate::db::show_toast(&dialog, gettext("Import failed: {error}").replace("{error}", &e.to_string()));
-                    return;
-                }
-            };
-            // Part of a file is imported only when the user says so.
-            let Some(question) = parsed.question() else {
-                write_import(&app, &dialog, &parsed);
-                return;
-            };
-            let alert = adw::AlertDialog::builder()
-                .heading(gettext("Some Lines Can't Be Read"))
-                .body(import_question_text(&question))
-                .default_response("cancel")
-                .close_response("cancel")
-                .build();
-            alert.add_response("cancel", &gettext("Cancel"));
-            alert.add_response("import", &gettext("Import the Rest"));
-            alert.set_response_appearance("import", adw::ResponseAppearance::Suggested);
-            alert.set_response_enabled("import", question.can_import);
-            let parent = dialog.clone();
-            alert.connect_response(Some("import"), move |_, _| write_import(&app, &dialog, &parsed));
-            alert.present(Some(&parent));
-        },
-    );
+    parse: Parse,
+) {
+    let file_dialog = gtk::FileDialog::builder().title(title).default_filter(&csv_filter()).build();
+    let parent = app.active_window();
+    let Ok(file) = file_dialog.open_future(parent.as_ref()).await else { return; };
+    let Some(path) = file.path() else { return; };
+    let parsed = match while_busy(app, dialog.upcast_ref(), false, gio::spawn_blocking(move || parse(&path))).await {
+        Ok(Ok(parsed)) => parsed,
+        Ok(Err(e)) => {
+            crate::db::show_toast(dialog, gettext("Import failed: {error}").replace("{error}", &e.to_string()));
+            return;
+        }
+        Err(_) => {
+            meditate_core::log("import.read", "the reader panicked");
+            crate::db::show_toast(dialog, gettext("Import failed: {error}").replace("{error}", &gettext("File error")));
+            return;
+        }
+    };
+    // Part of a file is imported only when the user says so.
+    if let Some(question) = parsed.question() {
+        let alert = adw::AlertDialog::builder()
+            .heading(gettext("Some Lines Can't Be Read"))
+            .body(import_question_text(&question))
+            .default_response("cancel")
+            .close_response("cancel")
+            .build();
+        alert.add_response("cancel", &gettext("Cancel"));
+        alert.add_response("import", &gettext("Import the Rest"));
+        alert.set_response_appearance("import", adw::ResponseAppearance::Suggested);
+        alert.set_response_enabled("import", question.can_import);
+        if alert.choose_future(Some(dialog)).await != "import" {
+            return;
+        }
+    }
+    match while_busy(app, dialog.upcast_ref(), true, crate::data_io::import_parsed(app, parsed)).await {
+        Ok(n) => {
+            crate::db::show_toast(dialog, ngettext(
+                "Imported 1 session",
+                "Imported {n} sessions",
+                n as u32,
+            ).replace("{n}", &n.to_string()));
+            refresh_after_job(app, dialog);
+        }
+        Err(e) => crate::db::show_toast(dialog, gettext("Import failed: {error}")
+            .replace("{error}", &e.to_string())),
+    }
 }
 
 fn import_question_text(question: &meditate_core::data_io::ImportQuestion) -> String {
@@ -752,25 +738,144 @@ fn import_question_text(question: &meditate_core::data_io::ImportQuestion) -> St
     sentences.join(" ")
 }
 
-fn write_import(app: &MeditateApplication, dialog: &adw::PreferencesDialog, parsed: &meditate_core::data_io::ParsedImport) {
-    match crate::data_io::import_parsed(app, parsed) {
-        Ok(n) => {
-            crate::db::show_toast(dialog, ngettext(
-                "Imported 1 session",
-                "Imported {n} sessions",
-                n as u32,
-            ).replace("{n}", &n.to_string()));
-            app.data_changed(Refresh::ALL);
-        }
-        Err(e) => crate::db::show_toast(dialog, gettext("Import failed: {error}")
-            .replace("{error}", &e.to_string())),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     fn source() -> String {
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preferences.rs")).unwrap()
+    }
+
+    /// Holding + writes one synced change once the number rests, not
+    /// one per step (#363); closing with a number still waiting saves it.
+    #[test]
+    fn a_held_number_is_saved_once_it_rests() {
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_MS_KEY;
+            let (app, window, _nav) = crate::gtk_test::chooser_host();
+            let writes = |key: &str| app.with_db(|db| db.pending_events().unwrap()).unwrap()
+                .into_iter()
+                .filter(|(_, e)| e.kind == "setting_changed" && e.target_id == key)
+                .map(|(_, e)| e.payload)
+                .collect::<Vec<_>>();
+            let dialog = super::preferences_dialog(&app, None);
+            dialog.present(Some(&window));
+            let spin = |title: &str| crate::gtk_test::widgets_in(&dialog).into_iter()
+                .find_map(|w| w.downcast::<adw::SpinRow>().ok().filter(|r| r.title() == title))
+                .unwrap_or_else(|| panic!("no {title}"));
+            let goal = spin("Daily goal");
+            for v in 21..=40 {
+                goal.set_value(f64::from(v));
+                crate::gtk_test::settle();
+            }
+            assert!(writes(meditate_core::goal::DAILY_GOAL_KEY).is_empty(), "nothing while it moves");
+            crate::gtk_test::pump_until(|| !writes(meditate_core::goal::DAILY_GOAL_KEY).is_empty());
+            let goal_writes = writes(meditate_core::goal::DAILY_GOAL_KEY);
+            assert_eq!(goal_writes.len(), 1, "{goal_writes:?}");
+            assert!(goal_writes[0].contains("40"), "{goal_writes:?}");
+
+            let length = spin("Length (Seconds)");
+            // Play reads the stored length: a waiting one is saved first.
+            let lead_switch = crate::gtk_test::widgets_in(&dialog).into_iter()
+                .find_map(|w| w.downcast::<adw::SwitchRow>().ok().filter(|r| r.title() == "Wake-up Lead-in for Bluetooth"))
+                .unwrap();
+            lead_switch.set_active(true);
+            length.set_value(2.0);
+            let play = crate::gtk_test::widgets_in(&crate::gtk_test::row_in(&dialog, "Test")).into_iter()
+                .find_map(|w| w.downcast::<gtk::Button>().ok())
+                .unwrap();
+            play.emit_clicked();
+            assert_eq!(app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in_ms_from_db), Some(2000), "saved before it plays");
+            crate::sound::stop_preview();
+            length.set_value(1.5);
+            dialog.close();
+            crate::gtk_test::settle();
+            assert_eq!(writes(BLUETOOTH_WAKE_LEAD_IN_MS_KEY).len(), 2, "saved on close");
+            // The settle delay passes: no second write.
+            let later = std::time::Instant::now() + std::time::Duration::from_millis(600);
+            crate::gtk_test::pump_until(|| std::time::Instant::now() > later);
+            let length_writes = writes(BLUETOOTH_WAKE_LEAD_IN_MS_KEY);
+            assert_eq!(length_writes.len(), 2, "on Play, then on close, once each: {length_writes:?}");
+            assert!(length_writes[1].contains("1500"), "{length_writes:?}");
+            window.destroy();
+        });
+    }
+
+    /// Delete All runs off the main thread; until it has ended, the
+    /// window (Preferences with it) takes no clicks and refuses to close
+    /// while it writes (#359).
+    #[test]
+    fn the_data_buttons_wait_for_a_running_job() {
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, _host, _nav) = crate::gtk_test::chooser_host();
+            let window = crate::window::MeditateWindow::new(&app);
+            app.with_db(|db| {
+                db.insert_session(&meditate_core::db::Session {
+                    start_iso: "2026-12-01T08:00:00+01:00".into(),
+                    duration_secs: 600,
+                    label_id: None,
+                    notes: None,
+                    mode: meditate_core::db::SessionMode::Timer,
+                    uuid: meditate_core::db::SessionUuid::new(""),
+                    guided_file_uuid: None,
+                    guided_file_name: None,
+                }).unwrap();
+            }).unwrap();
+            let dialog = super::preferences_dialog(&app, None);
+            dialog.present(Some(&window));
+            let button = |row: &str| crate::gtk_test::widgets_in(&crate::gtk_test::row_in(&dialog, row)).into_iter()
+                .find_map(|w| w.downcast::<gtk::Button>().ok())
+                .unwrap_or_else(|| panic!("no button on {row}"));
+            let buttons = ["Export session log", "Import from Meditate CSV", "Import from Insight Timer", "Import from Meditation Assistant", "Delete all sessions"].map(button);
+            let delete = &buttons[4];
+            delete.emit_clicked();
+            crate::gtk_test::settle();
+            let alert = window.visible_dialog().and_downcast::<adw::AlertDialog>().expect("the question");
+            // The job waits for the database while the test holds it.
+            let held = gtk::glib::subclass::prelude::ObjectSubclassIsExt::imp(&app).db.lock().unwrap();
+            alert.emit_by_name::<()>("response", &[&"delete"]);
+            crate::gtk_test::pump_until(super::data_job_writing);
+            let grey = !window.is_sensitive() && buttons.iter().all(|b| !b.is_sensitive());
+            drop(held);
+            assert!(grey, "the window waits while it runs");
+            crate::gtk_test::pump_until(|| window.is_sensitive());
+            assert!(buttons.iter().all(gtk::prelude::WidgetExt::is_sensitive), "back once it ended");
+            assert_eq!(app.with_db(|db| meditate_core::db::list_sessions_from_db(db).unwrap().len()).unwrap(), 0);
+            window.destroy();
+
+            // One step at a time, held by the test: the window greys, a
+            // value still settling is saved first, and a close waits while it writes, not while it
+            // reads. A window never shown can't be closed, so ask as a close does.
+            let other = crate::window::MeditateWindow::new(&app);
+            let refuses = || other.emit_by_name::<bool>("close-request", &[]);
+            let step = |writes: bool| {
+                let (go, wait) = std::sync::mpsc::channel::<()>();
+                let (app, anchor): (_, gtk::Widget) = (app.clone(), other.clone().upcast());
+                gtk::glib::spawn_future_local(async move {
+                    let _ = super::while_busy(&app, &anchor, writes, gtk::gio::spawn_blocking(move || wait.recv())).await;
+                });
+                crate::gtk_test::pump_until(|| !other.is_sensitive());
+                go
+            };
+            let saved = std::rc::Rc::new(std::cell::Cell::new(0));
+            let settle = crate::volume_row::Settle::default();
+            settle.later({ let saved = saved.clone(); move || saved.set(saved.get() + 1) });
+            let go = step(true);
+            let (grey, refused, flushed) = (!other.is_sensitive(), refuses(), saved.get());
+            go.send(()).unwrap();
+            crate::gtk_test::pump_until(|| other.is_sensitive());
+            assert!(grey, "the window greys");
+            assert!(refused, "no close while it writes");
+            assert_eq!(flushed, 1, "a settling value is saved before the job");
+            assert!(!refuses(), "then it closes");
+            let go = step(false);
+            let refused = refuses();
+            go.send(()).unwrap();
+            crate::gtk_test::pump_until(|| other.is_sensitive());
+            assert!(!refused, "a read can be closed");
+            other.destroy();
+            assert_eq!(app.with_db(|db| meditate_core::db::list_sessions_from_db(db).unwrap().len()).unwrap(), 0);
+        });
     }
 
     /// The Test plays as a preview: closing Preferences stops that
@@ -798,11 +903,11 @@ mod tests {
         assert!(code.contains(".description(gettext(\"Bluetooth devices fall asleep after 30 to 60 seconds of silence."));
         assert!(code.contains(".title(gettext(\"Wake-up Lead-in for Bluetooth\"))"));
         assert!(code.contains(".title(gettext(\"Length (Seconds)\"))"));
-        assert!(code.contains("gtk::Adjustment::new(f64::from(lead_ms) / 1000.0, ms(lead_in::MIN_MS), ms(lead_in::MAX_MS), 0.01, 0.10, 0.0)"));
+        assert!(code.contains("gtk::Adjustment::new(ms(lead_ms), ms(lead_in::MIN_MS), ms(lead_in::MAX_MS), 0.01, 0.10, 0.0)"));
         assert!(code.contains(".digits(2)"));
         assert!(code.contains("lead_switch.bind_property(\"active\", &length_row, \"sensitive\").sync_create().build();"));
-        assert!(code.contains("meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_KEY,"));
-        assert!(code.contains("&meditate_core::settings_keys::lead_in_ms(row.value()).to_string(),"));
+        assert!(code.contains("meditate_core::settings_keys::write_bluetooth_wake_lead_in(db, row.is_active())"));
+        assert!(code.contains("meditate_core::settings_keys::write_bluetooth_wake_lead_in_secs(db, secs)"));
         assert!(code.contains(".title(gettext(\"Test\"))"));
         assert!(code.contains("crate::sound::play_bell_preview(&app, crate::db::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default())"));
         // Play / Stop from its own state, not from its translated label.

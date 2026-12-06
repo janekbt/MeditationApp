@@ -46,7 +46,7 @@ mod tests {
     #[test]
     fn refused_uploads_show_by_name_and_retry_sends_them_again() {
         let src = read("src/window/imp.rs");
-        assert!(src.contains("SyncIndicatorState::NotSynced(files) => {"));
+        assert!(src.contains("SyncIndicatorState::NotSynced(files) => files.iter().map(not_synced_line)"));
         assert!(src.contains(
             "StatusButton::SyncNow => {\n                            \
              let cleared = app.with_db(meditate_core::sync::indicator::sync_now);\n                            \
@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn a_missing_password_shows_in_the_status() {
         let src = read("src/window/imp.rs");
-        assert!(src.contains("SyncIndicatorState::NeedsPassword => (gettext(\"No password saved\"), String::new()),"));
+        assert!(src.contains("SyncIndicatorState::NeedsPassword => gettext(\"No password saved\"),"));
     }
 
     /// Save kept an empty password field even with nothing stored for a
@@ -70,8 +70,10 @@ mod tests {
     fn save_and_test_check_the_password_and_https_alike() {
         let src = read("src/preferences.rs");
         assert!(!src.contains("unreachable!("));
-        assert_eq!(src.matches("gettext(\"URL must start with https://\")").count(), 2);
-        assert_eq!(src.matches("gettext(\"Enter a password\")").count(), 2);
-        assert_eq!(src.matches("gettext(\"Keyring read failed\")").count(), 2);
+        // One mapping, used by both.
+        for text in ["URL must start with https://", "Enter a password", "Keyring read failed"] {
+            assert_eq!(src.matches(&format!("gettext(\"{text}\")")).count(), 1, "{text}");
+        }
+        assert_eq!(src.matches("crate::db::show_toast(&dialog, settings_error_text(e))").count(), 2);
     }
 }

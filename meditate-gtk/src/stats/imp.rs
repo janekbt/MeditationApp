@@ -12,6 +12,9 @@ use crate::i18n::{gettext, ngettext};
 /// A chart's period and its bars.
 type ShownChart = (meditate_core::date_math::ChartPeriod, Vec<(chrono::NaiveDate, i64)>);
 
+
+/// The heatmap's five colour classes, by level.
+const LEVELS: [&str; 5] = ["level-0", "level-1", "level-2", "level-3", "level-4"];
 #[derive(Debug, Default, CompositeTemplate)]
 #[template(resource = "/io/github/janekbt/Meditate/ui/stats_view.ui")]
 pub struct StatsView {
@@ -46,8 +49,6 @@ pub struct StatsView {
     pub contrib_cells:  RefCell<Vec<gtk::Label>>,
     /// Current daily-goal progress ratio (0.0..=1.0) — redrawn each refresh.
     pub goal_pct:       Cell<f64>,
-    /// True once the 91 contribution cells + legend swatches have been built.
-    cells_built:        Cell<bool>,
     /// The chart on screen and its period: redrawn for Bars/Line, and
     /// the period a toggle whose read failed goes back to.
     shown:              RefCell<Option<ShownChart>>,
@@ -107,9 +108,9 @@ impl StatsView {
         let obj = self.obj();
         self.goal_ring.set_draw_func(clone!(
             #[weak(rename_to = this)] obj,
-            move |area, cr, w, h| {
-                let pct = this.imp().goal_pct.get().clamp(0.0, 1.0);
-                draw_goal_ring(area, cr, w, h, pct);
+            move |_, cr, w, h| {
+                let pct = this.imp().goal_pct.get();
+                draw_goal_ring(cr, w, h, pct);
             }
         ));
     }
@@ -149,13 +150,12 @@ impl StatsView {
 
 impl StatsView {
     pub fn reload_all(&self) {
-        if !self.cells_built.get() {
+        if self.contrib_cells.borrow().is_empty() {
             self.build_contrib_cells_and_legend();
-            self.cells_built.set(true);
         }
         let period = self.current_chart_period();
         let Some(page) = self.read("stats.page", |db, now| {
-            meditate_core::insights::stats_page_from_db(db, now, locale_week_start_dow(), period)
+            meditate_core::insights::stats_page_from_db(db, now, meditate_core::date_math::locale_week_start_dow(), period)
         }) else { return };
         self.reload_goal_ring(&page.goal);
         self.reload_contrib_grid(&page.heatmap);
@@ -239,22 +239,24 @@ impl StatsView {
         let cells = self.contrib_cells.borrow();
         for (idx, c) in core_cells.iter().enumerate() {
             let cell = &cells[idx];
-            for l in 0..=4 { cell.remove_css_class(&format!("level-{l}")); }
-            cell.remove_css_class("today");
-            cell.set_label("");
-
+            // One set of classes per cell and reload (#338).
             if c.is_future {
-                cell.add_css_class("level-0");
+                cell.set_css_classes(&["contrib-cell", LEVELS[0]]);
                 cell.set_opacity(0.3);
+                cell.set_label("");
                 continue;
             }
+            let level = LEVELS[usize::from(c.level).min(4)];
+            if c.is_today {
+                cell.set_css_classes(&["contrib-cell", level, "today"]);
+            } else {
+                cell.set_css_classes(&["contrib-cell", level]);
+            }
             cell.set_opacity(1.0);
-            cell.add_css_class(&format!("level-{}", c.level));
             // ★ only for days that exceed the daily goal by 20 % or more.
             // On-target days rely on colour intensity alone — a wall of
             // glyphs in a 13×7 grid blurs together and dilutes the signal.
-            if c.is_goal_exceeded() { cell.set_label("★"); }
-            if c.is_today { cell.add_css_class("today"); }
+            cell.set_label(if c.is_goal_exceeded() { "★" } else { "" });
 
             // Accessible name — without this the ★ reads as "black star"
             // and empty cells announce nothing useful.
@@ -514,20 +516,8 @@ impl StatsView {
 
 impl StatsView {
     pub(crate) fn get_app(&self) -> Option<crate::application::MeditateApplication> {
-        self.obj()
-            .root()
-            .and_then(|r| r.downcast::<gtk::Window>().ok())
-            .and_then(|w| w.application())
-            .and_then(|a| a.downcast::<crate::application::MeditateApplication>().ok())
+        crate::application::MeditateApplication::of(&*self.obj())
     }
-}
-
-
-/// First day of the week per the active locale (1=Mon..7=Sun). Pure
-/// libc bridge — delegates to core so the Android shell inherits
-/// the same detection (with its own fallback for bionic).
-pub fn locale_week_start_dow() -> i32 {
-    meditate_core::date_math::locale_week_start_dow()
 }
 
 fn axis_label(text: String) -> gtk::Label {
@@ -547,12 +537,7 @@ fn draw_chart_plot(cr: &cairo::Context, w: i32, h: i32, values: &[i64], max_val:
 
     let w_f = f64::from(w);
     let h_f = f64::from(h);
-    let accent = adw::StyleManager::default().accent_color_rgba();
-    let (ar, ag, ab) = (
-        f64::from(accent.red()),
-        f64::from(accent.green()),
-        f64::from(accent.blue()),
-    );
+    let (ar, ag, ab) = crate::window::accent_rgb();
     let slot_w = w_f / n as f64;
 
     if is_line {
@@ -613,7 +598,7 @@ fn draw_chart_plot(cr: &cairo::Context, w: i32, h: i32, values: &[i64], max_val:
     }
 }
 
-fn draw_goal_ring(area: &gtk::DrawingArea, cr: &cairo::Context, w: i32, h: i32, pct: f64) {
+fn draw_goal_ring(cr: &cairo::Context, w: i32, h: i32, pct: f64) {
     use std::f64::consts::PI;
     let stroke = 8.0f64;
     let size = f64::from(w.min(h));
@@ -621,15 +606,7 @@ fn draw_goal_ring(area: &gtk::DrawingArea, cr: &cairo::Context, w: i32, h: i32, 
     let cx = f64::from(w) / 2.0;
     let cy = f64::from(h) / 2.0;
 
-    // libadwaita 1.6+ resolves the current accent color for us, honouring
-    // the system accent preference set in gnome-control-center.
-    let _ = area;
-    let accent = adw::StyleManager::default().accent_color_rgba();
-    let (fr, fg, fb) = (
-        f64::from(accent.red()),
-        f64::from(accent.green()),
-        f64::from(accent.blue()),
-    );
+    let (fr, fg, fb) = crate::window::accent_rgb();
 
     // Background track: same hue, 15% alpha
     cr.set_source_rgba(fr, fg, fb, 0.15);

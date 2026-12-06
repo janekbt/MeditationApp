@@ -5213,20 +5213,16 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_lead_in_toggled(move |v| {
             let Some(ui) = weak.upgrade() else { return; };
-            write_setting(&ui,
-                meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_KEY,
-                meditate_core::settings_keys::format_bool(v),
-            );
+            setting_saved(&ui, meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_KEY,
+                lock_db().map(|db| meditate_core::settings_keys::write_bluetooth_wake_lead_in(&db, v)));
         });
     }
     {
         let weak = ui.as_weak();
         ui.on_lead_in_length_changed(move |hundredths| {
             let Some(ui) = weak.upgrade() else { return; };
-            write_setting(&ui,
-                meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_MS_KEY,
-                &meditate_core::settings_keys::lead_in_ms(f64::from(hundredths) / 100.0).to_string(),
-            );
+            setting_saved(&ui, meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_MS_KEY,
+                lock_db().map(|db| meditate_core::settings_keys::write_bluetooth_wake_lead_in_secs(&db, f64::from(hundredths) / 100.0)));
         });
     }
     {

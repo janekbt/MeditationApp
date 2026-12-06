@@ -27,6 +27,7 @@ use crate::db::{write_ok, Failed, Preset, SessionMode};
 use crate::i18n::gettext;
 use crate::name_dialog::{name_dialog, taken_in};
 use meditate_core::preset_config::PresetConfig;
+use gtk::glib::subclass::prelude::ObjectSubclassIsExt;
 
 /// Two-mode chooser parameter. The `Save` variant carries the live
 /// Setup snapshot the caller wants to persist, shared by every row;
@@ -39,7 +40,6 @@ pub enum ChooserMode {
 /// Back to Setup with its starred list already showing the write
 /// (the write only queues the rebuild).
 fn back_to_setup(app: &MeditateApplication, nav_view: &adw::NavigationView) {
-    use gtk::subclass::prelude::ObjectSubclassIsExt;
     if let Some(win) = app.main_window() {
         win.imp().timer_view.rebuild_starred_presets_list();
     }

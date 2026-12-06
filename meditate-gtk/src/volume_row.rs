@@ -28,6 +28,83 @@ const SETTLE: std::time::Duration = std::time::Duration::from_millis(400);
 /// this only catches a release a swipe gesture took.
 const HELD_FALLBACK: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// A save that waits until a value has rested for `SETTLE`, so holding
+/// a + button writes once (#363). `flush` runs a waiting one now (the
+/// page closes).
+#[derive(Clone)]
+pub(crate) struct Settle {
+    waiting: Rc<RefCell<Waiting>>,
+    /// Kept for `flush_all`, which holds it weakly.
+    _flusher: Rc<dyn Fn()>,
+}
+
+/// A save waiting for its value to rest: its timer and the save.
+type Waiting = Option<(glib::SourceId, Box<dyn FnOnce()>)>;
+
+thread_local! {
+    /// What saves a waiting value now: every `Settle` and volume slider.
+    static FLUSHERS: RefCell<Vec<std::rc::Weak<dyn Fn()>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `flush` runs in `flush_all` for as long as it lives.
+fn register_flusher(flush: &Rc<dyn Fn()>) {
+    FLUSHERS.with_borrow_mut(|all| {
+        all.retain(|w| w.strong_count() > 0);
+        all.push(Rc::downgrade(flush));
+    });
+}
+
+fn flush_waiting(waiting: &RefCell<Waiting>) {
+    let due = waiting.borrow_mut().take();
+    if let Some((id, save)) = due {
+        id.remove();
+        save();
+    }
+}
+
+impl Default for Settle {
+    fn default() -> Self {
+        let waiting: Rc<RefCell<Waiting>> = Rc::default();
+        let flusher: Rc<dyn Fn()> = Rc::new({
+            let waiting = waiting.clone();
+            move || flush_waiting(&waiting)
+        });
+        register_flusher(&flusher);
+        Settle { waiting, _flusher: flusher }
+    }
+}
+
+impl Settle {
+    /// Replace any waiting save with `save`, run once the value rests.
+    pub(crate) fn later(&self, save: impl FnOnce() + 'static) {
+        let replaced = self.waiting.borrow_mut().take();
+        if let Some((id, _)) = replaced {
+            id.remove();
+        }
+        let waiting = self.waiting.clone();
+        let id = glib::timeout_add_local_once(SETTLE, move || {
+            let due = waiting.borrow_mut().take();
+            if let Some((_, save)) = due {
+                save();
+            }
+        });
+        *self.waiting.borrow_mut() = Some((id, Box::new(save)));
+    }
+
+    /// Save every waiting value now, volume sliders' too: the window
+    /// closes, the app quits, or a data job is about to hold the database.
+    pub(crate) fn flush_all() {
+        let all: Vec<Rc<dyn Fn()>> = FLUSHERS.with_borrow(|all| all.iter().filter_map(std::rc::Weak::upgrade).collect());
+        for flush in all {
+            flush();
+        }
+    }
+
+    pub(crate) fn flush(&self) {
+        flush_waiting(&self.waiting);
+    }
+}
+
 /// A level waiting to be saved: its timer, the bell it is for and
 /// the level.
 type Pending<T> = Option<(glib::SourceId, T, BellVolume)>;
@@ -113,6 +190,7 @@ impl VolumeRow {
                 }
             }
         ));
+        register_flusher(&flush);
         // Whether a pointer holds the slider: as on Android, a held
         // slider restarts its bell only once let go.
         let pressed = Rc::new(Cell::new(false));
@@ -224,6 +302,33 @@ impl VolumeRow {
 
 #[cfg(test)]
 mod tests {
+    /// What waits is saved at once by `flush_all` (the app quits), once.
+    #[test]
+    fn flush_all_saves_what_waits() {
+        crate::gtk_test::run(|| {
+            let saved = std::rc::Rc::new(std::cell::Cell::new(0));
+            let settle = super::Settle::default();
+            let counted = saved.clone();
+            settle.later(move || counted.set(counted.get() + 1));
+            super::Settle::flush_all();
+            assert_eq!(saved.get(), 1, "saved at once");
+            let later = std::time::Instant::now() + std::time::Duration::from_millis(600);
+            crate::gtk_test::pump_until(|| std::time::Instant::now() > later);
+            assert_eq!(saved.get(), 1, "and not again");
+            // A volume slider's waiting level too, saved without playing.
+            let row = adw::PreferencesRow::new();
+            let levels = std::rc::Rc::new(std::cell::Cell::new(0));
+            let counted = levels.clone();
+            let slider = super::VolumeRow::install(&row, || Some(()), move |(), _| {
+                counted.set(counted.get() + 1);
+                None
+            });
+            gtk::prelude::RangeExt::set_value(&slider.scale, 30.0);
+            super::Settle::flush_all();
+            assert_eq!(levels.get(), 1, "the slider's level is saved at once");
+        });
+    }
+
     /// Letting go of the slider (mouse or finger) saves and plays at
     /// once, as on Android, instead of after the settle delay; the
     /// keyboard still waits for it. GtkRange claims its own pointer

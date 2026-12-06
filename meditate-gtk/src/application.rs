@@ -94,6 +94,12 @@ mod imp {
     impl ObjectImpl for MeditateApplication {}
 
     impl ApplicationImpl for MeditateApplication {
+        fn shutdown(&self) {
+            // A number still settling (#363) when no window closed first.
+            crate::volume_row::Settle::flush_all();
+            self.parent_shutdown();
+        }
+
         fn activate(&self) {
             self.parent_activate();
             let app = self.obj();
@@ -179,15 +185,15 @@ mod imp {
             // Register the bundled app icon so the About dialog and GNOME Shell
             // can find it in development builds (installed builds use the
             // hicolor theme path; GResource acts as a fallback).
-            gtk::IconTheme::for_display(&gdk::Display::default().expect("No display"))
+            let display = gdk::Display::default().expect("No display");
+            gtk::IconTheme::for_display(&display)
                 .add_resource_path("/io/github/janekbt/Meditate/icons");
 
             // Load application CSS (chart bar styles, etc.)
             let provider = gtk::CssProvider::new();
             provider.load_from_resource("/io/github/janekbt/Meditate/style.css");
-            #[allow(deprecated)]
             gtk::style_context_add_provider_for_display(
-                &gdk::Display::default().expect("No display"),
+                &display,
                 &provider,
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
             );
@@ -416,7 +422,10 @@ mod imp {
                     dialog.set_close_response("close");
                     let window = anchor.clone();
                     dialog.connect_response(Some("export"), move |_, _| {
-                        crate::preferences::export_session_log(&app, window.upcast_ref());
+                        let (app, window) = (app.clone(), window.clone());
+                        glib::spawn_future_local(async move {
+                            crate::preferences::export_session_log(&app, window.upcast_ref()).await;
+                        });
                     });
                     dialog.present(Some(&anchor));
                 }
@@ -441,6 +450,7 @@ use adw::prelude::*;
 use gtk::gio;
 use std::sync::Arc;
 use meditate_core::db::Refresh;
+use gtk::glib::subclass::prelude::ObjectSubclassIsExt;
 
 glib::wrapper! {
     pub struct MeditateApplication(ObjectSubclass<imp::MeditateApplication>)
@@ -474,7 +484,6 @@ impl MeditateApplication {
     /// before any UI assembles, so any read after that point sees
     /// the real answer).
     pub fn has_haptic(&self) -> bool {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         let imp = self.imp();
         *imp.has_haptic.get_or_init(|| {
             imp.haptic_probe.lock().unwrap().take().is_some_and(|probe| probe.join().unwrap_or(false))
@@ -490,7 +499,6 @@ impl MeditateApplication {
     where
         F: FnOnce(&crate::db::Database) -> R,
     {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         let (r, changed) = {
             let guard = self.imp().db.lock().unwrap();
             let db = guard.as_ref()?;
@@ -504,11 +512,18 @@ impl MeditateApplication {
     /// Log's mark as it was, so one set before (a sync, a rename) stays.
     #[must_use]
     pub fn with_db_in_log<F: FnOnce(&crate::db::Database) -> R, R>(&self, f: F) -> Option<R> {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         let marked = self.imp().log_dirty.get();
         let r = self.with_db(f);
         self.imp().log_dirty.set(marked);
         r
+    }
+
+    /// A read, or `None` at once while another thread holds the
+    /// database (a CSV job): for the status poll, which must not stop
+    /// the window drawing (#359).
+    pub fn try_with_db<R>(&self, f: impl FnOnce(&crate::db::Database) -> R) -> Option<R> {
+        let guard = self.imp().db.try_lock().ok()?;
+        guard.as_ref().map(f)
     }
 
     /// `with_db` on the GIO blocking pool, for fsync-heavy writes, so
@@ -519,7 +534,6 @@ impl MeditateApplication {
         F: FnOnce(&crate::db::Database) -> R + Send + 'static,
         R: Send + 'static,
     {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         let db_arc = std::sync::Arc::clone(&self.imp().db);
         let (r, changed) = gtk::gio::spawn_blocking(move || {
             let guard = db_arc.lock().unwrap();
@@ -538,7 +552,6 @@ impl MeditateApplication {
         if !changed.any() {
             return;
         }
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         self.mark_stale(changed);
         if changed.setup {
             if let Some(win) = self.main_window() {
@@ -551,11 +564,15 @@ impl MeditateApplication {
     /// Data changed: mark the views `refresh` touches stale and re-read
     /// the shown page; a hidden one re-reads when it shows.
     pub fn data_changed(&self, refresh: Refresh) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         self.mark_stale(refresh);
         if let Some(win) = self.main_window() {
             win.imp().refresh_shown(refresh);
         }
+    }
+
+    /// The app of the window `widget` is in.
+    pub fn of(widget: &impl IsA<gtk::Widget>) -> Option<Self> {
+        widget.root().and_downcast::<gtk::Window>()?.application().and_downcast()
     }
 
     /// The running app, from code that has no widget to ask.
@@ -572,7 +589,6 @@ impl MeditateApplication {
     /// Only mark Log, Stats or Setup to re-read when next shown, for a
     /// caller that refreshes itself (or later, once).
     pub fn mark_stale(&self, refresh: Refresh) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         let imp = self.imp();
         if refresh.stats { imp.stats_dirty.set(true); }
         if refresh.log   { imp.log_dirty.set(true); }
@@ -581,19 +597,16 @@ impl MeditateApplication {
 
     /// Whether Setup must re-read; clears the mark.
     pub fn take_setup_dirty(&self) -> bool {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         self.imp().setup_dirty.replace(false)
     }
 
     /// Whether Stats must re-read; clears the mark.
     pub fn take_stats_dirty(&self) -> bool {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         self.imp().stats_dirty.replace(false)
     }
 
     /// Whether the Log must re-read; clears the mark.
     pub fn take_log_dirty(&self) -> bool {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         self.imp().log_dirty.replace(false)
     }
 
@@ -602,7 +615,6 @@ impl MeditateApplication {
     /// by the headerbar status indicator so it can show a spinner /
     /// syncing icon during the run.
     pub fn is_syncing(&self) -> bool {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         self.imp().sync_coordinator.is_in_flight()
     }
 
@@ -619,7 +631,6 @@ impl MeditateApplication {
     /// status indicator can surface them; callers see fire-and-forget
     /// semantics here.
     pub fn trigger_sync(&self) {
-        use glib::subclass::prelude::ObjectSubclassIsExt;
         use meditate_core::sync::coordinator::CoordinatorAction;
 
         // Fast-path: if sync isn't set up, skip everything below.
@@ -685,6 +696,20 @@ impl MeditateApplication {
 
 #[cfg(test)]
 mod tests {
+    /// The status poll reads without waiting while a CSV job holds the
+    /// database (#359), and reads as usual otherwise.
+    #[test]
+    fn a_held_database_is_not_waited_for() {
+        crate::gtk_test::run(|| {
+            use gtk::glib::subclass::prelude::ObjectSubclassIsExt;
+            let (app, _window, _nav) = crate::gtk_test::chooser_host();
+            assert_eq!(app.try_with_db(|_| 1), Some(1));
+            let held = app.imp().db.lock().unwrap();
+            assert_eq!(app.try_with_db(|_| 1), None, "no wait");
+            drop(held);
+        });
+    }
+
     /// Startup, before activate's first sync, opens through core,
     /// which removes what an interrupted import or download left behind.
     #[test]

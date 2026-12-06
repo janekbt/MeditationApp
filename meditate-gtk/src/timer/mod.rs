@@ -155,6 +155,18 @@ impl TimerView {
 
 }
 
+thread_local! {
+    /// "Meditation Complete" is in the notification list.
+    static COMPLETE_SENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Withdraw "Meditation Complete" if it was sent (#492): the user is back.
+pub(crate) fn withdraw_complete(app: &gtk::gio::Application) {
+    if COMPLETE_SENT.take() {
+        gtk::gio::prelude::ApplicationExt::withdraw_notification(app, "timer-done");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Which bells may ring in which mode is decided in
@@ -370,7 +382,7 @@ mod tests {
         let refresh = method(code, "    fn refresh_end_buttons(&self) {");
         assert!(refresh.contains("CoreSession::end_buttons"), "core decides the buttons");
         let win = read("src/window/imp.rs");
-        assert!(win.contains("gtk::TextView::builder()"), "the note lives on the running page");
+        assert!(win.contains("super::note_editor("), "the note lives on the running page");
         assert_eq!(win.matches("fn end_controls(").count(), 1, "one set of controls for both running pages");
         assert!(!win.contains("timer_view.stop()"));
     }

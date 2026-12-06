@@ -550,12 +550,7 @@ fn draw_chart(
 ) {
     let (cx, cy, cw, ch) = chart_rect(w, h);
 
-    let accent = adw::StyleManager::default().accent_color_rgba();
-    let (ar, ag, ab) = (
-        f64::from(accent.red()),
-        f64::from(accent.green()),
-        f64::from(accent.blue()),
-    );
+    let (ar, ag, ab) = crate::window::accent_rgb();
 
     let intensities = editor.intensities.borrow();
     let n = intensities.len();

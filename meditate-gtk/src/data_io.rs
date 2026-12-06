@@ -47,10 +47,12 @@ pub fn suggested_export_filename() -> String {
 // ── Export ────────────────────────────────────────────────────────────────────
 
 /// Write every session in the DB to `path` as CSV. Returns how many rows
-/// were written.
-pub fn export_csv(app: &MeditateApplication, path: &Path) -> Result<usize, DataIoError> {
+/// were written. Runs off the main thread.
+pub async fn export_csv(app: &MeditateApplication, path: std::path::PathBuf) -> Result<usize, DataIoError> {
+    let to = path.clone();
     let result: Result<usize, DataIoError> = app
-        .with_db(|db| meditate_core::data_io::export_csv(db, path))
+        .with_db_blocking(move |db| meditate_core::data_io::export_csv(db, &to))
+        .await
         .ok_or(DataIoError::NoDatabase)?
         .map_err(DataIoError::from);
     match &result {
@@ -107,10 +109,12 @@ fn logged(
     Ok(result?)
 }
 
-/// Write a read file: all of it, or on an error nothing.
-pub fn import_parsed(app: &MeditateApplication, parsed: &ParsedImport) -> Result<usize, DataIoError> {
+/// Write a read file: all of it, or on an error nothing. Runs off the
+/// main thread.
+pub async fn import_parsed(app: &MeditateApplication, parsed: ParsedImport) -> Result<usize, DataIoError> {
     let result: Result<usize, DataIoError> = app
-        .with_db(|db| meditate_core::data_io::import_parsed(db, parsed))
+        .with_db_blocking(move |db| meditate_core::data_io::import_parsed(db, &parsed))
+        .await
         .ok_or(DataIoError::NoDatabase)?
         .map_err(DataIoError::from);
     match &result {
@@ -122,8 +126,10 @@ pub fn import_parsed(app: &MeditateApplication, parsed: &ParsedImport) -> Result
 
 // ── Delete all ────────────────────────────────────────────────────────────────
 
-pub fn delete_all(app: &MeditateApplication) -> Result<usize, DataIoError> {
-    app.with_db(super::db::Database::delete_all_sessions)
+/// Runs off the main thread.
+pub async fn delete_all(app: &MeditateApplication) -> Result<usize, DataIoError> {
+    app.with_db_blocking(super::db::Database::delete_all_sessions)
+        .await
         .ok_or(DataIoError::NoDatabase)?
         .map_err(Into::into)
 }
@@ -139,11 +145,12 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preferences.rs"),
         )
         .unwrap();
-        let at = src.find("fn open_import_dialog<F>(").unwrap();
+        let at = src.find("async fn import_file(").unwrap();
         let body = &src[at..at + src[at..].find("\n}\n").unwrap()];
-        assert!(body.contains("let Some(question) = parsed.question() else {\n                write_import(&app, &dialog, &parsed);"));
+        let ask = body.find("if let Some(question) = parsed.question() {").expect("asks first");
         assert!(body.contains("alert.set_response_enabled(\"import\", question.can_import);"));
-        assert!(body.contains("alert.connect_response(Some(\"import\")"));
+        let answer = body.find("if alert.choose_future(Some(dialog)).await != \"import\" {\n            return;").expect("Cancel writes nothing");
+        assert!(ask < answer && answer < body.find("data_io::import_parsed(").unwrap());
         assert_eq!(src.matches("data_io::import_parsed(").count(), 1, "one write");
     }
 }

@@ -15,13 +15,11 @@ use crate::stats::StatsView;
 use crate::timer::TimerView;
 use meditate_core::breath::PhaseRunningLabelKey;
 use meditate_core::sync::indicator::{action_for, status_buttons, StatusButton, SyncFailureKey, SyncIndicatorAction};
-use glib::subclass::prelude::ObjectSubclassIsExt;
 
 #[derive(Debug, Default, CompositeTemplate)]
 #[template(resource = "/io/github/janekbt/Meditate/ui/window.ui")]
 pub struct MeditateWindow {
     #[template_child] pub view_stack:       TemplateChild<adw::ViewStack>,
-    #[template_child] pub switcher_bar:     TemplateChild<adw::ViewSwitcherBar>,
     #[template_child] pub nav_view:         TemplateChild<adw::NavigationView>,
     #[template_child] pub toast_overlay:    TemplateChild<adw::ToastOverlay>,
     #[template_child] pub timer_view:       TemplateChild<TimerView>,
@@ -42,6 +40,8 @@ pub struct MeditateWindow {
     #[template_child] pub sync_status_prefs_btn:    TemplateChild<gtk::Button>,
     #[template_child] pub sync_status_sync_btn:     TemplateChild<gtk::Button>,
     #[template_child] pub sync_status_password_btn: TemplateChild<gtk::Button>,
+    /// What the sync status shows: its state and title.
+    sync_shown: std::cell::RefCell<Option<(meditate_core::sync::indicator::SyncIndicatorState, String)>>,
 }
 
 #[glib::object_subclass]
@@ -71,15 +71,19 @@ impl ObjectImpl for MeditateWindow {
     fn constructed(&self) {
         self.parent_constructed();
         self.wire_timer_signals();
+        // Back in the window: "Meditation Complete" has done its job
+        // (#492), as the phone clears it on resume. Start needs the
+        // window, so this covers the next session too.
+        self.obj().connect_is_active_notify(|window| {
+            if let Some(app) = window.application().filter(|_| window.is_active()) {
+                crate::timer::withdraw_complete(app.upcast_ref());
+            }
+        });
         self.wire_log_signals();
         self.wire_sync_status();
         self.setup_window_actions();
         self.bind_settings();
         super::select_number_on_click_with_dialogs(self.obj().upcast_ref());
-
-        // Blueprint may silently drop icon-name on AdwViewStackPage in some
-        // compiler versions.  Set it explicitly here so we bypass that.
-        self.view_stack.page(&*self.stats_view).set_icon_name(Some("chart-bar-symbolic"));
 
         // Refresh streak, pre-warm the stats/log views and parse the
         // shortcuts window once the window is mapped. Each step yields
@@ -145,6 +149,13 @@ impl WindowImpl for MeditateWindow {
         if self.timer_view.defer_close() {
             return glib::Propagation::Stop;
         }
+        // An import, export or Delete All ends first, its message in view
+        // (the window is grey meanwhile).
+        if crate::preferences::data_job_writing() {
+            return glib::Propagation::Stop;
+        }
+        // A number still settling (#363): saved while a failure can still show.
+        crate::volume_row::Settle::flush_all();
         self.log_view.commit_all_pending();
         self.timer_view.save_snapshot_now();
         self.parent_close_request()
@@ -266,9 +277,9 @@ impl MeditateWindow {
         if has_ring {
             area.set_draw_func(clone!(
                 #[strong] ring,
-                move |area, cr, w, h| {
+                move |_, cr, w, h| {
                     if let Some(ring) = ring.borrow().as_ref() {
-                        draw_bell_ring(cr, w, h, ring, accent_rgb(area));
+                        draw_bell_ring(cr, w, h, ring, super::accent_rgb());
                     }
                 }
             ));
@@ -305,7 +316,31 @@ impl MeditateWindow {
             }
         );
         refresh();
-        glib::timeout_add_local(Duration::from_millis(250), refresh);
+        // Only while it shows: unmapped, nothing looks (#338).
+        let refresh = Rc::new(refresh);
+        let looking = Rc::new(Cell::new(None::<glib::SourceId>));
+        block.connect_map(clone!(
+            #[strong] looking,
+            move |_| {
+                // Shown again: what changed meanwhile shows at once.
+                if refresh().is_break() {
+                    return;
+                }
+                let (refresh, ended) = (refresh.clone(), looking.clone());
+                looking.set(Some(glib::timeout_add_local(Duration::from_millis(250), move || {
+                    let flow = refresh();
+                    if flow.is_break() {
+                        ended.set(None);
+                    }
+                    flow
+                })));
+            }
+        ));
+        block.connect_unmap(move |_| {
+            if let Some(id) = looking.take() {
+                id.remove();
+            }
+        });
         block
     }
 
@@ -313,13 +348,12 @@ impl MeditateWindow {
     /// animated square frame in the middle (cairo-drawn frame + perimeter
     /// dot), phase label + per-phase countdown inside, Pause/Stop below.
     fn push_breathing_running_page(&self) {
-        use meditate_core::breath::BreathPattern;
         use std::cell::Cell;
         use std::rc::Rc;
 
         let pattern = self.timer_view.breathing_pattern();
-        let target_secs = self.timer_view.breathing_target_secs();
-        let stopwatch_active = self.timer_view.stopwatch_active();
+        // The counter's end: none in the stopwatch.
+        let target = (!self.timer_view.stopwatch_active()).then(|| Duration::from_secs(self.timer_view.breathing_target_secs()));
 
         // ── Top strip: "BOX BREATHING" eyebrow + counter ──
         // Counter shows "elapsed / target" when stopwatch is off
@@ -329,10 +363,7 @@ impl MeditateWindow {
             .css_classes(["caption", "dimmed"])
             .halign(gtk::Align::Center)
             .build();
-        let initial_counter = meditate_core::format::box_breath_counter_label(
-            Duration::ZERO,
-            if stopwatch_active { None } else { Some(Duration::from_secs(target_secs)) },
-        );
+        let initial_counter = meditate_core::format::box_breath_counter_label(Duration::ZERO, target);
         let counter_label = gtk::Label::builder()
             .label(&initial_counter)
             .css_classes(["title-3", "numeric"])
@@ -383,20 +414,18 @@ impl MeditateWindow {
         // and a single white-filled dot with accent halo travelling the
         // perimeter. Per user request the progress-stroke trail is omitted —
         // only the dot moves.
-        let pattern_cell: Rc<Cell<BreathPattern>> = Rc::new(Cell::new(pattern));
+        // Where the breath is, as the last frame worked it out.
+        let shown: Rc<Cell<Option<meditate_core::breath::PhaseInfo>>> = Rc::new(Cell::new(None));
         {
-            let pattern_cell = pattern_cell.clone();
-            let obj = self.obj().clone();
-            drawing_area.set_draw_func(move |widget, cr, w, h| {
+            let shown = shown.clone();
+            drawing_area.set_draw_func(move |_, cr, w, h| {
                 let size = f64::from(w.min(h));
                 let pad = 12.0;
                 let side = size - 2.0 * pad;
                 let radius = 20.0;
 
-                // Accent RGBA from the style context, with alpha tweaks for
-                // the filled tint vs the stroke. Falling back to a plain
-                // grey if the accent lookup somehow fails.
-                let (ar, ag, ab) = accent_rgb(widget);
+                // The accent, with alpha tweaks for the tint vs the stroke.
+                let (ar, ag, ab) = super::accent_rgb();
 
                 // Filled rounded-square (tint).
                 rounded_rect(cr, pad, pad, side, side, radius);
@@ -413,12 +442,7 @@ impl MeditateWindow {
                 // non-zero cycle; otherwise the widget just shows the empty
                 // frame (which is what the user sees for a split-second at
                 // start-of-session before the tick fires).
-                let p = pattern_cell.get();
-                if p.cycle().is_zero() {
-                    return;
-                }
-                let elapsed = obj.imp().timer_view.breath_elapsed();
-                let info = p.phase_at(elapsed);
+                let Some(info) = shown.get() else { return; };
                 let phase = info.phase;
                 let t = (info.elapsed_in_phase.as_secs_f64()
                     / info.total.as_secs_f64()).clamp(0.0, 1.0);
@@ -460,57 +484,64 @@ impl MeditateWindow {
         let (controls, note) = self.end_controls();
         content.append(&controls);
 
-        // Install the per-frame tick callback on the drawing area. Elapsed
-        // time is now read from `meditate_core::timer::Stopwatch` via the
-        // TimerView's `breath_elapsed()`; that value is wall-clock anchored
-        // and freezes during pause, so the tick body just reads + renders.
-        let da_weak = drawing_area.downgrade();
-        let counter_weak = counter_label.downgrade();
-        let phase_lbl_weak = phase_label.downgrade();
-        let phase_sec_weak = phase_seconds_label.downgrade();
-        let obj = self.obj().clone();
-        let pattern_for_tick = pattern;
-        // The frame callback only draws (phase label, dot, counter).
-        // The session itself ticks on the TimerView's timer, which
-        // keeps running while the window isn't drawn.
-        drawing_area.add_tick_callback(move |_, _clock| {
-            let tv = obj.imp().timer_view.clone();
-            if !matches!(tv.imp().ui_state(), meditate_core::session::UiState::Running | meditate_core::session::UiState::Paused) {
-                return glib::ControlFlow::Break;
+        // The frame callback only draws (phase label, dot, counter), and
+        // only while the session runs: paused, the frame clock rests
+        // (#348) until Resume starts it again. The session itself ticks
+        // on the TimerView's timer, which runs while the window isn't drawn.
+        let ticking = Rc::new(Cell::new(false));
+        let follow = clone!(
+            #[weak] drawing_area,
+            #[weak] counter_label,
+            #[weak] phase_label,
+            #[weak] phase_seconds_label,
+            #[weak(rename_to = timer_view)] self.timer_view,
+            move || {
+                // A pattern of no length has nothing to draw.
+                if pattern.cycle().is_zero() || ticking.replace(true) {
+                    return;
+                }
+                let (shown, ticking) = (shown.clone(), ticking.clone());
+                // What the labels show: set only when it changes.
+                let (phase_shown, secs_shown, counter_shown) = (Cell::new(None), Cell::new(None), Cell::new(None));
+                drawing_area.add_tick_callback(move |da, _| {
+                    if timer_view.imp().ui_state() != meditate_core::session::UiState::Running {
+                        ticking.set(false);
+                        return glib::ControlFlow::Break;
+                    }
+                    // Wall-clock anchored, frozen while paused.
+                    let elapsed = timer_view.breath_elapsed();
+                    let info = pattern.phase_at(elapsed);
+                    shown.set(Some(info));
+                    da.queue_draw();
+                    if phase_shown.replace(Some(info.phase)) != Some(info.phase) {
+                        phase_label.set_label(&match info.phase.running_label_key() {
+                            PhaseRunningLabelKey::BreatheIn => gettext("Breathe in"),
+                            PhaseRunningLabelKey::Hold => gettext("Hold"),
+                            PhaseRunningLabelKey::BreatheOut => gettext("Breathe out"),
+                        });
+                    }
+                    let secs = info.remaining.as_secs_f64().ceil() as u64;
+                    if secs_shown.replace(Some(secs)) != Some(secs) {
+                        phase_seconds_label.set_label(&secs.to_string());
+                    }
+                    let counter = elapsed.as_secs();
+                    if counter_shown.replace(Some(counter)) != Some(counter) {
+                        counter_label.set_label(&meditate_core::format::box_breath_counter_label(Duration::from_secs(counter), target));
+                    }
+                    glib::ControlFlow::Continue
+                });
             }
-
-            // Visual render. breath_elapsed() is wall-clock anchored
-            // and freezes on pause, so it's the right input for both
-            // the dot's perimeter position and the counter.
-            let elapsed = tv.breath_elapsed();
-            let cur = elapsed.as_secs_f64();
-            let info = pattern_for_tick.phase_at(elapsed);
-            let phase = info.phase;
-
-            let phase_name = match phase.running_label_key() {
-                PhaseRunningLabelKey::BreatheIn => gettext("Breathe in"),
-                PhaseRunningLabelKey::Hold => gettext("Hold"),
-                PhaseRunningLabelKey::BreatheOut => gettext("Breathe out"),
-            };
-            if let Some(l) = phase_lbl_weak.upgrade() {
-                l.set_label(&phase_name);
+        );
+        follow();
+        let resumed = Cell::new(Some(self.timer_view.connect_timer_started(move |_| follow())));
+        drawing_area.connect_destroy(clone!(
+            #[weak(rename_to = timer_view)] self.timer_view,
+            move |_| {
+                if let Some(id) = resumed.take() {
+                    timer_view.disconnect(id);
+                }
             }
-            if let Some(l) = phase_sec_weak.upgrade() {
-                let remaining = info.remaining.as_secs_f64().ceil().max(0.0) as i64;
-                l.set_label(&remaining.to_string());
-            }
-            if let Some(l) = counter_weak.upgrade() {
-                l.set_label(&meditate_core::format::box_breath_counter_label(
-                    Duration::from_secs(cur as u64),
-                    if stopwatch_active { None } else { Some(Duration::from_secs(target_secs)) },
-                ));
-            }
-            if let Some(da) = da_weak.upgrade() {
-                da.queue_draw();
-            }
-
-            glib::ControlFlow::Continue
-        });
+        ));
 
         self.push_running_page_with_content(&gettext("Box Breathing"), content, note);
     }
@@ -533,27 +564,7 @@ impl MeditateWindow {
         row.append(&second);
         discard.set_halign(gtk::Align::Center);
 
-        let caption = gtk::Label::builder()
-            .label(gettext("Note (optional)"))
-            .css_classes(["caption", "dimmed"])
-            .halign(gtk::Align::Start)
-            .margin_start(12)
-            .build();
-        let note_view = gtk::TextView::builder()
-            .wrap_mode(gtk::WrapMode::WordChar)
-            .accepts_tab(false)
-            .top_margin(8).bottom_margin(8).left_margin(12).right_margin(12)
-            .build();
-        note_view.update_relation(&[gtk::accessible::Relation::LabelledBy(&[caption.upcast_ref()])]);
-        let frame = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .height_request(180)
-            .css_classes(["log-note-editor"])
-            .child(&note_view)
-            .build();
-        let note = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
-        note.append(&caption);
-        note.append(&frame);
+        let (note, note_view) = super::note_editor(180);
         let note_clamp = adw::Clamp::builder()
             .maximum_size(480)
             .margin_start(12).margin_end(12).margin_top(18)
@@ -648,15 +659,16 @@ impl MeditateWindow {
         });
         page.add_controller(esc);
 
-        // Started from Session, Bells or Manage Bells (#20): once the
-        // running page is in, they leave the stack unseen, so Stop and
-        // Done land on Setup. Editors and choosers stay (unsaved edits).
+        // Started from a page with a start bar (Session, Bells, Manage
+        // Bells, #20): once the running page is in, those leave the stack
+        // unseen, so Stop and Done land on Setup. Editors and choosers
+        // stay (unsaved edits).
         let nav_view = self.nav_view.clone();
         page.connect_shown(move |_| {
             let stack: Vec<adw::NavigationPage> = nav_view.navigation_stack()
                 .iter::<adw::NavigationPage>()
                 .filter_map(Result::ok)
-                .filter(|p| !matches!(p.tag().as_deref(), Some("setup-session" | "setup-bells" | "interval-bells")))
+                .filter(|p| !p.has_css_class("with-start-bar"))
                 .collect();
             if stack.len() < nav_view.navigation_stack().n_items() as usize {
                 nav_view.replace(&stack);
@@ -679,10 +691,9 @@ impl MeditateWindow {
         self.sync_status_btn.connect_clicked(clone!(
             #[weak] obj,
             move |_| {
-                let Some(app) = obj.application()
-                    .and_then(|a| a.downcast::<crate::application::MeditateApplication>().ok())
+                let Some(app) = crate::application::MeditateApplication::of(&obj)
                 else { return; };
-                let state = sync_indicator_state_now(&app);
+                let Some(state) = sync_state(&app) else { return; };
                 match action_for(&state) {
                     SyncIndicatorAction::OpenRecovery => crate::recovery_dialog::show(&app),
                     SyncIndicatorAction::ShowStatus => {
@@ -701,8 +712,7 @@ impl MeditateWindow {
                 #[weak] obj,
                 move |_| {
                     obj.imp().sync_status_popover.popdown();
-                    let Some(app) = obj.application()
-                        .and_then(|a| a.downcast::<crate::application::MeditateApplication>().ok())
+                    let Some(app) = crate::application::MeditateApplication::of(&obj)
                     else { return; };
                     match button {
                         StatusButton::SyncNow => {
@@ -728,7 +738,6 @@ impl MeditateWindow {
         // binding is in place — the very first frame shows the
         // correct state.
         obj.connect_map(|window| {
-            use glib::subclass::prelude::ObjectSubclassIsExt;
             window.imp().refresh_sync_status();
         });
 
@@ -761,8 +770,7 @@ impl MeditateWindow {
 
     /// The streak, Log headers and Stats' "today" were built for the old day.
     fn reload_for_new_day(&self) {
-        if let Some(app) = self.obj().application()
-            .and_then(|a| a.downcast::<crate::application::MeditateApplication>().ok())
+        if let Some(app) = crate::application::MeditateApplication::of(&*self.obj())
         {
             app.data_changed(Refresh::ALL);
         }
@@ -773,7 +781,7 @@ impl MeditateWindow {
     pub(crate) fn refresh_shown(&self, refresh: Refresh) {
         match self.view_stack.visible_child_name().as_deref() {
             // Like Log and Stats, Setup re-reads only what was marked.
-            Some("timer") if self.obj().application().and_downcast::<crate::application::MeditateApplication>().is_some_and(|app| app.take_setup_dirty()) => self.timer_view.load_setup(),
+            Some("timer") if crate::application::MeditateApplication::of(&*self.obj()).is_some_and(|app| app.take_setup_dirty()) => self.timer_view.load_setup(),
             Some("timer") if refresh.stats => self.timer_view.refresh_streak_label(),
             Some("log") => {
                 self.log_view.refresh();
@@ -792,11 +800,31 @@ impl MeditateWindow {
     /// every timer tick (every 2s) without measurable load.
     pub fn refresh_sync_status(&self) {
         use meditate_core::sync::indicator::{SyncIndicatorState, SyncTone};
-        let Some(app) = self.obj().application()
-            .and_then(|a| a.downcast::<crate::application::MeditateApplication>().ok())
+        let Some(app) = crate::application::MeditateApplication::of(&*self.obj())
         else { return; };
 
-        let state = sync_indicator_state_now(&app);
+        // Busy with a CSV job: look again on the next poll.
+        let Some(state) = sync_state(&app) else { return; };
+        let title = match &state {
+            SyncIndicatorState::Hidden => String::new(),
+            SyncIndicatorState::Syncing => gettext("Syncing with Nextcloud…"),
+            SyncIndicatorState::Error { .. } => gettext("Last sync failed"),
+            SyncIndicatorState::NotSynced(_) => gettext("Some files weren't synced"),
+            SyncIndicatorState::NeedsPassword => gettext("No password saved"),
+            SyncIndicatorState::OkWithTs(ts) => format_synced_ago(*ts),
+            SyncIndicatorState::OkNoTs => gettext("Sync configured (waiting for first run)"),
+        };
+        // The poll asks every 2 s; the widgets change only with what
+        // they show (#333). The title holds the "synced N ago" time.
+        if self.sync_shown.borrow().as_ref().is_some_and(|(s, t)| *s == state && *t == title) {
+            return;
+        }
+        let buttons = status_buttons(&state);
+        let body = match &state {
+            SyncIndicatorState::Error { reason, .. } => reason.map(failure_reason_text).unwrap_or_default(),
+            SyncIndicatorState::NotSynced(files) => files.iter().map(not_synced_line).collect::<Vec<_>>().join("\n"),
+            _ => String::new(),
+        };
 
         let btn     = &*self.sync_status_btn;
         let stack   = &*self.sync_status_stack;
@@ -821,21 +849,6 @@ impl MeditateWindow {
             SyncTone::Success => self.show_idle_icon("object-select-symbolic", "success"),
             SyncTone::Waiting => self.show_idle_icon("meditate-sync-symbolic", ""),
         }
-        let buttons = status_buttons(&state);
-        let (title, body) = match &state {
-            SyncIndicatorState::Hidden => (String::new(), String::new()),
-            SyncIndicatorState::Syncing => (gettext("Syncing with Nextcloud…"), String::new()),
-            SyncIndicatorState::Error { reason, .. } => {
-                (gettext("Last sync failed"), reason.map(failure_reason_text).unwrap_or_default())
-            }
-            SyncIndicatorState::NotSynced(files) => {
-                let lines: Vec<String> = files.iter().map(not_synced_line).collect();
-                (gettext("Some files weren't synced"), lines.join("\n"))
-            }
-            SyncIndicatorState::NeedsPassword => (gettext("No password saved"), String::new()),
-            SyncIndicatorState::OkWithTs(ts) => (format_synced_ago(*ts), String::new()),
-            SyncIndicatorState::OkNoTs => (gettext("Sync configured (waiting for first run)"), String::new()),
-        };
         btn.set_tooltip_text((!title.is_empty()).then_some(title.as_str()));
         self.sync_status_title.set_label(&title);
         self.sync_status_body.set_label(&body);
@@ -846,6 +859,7 @@ impl MeditateWindow {
         if buttons.is_empty() {
             self.sync_status_popover.popdown();
         }
+        *self.sync_shown.borrow_mut() = Some((state, title));
     }
 
     /// The button with a still icon and its tint class ("" for none).
@@ -878,25 +892,14 @@ pub(crate) fn failure_reason_text(key: SyncFailureKey) -> String {
     }
 }
 
-/// Read the persisted sync state from the DB and derive the
-/// `SyncIndicatorState` via the core helper. Returns
-/// `SyncIndicatorState::Hidden` when the DB is unavailable so the
-/// button is silent rather than stale.
-fn sync_indicator_state_now(
-    app: &crate::application::MeditateApplication,
-) -> meditate_core::sync::indicator::SyncIndicatorState {
+/// The sync status from the database; `None` without one, or
+/// while a CSV job holds it, so the window doesn't wait.
+fn sync_state(app: &crate::application::MeditateApplication) -> Option<meditate_core::sync::indicator::SyncIndicatorState> {
     use meditate_core::sync::indicator;
     let is_syncing = app.is_syncing();
-    app.with_db(|db| indicator::state_from_db(db, is_syncing))
-        .unwrap_or(indicator::SyncIndicatorState::Hidden)
+    app.try_with_db(|db| indicator::state_from_db(db, is_syncing))
 }
 
-/// Render a unix timestamp as a human-friendly "synced N ago" tooltip.
-/// Granularity steps up the further back the timestamp lies — minutes
-/// for the first hour, hours within a day, days beyond. Doesn't
-/// localise the count words; gettext takes care of that via the
-/// surrounding translatable templates. The bucket decision lives in
-/// `meditate_core::format::synced_ago_key`.
 /// One file that wasn't synced, as the status lists it.
 fn not_synced_line(file: &meditate_core::sync::indicator::NotSynced) -> String {
     use meditate_core::sync::uploads::SyncRefusal;
@@ -914,6 +917,8 @@ fn not_synced_line(file: &meditate_core::sync::indicator::NotSynced) -> String {
     .replace("{name}", &file.name)
 }
 
+/// "Synced N ago" for the status title: minutes in the first hour,
+/// then hours, then days; core's `synced_ago_key` picks the bucket.
 fn format_synced_ago(unix_ts: i64) -> String {
     use crate::i18n::{gettext, ngettext};
     use meditate_core::format::SyncedAgoKey;
@@ -930,14 +935,6 @@ fn format_synced_ago(unix_ts: i64) -> String {
             ngettext("Synced 1 day ago", "Synced {n} days ago", n as u32)
                 .replace("{n}", &n.to_string()),
     }
-}
-
-/// Read the accent colour from libadwaita's StyleManager (respects the
-/// user's chosen system accent on GNOME 46+). Falls back to the default
-/// Adwaita blue only if the lookup somehow misses.
-fn accent_rgb(_widget: &impl IsA<gtk::Widget>) -> (f64, f64, f64) {
-    let rgba = adw::StyleManager::default().accent_color_rgba();
-    (f64::from(rgba.red()), f64::from(rgba.green()), f64::from(rgba.blue()))
 }
 
 /// Append a rounded-rectangle path to the current cairo context.
@@ -1102,8 +1099,8 @@ impl MeditateWindow {
 
 #[cfg(test)]
 mod sync_status_tests {
-    //! `format_synced_ago` is the only piece of E.5 worth a unit test —
-    //! the GTK glue (template wiring, tooltip text setting, CSS class
+    //! `format_synced_ago` is the only piece of the status worth a unit
+    //! test: the GTK glue (template wiring, tooltip text setting, CSS class
     //! flips) is verified by running the app. The "ago" formatting is
     //! pure logic and easy to pin: pick a fixed `now` via the formula
     //! and step `unix_ts` through each bucket boundary.

@@ -1692,8 +1692,8 @@ mod tests {
         let load = &load[..load.find("\n}\n").unwrap()];
         assert!(load.contains("ui.set_prefs_lead_in_on(") && load.contains("ui.set_prefs_lead_in_hundredths("));
         assert!(prefs_load(&lib).contains("load_lead_in(ui);"));
-        assert!(lib.contains("meditate_core::settings_keys::BLUETOOTH_WAKE_LEAD_IN_KEY,"));
-        assert!(lib.contains("&meditate_core::settings_keys::lead_in_ms(f64::from(hundredths) / 100.0).to_string(),"));
+        assert!(lib.contains("meditate_core::settings_keys::write_bluetooth_wake_lead_in(&db, v)"));
+        assert!(lib.contains("meditate_core::settings_keys::write_bluetooth_wake_lead_in_secs(&db, f64::from(hundredths) / 100.0)"));
         assert!(lib.contains("play_volume_preview(&ui, VolumeSlot::LeadInTest, meditate_core::seeds::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default());"));
         assert!(lib.contains("ui.global::<Hundredths>().on_parse(|text| super::app::parse_hundredths(&text).unwrap_or(-1));"));
     }

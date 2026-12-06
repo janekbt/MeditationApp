@@ -47,13 +47,9 @@ template $MeditateWindow : Adw.ApplicationWindow {
             // an account; afterwards reflects idle / syncing / error
             // via a Stack inside the button (Image vs Spinner).
             //
-            // Icons: `object-select-symbolic` (standard GNOME checkmark
-            // used for selected / OK states) and `dialog-warning-symbolic`.
-            // Both ship in every Adwaita install and the GNOME 51 flatpak
-            // runtime. No custom bundling — see commit 38c81b7 ("Use
-            // format-justify-fill-symbolic for stats tab, remove custom
-            // icon") for why GResource icon paths are unreliable across
-            // GLib versions.
+            // Icons: `object-select-symbolic` and `dialog-warning-symbolic`
+            // from Adwaita; the waiting icon `meditate-sync-symbolic` is
+            // bundled.
             [end]
             Button sync_status_btn {
               tooltip-text: _("Nextcloud sync status");

@@ -10,7 +10,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
-| [ ] | P14. GTK structure (parts 1 to 3, the Timer page, the choosers and vibration, done in gtk-timer-page, gtk-choosers-free and vibration-one-rulebook 2026-12-06; parts 4-5 left) | #337, #338, #359, #376, #379, #333, #302 | MM, II; bugs #307, #382 |
+| [ ] | P14. GTK structure (parts 1 to 4, the Timer page, the choosers, vibration and the window with Preferences, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook and gtk-window-prefs 2026-12-06; part 5 left) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
@@ -38,6 +38,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - android-previews-editor (2026-12-05): phone, pattern chooser: preview a long pattern, tap it again: the buzz stops; preview another: only the second buzzes. Open the editor on top and tap its Preview while a chooser row buzzes: only the editor's buzzes, and after Back the chooser row shows Play. In the editor, Preview, then Save: the buzz stops.
 - android-previews-editor (2026-12-05): phone, a session with a vibration cue and the lead-in on: the buzz comes with the sound, and Stop before it drops the buzz.
 - android-tick-loop (2026-12-06): FP5, a Log card with a note of five lines: two lines show, the second ends in "…", not a box.
+- gtk-window-prefs (2026-12-06): Librem 5, a Box Breath session: pause it for a minute; `top` shows Meditate near 0 % CPU, and Resume moves the dot on from where it stopped.
+- gtk-window-prefs (2026-12-06): GNOME desktop, a session ending while another window has the focus: "Meditation Complete" shows; click into Meditate: it leaves the notification list.
+- gtk-window-prefs (2026-12-06): Librem 5, Preferences, Import a CSV of several thousand sessions: the window stays drawn (grey, never "not responding") until "Imported N sessions" shows; pressing close meanwhile does nothing, the next press after the toast closes.
 - vibration-one-rulebook (2026-12-06): Librem 5, pattern editor: drag a point up and down (it follows the finger, lands on 10 % steps), Preview, Save; play a long pattern (Ripple or a 10 s one) from the chooser: it buzzes through without a jump; a bell with a vibration during a session: the buzz starts with the bell's sound; then Stop: the buzz stops.
 - vibration-one-rulebook (2026-12-06): phone, pattern editor: Duration stops at 0.5 s and 10 s; Preview and Save as before; a copy of Pulse keeps 0.4 s; a pattern with more points than its length allows opens with them and Save keeps them (#497).
 - android-tick-loop (2026-12-06): phone, home-screen widget: pick a guided file, a bell sound and a CSV, export a backup, tap a widget preset with the app open and with it swiped away: each lands as before. A widget preset deleted on the laptop and synced: "This preset no longer exists", a dialog that was open stays.
@@ -247,25 +250,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are under `meditate-gtk/` unless named. Ordered by gain.
 
-#### #333 The sync indicator polls every 2 s
-- Where: `window/imp.rs:760-777, 795-862`: 4-6 `sync_state` reads per tick (with a refused upload, all bell sounds and guided files too), and every widget property re-applied, CSS classes removed and re-added. The new-day check rides on this poll, pinned by a source grep (1218-1230).
-- Fix: keep the last `SyncIndicatorState` (it is `PartialEq`) and return early; refresh from the sync worker's main-loop hop and when a sync starts; a separate day watch. (`state_from_db` reads the sync state in one query since sync-requests.)
-
-#### #337 Finding the app, the window and the accent colour
-- `get_app()` is the same in Log (`log/imp.rs:1298`), Stats (`stats/imp.rs:569`) and Timer (`timer/imp.rs:4206`); `application().and_then(downcast)` five more times in `window/imp.rs` (123, 700, 722, 781, 797) and twice in `application.rs`; `build_card` looks the window up three times (`log/imp.rs:554-596`) though `get_window` (1305) exists. One `MeditateApplication::of(widget)`.
-- `accent_rgb` (`window/imp.rs:946`, unused `_widget`) and two inline copies (`stats/imp.rs:603-608, 680-685`) plus `vibration_editor.rs:622`: one parameterless helper; drop `let _ = area;` (679).
-- The note editor (caption, TextView, ScrolledWindow, LabelledBy) is built twice (`window/imp.rs:549-575`, `log/imp.rs:1009-1050`).
-
-#### #338 Smaller ones
-- `window/imp.rs:673-682`: the running page prunes the stack with a hard-coded tag list (`"setup-session" | "setup-bells" | "interval-bells"`); mark the pages where they are built.
-- Box Breath: each frame computes `phase_at` twice and sets three labels with `gettext` even when unchanged (411-463, 497-534); the pattern is kept twice (`pattern_cell`, `pattern_for_tick`, 407-409, 493); the stopwatch target is computed twice (355, 526).
-- The bell ring's 250 ms timer keeps running unmapped and after Stop (`fn bell_ring`'s `refresh`).
-- Stats: `cells_built` (47) is `contrib_cells.is_empty()`; the heatmap formats five class names per cell per reload; a `while first_child` loop on `chart_container` where `remove_all()` exists; the progress clamped twice. (The month list, `max_snap`, `chart_h` and the insight and label loops went in stats-reads.)
-- "Sync Now" (`window/imp.rs:726-729`, Android `ui.rs:9734`) clears refused uploads then syncs in both apps: one core `retry_now()` returning `Result`.
-- The Stats icon is set in code (80-82) and in `window.blp:144`; `switcher_bar` is an unread template child; `imp::add_toast` vs `toast_overlay` directly (1052, `mod.rs:27`); `ObjectSubclassIsExt` imported inside 17 methods; `gdk::Display::default()` twice (`application.rs:209, 217`).
-- Pass-throughs to core: `log/imp.rs:650, 677`, `stats/imp.rs:582`, `db/mod.rs:377`.
-- Docs on the wrong item: `log/mod.rs:26-32`, `window/imp.rs:905-911`; stale: `window/imp.rs:1158` ("E.5"), `window.blp:50-56`.
-
 #### #339 Tests
 - `window/imp.rs:1156-1207` re-test core's `synced_ago_key` through English substrings, with an `ago` helper that re-implements `unix_now()`.
 - Source-reading helpers again (`window/imp.rs:1211`, `log/mod.rs:84-96`; about ten inline `read_to_string` in `application.rs`); most `application.rs` tests (698-883) pin other files. Related: #322.
@@ -274,15 +258,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are under `meditate-gtk/src/` unless named. Ordered by gain.
 
-#### #359 Preferences
-- The `SyncSettingsError` toast mapping twice (`preferences.rs:305-326, 416-435`; Android twice more, `ui.rs:9119-9140, 9638-9660`); the keychain read wrapped in a 10-line match for an MSRV note that no longer applies (291-303 vs 411-415).
-- The lead-in is read through core but written raw (118-121, 137-140; Android `ui.rs:6644-6658`): core writers like `goal::write_daily_goal_mins`. `f64::from(lead_ms) / 1000.0` (127) next to `ms()` (102).
-- Spin rows write on every tick (lead-in 132-144, daily goal 77-88): #363.
-- CSV export, parse and import run on the main thread (614, 722, 777); `with_db_blocking`/`spawn_blocking` exist (Test uses them, 344).
-- After an import or Delete All on the Timer page, `load_setup` may run twice: `data_changed(ALL)`, then the closed handler's `data_changed(SETUP)`. Three import buttons wired by the same `clone!` with a seven-parameter `wire_data_actions` (629-653); the CSV filter built twice (599-602, 708-711). Stale tombstones (37-51).
-
 #### #361 Tests
-- `volume_row.rs:305-383`, `preferences.rs:818-838`, `bells.rs:1005-1026` assert exact source substrings and their order, so #353 to #359 each need test rewrites without a behaviour change. The volume settle, hold and release decision (231-280) could be a pure state machine with real unit tests. Related: #322, #339.
+- `volume_row.rs:305-383`, `preferences.rs:818-838`, `bells.rs:1005-1026` assert exact source substrings and their order, so #353 to #358 each need test rewrites without a behaviour change. The volume settle, hold and release decision (231-280) could be a pure state machine with real unit tests. Related: #322, #339.
 
 ### Slice 11: gtk vibrations, vibration editor, guided, labels, keychain, local folder, the rest (swept 2026-11-10 at 9c72061)
 
@@ -320,7 +297,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 ### Slice 13: android `ui.rs` lines 5628-10584 (swept 2026-11-10 at 9c72061)
 
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), page booleans (#404), the bell category `u8` (done in library-files), the `SyncSettingsError` mapping twice (#359), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
+/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), page booleans (#404), the bell category `u8` (done in library-files), the `SyncSettingsError` mapping twice (Linux done in gtk-window-prefs), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
 
 ### Slice 14: android `app.rs` (swept 2026-11-10 at 9c72061)
 

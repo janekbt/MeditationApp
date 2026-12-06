@@ -121,3 +121,11 @@ A phase step SHALL keep inhale and exhale between 1 and 20 seconds and both hold
 - **WHEN** a phase on the phone is at its limit
 - **THEN** its − or + button is disabled, the limits coming from the same rule
 - **TEST** `meditate-android/src/app.rs::the_phase_limits_come_from_core`
+
+### Requirement: A paused Box Breath on Linux draws nothing
+On Linux, a paused Box Breath session SHALL stop redrawing its square and labels, and SHALL go on drawing from where it is when resumed.
+
+#### Scenario: Pause, wait, resume
+- **WHEN** a Box Breath session is paused, and later resumed
+- **THEN** while paused no frame is drawn; after Resume the square and the phase labels move again from the paused point
+- **MANUAL** on the Librem 5: pause a Box Breath session for a minute; `top` shows Meditate near 0 % CPU, and Resume moves the dot on from where it stopped (host tests show no window, so no frame clock runs there)

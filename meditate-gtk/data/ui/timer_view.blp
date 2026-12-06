@@ -316,6 +316,8 @@ template $TimerView : Gtk.Widget {
 // bar is added at the bottom in Rust (`TimerView::build_start_bar`).
 Adw.NavigationPage session_page {
   tag: "setup-session";
+  // Leaves the stack once a session runs (`push_running_page_with_content`).
+  styles ["with-start-bar"]
   title: _("Session");
 
   child: Adw.ToolbarView session_toolbar {
@@ -431,6 +433,8 @@ Adw.NavigationPage session_page {
 // bar is added at the bottom in Rust (`TimerView::build_start_bar`).
 Adw.NavigationPage bells_page {
   tag: "setup-bells";
+  // Leaves the stack once a session runs (`push_running_page_with_content`).
+  styles ["with-start-bar"]
   title: _("Bells");
 
   child: Adw.ToolbarView bells_toolbar {

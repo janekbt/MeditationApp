@@ -51,6 +51,8 @@ where F: Fn() + Clone + 'static,
 
     let page = adw::NavigationPage::builder()
         .tag("interval-bells")
+        // Leaves the stack once a session runs, as Session and Bells do.
+        .css_classes(["with-start-bar"])
         .title(gettext("Interval Bells"))
         .child(&toolbar)
         .build();
@@ -64,7 +66,11 @@ where F: Fn() + Clone + 'static,
     // Built as the page starts to show: when pushed, and back from the
     // edit page or a chooser (a bell, sound or pattern may have changed).
     let rebuilder_for_showing = rebuilder.clone();
-    page.connect_showing(move |_| rebuilder_for_showing.rebuild());
+    page.connect_showing(move |_| {
+        // Back from the edit page: its waiting number first (#363).
+        crate::volume_row::Settle::flush_all();
+        rebuilder_for_showing.rebuild();
+    });
     nav_view.push(&page);
     rebuilder
 }
@@ -635,6 +641,13 @@ fn push_edit_page(
         }
     });
     volume.set_volume(initial_volume);
+    // Held + writes the bell once the number rests (#363), and as the
+    // page goes. Other fields write the whole bell at once; the waiting
+    // write then changes nothing.
+    let settle = crate::volume_row::Settle::default();
+    // A chooser opening on top saves it too.
+    let flush = settle.clone();
+    page.connect_hiding(move |_| flush.flush());
     page.connect_hidden(|_| crate::sound::stop_preview());
 
     // Kind changes also flip jitter row visibility.
@@ -667,6 +680,7 @@ fn push_edit_page(
         let app = app.clone();
         let on_changed = on_changed.clone();
         let populating = populating.clone();
+        let settle = settle.clone();
         row.connect_changed(move |row, time| {
             if populating.get() { return; }
             {
@@ -677,7 +691,8 @@ fn push_edit_page(
                     BellTimeField::Step => s.step = time,
                 }
             }
-            write_back_bell(row, &app, &snap, &on_changed);
+            let (row, app, snap, on_changed) = (row.clone(), app.clone(), snap.clone(), on_changed.clone());
+            settle.later(move || write_back_bell(&row, &app, &snap, &on_changed));
         });
     }
 
@@ -783,6 +798,47 @@ mod tests {
                 crate::gtk_test::row_button(&nav, &bell_title(&bell), crate::gtk_test::DELETE);
             });
             crate::gtk_test::assert_freed_when_popped(&nav, || push_edit_page(&nav, &app, bell.uuid.as_str(), || {}));
+        });
+    }
+
+    /// Holding + on a bell's Time writes the bell once, when the number
+    /// rests (#363); leaving the page with a number waiting saves it.
+    #[test]
+    fn a_held_bell_time_is_saved_once_it_rests() {
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            let timer: crate::timer::TimerView = gtk::glib::Object::new();
+            push_bells_page(&nav, &app, &timer.build_start_bar(), || {});
+            let uuid = app.with_db(|db| db.list_interval_bells().unwrap()).unwrap().remove(0).uuid;
+            let stored = || lookup_bell(&app, uuid.as_str()).unwrap().time.number();
+            let saves = Rc::new(std::cell::Cell::new(0));
+            let counted = saves.clone();
+            push_edit_page(&nav, &app, uuid.as_str(), move || counted.set(counted.get() + 1));
+            let page = nav.visible_page().unwrap();
+            let time = crate::gtk_test::widgets_in(&page).into_iter()
+                .find_map(|w| w.downcast::<adw::SpinRow>().ok().filter(|r| r.title() == "Time"))
+                .expect("the Time row");
+            let start = time.value() as u32;
+            for v in start + 1..=start + 10 {
+                time.set_value(f64::from(v));
+                crate::gtk_test::settle();
+            }
+            assert_eq!(saves.get(), 0, "nothing while it moves");
+            assert_eq!(stored(), start);
+            crate::gtk_test::pump_until(|| saves.get() > 0);
+            assert_eq!((saves.get(), stored()), (1, start + 10), "once, with the last number");
+
+            time.set_value(f64::from(start + 11));
+            nav.pop();
+            crate::gtk_test::settle();
+            assert_eq!(stored(), start + 11, "saved as the page goes");
+            // The list shows it.
+            let title = bell_title(&lookup_bell(&app, uuid.as_str()).unwrap());
+            crate::gtk_test::row(&nav, &title);
+            let later = std::time::Instant::now() + std::time::Duration::from_millis(600);
+            crate::gtk_test::pump_until(|| std::time::Instant::now() > later);
+            assert_eq!(saves.get(), 2, "and not again");
         });
     }
 
