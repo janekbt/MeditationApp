@@ -507,6 +507,7 @@ fn build_guided_file_row(
     preview: Preview,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(&file.name)
         .subtitle(format_duration_brief(file.duration_secs))
         .activatable(false)

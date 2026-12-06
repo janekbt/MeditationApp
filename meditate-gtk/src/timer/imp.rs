@@ -1956,6 +1956,7 @@ impl TimerView {
         let mut tracked: Vec<(adw::ActionRow, String)> = Vec::with_capacity(presets.len());
         for (index, p) in presets.into_iter().enumerate() {
             let row = adw::ActionRow::builder()
+                .use_markup(false)
                 .title(&p.name)
                 .subtitle(preset_subtitle(&p, &label_names))
                 .activatable(true)
@@ -2081,7 +2082,8 @@ impl TimerView {
     /// A starred library file: tap makes it the current file.
     fn starred_library_row(&self, f: crate::db::GuidedFile) -> adw::ActionRow {
         let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&f.name))
+            .use_markup(false)
+            .title(&f.name)
             .subtitle(crate::guided::format_duration_brief(f.duration_secs))
             .activatable(true)
             .build();
@@ -2115,8 +2117,9 @@ impl TimerView {
             gettext("not found")
         };
         let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(meditate_core::local_folder::file_name(&file.rel_path)))
-            .subtitle(glib::markup_escape_text(&format!("{} · {detail}", gettext("Local file"))))
+            .use_markup(false)
+            .title(meditate_core::local_folder::file_name(&file.rel_path))
+            .subtitle(format!("{} · {detail}", gettext("Local file")))
             .activatable(true)
             .build();
         let Some(app) = self.get_app() else { return row };
@@ -2181,8 +2184,8 @@ impl TimerView {
         };
         match shown {
             Some((name, subtitle)) => {
-                self.guided_selected_row.set_title(&glib::markup_escape_text(name));
-                self.guided_selected_row.set_subtitle(&glib::markup_escape_text(&subtitle));
+                self.guided_selected_row.set_title(name);
+                self.guided_selected_row.set_subtitle(&subtitle);
                 self.guided_selected_row.remove_css_class("dim-label");
             }
             None => {
@@ -2707,7 +2710,7 @@ fn session_summary_text(parts: &[meditate_core::preset_config::SessionSummaryPar
     use meditate_core::preset_config::SessionSummaryPart;
     parts.iter().map(|p| match p {
         SessionSummaryPart::Stopwatch => gettext("Stopwatch"),
-        SessionSummaryPart::Label(name) => glib::markup_escape_text(name).to_string(),
+        SessionSummaryPart::Label(name) => name.clone(),
         SessionSummaryPart::AutoFinish => gettext("Auto-Finish"),
     }).collect::<Vec<_>>().join(" · ")
 }
@@ -3125,7 +3128,8 @@ mod tests {
     }
 
     /// Each mode shows its own stored Setup after a switch, and a label
-    /// renamed elsewhere (the Log's editor) shows by its new name.
+    /// renamed elsewhere (the Log's editor) shows by its new name. Names
+    /// with "&" show as written (#555).
     #[test]
     fn each_mode_shows_its_own_setup() {
         crate::gtk_test::run(|| {
@@ -3139,9 +3143,13 @@ mod tests {
             db.set_setting(stopwatch_key_for_mode(Timer), "true").unwrap();
             db.set_setting(keep_screen_awake_key_for_mode(Guided), "true").unwrap();
             db.set_setting(auto_finish_key_for_mode(BoxBreath), "true").unwrap();
-            let label = db.insert_label("Morning").unwrap();
+            let label = db.insert_label("Work & Study").unwrap();
             meditate_core::labels::set_active_for_mode(&db, Timer, true).unwrap();
             meditate_core::labels::persist_uuid_for_mode(&db, Timer, label.uuid.as_str()).unwrap();
+            let mut config = meditate_core::preset_config::PresetConfig::default();
+            config.label.enabled = true;
+            config.label.uuid = Some(label.uuid.clone());
+            db.insert_preset("Calm & Quiet", Timer, &config.to_json()).unwrap();
             *app.imp().db.lock().unwrap() = Some(db);
             let view: super::super::TimerView = glib::Object::new();
             let window = gtk::Window::new();
@@ -3157,7 +3165,9 @@ mod tests {
                     "{name}"
                 );
             }
-            assert_eq!(imp.setup_label_chooser_row.subtitle().as_deref(), Some("Morning"));
+            assert!(crate::gtk_test::shown_text(&*imp.setup_label_chooser_row).contains("Work & Study"));
+            let presets = crate::gtk_test::shown_text(&*imp.presets_group);
+            assert!(presets.contains("Calm & Quiet") && presets.contains("Work & Study"), "{presets:?}");
             // Renamed in the Log's editor: the write marks Setup, which shows it on return.
             app.with_db(|db| db.update_label(label.id, "Dawn")).unwrap().unwrap();
             assert!(app.take_setup_dirty(), "the rename marks Setup");

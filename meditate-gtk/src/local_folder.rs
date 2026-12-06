@@ -259,8 +259,9 @@ fn file_row(
     let parts: Vec<String> =
         folder.into_iter().chain([crate::guided::format_duration_brief(secs), plays_text(plays)]).collect();
     let row = adw::ActionRow::builder()
-        .title(glib::markup_escape_text(lf::file_name(&file.rel_path)))
-        .subtitle(glib::markup_escape_text(&parts.join(" · ")))
+        .use_markup(false)
+        .title(lf::file_name(&file.rel_path))
+        .subtitle(parts.join(" · "))
         .activatable(true)
         .name(format!("file-{}", file.id))
         .build();
@@ -461,8 +462,9 @@ fn fill_page(
     if dir.is_empty() {
         let folder_group = adw::PreferencesGroup::new();
         let folder_row = adw::ActionRow::builder()
+            .use_markup(false)
             .title(gettext("Folder"))
-            .subtitle(glib::markup_escape_text(&folder_line_text(&root, &files)))
+            .subtitle(folder_line_text(&root, &files))
             .build();
         let change = gtk::Button::builder()
             .label(gettext("Change"))
@@ -533,7 +535,8 @@ fn fill_page(
         match row {
             FolderRow::Folder { name, path, folders, files } => {
                 let folder_row = adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(name))
+                    .use_markup(false)
+                    .title(name.as_str())
                     .subtitle(counts_text(*folders, *files))
                     .activatable(true)
                     .name(format!("folder-{path}"))

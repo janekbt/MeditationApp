@@ -182,6 +182,7 @@ fn build_preset_row(
     rebuilder: crate::Rebuilder,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(&preset.name)
         .subtitle(crate::preset_subtitle::preset_subtitle(preset, label_names))
         .build();

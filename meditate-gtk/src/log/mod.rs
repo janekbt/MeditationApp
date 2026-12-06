@@ -126,6 +126,53 @@ mod tests {
         });
     }
 
+    /// A Log in a window that is never shown, with the app and its
+    /// labels, "Work & Study" among them.
+    fn log_in_window() -> (adw::Window, super::LogView) {
+        use gtk::prelude::*;
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let (app, _, _) = crate::gtk_test::chooser_host();
+        let labels = app.with_db(|db| {
+            db.insert_label("Work & Study").unwrap();
+            meditate_core::db::list_labels_from_db(db).unwrap()
+        }).unwrap();
+        let log: super::LogView = gtk::glib::Object::new();
+        *log.imp().labels.borrow_mut() = labels;
+        let window = adw::Window::builder().content(&log).build();
+        window.set_application(Some(&app));
+        (window, log)
+    }
+
+    /// The Add Session dialog is freed when it closes (#554).
+    #[test]
+    fn the_log_dialog_goes_when_it_closes() {
+        crate::gtk_test::run(|| {
+            let (window, log) = log_in_window();
+            crate::gtk_test::assert_dialog_freed_in(window, || log.show_add_dialog());
+        });
+    }
+
+    /// A label named with "&", picked in the dialog's own chooser, shows
+    /// on its Label row (#555).
+    #[test]
+    fn the_log_dialog_shows_a_label_as_written() {
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (window, log) = log_in_window();
+            log.show_add_dialog();
+            let dialog = window.visible_dialog().expect("a dialog");
+            crate::gtk_test::row_in(&dialog, "Label").downcast::<adw::ExpanderRow>().unwrap().set_enable_expansion(true);
+            let selected = crate::gtk_test::row_in(&dialog, "Selected");
+            selected.emit_by_name::<()>("activated", &[]);
+            let nav = crate::gtk_test::widgets_in(&dialog).into_iter().find_map(|w| w.downcast::<adw::NavigationView>().ok()).unwrap();
+            crate::gtk_test::row(&nav, "Work & Study").emit_by_name::<()>("activated", &[]);
+            assert_eq!(nav.navigation_stack().n_items(), 1, "the chooser closed");
+            assert!(crate::gtk_test::shown_text(&selected).contains("Work & Study"));
+            dialog.close();
+            window.destroy();
+        });
+    }
+
     /// A label created from the edit dialog's chooser only marks the
     /// Log; the dialog's close re-reads the Log it covered.
     #[test]

@@ -495,6 +495,7 @@ impl StatsView {
                 .replace("{n}", &n.to_string())
                 .replace("{duration}", &format_hm_secs(total_secs));
             let row = adw::ActionRow::builder()
+                .use_markup(false)
                 .title(&name)
                 .subtitle(&subtitle)
                 .activatable(false)
@@ -680,6 +681,18 @@ use meditate_core::goal::GoalStatus;
 
 #[cfg(test)]
 mod tests {
+    /// A label named with "&" shows in the label totals (#555).
+    #[test]
+    fn label_totals_show_names_as_written() {
+        crate::gtk_test::run(|| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let _ = gtk::gio::resources_register_include!("compiled.gresource");
+            let view: super::super::StatsView = gtk::glib::Object::new();
+            view.imp().reload_label_totals(vec![("Work & Study".into(), 3600, 2)]);
+            assert!(crate::gtk_test::shown_text(&*view.imp().label_totals_list).contains("Work & Study"));
+        });
+    }
+
     #[test]
     fn a_heatmap_day_reads_its_minutes_even_at_zero() {
         let cell = |mins, level| meditate_core::contrib::ContribCell {

@@ -228,6 +228,7 @@ template $TimerView : Gtk.Widget {
                   title: _("No file selected");
                   subtitle: _("Tap Open File or pick from list below");
                   activatable: false;
+                  use-markup: false;
                   styles ["dim-label"]
                 }
               }
@@ -291,6 +292,7 @@ template $TimerView : Gtk.Widget {
               Adw.ActionRow session_summary_row {
                 title: _("Session");
                 activatable: true;
+                use-markup: false;
 
                 [suffix]
                 Gtk.Image { icon-name: "go-next-symbolic"; }
@@ -388,6 +390,7 @@ Adw.NavigationPage session_page {
                 Adw.ActionRow setup_label_chooser_row {
                   title: _("Selected");
                   activatable: true;
+                  use-markup: false;
 
                   [suffix]
                   Gtk.Image {

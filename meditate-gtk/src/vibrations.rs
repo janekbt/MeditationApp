@@ -185,6 +185,7 @@ fn build_pattern_row(
     selection: &SelectionContext,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(&pattern.name)
         .subtitle(if pattern.is_bundled {
             gettext("Bundled")

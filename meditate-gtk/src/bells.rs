@@ -181,6 +181,7 @@ fn build_bell_row(
     library: Option<&[meditate_core::db::BellSound]>,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(bell_title(bell))
         .subtitle(library.map(|l| render_resolved_name(meditate_core::bells::sound_name(bell.sound_uuid.as_str(), l))).unwrap_or_default())
         .activatable(true)

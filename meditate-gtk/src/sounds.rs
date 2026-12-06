@@ -190,6 +190,7 @@ fn build_sound_row(
     selection: &SelectionContext,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(&sound.name)
         .subtitle(if sound.is_bundled {
             gettext("Bundled")

@@ -735,6 +735,7 @@ impl LogView {
         let selected_label_id: Rc<Cell<Option<i64>>> = Rc::new(Cell::new(initial_label_id));
 
         let label_chooser_row = adw::ActionRow::builder()
+            .use_markup(false)
             .title(gettext("Selected"))
             .activatable(true)
             .build();
@@ -780,10 +781,24 @@ impl LogView {
             });
         }
 
-        // Inner row tap pushes the chooser onto the dialog's own
-        // nav_view (built below) so it lands *inside* the dialog
-        // rather than behind it. Wired further down once the
-        // nav_view exists.
+        // Inner row tap pushes the chooser onto the dialog's own nav_view
+        // so it lands inside the dialog rather than behind it; looked up
+        // when tapped, as the row lives inside it (#554).
+        {
+            let obj = self.obj().clone();
+            let selected_label_id = selected_label_id.clone();
+            label_chooser_row.connect_activated(move |row| {
+                let imp = obj.imp();
+                let Some(app) = imp.get_app() else { return; };
+                let Some(nav) = row.ancestor(adw::NavigationView::static_type()).and_downcast::<adw::NavigationView>() else { return; };
+                let selected_label_id = selected_label_id.clone();
+                let row = row.clone();
+                crate::labels::push_labels_chooser(&nav, &app, selected_label_id.get(), move |label| {
+                    selected_label_id.set(Some(label.id));
+                    row.set_subtitle(&label.name);
+                });
+            });
+        }
 
         // ── Note (multiline) ───────────────────────────────────────────
         let note_buffer = gtk::TextBuffer::new(None);
@@ -951,31 +966,6 @@ impl LogView {
                     .unwrap_or_default();
                 row.set_subtitle(&labels.iter().find(|l| l.id == id)
                     .map_or_else(|| gettext("(none, pick one)"), |l| l.name.clone()));
-            });
-        }
-
-        // Now that the dialog's nav_view exists, wire the label
-        // chooser-row tap to push the chooser onto it.
-        {
-            let obj = self.obj().clone();
-            let selected_label_id = selected_label_id.clone();
-            let label_chooser_row_outer = label_chooser_row.clone();
-            let dialog_nav_view = dialog_nav_view.clone();
-            label_chooser_row.connect_activated(move |_| {
-                let imp = obj.imp();
-                let Some(app) = imp.get_app() else { return; };
-                let current_id = selected_label_id.get();
-                let selected_label_id = selected_label_id.clone();
-                let label_chooser_row = label_chooser_row_outer.clone();
-                crate::labels::push_labels_chooser(
-                    &dialog_nav_view,
-                    &app,
-                    current_id,
-                    move |label| {
-                        selected_label_id.set(Some(label.id));
-                        label_chooser_row.set_subtitle(&label.name);
-                    },
-                );
             });
         }
 

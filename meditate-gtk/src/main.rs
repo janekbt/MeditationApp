@@ -168,6 +168,17 @@ mod gtk_test {
         nav
     }
 
+    /// What `root` shows: its labels' text. A label whose markup fails
+    /// shows none, though its source text stays.
+    pub fn shown_text(root: &impl gtk::prelude::IsA<gtk::Widget>) -> String {
+        use gtk::prelude::*;
+        widgets_in(root).into_iter()
+            .filter_map(|w| w.downcast::<gtk::Label>().ok())
+            .map(|l| l.text().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// `root` and every widget in it.
     pub fn widgets_in(root: &impl gtk::prelude::IsA<gtk::Widget>) -> Vec<gtk::Widget> {
         use gtk::prelude::*;
@@ -210,10 +221,15 @@ mod gtk_test {
     /// The dialog `open` shows over an anchor row in a window that is
     /// never shown, closed again (Escape): it and every widget in it are freed.
     pub fn assert_dialog_freed(open: impl FnOnce(&adw::ActionRow)) {
-        use adw::prelude::*;
         let anchor = adw::ActionRow::new();
         let window = adw::Window::builder().content(&anchor).build();
-        open(&anchor);
+        assert_dialog_freed_in(window, || open(&anchor));
+    }
+
+    /// The same, for the dialog `open` shows in `window`.
+    pub fn assert_dialog_freed_in(window: adw::Window, open: impl FnOnce()) {
+        use adw::prelude::*;
+        open();
         settle();
         let dialog = window.visible_dialog().expect("a dialog");
         assert_freed_after(dialog.clone().upcast(), move || {
@@ -265,9 +281,15 @@ mod gtk_test {
 
     /// The row titled `title` on the page in view.
     pub fn row(nav: &adw::NavigationView, title: &str) -> adw::ActionRow {
+        use gtk::prelude::*;
+        row_in(&nav.visible_page().expect("a page"), title).downcast().expect("an action row")
+    }
+
+    /// The row titled `title` in `root`.
+    pub fn row_in(root: &impl gtk::prelude::IsA<gtk::Widget>, title: &str) -> adw::PreferencesRow {
         use adw::prelude::*;
-        widgets_in(&nav.visible_page().expect("a page")).into_iter()
-            .find_map(|w| w.downcast::<adw::ActionRow>().ok().filter(|r| r.title() == title))
+        widgets_in(root).into_iter()
+            .find_map(|w| w.downcast::<adw::PreferencesRow>().ok().filter(|r| r.title() == title))
             .unwrap_or_else(|| panic!("no row {title:?}"))
     }
 
@@ -322,5 +344,45 @@ mod gtk_test {
         if let Err(panic) = result.recv().unwrap() {
             std::panic::resume_unwind(panic);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A name with "&" or "<" shows in every chooser (#555).
+    #[test]
+    fn every_chooser_shows_names_as_written() {
+        crate::gtk_test::run(|| {
+            use meditate_core::db::{BellSoundCategory, ChartKind, IntervalBell, SessionMode};
+            use meditate_core::preset_config::PresetConfig;
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            app.with_db(|db| {
+                db.insert_guided_file_with_uuid("guided-rt", "Rain & Thunder", "/nonexistent/r.ogg", 600, true).unwrap();
+                db.insert_bell_sound_with_uuid("sound-rt", "Rain & Thunder", "/nonexistent/r.ogg", false, "audio/ogg", BellSoundCategory::General).unwrap();
+                db.insert_vibration_pattern("Pulse <2>", 1000, &[0.3, 0.6], ChartKind::Line, false).unwrap();
+                let label = db.insert_label("Work & Study").unwrap();
+                let mut config = PresetConfig::default();
+                config.label.enabled = true;
+                config.label.uuid = Some(label.uuid);
+                db.insert_preset("Calm & Quiet", SessionMode::Timer, &config.to_json()).unwrap();
+                db.insert_interval_bell(&IntervalBell { sound_uuid: "sound-rt".into(), ..IntervalBell::new_default() }).unwrap();
+            }).unwrap();
+            let timer: crate::timer::TimerView = gtk::glib::Object::new();
+            // The chooser `push` opened shows `names`, then closes.
+            let shows = |chooser: &str, names: &[&str], push: &dyn Fn()| {
+                push();
+                let shown = crate::gtk_test::shown_text(&nav.visible_page().unwrap());
+                for name in names {
+                    assert!(shown.contains(name), "{chooser}: {name:?} not shown in {shown:?}");
+                }
+                nav.pop();
+            };
+            shows("guided", &["Rain & Thunder"], &|| crate::guided::push_guided_files_chooser(&nav, &app, || {}));
+            shows("sounds", &["Rain & Thunder"], &|| crate::sounds::push_sounds_chooser(&nav, &app, BellSoundCategory::General, None, Default::default(), |_| {}));
+            shows("labels", &["Work & Study"], &|| crate::labels::push_labels_chooser(&nav, &app, None, |_| {}));
+            shows("patterns", &["Pulse <2>"], &|| crate::vibrations::push_vibrations_chooser(&nav, &app, None, |_| {}));
+            shows("presets", &["Calm & Quiet", "Work & Study"], &|| crate::presets::push_presets_chooser(&nav, &app, SessionMode::Timer, crate::presets::ChooserMode::Manage));
+            shows("bells", &["Rain & Thunder"], &|| { crate::bells::push_bells_page(&nav, &app, &timer.build_start_bar(), || {}); });
+        });
     }
 }

@@ -204,6 +204,20 @@ mod tests {
         });
     }
 
+    /// A sound or pattern named with "&" or "<" shows (#555); Setup and
+    /// Edit Bell both set it as the row's subtitle.
+    #[test]
+    fn bell_rows_show_names_as_written() {
+        crate::gtk_test::run(|| {
+            init();
+            let rows = BellRows::new("Sound");
+            rows.sound_row.set_subtitle("Rain & Thunder");
+            rows.pattern_row.set_subtitle("Pulse <2>");
+            assert!(crate::gtk_test::shown_text(&rows.sound_row).contains("Rain & Thunder"));
+            assert!(crate::gtk_test::shown_text(&rows.pattern_row).contains("Pulse <2>"));
+        });
+    }
+
     /// A revealer cuts the row off its list: Enter on a focused Sound
     /// or Pattern row reached the list's own wrapper row and opened nothing.
     #[test]

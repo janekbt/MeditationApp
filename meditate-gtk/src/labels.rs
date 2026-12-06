@@ -129,6 +129,7 @@ fn build_label_row(
     on_selected: &Rc<dyn Fn(Label)>,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(&label.name)
         .activatable(true)
         .build();
