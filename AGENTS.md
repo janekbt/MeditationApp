@@ -68,7 +68,9 @@ Setup, Flatpak builds, Android target clippy and troubleshooting:
   message saying what landed.
 - Every failure tells the user what happened. A failure that only
   reaches the log is a bug, and so is anything the user must repeat
-  or clean up afterwards.
+  or clean up afterwards. The exception is a background job the app
+  mends itself (the crash backup retries until it lands): no message
+  the user can't act on.
 
 **Code**
 - Decisions go in core; the apps only do what is platform-specific

@@ -145,13 +145,6 @@ With #379:
 - Scenario: remote data lost, the user taps Push My Data while the write fails: no toast, no sync, the warning stays and the user thinks recovery ran.
 - Fix: `write_ok` (log and toast) in one `run_recovery` (#379).
 
-With #312:
-
-#### #323 A failed crash-recovery snapshot only reaches the log
-- Where: `timer/imp.rs:2863-2870` (`write_in_progress_snapshot`) and `2880-2887` (`clear_in_progress_snapshot`).
-- Scenario: the disk is full or the database locked; the session runs with no crash protection and nothing says so, so a crash loses it. A failed clear leaves a phantom session for the next start (the comment admits it). Android the same (`ui.rs:3101`).
-- Fix: tell the user once per session that recovery is off, and show a failed clear like any failed save.
-
 ### P15. Core speed and smaller ones
 
 With #502:
@@ -472,6 +465,6 @@ Findings of the 2026-11-10 sweep that turned out wrong, or that the maintainer c
 - "`phase_at` crashes on a zero cycle in release": only test code builds that pattern; the doc was corrected in one-breath-rule.
 - #479, a cancelled date or time pick in Edit Session coming back: not reproduced on the emulator (editors, 2026-12-05); Slint builds a popup anew on each show, so the picker opens on the session every time.
 - "GTK's `d[5..7]` can panic on a short date": core always writes ten characters (goes away with REFACTORING #294).
-- "Every Guided refresh writes the remembered file": `remember_guided` skips unchanged values; only the read remains (REFACTORING #321).
+- "Every Guided refresh writes the remembered file": `remember_guided` skips unchanged values; only the read remains (kept, gtk-timer-page 2026-12-06).
 - "Syncing with Nextcloud…", "Testing…", "Converting… {}%": a progress ellipsis is fine when nothing is cut (maintainer, 2026-11-10).
 - Cancel in the vibration or interval editor commits a half-typed number: it only touches working values the next open resets.

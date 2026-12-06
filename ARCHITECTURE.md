@@ -395,7 +395,12 @@ new session's first snapshot saves the kept row first instead of
 overwriting it. The row's start text is the session's identity: each
 app makes it once at Start and uses it for every snapshot, Save and
 Discard, so a time zone change mid-session can't make the same
-session look like a kept one.
+session look like a kept one. Both apps build the snapshot and the
+saved session from core's `session::Started`, fixed at Start. A write
+or clear that fails is kept by core's `session::BackupRetry` and tried
+again every 5 s, clears first, without a message; Save drops a kept
+write, and the database writes no snapshot for a session already
+saved (DECISIONS.md 7).
 
 No `std::time::Instant` in any persisted state: it means nothing
 after a restart. Persist a wall-clock start and an accumulated

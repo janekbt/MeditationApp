@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-05 13:54+0100\n"
+"POT-Creation-Date: 2026-12-06 10:04+0100\n"
 "PO-Revision-Date: 2026-04-20 18:30+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: Polish\n"
@@ -17,11 +17,11 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 "
 "|| n%100>14) ? 1 : 2);\n"
 
-#: src/application.rs:209
+#: src/application.rs:213
 msgid "Database is newer than this app"
 msgstr "Baza danych jest nowsza niż aplikacja"
 
-#: src/application.rs:211
+#: src/application.rs:215
 #, rust-format
 msgid ""
 "The local database (version {db}) was written by a newer build than this one "
@@ -32,11 +32,11 @@ msgstr ""
 "niż ta (wersja {build}). Zainstaluj pasującą wersję lub przenieś plik w inne "
 "miejsce, aby zacząć od nowa."
 
-#: src/application.rs:220
+#: src/application.rs:224
 msgid "Couldn't open database"
 msgstr "Nie można otworzyć bazy danych"
 
-#: src/application.rs:222
+#: src/application.rs:226
 msgid ""
 "An unexpected error prevented opening the local database. Check the "
 "diagnostics log in About → Troubleshooting for details."
@@ -45,21 +45,21 @@ msgstr ""
 "znajdziesz w dzienniku diagnostycznym w O aplikacji → Rozwiązywanie "
 "problemów."
 
-#: src/application.rs:242
+#: src/application.rs:246
 msgid "Open Data Folder"
 msgstr "Otwórz folder danych"
 
-#: src/application.rs:250 data/ui/shortcuts.ui:42
+#: src/application.rs:254 data/ui/shortcuts.ui:42
 msgid "Quit"
 msgstr "Zakończ"
 
-#: src/application.rs:262 data/ui/window.blp:20 data/ui/window.blp:32
+#: src/application.rs:266 data/ui/window.blp:20 data/ui/window.blp:32
 #: data/io.github.janekbt.Meditate.desktop.in:2
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:7
 msgid "Meditate"
 msgstr "Meditate"
 
-#: src/application.rs:360
+#: src/application.rs:364
 #, rust-format
 msgid "Recovered 1 min session"
 msgid_plural "Recovered {n} min session"
@@ -67,14 +67,14 @@ msgstr[0] "Odzyskano sesję (1 min)"
 msgstr[1] "Odzyskano sesję ({n} min)"
 msgstr[2] "Odzyskano sesję ({n} min)"
 
-#: src/application.rs:382
+#: src/application.rs:386
 msgid ""
 "Some defaults couldn't be created. Meditate tries again at the next start."
 msgstr ""
 "Nie udało się utworzyć niektórych ustawień domyślnych. Meditate spróbuje "
 "ponownie przy następnym uruchomieniu."
 
-#: src/application.rs:385
+#: src/application.rs:389
 msgid ""
 "The session from before the crash couldn't be saved. Meditate tries again at "
 "the next start."
@@ -82,11 +82,11 @@ msgstr ""
 "Nie udało się zapisać sesji sprzed awarii. Meditate spróbuje ponownie przy "
 "następnym uruchomieniu."
 
-#: src/application.rs:406
+#: src/application.rs:410
 msgid "Database damaged"
 msgstr "Baza danych uszkodzona"
 
-#: src/application.rs:407
+#: src/application.rs:411
 msgid ""
 "Meditate found damage in its database file. Export your sessions now as a "
 "backup."
@@ -94,15 +94,15 @@ msgstr ""
 "Meditate wykrył uszkodzenie pliku bazy danych. Wyeksportuj teraz swoje sesje "
 "jako kopię zapasową."
 
-#: src/application.rs:409
+#: src/application.rs:413
 msgid "Close"
 msgstr "Zamknij"
 
-#: src/application.rs:409 src/preferences.rs:193
+#: src/application.rs:413 src/preferences.rs:192
 msgid "Export"
 msgstr "Eksportuj"
 
-#: src/bells.rs:54 data/ui/timer_view.blp:557
+#: src/bells.rs:54 data/ui/timer_view.blp:537
 msgid "Interval Bells"
 msgstr "Dzwonki interwałowe"
 
@@ -127,10 +127,10 @@ msgstr "Ten dzwonek nie będzie już dzwonił podczas sesji."
 #. without the underscore rendering literally. Return and Esc
 #. still cover the common activations.
 #: src/bells.rs:314 src/guided.rs:183 src/guided.rs:740 src/labels.rs:303
-#: src/name_dialog.rs:154 src/preferences.rs:651 src/preferences.rs:724
+#: src/name_dialog.rs:154 src/preferences.rs:648 src/preferences.rs:721
 #: src/presets.rs:480 src/presets.rs:529 src/recovery_dialog.rs:42
 #: src/recovery_dialog.rs:99 src/sounds.rs:429 src/sounds.rs:753
-#: src/timer/imp.rs:1876 src/timer/imp.rs:3526 src/vibration_editor.rs:139
+#: src/timer/imp.rs:1504 src/timer/imp.rs:2985 src/vibration_editor.rs:139
 #: src/vibrations.rs:411
 msgid "Cancel"
 msgstr "Anuluj"
@@ -233,7 +233,7 @@ msgstr "Nie można odczytać dźwięków i wzorów"
 msgid "s"
 msgstr "s"
 
-#: src/bells.rs:461 src/vibration_editor.rs:193 data/ui/timer_view.blp:545
+#: src/bells.rs:461 src/vibration_editor.rs:193 data/ui/timer_view.blp:525
 msgid "Seconds"
 msgstr "Sekundy"
 
@@ -243,7 +243,7 @@ msgstr "Sekundy"
 msgid "min"
 msgstr "min"
 
-#: src/bells.rs:462 src/log/imp.rs:660 src/timer/imp.rs:3500
+#: src/bells.rs:462 src/log/imp.rs:660 src/timer/imp.rs:2959
 msgid "Minutes"
 msgstr "Minuty"
 
@@ -290,8 +290,8 @@ msgstr "Dodawany do odstępu po każdym dzwonku"
 
 #. Type, Sound, Volume and Pattern: the Setup bells' rows. The
 #. Volume row is wired below once the snapshot exists.
-#: src/bells.rs:599 src/timer/imp.rs:961 data/ui/bell_rows.blp:18
-#: data/ui/timer_view.blp:507
+#: src/bells.rs:599 src/timer/imp.rs:792 data/ui/bell_rows.blp:18
+#: data/ui/timer_view.blp:487
 msgid "Sound"
 msgstr "Dźwięk"
 
@@ -311,7 +311,7 @@ msgstr "Błąd pliku"
 msgid "Database error"
 msgstr "Błąd bazy danych"
 
-#: src/data_io.rs:28 src/preferences.rs:468
+#: src/data_io.rs:28 src/preferences.rs:467
 msgid "Database unavailable"
 msgstr "Baza danych niedostępna"
 
@@ -320,8 +320,8 @@ msgstr "Baza danych niedostępna"
 msgid "«{name}» is already taken"
 msgstr "Nazwa «{name}» jest już zajęta"
 
-#: src/db/mod.rs:51 src/guided.rs:811 src/labels.rs:367 src/local_folder.rs:84
-#: src/name_dialog.rs:19 src/preferences.rs:464 src/recovery_dialog.rs:78
+#: src/db/mod.rs:51 src/guided.rs:811 src/local_folder.rs:84
+#: src/name_dialog.rs:19 src/preferences.rs:463 src/recovery_dialog.rs:78
 #: src/recovery_dialog.rs:126
 msgid "Save failed"
 msgstr "Zapis nie powiódł się"
@@ -403,7 +403,7 @@ msgstr "Błąd wyboru pliku: {error}"
 msgid "Picked file has no local path"
 msgstr "Wybrany plik nie ma ścieżki lokalnej"
 
-#: src/guided.rs:149 src/name_dialog.rs:92 src/preferences.rs:194
+#: src/guided.rs:149 src/name_dialog.rs:92 src/preferences.rs:193
 #: src/sounds.rs:393
 msgid "Import"
 msgstr "Importuj"
@@ -427,7 +427,7 @@ msgstr "Importowanie: {name}"
 msgid "Over 100 MB, too large to sync"
 msgstr "Ponad 100 MB: nie do synchronizacji"
 
-#: src/guided.rs:370 data/ui/timer_view.blp:291
+#: src/guided.rs:370 data/ui/timer_view.blp:273
 msgid "Manage Imports"
 msgstr "Zarządzaj importami"
 
@@ -435,7 +435,7 @@ msgstr "Zarządzaj importami"
 msgid "Create new guided file…"
 msgstr "Utwórz nowy plik z przewodnikiem…"
 
-#: src/guided.rs:511 src/timer/imp.rs:1422 src/timer/imp.rs:2610
+#: src/guided.rs:511 src/timer/imp.rs:1075 src/timer/imp.rs:2155
 msgid "Reading length"
 msgstr "Odczytywanie długości"
 
@@ -571,8 +571,8 @@ msgstr "Folder niedostępny"
 
 #. / "File not found in the local folder" with Refresh, which walks the
 #. / folder as the page's refresh button does.
-#: src/local_folder.rs:100 src/local_folder.rs:272 src/timer/imp.rs:2571
-#: src/timer/imp.rs:2593
+#: src/local_folder.rs:100 src/local_folder.rs:272 src/timer/imp.rs:2116
+#: src/timer/imp.rs:2138
 msgid "File not found in the local folder"
 msgstr "Nie znaleziono pliku w folderze lokalnym"
 
@@ -613,7 +613,7 @@ msgstr[2] "{n} plików"
 msgid "{n}%"
 msgstr "{n}%"
 
-#: src/local_folder.rs:235 src/timer/imp.rs:2580
+#: src/local_folder.rs:235 src/timer/imp.rs:2125
 msgid "Unstar"
 msgstr "Usuń gwiazdkę"
 
@@ -621,7 +621,7 @@ msgstr "Usuń gwiazdkę"
 msgid "Star"
 msgstr "Oznacz gwiazdką"
 
-#: src/local_folder.rs:301 src/local_folder.rs:330 data/ui/timer_view.blp:295
+#: src/local_folder.rs:301 src/local_folder.rs:330 data/ui/timer_view.blp:277
 msgid "Local Folder"
 msgstr "Folder lokalny"
 
@@ -743,7 +743,7 @@ msgstr[0] "Usunięto sesję"
 msgstr[1] "Usunięto {n} sesje"
 msgstr[2] "Usunięto {n} sesji"
 
-#: src/log/imp.rs:647 src/timer/imp.rs:3493
+#: src/log/imp.rs:647 src/timer/imp.rs:2952
 msgid "Hours"
 msgstr "Godziny"
 
@@ -763,25 +763,25 @@ msgstr "Godzina"
 msgid "Minute"
 msgstr "Minuta"
 
-#: src/log/imp.rs:738 data/ui/timer_view.blp:409
+#: src/log/imp.rs:738 data/ui/timer_view.blp:389
 msgid "Selected"
 msgstr "Wybrana"
 
-#: src/log/imp.rs:753 data/ui/timer_view.blp:403 data/ui/window.blp:107
+#: src/log/imp.rs:753 data/ui/timer_view.blp:383 data/ui/window.blp:107
 msgid "Label"
 msgstr "Etykieta"
 
-#: src/log/imp.rs:754 data/ui/timer_view.blp:404
+#: src/log/imp.rs:754 data/ui/timer_view.blp:384
 msgid "Tag this session"
 msgstr "Oznacz tę sesję"
 
-#: src/log/imp.rs:812 src/window/imp.rs:538
+#: src/log/imp.rs:812 src/window/imp.rs:534
 msgid "Note (optional)"
 msgstr "Notatka (opcjonalna)"
 
-#: src/log/imp.rs:832 src/timer/imp.rs:3439 src/vibration_editor.rs:192
-#: data/ui/timer_view.blp:42 data/ui/timer_view.blp:385
-#: data/ui/timer_view.blp:544
+#: src/log/imp.rs:832 src/timer/imp.rs:2898 src/vibration_editor.rs:192
+#: data/ui/timer_view.blp:36 data/ui/timer_view.blp:365
+#: data/ui/timer_view.blp:524
 msgid "Duration"
 msgstr "Czas trwania"
 
@@ -793,7 +793,7 @@ msgstr "Godzina rozpoczęcia"
 msgid "_Cancel"
 msgstr "_Anuluj"
 
-#: src/log/imp.rs:881 src/preferences.rs:373
+#: src/log/imp.rs:881 src/preferences.rs:372
 msgid "_Save"
 msgstr "_Zapisz"
 
@@ -810,7 +810,7 @@ msgstr "Edytuj sesję"
 msgid "Add Session"
 msgstr "Dodaj sesję"
 
-#: src/log/imp.rs:953 src/timer/imp.rs:2953
+#: src/log/imp.rs:953 src/timer/imp.rs:2461
 msgid "(none, pick one)"
 msgstr "(brak, wybierz)"
 
@@ -843,27 +843,27 @@ msgstr "Przygotowanie, pozostało {time}"
 msgid "Overtime +{time}"
 msgstr "Dodatkowy czas +{time}"
 
-#: src/preferences.rs:29 data/ui/window.blp:207 data/ui/shortcuts.ui:24
+#: src/preferences.rs:28 data/ui/window.blp:207 data/ui/shortcuts.ui:24
 msgid "Preferences"
 msgstr "Preferencje"
 
-#: src/preferences.rs:57
+#: src/preferences.rs:56
 msgid "Statistics"
 msgstr "Statystyki"
 
-#: src/preferences.rs:67 data/ui/stats_view.blp:51
+#: src/preferences.rs:66 data/ui/stats_view.blp:51
 msgid "Daily goal"
 msgstr "Cel dzienny"
 
-#: src/preferences.rs:68
+#: src/preferences.rs:67
 msgid "Minutes per day, shown as the ring on the Stats tab"
 msgstr "Minuty dziennie, widoczne jako pierścień w Statystykach"
 
-#: src/preferences.rs:101
+#: src/preferences.rs:100
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
-#: src/preferences.rs:102
+#: src/preferences.rs:101
 msgid ""
 "Bluetooth devices fall asleep after 30 to 60 seconds of silence. Waking up, "
 "they swallow the start of a bell, short bells even entirely. The lead-in "
@@ -881,87 +881,87 @@ msgstr ""
 "Szum, potem dzwonek: zmniejsz długość.\n"
 "Tylko dzwonek: w sam raz."
 
-#: src/preferences.rs:115
+#: src/preferences.rs:114
 msgid "Wake-up Lead-in for Bluetooth"
 msgstr "Rozbudzanie przed dzwonkiem przez Bluetooth"
 
-#: src/preferences.rs:129
+#: src/preferences.rs:128
 msgid "Length (Seconds)"
 msgstr "Długość (sekundy)"
 
-#: src/preferences.rs:151 src/preferences.rs:173
+#: src/preferences.rs:150 src/preferences.rs:172
 msgid "Play"
 msgstr "Odtwórz"
 
-#: src/preferences.rs:166
+#: src/preferences.rs:165
 msgid "Stop"
 msgstr "Zatrzymaj"
 
-#: src/preferences.rs:180
+#: src/preferences.rs:179
 msgid "Test"
 msgstr "Test"
 
-#: src/preferences.rs:189
+#: src/preferences.rs:188
 msgid "Backup"
 msgstr "Kopia zapasowa"
 
-#: src/preferences.rs:190
+#: src/preferences.rs:189
 msgid "Export your session log to a CSV file, or restore from one."
 msgstr "Eksportuj dziennik sesji do pliku CSV lub przywróć z niego."
 
-#: src/preferences.rs:193
+#: src/preferences.rs:192
 msgid "Export session log"
 msgstr "Eksportuj dziennik"
 
-#: src/preferences.rs:193
+#: src/preferences.rs:192
 msgid "Save every session to a CSV file"
 msgstr "Zapisz wszystkie sesje do pliku CSV"
 
-#: src/preferences.rs:194
+#: src/preferences.rs:193
 msgid "Import from Meditate CSV"
 msgstr "Importuj z pliku CSV Meditate"
 
-#: src/preferences.rs:194
+#: src/preferences.rs:193
 msgid "Restore sessions from a file exported above"
 msgstr "Przywróć sesje z pliku wyeksportowanego powyżej"
 
-#: src/preferences.rs:199
+#: src/preferences.rs:198
 msgid "Migrate"
 msgstr "Migracja"
 
-#: src/preferences.rs:200
+#: src/preferences.rs:199
 msgid "Import sessions from another meditation app."
 msgstr "Importuj sesje z innej aplikacji do medytacji."
 
-#: src/preferences.rs:203 src/preferences.rs:628
+#: src/preferences.rs:202 src/preferences.rs:625
 msgid "Import from Insight Timer"
 msgstr "Importuj z Insight Timer"
 
-#: src/preferences.rs:203
+#: src/preferences.rs:202
 msgid "Upload an Insight Timer CSV export"
 msgstr "Prześlij plik CSV wyeksportowany z Insight Timer"
 
-#: src/preferences.rs:203
+#: src/preferences.rs:202
 msgid "Import Insight Timer CSV"
 msgstr "Importuj plik CSV Insight Timer"
 
-#: src/preferences.rs:204 src/preferences.rs:636
+#: src/preferences.rs:203 src/preferences.rs:633
 msgid "Import from Meditation Assistant"
 msgstr "Importuj z Meditation Assistant"
 
-#: src/preferences.rs:204
+#: src/preferences.rs:203
 msgid "Upload a Meditation Assistant CSV export"
 msgstr "Prześlij eksport CSV z Meditation Assistant"
 
-#: src/preferences.rs:204
+#: src/preferences.rs:203
 msgid "Import Meditation Assistant CSV"
 msgstr "Importuj CSV z Meditation Assistant"
 
-#: src/preferences.rs:217
+#: src/preferences.rs:216
 msgid "Nextcloud Sync"
 msgstr "Synchronizacja z Nextcloud"
 
-#: src/preferences.rs:220
+#: src/preferences.rs:219
 msgid ""
 "Sync sessions, labels, and preferences between your devices via your own "
 "Nextcloud server."
@@ -969,7 +969,7 @@ msgstr ""
 "Synchronizuj sesje, etykiety i preferencje między urządzeniami przez własny "
 "serwer Nextcloud."
 
-#: src/preferences.rs:221
+#: src/preferences.rs:220
 msgid ""
 "Use the WebDAV address from Files → Files settings, and an app password from "
 "Personal settings → Security."
@@ -977,101 +977,101 @@ msgstr ""
 "Użyj adresu WebDAV z Pliki → Ustawienia Plików i hasła aplikacji z "
 "Ustawienia osobiste → Bezpieczeństwo."
 
-#: src/preferences.rs:226
+#: src/preferences.rs:225
 msgid "WebDAV URL"
 msgstr "URL WebDAV"
 
-#: src/preferences.rs:230
+#: src/preferences.rs:229
 msgid "Username"
 msgstr "Nazwa użytkownika"
 
-#: src/preferences.rs:233
+#: src/preferences.rs:232
 msgid "App password"
 msgstr "Hasło aplikacji"
 
-#: src/preferences.rs:262
+#: src/preferences.rs:261
 msgid "Test connection"
 msgstr "Przetestuj połączenie"
 
-#: src/preferences.rs:263
+#: src/preferences.rs:262
 msgid "Verify the URL and credentials reach your Nextcloud."
 msgstr ""
 "Sprawdź, czy adres URL i dane logowania pozwalają połączyć się z Nextcloud."
 
-#: src/preferences.rs:267
+#: src/preferences.rs:266
 msgid "_Test"
 msgstr "_Testuj"
 
-#: src/preferences.rs:312 src/preferences.rs:408
+#: src/preferences.rs:311 src/preferences.rs:407
 msgid "Enter URL and username"
 msgstr "Podaj adres URL i nazwę użytkownika"
 
-#: src/preferences.rs:316 src/preferences.rs:416
+#: src/preferences.rs:315 src/preferences.rs:415
 msgid "Enter a password"
 msgstr "Podaj hasło"
 
-#: src/preferences.rs:320 src/preferences.rs:420
+#: src/preferences.rs:319 src/preferences.rs:419
 msgid "Keyring read failed"
 msgstr "Odczyt z pęku kluczy nie powiódł się"
 
-#: src/preferences.rs:326 src/preferences.rs:412
+#: src/preferences.rs:325 src/preferences.rs:411
 msgid "URL must start with https://"
 msgstr "Adres URL musi zaczynać się od https://"
 
-#: src/preferences.rs:353
+#: src/preferences.rs:352
 msgid "Connection OK"
 msgstr "Połączenie działa"
 
-#: src/preferences.rs:357
+#: src/preferences.rs:356
 msgid "Test failed"
 msgstr "Test nie powiódł się"
 
-#: src/preferences.rs:368
+#: src/preferences.rs:367
 msgid "Save sync settings"
 msgstr "Zapisz ustawienia synchronizacji"
 
-#: src/preferences.rs:369
+#: src/preferences.rs:368
 msgid "Stores URL and username locally; password goes to your keyring."
 msgstr ""
 "Zapisuje adres URL i nazwę użytkownika lokalnie; hasło trafia do pęku kluczy."
 
-#: src/preferences.rs:446
+#: src/preferences.rs:445
 msgid "Keyring write failed"
 msgstr "Zapis do pęku kluczy nie powiódł się"
 
-#: src/preferences.rs:473
+#: src/preferences.rs:472
 msgid "Sync settings saved"
 msgstr "Zapisano ustawienia synchronizacji"
 
-#: src/preferences.rs:482
+#: src/preferences.rs:481
 msgid "Danger Zone"
 msgstr "Strefa zagrożenia"
 
-#: src/preferences.rs:483
+#: src/preferences.rs:482
 msgid "These actions cannot be undone."
 msgstr "Tych działań nie można cofnąć."
 
-#: src/preferences.rs:487
+#: src/preferences.rs:486
 msgid "Delete all sessions"
 msgstr "Usuń wszystkie sesje"
 
-#: src/preferences.rs:488
+#: src/preferences.rs:487
 msgid "Permanently remove every logged session"
 msgstr "Trwale usuń każdą zapisaną sesję"
 
-#: src/preferences.rs:492
+#: src/preferences.rs:491
 msgid "_Delete All"
 msgstr "_Usuń wszystko"
 
-#: src/preferences.rs:564
+#: src/preferences.rs:561
 msgid "Export Session Log"
 msgstr "Eksportuj dziennik sesji"
 
-#: src/preferences.rs:568 src/preferences.rs:693
+#: src/preferences.rs:565 src/preferences.rs:690
 msgid "CSV files"
 msgstr "Pliki CSV"
 
-#: src/preferences.rs:584
+#: src/preferences.rs:581
 #, rust-format
 msgid "Exported 1 session"
 msgid_plural "Exported {n} sessions"
@@ -1079,20 +1079,20 @@ msgstr[0] "Wyeksportowano 1 sesję"
 msgstr[1] "Wyeksportowano {n} sesje"
 msgstr[2] "Wyeksportowano {n} sesji"
 
-#: src/preferences.rs:588
+#: src/preferences.rs:585
 #, rust-format
 msgid "Export failed: {error}"
 msgstr "Eksport nie powiódł się: {error}"
 
-#: src/preferences.rs:619
+#: src/preferences.rs:616
 msgid "Import Session Log"
 msgstr "Importuj dziennik sesji"
 
-#: src/preferences.rs:646
+#: src/preferences.rs:643
 msgid "Delete Every Session?"
 msgstr "Usunąć wszystkie sesje?"
 
-#: src/preferences.rs:647
+#: src/preferences.rs:644
 msgid ""
 "This permanently removes every session in your log. Export a backup first if "
 "you want to keep any history."
@@ -1100,11 +1100,11 @@ msgstr ""
 "Trwale usuwa wszystkie sesje z dziennika. Najpierw wyeksportuj kopię, jeśli "
 "chcesz zachować historię."
 
-#: src/preferences.rs:652
+#: src/preferences.rs:649
 msgid "Delete All"
 msgstr "Usuń wszystko"
 
-#: src/preferences.rs:663
+#: src/preferences.rs:660
 #, rust-format
 msgid "Deleted 1 session"
 msgid_plural "Deleted {n} sessions"
@@ -1112,35 +1112,35 @@ msgstr[0] "Usunięto 1 sesję"
 msgstr[1] "Usunięto {n} sesje"
 msgstr[2] "Usunięto {n} sesji"
 
-#: src/preferences.rs:669
+#: src/preferences.rs:666
 #, rust-format
 msgid "Delete failed: {error}"
 msgstr "Usuwanie nie powiodło się: {error}"
 
-#: src/preferences.rs:709 src/preferences.rs:768
+#: src/preferences.rs:706 src/preferences.rs:765
 #, rust-format
 msgid "Import failed: {error}"
 msgstr "Import nie powiódł się: {error}"
 
-#: src/preferences.rs:719
+#: src/preferences.rs:716
 msgid "Some Lines Can't Be Read"
 msgstr "Niektórych wierszy nie można odczytać"
 
-#: src/preferences.rs:725
+#: src/preferences.rs:722
 msgid "Import the Rest"
 msgstr "Importuj resztę"
 
-#: src/preferences.rs:742
+#: src/preferences.rs:739
 #, rust-format
 msgid "Line {line}: the start time can't be read."
 msgstr "Wiersz {line}: nie można odczytać czasu rozpoczęcia."
 
-#: src/preferences.rs:743
+#: src/preferences.rs:740
 #, rust-format
 msgid "Line {line}: the duration can't be read."
 msgstr "Wiersz {line}: nie można odczytać czasu trwania."
 
-#: src/preferences.rs:747
+#: src/preferences.rs:744
 #, rust-format
 msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
@@ -1148,11 +1148,11 @@ msgstr[0] "Nie można też odczytać {n} kolejnego wiersza."
 msgstr[1] "Nie można też odczytać {n} kolejnych wierszy."
 msgstr[2] "Nie można też odczytać {n} kolejnych wierszy."
 
-#: src/preferences.rs:752
+#: src/preferences.rs:749
 msgid "Nothing in this file can be imported."
 msgstr "Z tego pliku nie można nic zaimportować."
 
-#: src/preferences.rs:762
+#: src/preferences.rs:759
 #, rust-format
 msgid "Imported 1 session"
 msgid_plural "Imported {n} sessions"
@@ -1160,7 +1160,7 @@ msgstr[0] "Zaimportowano 1 sesję"
 msgstr[1] "Zaimportowano {n} sesje"
 msgstr[2] "Zaimportowano {n} sesji"
 
-#: src/preset_subtitle.rs:18 src/timer/imp.rs:3189
+#: src/preset_subtitle.rs:18 src/timer/imp.rs:2690
 msgid "Stopwatch"
 msgstr "Stoper"
 
@@ -1184,7 +1184,7 @@ msgstr[2] "{n} dzwonków"
 msgid "Save Preset"
 msgstr "Zapisz szablon"
 
-#: src/presets.rs:66 data/ui/timer_view.blp:159
+#: src/presets.rs:66 data/ui/timer_view.blp:153
 msgid "Manage Presets"
 msgstr "Zarządzaj"
 
@@ -1547,97 +1547,89 @@ msgstr "{date}: cel przekroczony, {mins} minut"
 msgid "{date}: {mins} minutes"
 msgstr "{date}: {mins} minut"
 
-#: src/timer/imp.rs:887
+#: src/timer/imp.rs:718
 msgid "Meditation session running"
 msgstr "Trwa sesja medytacji"
 
-#: src/timer/imp.rs:890
+#: src/timer/imp.rs:721
 msgid "Couldn't keep the computer awake for the bells"
 msgstr "Nie udało się zapobiec uśpieniu komputera na czas dzwonków"
 
-#: src/timer/imp.rs:962
+#: src/timer/imp.rs:793
 msgid "Bell Sound"
 msgstr "Dźwięk dzwonka"
 
-#: src/timer/imp.rs:1144
+#: src/timer/imp.rs:925
 msgid "This device can't vibrate, so nothing plays"
 msgstr "To urządzenie nie może wibrować, więc nic nie zabrzmi"
 
-#: src/timer/imp.rs:1145
+#: src/timer/imp.rs:926
 msgid "This device can't vibrate, so only the sound plays"
 msgstr "To urządzenie nie może wibrować, więc zabrzmi tylko dźwięk"
 
-#: src/timer/imp.rs:1325
-msgid "Paused"
-msgstr "Wstrzymano"
-
-#: src/timer/imp.rs:1343 data/ui/timer_view.blp:57
-msgid "Hours · Minutes"
-msgstr "Godziny · Minuty"
-
-#: src/timer/imp.rs:1445
+#: src/timer/imp.rs:1098
 msgid "Couldn't start playback"
 msgstr "Nie można rozpocząć odtwarzania"
 
-#: src/timer/imp.rs:1482
+#: src/timer/imp.rs:1135
 msgid "Guided audio stopped playing"
 msgstr "Nagranie prowadzonej medytacji przestało grać"
 
-#: src/timer/imp.rs:1489
+#: src/timer/imp.rs:1142
 #, rust-format
 msgid "Couldn't start playback: {error}"
 msgstr "Nie można rozpocząć odtwarzania: {error}"
 
-#: src/timer/imp.rs:1689
+#: src/timer/imp.rs:1339
 msgid "Pause"
 msgstr "Wstrzymaj"
 
-#: src/timer/imp.rs:1690
+#: src/timer/imp.rs:1340
 msgid "Resume"
 msgstr "Wznów"
 
-#: src/timer/imp.rs:1691 src/vibration_editor.rs:140
+#: src/timer/imp.rs:1341 src/vibration_editor.rs:140
 msgid "Save"
 msgstr "Zapisz"
 
-#: src/timer/imp.rs:1735
+#: src/timer/imp.rs:1386
 msgid "Meditation Complete"
 msgstr "Medytacja zakończona"
 
-#: src/timer/imp.rs:1736
+#: src/timer/imp.rs:1387
 #, rust-format
 msgid "Session: {duration}"
 msgstr "Sesja: {duration}"
 
-#: src/timer/imp.rs:1815
+#: src/timer/imp.rs:1443
 msgid "Couldn't save session: storage error"
 msgstr "Nie można zapisać sesji: błąd pamięci"
 
-#: src/timer/imp.rs:1826
+#: src/timer/imp.rs:1454
 msgid "Couldn't save session: storage unavailable"
 msgstr "Nie można zapisać sesji: pamięć niedostępna"
 
-#: src/timer/imp.rs:1841
+#: src/timer/imp.rs:1469
 msgid "Session saved"
 msgstr "Sesja zapisana"
 
-#: src/timer/imp.rs:1867
+#: src/timer/imp.rs:1495
 msgid "Discard Session?"
 msgstr "Odrzucić sesję?"
 
-#: src/timer/imp.rs:1868
+#: src/timer/imp.rs:1496
 msgid "Your note will be lost."
 msgstr "Notatka zostanie utracona."
 
-#: src/timer/imp.rs:1877 src/window/imp.rs:526
+#: src/timer/imp.rs:1505 src/window/imp.rs:522
 msgid "Discard"
 msgstr "Odrzuć"
 
-#: src/timer/imp.rs:2181
+#: src/timer/imp.rs:1782
 msgid "Start your streak today"
 msgstr "Rozpocznij dziś swoją passę"
 
-#: src/timer/imp.rs:2183
+#: src/timer/imp.rs:1784
 #, rust-format
 msgid "1 day streak"
 msgid_plural "{n} day streak"
@@ -1645,58 +1637,58 @@ msgstr[0] "Passa: {n} dzień"
 msgstr[1] "Passa: {n} dni"
 msgstr[2] "Passa: {n} dni"
 
-#: src/timer/imp.rs:2366
+#: src/timer/imp.rs:1911
 msgid "Tap Save Settings to create your first preset"
 msgstr "Dotknij Zapisz, aby utworzyć pierwszy szablon"
 
-#: src/timer/imp.rs:2453
+#: src/timer/imp.rs:1998
 msgid "No starred files"
 msgstr "Brak ulubionych plików"
 
-#: src/timer/imp.rs:2455
+#: src/timer/imp.rs:2000
 msgid "Tap Open File then Import File, or star a file in Manage Imports"
 msgstr ""
 "Dotknij Otwórz plik, a potem Importuj plik, albo oznacz plik gwiazdką w "
 "Zarządzaj importami"
 
-#: src/timer/imp.rs:2555
+#: src/timer/imp.rs:2100
 msgid "not found"
 msgstr "nie znaleziono"
 
-#: src/timer/imp.rs:2559
+#: src/timer/imp.rs:2104
 msgid "Local file"
 msgstr "Plik lokalny"
 
-#: src/timer/imp.rs:2615 src/timer/imp.rs:2616
+#: src/timer/imp.rs:2160 src/timer/imp.rs:2161
 msgid "Local folder"
 msgstr "Folder lokalny"
 
-#: src/timer/imp.rs:2629 data/ui/timer_view.blp:246
+#: src/timer/imp.rs:2174 data/ui/timer_view.blp:228
 msgid "No file selected"
 msgstr "Nie wybrano pliku"
 
-#: src/timer/imp.rs:2631 data/ui/timer_view.blp:247
+#: src/timer/imp.rs:2176 data/ui/timer_view.blp:229
 msgid "Tap Open File or pick from list below"
 msgstr "Dotknij Otwórz plik lub wybierz z listy"
 
-#: src/timer/imp.rs:2639
+#: src/timer/imp.rs:2184
 msgid "Open New File"
 msgstr "Otwórz nowy plik"
 
-#: src/timer/imp.rs:2641 data/ui/timer_view.blp:263
+#: src/timer/imp.rs:2186 data/ui/timer_view.blp:245
 msgid "Open File"
 msgstr "Otwórz plik"
 
-#: src/timer/imp.rs:2812
+#: src/timer/imp.rs:2356
 msgid "This preset can't be read"
 msgstr "Nie można odczytać tego szablonu"
 
-#: src/timer/imp.rs:2841
+#: src/timer/imp.rs:2385
 #, rust-format
 msgid "'{name}' applied"
 msgstr "Zastosowano '{name}'"
 
-#: src/timer/imp.rs:2955
+#: src/timer/imp.rs:2463
 msgid "Off"
 msgstr "Wyłączone"
 
@@ -1705,24 +1697,24 @@ msgstr "Wyłączone"
 #. / position it anywhere in the localised string. Core returns the
 #. / formatted MM:SS via `format_time`; the shell owns word order via
 #. / this gettext template.
-#: src/timer/imp.rs:3181
+#: src/timer/imp.rs:2682
 #, rust-format
 msgid "+ {time} and Save"
 msgstr "+ {time} i zapisz"
 
-#: src/timer/imp.rs:3191 data/ui/timer_view.blp:431
+#: src/timer/imp.rs:2692 data/ui/timer_view.blp:411
 msgid "Auto-Finish"
 msgstr "Automatyczne zakończenie"
 
-#: src/timer/imp.rs:3198
+#: src/timer/imp.rs:2699
 msgid "No bells"
 msgstr "Brak dzwonków"
 
-#: src/timer/imp.rs:3201 data/ui/timer_view.blp:532
+#: src/timer/imp.rs:2702 data/ui/timer_view.blp:512
 msgid "Starting Bell"
 msgstr "Dzwonek początkowy"
 
-#: src/timer/imp.rs:3202
+#: src/timer/imp.rs:2703
 #, rust-format
 msgid "1 interval bell"
 msgid_plural "{n} interval bells"
@@ -1730,19 +1722,19 @@ msgstr[0] "{n} dzwonek interwałowy"
 msgstr[1] "{n} dzwonki interwałowe"
 msgstr[2] "{n} dzwonków interwałowych"
 
-#: src/timer/imp.rs:3204 data/ui/timer_view.blp:577
+#: src/timer/imp.rs:2705 data/ui/timer_view.blp:557
 msgid "End Bell"
 msgstr "Dzwonek końcowy"
 
-#: src/timer/imp.rs:3205 data/ui/timer_view.blp:607
+#: src/timer/imp.rs:2706 data/ui/timer_view.blp:587
 msgid "Cues during phases"
 msgstr "Sygnały podczas faz"
 
-#: src/timer/imp.rs:3215
+#: src/timer/imp.rs:2717
 msgid "None enabled"
 msgstr "Żaden nie jest aktywny"
 
-#: src/timer/imp.rs:3216
+#: src/timer/imp.rs:2718
 #, rust-format
 msgid "1 enabled"
 msgid_plural "{n} enabled"
@@ -1750,39 +1742,39 @@ msgstr[0] "{n} aktywny"
 msgstr[1] "{n} aktywne"
 msgstr[2] "{n} aktywnych"
 
-#: src/timer/imp.rs:3239 data/ui/timer_view.blp:613
+#: src/timer/imp.rs:2730 data/ui/timer_view.blp:593
 msgid "Inhale"
 msgstr "Wdech"
 
-#: src/timer/imp.rs:3240
+#: src/timer/imp.rs:2731
 msgid "Hold (full)"
 msgstr "Zatrzymanie (pełne płuca)"
 
-#: src/timer/imp.rs:3241 data/ui/timer_view.blp:625
+#: src/timer/imp.rs:2732 data/ui/timer_view.blp:605
 msgid "Exhale"
 msgstr "Wydech"
 
-#: src/timer/imp.rs:3242
+#: src/timer/imp.rs:2733
 msgid "Hold (empty)"
 msgstr "Zatrzymanie (puste płuca)"
 
-#: src/timer/imp.rs:3304
+#: src/timer/imp.rs:2795
 msgid "Decrease"
 msgstr "Zmniejsz"
 
-#: src/timer/imp.rs:3315
+#: src/timer/imp.rs:2806
 msgid "Increase"
 msgstr "Zwiększ"
 
-#: src/timer/imp.rs:3520
+#: src/timer/imp.rs:2979
 msgid "Custom Time"
 msgstr "Własny czas"
 
-#: src/timer/imp.rs:3521
+#: src/timer/imp.rs:2980
 msgid "Hours : Minutes"
 msgstr "Godziny : Minuty"
 
-#: src/timer/imp.rs:3527
+#: src/timer/imp.rs:2986
 msgid "Set"
 msgstr "Ustaw"
 
@@ -1865,127 +1857,127 @@ msgstr ""
 msgid "Volume"
 msgstr "Głośność"
 
-#: src/window/imp.rs:205
+#: src/window/imp.rs:201
 msgid "Meditating"
 msgstr "Medytacja trwa"
 
-#: src/window/imp.rs:329 src/window/imp.rs:516
+#: src/window/imp.rs:325 src/window/imp.rs:512
 msgid "Box Breathing"
 msgstr "Oddech pudełkowy"
 
-#: src/window/imp.rs:492
+#: src/window/imp.rs:488
 msgid "Breathe in"
 msgstr "Wdech"
 
-#: src/window/imp.rs:493
+#: src/window/imp.rs:489
 msgid "Hold"
 msgstr "Zatrzymanie"
 
-#: src/window/imp.rs:494
+#: src/window/imp.rs:490
 msgid "Breathe out"
 msgstr "Wydech"
 
-#: src/window/imp.rs:827
+#: src/window/imp.rs:824
 msgid "Syncing with Nextcloud…"
 msgstr "Synchronizowanie z Nextcloud…"
 
-#: src/window/imp.rs:829
+#: src/window/imp.rs:826
 msgid "Last sync failed"
 msgstr "Ostatnia synchronizacja nie powiodła się"
 
-#: src/window/imp.rs:833
+#: src/window/imp.rs:830
 msgid "Some files weren't synced"
 msgstr "Niektóre pliki nie zostały zsynchronizowane"
 
-#: src/window/imp.rs:835
+#: src/window/imp.rs:832
 msgid "No password saved"
 msgstr "Nie zapisano hasła"
 
-#: src/window/imp.rs:837
+#: src/window/imp.rs:834
 msgid "Sync configured (waiting for first run)"
 msgstr "Synchronizacja skonfigurowana (oczekiwanie na pierwsze uruchomienie)"
 
-#: src/window/imp.rs:866
+#: src/window/imp.rs:863
 msgid "Network error"
 msgstr "Błąd sieci"
 
-#: src/window/imp.rs:867
+#: src/window/imp.rs:864
 msgid "Authentication failed"
 msgstr "Uwierzytelnianie nie powiodło się"
 
-#: src/window/imp.rs:868
+#: src/window/imp.rs:865
 msgid "Server error"
 msgstr "Błąd serwera"
 
-#: src/window/imp.rs:870
+#: src/window/imp.rs:867
 #, rust-format
 msgid "Server error ({status})"
 msgstr "Błąd serwera ({status})"
 
-#: src/window/imp.rs:872
+#: src/window/imp.rs:869
 msgid "The server redirected the address"
 msgstr "Serwer przekierował adres"
 
-#: src/window/imp.rs:873
+#: src/window/imp.rs:870
 msgid "The server's reply can't be read"
 msgstr "Nie można odczytać odpowiedzi serwera"
 
-#: src/window/imp.rs:874
+#: src/window/imp.rs:871
 msgid "Local database error"
 msgstr "Błąd lokalnej bazy danych"
 
-#: src/window/imp.rs:875
+#: src/window/imp.rs:872
 msgid "A file couldn't be saved on this device"
 msgstr "Nie można zapisać pliku na tym urządzeniu"
 
-#: src/window/imp.rs:876
+#: src/window/imp.rs:873
 msgid "Not a WebDAV folder"
 msgstr "To nie jest folder WebDAV"
 
-#: src/window/imp.rs:877
+#: src/window/imp.rs:874
 msgid "The password couldn't be read"
 msgstr "Nie udało się odczytać hasła"
 
-#: src/window/imp.rs:904
+#: src/window/imp.rs:901
 #, rust-format
 msgid "{name}: too large to sync"
 msgstr "{name}: za duży do synchronizacji"
 
-#: src/window/imp.rs:905
+#: src/window/imp.rs:902
 #, rust-format
 msgid "{name}: too large for the server"
 msgstr "{name}: za duży dla serwera"
 
-#: src/window/imp.rs:906
+#: src/window/imp.rs:903
 #, rust-format
 msgid "{name}: the server is full"
 msgstr "{name}: serwer jest pełny"
 
-#: src/window/imp.rs:907
+#: src/window/imp.rs:904
 #, rust-format
 msgid "{name}: too large to download"
 msgstr "{name}: za duży do pobrania"
 
-#: src/window/imp.rs:908
+#: src/window/imp.rs:905
 #, rust-format
 msgid "{name}: can't be read on this device"
 msgstr "{name}: nie można odczytać na tym urządzeniu"
 
-#: src/window/imp.rs:909
+#: src/window/imp.rs:906
 #, rust-format
 msgid "{name}: couldn't be saved on this device"
 msgstr "{name}: nie udało się zapisać na tym urządzeniu"
 
-#: src/window/imp.rs:911
+#: src/window/imp.rs:908
 #, rust-format
 msgid "{name}: refused by the server ({status})"
 msgstr "{name}: odrzucony przez serwer ({status})"
 
-#: src/window/imp.rs:922
+#: src/window/imp.rs:919
 msgid "Synced just now"
 msgstr "Zsynchronizowano przed chwilą"
 
-#: src/window/imp.rs:924
+#: src/window/imp.rs:921
 #, rust-format
 msgid "Synced 1 minute ago"
 msgid_plural "Synced {n} minutes ago"
@@ -1993,7 +1985,7 @@ msgstr[0] "Zsynchronizowano minutę temu"
 msgstr[1] "Zsynchronizowano {n} minuty temu"
 msgstr[2] "Zsynchronizowano {n} minut temu"
 
-#: src/window/imp.rs:927
+#: src/window/imp.rs:924
 #, rust-format
 msgid "Synced 1 hour ago"
 msgid_plural "Synced {n} hours ago"
@@ -2001,7 +1993,7 @@ msgstr[0] "Zsynchronizowano godzinę temu"
 msgstr[1] "Zsynchronizowano {n} godziny temu"
 msgstr[2] "Zsynchronizowano {n} godzin temu"
 
-#: src/window/imp.rs:930
+#: src/window/imp.rs:927
 #, rust-format
 msgid "Synced 1 day ago"
 msgid_plural "Synced {n} days ago"
@@ -2009,7 +2001,7 @@ msgstr[0] "Zsynchronizowano wczoraj"
 msgstr[1] "Zsynchronizowano {n} dni temu"
 msgstr[2] "Zsynchronizowano {n} dni temu"
 
-#: src/window/imp.rs:1239
+#: src/window/imp.rs:1236
 #, rust-format
 msgid "{rung} of {total}"
 msgstr "{rung} z {total}"
@@ -2091,123 +2083,127 @@ msgstr "Według etykiety"
 msgid "Type"
 msgstr "Typ"
 
-#: data/ui/bell_rows.blp:23 data/ui/timer_view.blp:512
+#: data/ui/bell_rows.blp:23 data/ui/timer_view.blp:492
 msgid "Vibration"
 msgstr "Wibracja"
 
-#: data/ui/bell_rows.blp:28 data/ui/timer_view.blp:517
+#: data/ui/bell_rows.blp:28 data/ui/timer_view.blp:497
 msgid "Both"
 msgstr "Oba"
 
-#: data/ui/timer_view.blp:80 data/ui/window.blp:135 data/ui/shortcuts.ui:10
+#: data/ui/timer_view.blp:51
+msgid "Hours · Minutes"
+msgstr "Godziny · Minuty"
+
+#: data/ui/timer_view.blp:74 data/ui/window.blp:135 data/ui/shortcuts.ui:10
 msgid "Timer"
 msgstr "Minutnik"
 
-#: data/ui/timer_view.blp:85
+#: data/ui/timer_view.blp:79
 msgid "Guided"
 msgstr "Z przewodnikiem"
 
-#: data/ui/timer_view.blp:90
+#: data/ui/timer_view.blp:84
 msgid "Box Breath"
 msgstr "Oddech pudełkowy"
 
-#: data/ui/timer_view.blp:112
+#: data/ui/timer_view.blp:106
 msgid "Start Session"
 msgstr "Rozpocznij sesję"
 
-#: data/ui/timer_view.blp:142
+#: data/ui/timer_view.blp:136
 msgid "Presets"
 msgstr "Szablony"
 
-#: data/ui/timer_view.blp:154
+#: data/ui/timer_view.blp:148
 msgid "Save Settings"
 msgstr "Zapisz"
 
-#: data/ui/timer_view.blp:196
+#: data/ui/timer_view.blp:178
 msgid "Breath Phases"
 msgstr "Fazy oddechu"
 
-#: data/ui/timer_view.blp:243
+#: data/ui/timer_view.blp:225
 msgid "Current file"
 msgstr "Bieżący plik"
 
-#: data/ui/timer_view.blp:268
+#: data/ui/timer_view.blp:250
 msgid "Import File"
 msgstr "Importuj plik"
 
-#: data/ui/timer_view.blp:277
+#: data/ui/timer_view.blp:259
 msgid "Starred Files"
 msgstr "Ulubione pliki"
 
-#: data/ui/timer_view.blp:310 data/ui/timer_view.blp:337
+#: data/ui/timer_view.blp:292 data/ui/timer_view.blp:317
 msgid "Session"
 msgstr "Sesja"
 
-#: data/ui/timer_view.blp:318 data/ui/timer_view.blp:451
+#: data/ui/timer_view.blp:300 data/ui/timer_view.blp:431
 msgid "Bells"
 msgstr "Dzwonki"
 
-#: data/ui/timer_view.blp:376
+#: data/ui/timer_view.blp:356
 msgid "Stopwatch Mode"
 msgstr "Tryb stopera"
 
-#: data/ui/timer_view.blp:377
+#: data/ui/timer_view.blp:357
 msgid "Count up from zero"
 msgstr "Licz od zera"
 
-#: data/ui/timer_view.blp:432
+#: data/ui/timer_view.blp:412
 msgid "Saves the session without asking when the time is up"
 msgstr "Zapisuje sesję bez pytania, gdy czas minie"
 
-#: data/ui/timer_view.blp:436
+#: data/ui/timer_view.blp:416
 msgid "Keep Screen Awake"
 msgstr "Nie wygaszaj ekranu"
 
-#: data/ui/timer_view.blp:437
+#: data/ui/timer_view.blp:417
 msgid "Prevent display sleep during a session"
 msgstr "Zapobiega wygaszaniu ekranu podczas sesji"
 
-#: data/ui/timer_view.blp:497
+#: data/ui/timer_view.blp:477
 msgid "Cues"
 msgstr "Sygnały"
 
-#: data/ui/timer_view.blp:533
+#: data/ui/timer_view.blp:513
 msgid "Play a signal when the session begins"
 msgstr "Odtwórz sygnał na początku sesji"
 
-#: data/ui/timer_view.blp:538
+#: data/ui/timer_view.blp:518
 msgid "Preparation Time"
 msgstr "Czas przygotowania"
 
-#: data/ui/timer_view.blp:539
+#: data/ui/timer_view.blp:519
 msgid "Silence before the starting bell"
 msgstr "Cisza przed dzwonkiem początkowym"
 
-#: data/ui/timer_view.blp:558
+#: data/ui/timer_view.blp:538
 msgid "Ring during the session"
 msgstr "Dzwonią podczas sesji"
 
-#: data/ui/timer_view.blp:563
+#: data/ui/timer_view.blp:543
 msgid "Manage Bells"
 msgstr "Zarządzaj dzwonkami"
 
-#: data/ui/timer_view.blp:578
+#: data/ui/timer_view.blp:558
 msgid "Play a signal when the session ends"
 msgstr "Odtwórz sygnał na końcu sesji"
 
-#: data/ui/timer_view.blp:604
+#: data/ui/timer_view.blp:584
 msgid "Box Breath cues"
 msgstr "Sygnały oddechu pudełkowego"
 
-#: data/ui/timer_view.blp:608
+#: data/ui/timer_view.blp:588
 msgid "Different cue per phase to feel the cycle"
 msgstr "Inny sygnał dla każdej fazy, by poczuć cykl"
 
-#: data/ui/timer_view.blp:619
+#: data/ui/timer_view.blp:599
 msgid "Hold (in)"
 msgstr "Zatrzymanie (pełne płuca)"
 
-#: data/ui/timer_view.blp:631
+#: data/ui/timer_view.blp:611
 msgid "Hold (out)"
 msgstr "Zatrzymanie (puste płuca)"
 
@@ -3083,6 +3079,9 @@ msgstr ""
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:280
 msgid "Initial release."
 msgstr "Pierwsze wydanie."
+
+#~ msgid "Paused"
+#~ msgstr "Wstrzymano"
 
 #~ msgid "AM or PM"
 #~ msgstr "AM lub PM"

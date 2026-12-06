@@ -24,6 +24,9 @@ mod imp {
         // every tab switch. Start `true` so the first show populates them.
         pub(super) stats_dirty: std::cell::Cell<bool>,
         pub(super) log_dirty:   std::cell::Cell<bool>,
+        /// Setup's stored values changed since the Timer page showed them
+        /// (its own writes too: one extra load, never a stale page).
+        pub(super) setup_dirty: std::cell::Cell<bool>,
 
         /// Whether the device exposes feedbackd's `Haptic` interface
         /// (i.e. has a vibration motor and feedbackd reachable on the
@@ -67,6 +70,7 @@ mod imp {
                 db: Arc::default(),
                 stats_dirty: std::cell::Cell::new(true),
                 log_dirty:   std::cell::Cell::new(true),
+                setup_dirty: std::cell::Cell::new(false),
                 has_haptic: std::cell::OnceCell::new(),
                 haptic_probe: Mutex::new(None),
                 db_path: Mutex::new(None),
@@ -565,13 +569,20 @@ impl MeditateApplication {
         self.windows().into_iter().find_map(|w| w.downcast::<crate::window::MeditateWindow>().ok())
     }
 
-    /// Only mark Log or Stats to re-read when next refreshed, for a
+    /// Only mark Log, Stats or Setup to re-read when next shown, for a
     /// caller that refreshes itself (or later, once).
     pub fn mark_stale(&self, refresh: Refresh) {
         use glib::subclass::prelude::ObjectSubclassIsExt;
         let imp = self.imp();
         if refresh.stats { imp.stats_dirty.set(true); }
         if refresh.log   { imp.log_dirty.set(true); }
+        if refresh.setup { imp.setup_dirty.set(true); }
+    }
+
+    /// Whether Setup must re-read; clears the mark.
+    pub fn take_setup_dirty(&self) -> bool {
+        use glib::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().setup_dirty.replace(false)
     }
 
     /// Whether Stats must re-read; clears the mark.

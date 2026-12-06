@@ -127,6 +127,26 @@ locked screen is not suspend: the kernel keeps running and both
 clocks tick; only deep suspend (lid close, `systemctl suspend`, a
 phone's deep sleep) stops `CLOCK_MONOTONIC`.
 
+## 7. A background job the app can mend says nothing
+
+A write the user never asked for, such as the crash-recovery backup,
+is retried by the app until it lands, with no message. Only what the
+user did and can act on reports its failure.
+
+**Why:** a message like "Crash backup failed" tells the user nothing
+they can do, and as a one-shot notice it has to guess whether anyone
+is looking: four review rounds of gtk-timer-page (2026-12-06) kept
+finding windows in the background, a locked phone, a Save in the same
+tap and a snackbar pushed out. Storage that stays broken still shows,
+through the failure of the user's own Save.
+
+**How to apply:** keep the failed write in core and try it again
+(`session::BackupRetry`, every 5 s); a clear goes before the next
+write, so nothing stale is saved. Log the first failure and the
+write that ends it. A failure of what the user asked for (Save, an
+import) still says so; the backup clear behind Discard is part of the
+background job.
+
 ## Process: every change is tried on a device before it is committed
 
 The rule is `/spec` step 6 (`.claude/skills/spec/SKILL.md`): no commit

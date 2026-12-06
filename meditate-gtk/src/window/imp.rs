@@ -116,7 +116,7 @@ impl ObjectImpl for MeditateWindow {
                     yield_frame().await;
 
                     if let Some(w) = weak.upgrade() {
-                        w.imp().timer_view.refresh_streak();
+                        w.imp().timer_view.load_setup();
                     }
                     yield_frame().await;
 
@@ -142,6 +142,9 @@ impl ObjectImpl for MeditateWindow {
 impl WidgetImpl for MeditateWindow {}
 impl WindowImpl for MeditateWindow {
     fn close_request(&self) -> glib::Propagation {
+        if self.timer_view.defer_close() {
+            return glib::Propagation::Stop;
+        }
         self.log_view.commit_all_pending();
         self.timer_view.save_snapshot_now();
         self.parent_close_request()
@@ -160,10 +163,6 @@ impl MeditateWindow {
             #[weak] obj,
             move |_| obj.imp().push_running_page()
         ));
-        // No timer-paused handler: the running page stays put on
-        // pause now. The Pause button morphs to "Resume" in place
-        // (see TimerView::on_pause) instead of popping the user
-        // back to the dimmed setup view.
         self.timer_view.connect_timer_stopped(clone!(
             #[weak] obj,
             move |_| {
@@ -572,7 +571,7 @@ impl MeditateWindow {
         let obj = self.obj().clone();
         discard.connect_clicked(move |_| obj.imp().timer_view.discard());
         self.timer_view.set_running_controls(crate::timer::RunningControls {
-            first, second, note: note_clamp.clone().upcast(), note_view,
+            first, second, discard, note: note_clamp.clone().upcast(), note_view,
         });
         (controls, note_clamp.upcast())
     }
@@ -773,7 +772,8 @@ impl MeditateWindow {
     /// re-read when they show (the page-switch handler).
     pub(crate) fn refresh_shown(&self, refresh: Refresh) {
         match self.view_stack.visible_child_name().as_deref() {
-            Some("timer") if refresh.setup => self.timer_view.refresh_streak(),
+            // Like Log and Stats, Setup re-reads only what was marked.
+            Some("timer") if self.obj().application().and_downcast::<crate::application::MeditateApplication>().is_some_and(|app| app.take_setup_dirty()) => self.timer_view.load_setup(),
             Some("timer") if refresh.stats => self.timer_view.refresh_streak_label(),
             Some("log") => {
                 self.log_view.refresh();

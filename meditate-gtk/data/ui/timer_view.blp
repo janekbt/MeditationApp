@@ -3,14 +3,8 @@ using Adw 1;
 
 template $TimerView : Gtk.Widget {
 
-  Gtk.Stack view_stack {
-    transition-type: crossfade;
-    vexpand: true;
-
-    // ── Setup / Paused page ───────────────────────────────────────────
-    Gtk.StackPage {
-      name: "setup";
-      child: Gtk.ScrolledWindow {
+  // ── Setup ──────────────────────────────────────────────────────────
+  Gtk.ScrolledWindow {
         hscrollbar-policy: never;
         vexpand: true;
 
@@ -162,18 +156,6 @@ template $TimerView : Gtk.Widget {
             };
           }
 
-          // ── Timer-only inputs ──────────────────────────────────────
-          // Reserved container for any Timer-only widgets that don't
-          // belong in the shared Session group. After moving Stopwatch
-          // and Duration into Session, this box currently has no
-          // children of its own — kept around so on_mode_switched can
-          // still hide it under Box-Breath mode without churn, and so
-          // future Timer-mode-only knobs have a home.
-          Gtk.Box countdown_inputs {
-            orientation: vertical;
-            spacing: 12;
-          }
-
           // ── Box-breath-only inputs ─────────────────────────────────
           // Shown only when the Box Breath toggle is active. Rust fills
           // in the 2×2 phase-tile grid on startup. Pattern-chip strip
@@ -231,7 +213,7 @@ template $TimerView : Gtk.Widget {
             tightening-threshold: 300;
             visible: false;
 
-            child: Gtk.Box guided_inputs {
+            child: Gtk.Box {
               orientation: vertical;
               spacing: 8;
 
@@ -239,7 +221,7 @@ template $TimerView : Gtk.Widget {
               // starred row the user tapped). When empty: a dim hint
               // row prompts the user to pick one. The single
               // Adw.ActionRow inside is mutated in place.
-              Adw.PreferencesGroup guided_selected_group {
+              Adw.PreferencesGroup {
                 title: _("Current file");
 
                 Adw.ActionRow guided_selected_row {
@@ -325,8 +307,6 @@ template $TimerView : Gtk.Widget {
           }
 
         };
-      };
-    }
   }
 }
 
@@ -493,7 +473,7 @@ Adw.NavigationPage bells_page {
               // (timer_signal_mode / guided_signal_mode /
               // boxbreath_signal_mode). A mode switch and a visit
               // reload the active value from the new mode's setting.
-              Adw.ActionRow cues_signal_mode_row {
+              Adw.ActionRow {
                 title: _("Cues");
 
                 [suffix]
@@ -589,13 +569,13 @@ Adw.NavigationPage bells_page {
           // Pattern rows from bell_rows.blp (setup_bells).
           // Bell Sound chooser is filtered to BellSoundCategory::BoxBreath
           // (voice cues / phase markers, not bells). The whole clamp is
-          // named so on_mode_switched can hide it outside Box Breath
+          // named so load_setup can hide it outside Box Breath
           // mode — otherwise the group's heading + master row leak into
           // Timer / Guided setup.
           Adw.Clamp boxbreath_phase_section {
             maximum-size: 360;
             tightening-threshold: 300;
-            // Default-hidden; on_mode_switched flips visibility based
+            // Default-hidden; load_setup flips visibility based
             // on the active mode. Same pattern as boxbreath_inputs +
             // guided_section.
             visible: false;

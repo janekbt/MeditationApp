@@ -1,7 +1,7 @@
 mod bell_rows;
 mod imp;
 
-pub use imp::{RunningControls, TimerMode};
+pub use imp::RunningControls;
 pub(crate) use bell_rows::BellRows;
 pub(crate) use imp::show_no_vibration_note;
 
@@ -21,9 +21,9 @@ impl TimerView {
         self.imp().restore_last_choice();
     }
 
-    /// Refresh the streak label from the database.
-    pub fn refresh_streak(&self) {
-        self.imp().refresh_streak();
+    /// Show Setup as stored, and the streak.
+    pub fn load_setup(&self) {
+        self.imp().load_setup();
     }
 
     /// Only the streak chip.
@@ -92,11 +92,18 @@ impl TimerView {
         self.imp().on_pause();
     }
 
-    /// Toggle playback: Idle→start, Running→pause, Paused→resume, Done→noop.
+    /// A close while Save writes waits for it (true: stop this close).
+    pub fn defer_close(&self) -> bool {
+        self.imp().defer_close()
+    }
+
+    /// Rewrite the crash backup with the time so far, for a window close.
     pub fn save_snapshot_now(&self) {
         self.imp().save_snapshot_now();
     }
 
+    /// The play key: Start, Pause or Resume, as core says; nothing in
+    /// overtime or after the end.
     pub fn toggle_playback(&self) {
         self.imp().toggle_playback();
     }
@@ -104,15 +111,6 @@ impl TimerView {
     /// Connect to the "timer-started" signal (emitted on Start and Resume).
     pub fn connect_timer_started<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
         self.connect_local("timer-started", false, move |values| {
-            let obj = values[0].get::<Self>().unwrap();
-            f(&obj);
-            None
-        })
-    }
-
-    /// Connect to the "timer-paused" signal.
-    pub fn connect_timer_paused<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
-        self.connect_local("timer-paused", false, move |values| {
             let obj = values[0].get::<Self>().unwrap();
             f(&obj);
             None
@@ -133,7 +131,7 @@ impl TimerView {
     // running page. All read from imp state; no side effects.
 
     pub fn is_breathing_mode(&self) -> bool {
-        self.imp().current_mode() == TimerMode::Breathing
+        self.imp().current_mode() == crate::db::SessionMode::BoxBreath
     }
 
     pub fn breathing_pattern(&self) -> meditate_core::breath::BreathPattern {
@@ -145,14 +143,14 @@ impl TimerView {
     }
 
     pub fn breath_elapsed(&self) -> std::time::Duration {
-        self.imp().breath_elapsed()
+        self.imp().session_elapsed()
     }
 
     /// Active mode's stopwatch flag (refreshed on visit, on mode
     /// switch, and on toggle). Used by the running pages to render
     /// the counter as elapsed-only instead of elapsed/target when on.
     pub fn stopwatch_active(&self) -> bool {
-        self.imp().stopwatch_toggle_on.get()
+        self.imp().stopwatch_mode_row.is_active()
     }
 
 }
@@ -186,7 +184,7 @@ mod tests {
         let no_shape = start.split("CoreSessionShape::new(").nth(1).unwrap().split("};").next().unwrap();
         // A chosen file of 0 s only; no file says nothing (as on the phone).
         assert!(no_shape.contains("if pick.is_some() {\n                crate::db::show_in_view(gettext(\"Couldn't start playback\"));"), "{no_shape}");
-        let gate = body_of(&imp, "    fn refresh_start_sensitive(&self, mode: TimerMode) {");
+        let gate = body_of(&imp, "    fn refresh_start_sensitive(&self, mode: SessionMode) {");
         assert!(gate.contains("CoreSessionShape::can_start("), "{gate}");
         // Stopwatch flips the hero; every length change sets the Duration row.
         for f in ["    fn refresh_hero_for_idle(&self) {", "    fn refresh_duration_value_label(&self) {"] {
@@ -260,7 +258,7 @@ mod tests {
     #[test]
     fn the_cues_toggle_writes_nothing_while_it_loads() {
         let imp = read("src/timer/imp.rs");
-        assert!(body_of(&imp, "    fn setup_cues_signal_mode_toggle(&self) {").contains("bells_loading.get()"));
+        assert!(body_of(&imp, "    fn setup_cues_signal_mode_toggle(&self) {").contains("if imp.loading.get() { return; }"));
     }
 
     /// Without vibration every choice stays selectable, so a mistaken
@@ -275,7 +273,7 @@ mod tests {
             assert!(!code.contains("clamp_signal_mode_for_haptic"), "{file}");
         }
         let imp = read("src/timer/imp.rs");
-        for sig in ["    fn setup_cues_signal_mode_toggle(", "    pub(crate) fn refresh_cues_signal_mode_state("] {
+        for sig in ["    fn setup_cues_signal_mode_toggle(", "    pub fn load_setup("] {
             assert!(method(&imp, sig).contains("show_no_vibration_note("), "{sig}");
         }
         let rows = read("src/timer/bell_rows.rs");
@@ -302,10 +300,23 @@ mod tests {
         let imp = read("src/timer/imp.rs");
         let code = imp.split("#[cfg(test)]\nmod tests").next().unwrap();
         let body = body_of(code, "    fn on_save(&self, auto: bool) {");
-        let resets: Vec<usize> = body.match_indices("reset_mode(mode, false)").map(|(i, _)| i).collect();
-        assert_eq!(resets.len(), 1);
-        assert!(resets[0] > body.find("None => {").unwrap(), "reset only once the write succeeded");
+        let resets: Vec<usize> = body.match_indices("reset_mode(false)").map(|(i, _)| i).collect();
+        // Nothing to save; then only once the write succeeded.
+        assert_eq!(resets.len(), 2);
+        assert!(resets[0] < body.find("self.saving.set(true)").unwrap() && resets[1] > body.find("Err((kind, detail)) => {").unwrap(), "reset only once the write succeeded");
         assert!(body.contains("if self.saving.get() {"), "a second tap during the write is ignored");
+        // A close during the write waits for it: done, the window closes;
+        // failed, it stays with the session.
+        let ok = &body[body.find("obj.imp().reset_mode(false);").unwrap()..];
+        assert!(ok.contains("if obj.imp().close_after_save.take() {"), "{ok}");
+        let failed = &body[body.find("Err((kind, detail)) => {").unwrap()..];
+        assert!(failed.find("obj.imp().close_after_save.set(false);") < failed.find("return;"), "a failure keeps the window");
+        assert!(read("src/window/imp.rs").contains("if self.timer_view.defer_close() {\n            return glib::Propagation::Stop;"));
+        // Nor can Discard take back a session Save is writing: the
+        // buttons grey out for the write and come back when it fails.
+        assert!(body.find("self.end_controls_sensitive(false);").is_some_and(|g| g < body.find("spawn_local(async move").unwrap()), "{body}");
+        assert!(failed.find("obj.imp().end_controls_sensitive(true);") < failed.find("return;"), "a failure gives the buttons back");
+        assert!(method(code, "    fn end_controls_sensitive(").contains("[&c.first, &c.second, &c.discard]"));
         assert_eq!(code.matches("emit_by_name::<()>(\"timer-stopped\"").count(), 1, "one place pops the page");
         assert!(method(code, "    fn reset_mode(").contains("emit_by_name::<()>(\"timer-stopped\""));
     }
@@ -318,11 +329,11 @@ mod tests {
         let imp = read("src/timer/imp.rs");
         let code = imp.split("#[cfg(test)]\nmod tests").next().unwrap();
         assert_eq!(code.matches("unix_to_local_iso(").count(), 1, "made once");
-        assert!(body_of(code, "    fn on_start(&self) {").contains("*self.session_start_iso.borrow_mut() = meditate_core::time::unix_to_local_iso(unix_now());"));
-        assert!(body_of(code, "    fn write_in_progress_snapshot(").contains("start_iso: self.session_start_iso.borrow().clone(),"), "the snapshot");
-        assert!(body_of(code, "    fn reset_mode(").contains("self.clear_in_progress_snapshot(&start_iso);"), "Discard");
-        let save = body_of(code, "    fn on_save(&self, auto: bool) {");
-        assert!(save.contains("meditate_core::db::Session::started(\n            self.session_start_iso.borrow().clone(),"), "Save");
+        assert!(body_of(code, "    fn on_start(&self) {").contains("Started::new(\n            meditate_core::time::unix_to_local_iso(unix_now()),"));
+        // Core's `Started` gives the snapshot and the save that text.
+        assert!(body_of(code, "    fn write_in_progress_snapshot(").contains(".snapshot(accumulated_secs, label_id)"), "the snapshot");
+        assert!(body_of(code, "    fn reset_mode(").contains("self.clear_in_progress_snapshot(&started.start_iso);"), "Discard");
+        assert!(body_of(code, "    fn on_save(&self, auto: bool) {").contains("started.record(elapsed,"), "Save");
         assert!(!code.contains("session_start_time"), "no second start to make it from");
     }
 
@@ -337,7 +348,8 @@ mod tests {
         let ended = body_of(code, "    fn session_ended(&self) {");
         assert!(ended.find("self.cancel_snapshot_tick();") < ended.find("self.write_in_progress_snapshot("), "stopped, then held");
         assert!(ended.contains("self.cancel_snapshot_tick();"));
-        assert!(body_of(code, "    fn write_in_progress_snapshot(").contains("Some(Ok(true)) => app.data_changed(Refresh::SESSIONS),"));
+        assert!(body_of(code, "    fn write_in_progress_snapshot(").contains("self.backup_do("));
+        assert!(body_of(code, "    fn backup_do(").contains("if let Some(Ok(true)) = app.with_db(|db| op(&mut self.backup.borrow_mut(), db, boot_time_now())) {\n            app.data_changed(Refresh::SESSIONS);"));
     }
 
     /// Two screens and two taps ended a session (#6): the running
@@ -354,7 +366,7 @@ mod tests {
         for gone in ["fn show_done(", "done_selected_label_id", "resolve_persist_action", "Failed::LabelDefault"] {
             assert!(!code.contains(gone), "{gone}");
         }
-        assert!(body_of(code, "    fn on_save(&self, auto: bool) {").contains("let label_id = self.setup_selected_label_id();"));
+        assert!(body_of(code, "    fn on_save(&self, auto: bool) {").contains("self.setup_selected_label_id()"));
         let refresh = method(code, "    fn refresh_end_buttons(&self) {");
         assert!(refresh.contains("CoreSession::end_buttons"), "core decides the buttons");
         let win = read("src/window/imp.rs");
@@ -418,7 +430,7 @@ mod tests {
         assert!(tick.contains("Duration::from_millis(200)"), "Box Breath ticks every 200 ms");
         assert!(tick.contains("imp.session_tick()"));
         for sig in ["    fn on_start(&self) {", "    fn on_resume(&self) {"] {
-            assert!(!body_of(&imp, sig).contains("if mode != TimerMode::Breathing"), "{sig}");
+            assert!(!body_of(&imp, sig).contains("if mode != SessionMode::BoxBreath"), "{sig}");
         }
         let window = read("src/window/imp.rs");
         assert!(!window.contains("box_breath_session_tick()"), "the frame callback only draws");

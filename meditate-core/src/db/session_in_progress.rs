@@ -59,9 +59,16 @@ impl Database {
     /// session is the one `session_insert` that `finalize_session_in_progress`
     /// emits. A kept row of another session (a crash whose rescue
     /// failed) is saved to the Log first, never overwritten: true then,
-    /// so the app shows it.
+    /// so the app shows it. A session already saved gets no backup.
     pub fn set_session_in_progress(&self, snapshot: &SessionInProgress) -> Result<bool> {
         let tx = self.tx()?;
+        // A late write (a retry, a window close) for a session Save
+        // already stored would bring it back as a second copy.
+        // ponytail: the start text is the identity (see below): a session started in the same local second as a saved one (the repeated DST hour, a synced one) gets no backup; store the unix start if that ever matters.
+        let saved: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE start_iso = ?1)", [&snapshot.start_iso], |row| row.get(0))?;
+        if saved {
+            return Ok(false);
+        }
         let mut saved_kept = false;
         // ponytail: the start text (seconds, no offset) is the identity; two sessions starting in the same second of a repeated DST hour, the first kept by a failed rescue, would collide. Store the unix start if that ever matters.
         let kept: Option<String> = self.conn.query_row("SELECT start_iso FROM session_in_progress WHERE id = 1", [], |row| row.get(0)).optional()?;
@@ -283,6 +290,22 @@ mod tests {
             label_id: None,
             guided_file_uuid: None,
         }
+    }
+
+    #[test]
+    fn a_saved_session_is_never_backed_up_again() {
+        // A late backup write (a retry, a close) after Save stored the
+        // session must not bring it back as a recovered second copy.
+        let db = Database::open_in_memory().unwrap();
+        let saved = crate::db::Session::started("2026-05-13T10:00:00".into(), 300, None, None, SessionMode::Timer, None, None);
+        db.insert_session_clearing_snapshot(&saved).unwrap();
+        assert!(!db.set_session_in_progress(&sample(300)).unwrap());
+        assert!(!db.hold_ended_session(&sample(300)).unwrap());
+        assert_eq!(db.get_session_in_progress().unwrap(), None);
+        // Another session still is.
+        let next = SessionInProgress { start_iso: "2026-05-13T11:00:00".into(), ..sample(60) };
+        db.set_session_in_progress(&next).unwrap();
+        assert_eq!(db.get_session_in_progress().unwrap(), Some(next));
     }
 
     #[test]

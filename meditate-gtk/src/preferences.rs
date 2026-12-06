@@ -1,6 +1,5 @@
 use meditate_core::db::Refresh;
 use adw::prelude::*;
-use adw::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
 
 use crate::application::MeditateApplication;
@@ -513,11 +512,9 @@ pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncFie
         move |_| {
             // The Bluetooth Test plays as a preview.
             crate::sound::stop_preview();
-            if let Some(win) = app.main_window() {
-                // Any pref can touch Setup; a shown Stats re-reads only if
-                // the goal row marked it.
-                win.imp().refresh_shown(Refresh::SETUP);
-            }
+            // Any pref can touch Setup; a shown Stats re-reads only if
+            // the goal row marked it.
+            app.data_changed(Refresh::SETUP);
         }
     ));
 

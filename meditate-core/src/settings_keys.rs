@@ -126,6 +126,11 @@ pub fn stopwatch_key_for_mode(mode: SessionMode) -> &'static str {
     }
 }
 
+/// `mode`'s Stopwatch Mode switch; off when never set or unreadable.
+pub fn stopwatch_from_db(db: &Database, mode: SessionMode) -> bool {
+    read_bool(db, stopwatch_key_for_mode(mode), false)
+}
+
 /// Per-mode "label expander on/off" toggle.
 pub fn label_active_key_for_mode(mode: SessionMode) -> &'static str {
     match mode {
@@ -543,6 +548,15 @@ mod tests {
     fn format_bool_round_trips_through_parse_bool() {
         assert!(parse_bool(format_bool(true)));
         assert!(!parse_bool(format_bool(false)));
+    }
+
+    #[test]
+    fn stopwatch_from_db_reads_each_mode() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_setting("guided_stopwatch_active", "true").unwrap();
+        assert!(!stopwatch_from_db(&db, SessionMode::Timer), "never set: off");
+        assert!(stopwatch_from_db(&db, SessionMode::Guided));
+        assert!(!stopwatch_from_db(&db, SessionMode::BoxBreath));
     }
 
     #[test]

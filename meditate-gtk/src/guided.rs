@@ -1086,7 +1086,7 @@ mod tests {
         assert!(!local_file_gone(&open_file), "only Local Folder files");
         // Start checks it before the player, and stops with the message.
         let imp = include_str!("timer/imp.rs");
-        let gone = imp.find("crate::guided::local_file_gone(&pick)").expect("Start checks the file");
+        let gone = imp.find("crate::guided::local_file_gone(pick)").expect("Start checks the file");
         let play = imp.find("crate::guided::GuidedPlayback::start(").expect("the player");
         assert!(gone < play, "before \"Couldn't start playback\" can come");
         let check = &imp[gone..play];

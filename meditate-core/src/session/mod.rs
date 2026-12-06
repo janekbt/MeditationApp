@@ -19,9 +19,13 @@ use crate::timer::Stopwatch;
 use std::time::Duration;
 
 mod effect;
+mod backup;
 mod settings;
+mod started;
 pub use effect::{Effect, FireChannel};
 pub use settings::{SessionSettings, SessionShape};
+pub use backup::BackupRetry;
+pub use started::Started;
 
 /// What the running page should reflect right now: the phase, with
 /// a pause on top, and `Idle` for no session (the app's `None`).
@@ -405,6 +409,16 @@ impl Session {
         }
         let planned = self.completion_duration_secs();
         vec![Effect::StopActiveSignals, self.end(planned, false)]
+    }
+
+    /// The Save button: in overtime the planned length, otherwise the
+    /// meditation time so far; nothing once ended.
+    pub fn save_end(&mut self, now: Duration) -> Vec<Effect> {
+        if self.phase == SessionPhase::Overtime {
+            self.finish_overtime()
+        } else {
+            self.stop(now)
+        }
     }
 
     /// Overtime Add: ends with the overtime included. Nothing outside
@@ -1936,6 +1950,29 @@ mod tests {
         let _ = s.tick(t0 + Duration::from_secs(16));
         assert_eq!(shown(&s), row(Save, None, true), "box breath ended");
         assert_eq!(EndButtons::ENDED, row(Save, None, true), "ended, not saved");
+    }
+
+    #[test]
+    fn save_ends_a_session_by_its_state() {
+        let t0 = Duration::from_secs(100);
+        let min = |m: u64| Duration::from_secs(m * 60);
+        let ended = |e: &[Effect]| e.iter().find_map(|e| match e { Effect::Ended { duration_secs, .. } => Some(*duration_secs), _ => None });
+
+        let mut running = Session::start_running(timer_countdown_settings(20 * 60), t0);
+        assert_eq!(ended(&running.save_end(t0 + min(7))), Some(7 * 60));
+
+        let mut paused = Session::start_running(timer_countdown_settings(20 * 60), t0);
+        let _ = paused.pause(t0 + min(7));
+        assert_eq!(ended(&paused.save_end(t0 + min(9))), Some(7 * 60));
+
+        let mut overtime = Session::start_running(timer_countdown_settings(20 * 60), t0);
+        let _ = overtime.tick(t0 + min(20));
+        assert_eq!(ended(&overtime.save_end(t0 + min(23))), Some(20 * 60));
+
+        let mut done = Session::start_running(timer_countdown_settings(20 * 60), t0);
+        let _ = done.stop(t0 + min(12));
+        assert_eq!(done.save_end(t0 + min(14)), Vec::new(), "nothing rings again");
+        assert_eq!(done.final_duration_secs(), Some(12 * 60));
     }
 
     #[test]

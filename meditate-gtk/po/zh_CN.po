@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-05 13:54+0100\n"
+"POT-Creation-Date: 2026-12-06 10:04+0100\n"
 "PO-Revision-Date: 2026-04-20 18:32+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: Simplified Chinese\n"
@@ -16,11 +16,11 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-#: src/application.rs:209
+#: src/application.rs:213
 msgid "Database is newer than this app"
 msgstr "数据库版本比本应用更新"
 
-#: src/application.rs:211
+#: src/application.rs:215
 #, rust-format
 msgid ""
 "The local database (version {db}) was written by a newer build than this one "
@@ -30,67 +30,67 @@ msgstr ""
 "本地数据库（版本 {db}）由比当前版本（版本 {build}）更新的构建写入。请安装匹配"
 "的版本，或将该文件移至别处以重新开始。"
 
-#: src/application.rs:220
+#: src/application.rs:224
 msgid "Couldn't open database"
 msgstr "无法打开数据库"
 
-#: src/application.rs:222
+#: src/application.rs:226
 msgid ""
 "An unexpected error prevented opening the local database. Check the "
 "diagnostics log in About → Troubleshooting for details."
 msgstr ""
 "意外错误导致无法打开本地数据库。详情请查看“关于 → 故障排除”中的诊断日志。"
 
-#: src/application.rs:242
+#: src/application.rs:246
 msgid "Open Data Folder"
 msgstr "打开数据文件夹"
 
-#: src/application.rs:250 data/ui/shortcuts.ui:42
+#: src/application.rs:254 data/ui/shortcuts.ui:42
 msgid "Quit"
 msgstr "退出"
 
-#: src/application.rs:262 data/ui/window.blp:20 data/ui/window.blp:32
+#: src/application.rs:266 data/ui/window.blp:20 data/ui/window.blp:32
 #: data/io.github.janekbt.Meditate.desktop.in:2
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:7
 msgid "Meditate"
 msgstr "Meditate"
 
-#: src/application.rs:360
+#: src/application.rs:364
 #, rust-format
 msgid "Recovered 1 min session"
 msgid_plural "Recovered {n} min session"
 msgstr[0] "已恢复 {n} 分钟的会话"
 
-#: src/application.rs:382
+#: src/application.rs:386
 msgid ""
 "Some defaults couldn't be created. Meditate tries again at the next start."
 msgstr "无法创建部分默认设置。Meditate 将在下次启动时重试。"
 
-#: src/application.rs:385
+#: src/application.rs:389
 msgid ""
 "The session from before the crash couldn't be saved. Meditate tries again at "
 "the next start."
 msgstr "无法保存崩溃前的会话。Meditate 将在下次启动时重试。"
 
-#: src/application.rs:406
+#: src/application.rs:410
 msgid "Database damaged"
 msgstr "数据库已损坏"
 
-#: src/application.rs:407
+#: src/application.rs:411
 msgid ""
 "Meditate found damage in its database file. Export your sessions now as a "
 "backup."
 msgstr "Meditate 发现其数据库文件已损坏。请立即导出你的会话作为备份。"
 
-#: src/application.rs:409
+#: src/application.rs:413
 msgid "Close"
 msgstr "关闭"
 
-#: src/application.rs:409 src/preferences.rs:193
+#: src/application.rs:413 src/preferences.rs:192
 msgid "Export"
 msgstr "导出"
 
-#: src/bells.rs:54 data/ui/timer_view.blp:557
+#: src/bells.rs:54 data/ui/timer_view.blp:537
 msgid "Interval Bells"
 msgstr "间隔铃"
 
@@ -115,10 +115,10 @@ msgstr "此铃声将不再在会话期间响起。"
 #. without the underscore rendering literally. Return and Esc
 #. still cover the common activations.
 #: src/bells.rs:314 src/guided.rs:183 src/guided.rs:740 src/labels.rs:303
-#: src/name_dialog.rs:154 src/preferences.rs:651 src/preferences.rs:724
+#: src/name_dialog.rs:154 src/preferences.rs:648 src/preferences.rs:721
 #: src/presets.rs:480 src/presets.rs:529 src/recovery_dialog.rs:42
 #: src/recovery_dialog.rs:99 src/sounds.rs:429 src/sounds.rs:753
-#: src/timer/imp.rs:1876 src/timer/imp.rs:3526 src/vibration_editor.rs:139
+#: src/timer/imp.rs:1504 src/timer/imp.rs:2985 src/vibration_editor.rs:139
 #: src/vibrations.rs:411
 msgid "Cancel"
 msgstr "取消"
@@ -209,7 +209,7 @@ msgstr "无法读取声音和模式"
 msgid "s"
 msgstr "秒"
 
-#: src/bells.rs:461 src/vibration_editor.rs:193 data/ui/timer_view.blp:545
+#: src/bells.rs:461 src/vibration_editor.rs:193 data/ui/timer_view.blp:525
 msgid "Seconds"
 msgstr "秒"
 
@@ -219,7 +219,7 @@ msgstr "秒"
 msgid "min"
 msgstr "分钟"
 
-#: src/bells.rs:462 src/log/imp.rs:660 src/timer/imp.rs:3500
+#: src/bells.rs:462 src/log/imp.rs:660 src/timer/imp.rs:2959
 msgid "Minutes"
 msgstr "分钟"
 
@@ -266,8 +266,8 @@ msgstr "每次响铃后加到间隔上"
 
 #. Type, Sound, Volume and Pattern: the Setup bells' rows. The
 #. Volume row is wired below once the snapshot exists.
-#: src/bells.rs:599 src/timer/imp.rs:961 data/ui/bell_rows.blp:18
-#: data/ui/timer_view.blp:507
+#: src/bells.rs:599 src/timer/imp.rs:792 data/ui/bell_rows.blp:18
+#: data/ui/timer_view.blp:487
 msgid "Sound"
 msgstr "声音"
 
@@ -287,7 +287,7 @@ msgstr "文件错误"
 msgid "Database error"
 msgstr "数据库错误"
 
-#: src/data_io.rs:28 src/preferences.rs:468
+#: src/data_io.rs:28 src/preferences.rs:467
 msgid "Database unavailable"
 msgstr "数据库不可用"
 
@@ -296,8 +296,8 @@ msgstr "数据库不可用"
 msgid "«{name}» is already taken"
 msgstr "“{name}”已被占用"
 
-#: src/db/mod.rs:51 src/guided.rs:811 src/labels.rs:367 src/local_folder.rs:84
-#: src/name_dialog.rs:19 src/preferences.rs:464 src/recovery_dialog.rs:78
+#: src/db/mod.rs:51 src/guided.rs:811 src/local_folder.rs:84
+#: src/name_dialog.rs:19 src/preferences.rs:463 src/recovery_dialog.rs:78
 #: src/recovery_dialog.rs:126
 msgid "Save failed"
 msgstr "保存失败"
@@ -373,7 +373,7 @@ msgstr "文件选择器出错：{error}"
 msgid "Picked file has no local path"
 msgstr "所选文件没有本地路径"
 
-#: src/guided.rs:149 src/name_dialog.rs:92 src/preferences.rs:194
+#: src/guided.rs:149 src/name_dialog.rs:92 src/preferences.rs:193
 #: src/sounds.rs:393
 msgid "Import"
 msgstr "导入"
@@ -397,7 +397,7 @@ msgstr "导入中：{name}"
 msgid "Over 100 MB, too large to sync"
 msgstr "超过 100 MB，无法同步"
 
-#: src/guided.rs:370 data/ui/timer_view.blp:291
+#: src/guided.rs:370 data/ui/timer_view.blp:273
 msgid "Manage Imports"
 msgstr "管理导入"
 
@@ -405,7 +405,7 @@ msgstr "管理导入"
 msgid "Create new guided file…"
 msgstr "创建新引导文件…"
 
-#: src/guided.rs:511 src/timer/imp.rs:1422 src/timer/imp.rs:2610
+#: src/guided.rs:511 src/timer/imp.rs:1075 src/timer/imp.rs:2155
 msgid "Reading length"
 msgstr "正在读取时长"
 
@@ -535,8 +535,8 @@ msgstr "无法访问文件夹"
 
 #. / "File not found in the local folder" with Refresh, which walks the
 #. / folder as the page's refresh button does.
-#: src/local_folder.rs:100 src/local_folder.rs:272 src/timer/imp.rs:2571
-#: src/timer/imp.rs:2593
+#: src/local_folder.rs:100 src/local_folder.rs:272 src/timer/imp.rs:2116
+#: src/timer/imp.rs:2138
 msgid "File not found in the local folder"
 msgstr "在本地文件夹中找不到该文件"
 
@@ -571,7 +571,7 @@ msgstr[0] "{n} 个文件"
 msgid "{n}%"
 msgstr "{n}%"
 
-#: src/local_folder.rs:235 src/timer/imp.rs:2580
+#: src/local_folder.rs:235 src/timer/imp.rs:2125
 msgid "Unstar"
 msgstr "取消星标"
 
@@ -579,7 +579,7 @@ msgstr "取消星标"
 msgid "Star"
 msgstr "加星标"
 
-#: src/local_folder.rs:301 src/local_folder.rs:330 data/ui/timer_view.blp:295
+#: src/local_folder.rs:301 src/local_folder.rs:330 data/ui/timer_view.blp:277
 msgid "Local Folder"
 msgstr "本地文件夹"
 
@@ -692,7 +692,7 @@ msgid "Session deleted"
 msgid_plural "{n} sessions deleted"
 msgstr[0] "已删除 {n} 个会话"
 
-#: src/log/imp.rs:647 src/timer/imp.rs:3493
+#: src/log/imp.rs:647 src/timer/imp.rs:2952
 msgid "Hours"
 msgstr "小时"
 
@@ -712,25 +712,25 @@ msgstr "时"
 msgid "Minute"
 msgstr "分"
 
-#: src/log/imp.rs:738 data/ui/timer_view.blp:409
+#: src/log/imp.rs:738 data/ui/timer_view.blp:389
 msgid "Selected"
 msgstr "已选择"
 
-#: src/log/imp.rs:753 data/ui/timer_view.blp:403 data/ui/window.blp:107
+#: src/log/imp.rs:753 data/ui/timer_view.blp:383 data/ui/window.blp:107
 msgid "Label"
 msgstr "标签"
 
-#: src/log/imp.rs:754 data/ui/timer_view.blp:404
+#: src/log/imp.rs:754 data/ui/timer_view.blp:384
 msgid "Tag this session"
 msgstr "为此会话加标签"
 
-#: src/log/imp.rs:812 src/window/imp.rs:538
+#: src/log/imp.rs:812 src/window/imp.rs:534
 msgid "Note (optional)"
 msgstr "笔记（可选）"
 
-#: src/log/imp.rs:832 src/timer/imp.rs:3439 src/vibration_editor.rs:192
-#: data/ui/timer_view.blp:42 data/ui/timer_view.blp:385
-#: data/ui/timer_view.blp:544
+#: src/log/imp.rs:832 src/timer/imp.rs:2898 src/vibration_editor.rs:192
+#: data/ui/timer_view.blp:36 data/ui/timer_view.blp:365
+#: data/ui/timer_view.blp:524
 msgid "Duration"
 msgstr "时长"
 
@@ -742,7 +742,7 @@ msgstr "开始时间"
 msgid "_Cancel"
 msgstr "取消(_C)"
 
-#: src/log/imp.rs:881 src/preferences.rs:373
+#: src/log/imp.rs:881 src/preferences.rs:372
 msgid "_Save"
 msgstr "保存(_S)"
 
@@ -759,7 +759,7 @@ msgstr "编辑会话"
 msgid "Add Session"
 msgstr "添加会话"
 
-#: src/log/imp.rs:953 src/timer/imp.rs:2953
+#: src/log/imp.rs:953 src/timer/imp.rs:2461
 msgid "(none, pick one)"
 msgstr "（无，请选择）"
 
@@ -792,27 +792,27 @@ msgstr "准备中，剩余 {time}"
 msgid "Overtime +{time}"
 msgstr "超时 +{time}"
 
-#: src/preferences.rs:29 data/ui/window.blp:207 data/ui/shortcuts.ui:24
+#: src/preferences.rs:28 data/ui/window.blp:207 data/ui/shortcuts.ui:24
 msgid "Preferences"
 msgstr "首选项"
 
-#: src/preferences.rs:57
+#: src/preferences.rs:56
 msgid "Statistics"
 msgstr "统计"
 
-#: src/preferences.rs:67 data/ui/stats_view.blp:51
+#: src/preferences.rs:66 data/ui/stats_view.blp:51
 msgid "Daily goal"
 msgstr "每日目标"
 
-#: src/preferences.rs:68
+#: src/preferences.rs:67
 msgid "Minutes per day, shown as the ring on the Stats tab"
 msgstr "每天分钟数，显示为统计页的圆环"
 
-#: src/preferences.rs:101
+#: src/preferences.rs:100
 msgid "Bluetooth"
 msgstr "蓝牙"
 
-#: src/preferences.rs:102
+#: src/preferences.rs:101
 msgid ""
 "Bluetooth devices fall asleep after 30 to 60 seconds of silence. Waking up, "
 "they swallow the start of a bell, short bells even entirely. The lead-in "
@@ -829,93 +829,93 @@ msgstr ""
 "先有噪声再有铃声：缩短时长。\n"
 "只有铃声：正好。"
 
-#: src/preferences.rs:115
+#: src/preferences.rs:114
 msgid "Wake-up Lead-in for Bluetooth"
 msgstr "蓝牙唤醒预备"
 
-#: src/preferences.rs:129
+#: src/preferences.rs:128
 msgid "Length (Seconds)"
 msgstr "时长（秒）"
 
-#: src/preferences.rs:151 src/preferences.rs:173
+#: src/preferences.rs:150 src/preferences.rs:172
 msgid "Play"
 msgstr "播放"
 
-#: src/preferences.rs:166
+#: src/preferences.rs:165
 msgid "Stop"
 msgstr "停止"
 
-#: src/preferences.rs:180
+#: src/preferences.rs:179
 msgid "Test"
 msgstr "测试"
 
-#: src/preferences.rs:189
+#: src/preferences.rs:188
 msgid "Backup"
 msgstr "备份"
 
-#: src/preferences.rs:190
+#: src/preferences.rs:189
 msgid "Export your session log to a CSV file, or restore from one."
 msgstr "将会话记录导出为 CSV 文件，或从中恢复。"
 
-#: src/preferences.rs:193
+#: src/preferences.rs:192
 msgid "Export session log"
 msgstr "导出会话记录"
 
-#: src/preferences.rs:193
+#: src/preferences.rs:192
 msgid "Save every session to a CSV file"
 msgstr "将所有会话保存到 CSV 文件"
 
-#: src/preferences.rs:194
+#: src/preferences.rs:193
 msgid "Import from Meditate CSV"
 msgstr "从 Meditate CSV 导入"
 
-#: src/preferences.rs:194
+#: src/preferences.rs:193
 msgid "Restore sessions from a file exported above"
 msgstr "从上方导出的文件恢复会话"
 
-#: src/preferences.rs:199
+#: src/preferences.rs:198
 msgid "Migrate"
 msgstr "迁移"
 
-#: src/preferences.rs:200
+#: src/preferences.rs:199
 msgid "Import sessions from another meditation app."
 msgstr "从其他冥想应用导入会话。"
 
-#: src/preferences.rs:203 src/preferences.rs:628
+#: src/preferences.rs:202 src/preferences.rs:625
 msgid "Import from Insight Timer"
 msgstr "从 Insight Timer 导入"
 
-#: src/preferences.rs:203
+#: src/preferences.rs:202
 msgid "Upload an Insight Timer CSV export"
 msgstr "上传 Insight Timer 的 CSV 导出"
 
-#: src/preferences.rs:203
+#: src/preferences.rs:202
 msgid "Import Insight Timer CSV"
 msgstr "导入 Insight Timer CSV"
 
-#: src/preferences.rs:204 src/preferences.rs:636
+#: src/preferences.rs:203 src/preferences.rs:633
 msgid "Import from Meditation Assistant"
 msgstr "从 Meditation Assistant 导入"
 
-#: src/preferences.rs:204
+#: src/preferences.rs:203
 msgid "Upload a Meditation Assistant CSV export"
 msgstr "上传 Meditation Assistant 的 CSV 导出文件"
 
-#: src/preferences.rs:204
+#: src/preferences.rs:203
 msgid "Import Meditation Assistant CSV"
 msgstr "导入 Meditation Assistant CSV"
 
-#: src/preferences.rs:217
+#: src/preferences.rs:216
 msgid "Nextcloud Sync"
 msgstr "Nextcloud 同步"
 
-#: src/preferences.rs:220
+#: src/preferences.rs:219
 msgid ""
 "Sync sessions, labels, and preferences between your devices via your own "
 "Nextcloud server."
 msgstr "通过你自己的 Nextcloud 服务器在设备间同步会话、标签和偏好设置。"
 
-#: src/preferences.rs:221
+#: src/preferences.rs:220
 msgid ""
 "Use the WebDAV address from Files → Files settings, and an app password from "
 "Personal settings → Security."
@@ -923,178 +923,178 @@ msgstr ""
 "请使用“文件 → 文件设置”中的 WebDAV 地址，以及在“个人设置 → 安全”中创建的应用"
 "密码。"
 
-#: src/preferences.rs:226
+#: src/preferences.rs:225
 msgid "WebDAV URL"
 msgstr "WebDAV URL"
 
-#: src/preferences.rs:230
+#: src/preferences.rs:229
 msgid "Username"
 msgstr "用户名"
 
-#: src/preferences.rs:233
+#: src/preferences.rs:232
 msgid "App password"
 msgstr "应用密码"
 
-#: src/preferences.rs:262
+#: src/preferences.rs:261
 msgid "Test connection"
 msgstr "测试连接"
 
-#: src/preferences.rs:263
+#: src/preferences.rs:262
 msgid "Verify the URL and credentials reach your Nextcloud."
 msgstr "验证 URL 和凭据能否连接到你的 Nextcloud。"
 
-#: src/preferences.rs:267
+#: src/preferences.rs:266
 msgid "_Test"
 msgstr "测试(_T)"
 
-#: src/preferences.rs:312 src/preferences.rs:408
+#: src/preferences.rs:311 src/preferences.rs:407
 msgid "Enter URL and username"
 msgstr "请输入 URL 和用户名"
 
-#: src/preferences.rs:316 src/preferences.rs:416
+#: src/preferences.rs:315 src/preferences.rs:415
 msgid "Enter a password"
 msgstr "请输入密码"
 
-#: src/preferences.rs:320 src/preferences.rs:420
+#: src/preferences.rs:319 src/preferences.rs:419
 msgid "Keyring read failed"
 msgstr "读取密钥环失败"
 
-#: src/preferences.rs:326 src/preferences.rs:412
+#: src/preferences.rs:325 src/preferences.rs:411
 msgid "URL must start with https://"
 msgstr "URL 必须以 https:// 开头"
 
-#: src/preferences.rs:353
+#: src/preferences.rs:352
 msgid "Connection OK"
 msgstr "连接正常"
 
-#: src/preferences.rs:357
+#: src/preferences.rs:356
 msgid "Test failed"
 msgstr "测试失败"
 
-#: src/preferences.rs:368
+#: src/preferences.rs:367
 msgid "Save sync settings"
 msgstr "保存同步设置"
 
-#: src/preferences.rs:369
+#: src/preferences.rs:368
 msgid "Stores URL and username locally; password goes to your keyring."
 msgstr "URL 和用户名保存在本地；密码保存到你的密钥环。"
 
-#: src/preferences.rs:446
+#: src/preferences.rs:445
 msgid "Keyring write failed"
 msgstr "写入密钥环失败"
 
-#: src/preferences.rs:473
+#: src/preferences.rs:472
 msgid "Sync settings saved"
 msgstr "同步设置已保存"
 
-#: src/preferences.rs:482
+#: src/preferences.rs:481
 msgid "Danger Zone"
 msgstr "危险区域"
 
-#: src/preferences.rs:483
+#: src/preferences.rs:482
 msgid "These actions cannot be undone."
 msgstr "这些操作无法撤销。"
 
-#: src/preferences.rs:487
+#: src/preferences.rs:486
 msgid "Delete all sessions"
 msgstr "删除所有会话"
 
-#: src/preferences.rs:488
+#: src/preferences.rs:487
 msgid "Permanently remove every logged session"
 msgstr "永久删除每一条已记录的会话"
 
-#: src/preferences.rs:492
+#: src/preferences.rs:491
 msgid "_Delete All"
 msgstr "全部删除(_D)"
 
-#: src/preferences.rs:564
+#: src/preferences.rs:561
 msgid "Export Session Log"
 msgstr "导出会话记录"
 
-#: src/preferences.rs:568 src/preferences.rs:693
+#: src/preferences.rs:565 src/preferences.rs:690
 msgid "CSV files"
 msgstr "CSV 文件"
 
-#: src/preferences.rs:584
+#: src/preferences.rs:581
 #, rust-format
 msgid "Exported 1 session"
 msgid_plural "Exported {n} sessions"
 msgstr[0] "已导出 {n} 个会话"
 
-#: src/preferences.rs:588
+#: src/preferences.rs:585
 #, rust-format
 msgid "Export failed: {error}"
 msgstr "导出失败：{error}"
 
-#: src/preferences.rs:619
+#: src/preferences.rs:616
 msgid "Import Session Log"
 msgstr "导入会话记录"
 
-#: src/preferences.rs:646
+#: src/preferences.rs:643
 msgid "Delete Every Session?"
 msgstr "删除所有会话？"
 
-#: src/preferences.rs:647
+#: src/preferences.rs:644
 msgid ""
 "This permanently removes every session in your log. Export a backup first if "
 "you want to keep any history."
 msgstr "这将永久删除日志中的所有会话。如需保留历史，请先导出备份。"
 
-#: src/preferences.rs:652
+#: src/preferences.rs:649
 msgid "Delete All"
 msgstr "全部删除"
 
-#: src/preferences.rs:663
+#: src/preferences.rs:660
 #, rust-format
 msgid "Deleted 1 session"
 msgid_plural "Deleted {n} sessions"
 msgstr[0] "已删除 {n} 个会话"
 
-#: src/preferences.rs:669
+#: src/preferences.rs:666
 #, rust-format
 msgid "Delete failed: {error}"
 msgstr "删除失败：{error}"
 
-#: src/preferences.rs:709 src/preferences.rs:768
+#: src/preferences.rs:706 src/preferences.rs:765
 #, rust-format
 msgid "Import failed: {error}"
 msgstr "导入失败：{error}"
 
-#: src/preferences.rs:719
+#: src/preferences.rs:716
 msgid "Some Lines Can't Be Read"
 msgstr "部分行无法读取"
 
-#: src/preferences.rs:725
+#: src/preferences.rs:722
 msgid "Import the Rest"
 msgstr "导入其余部分"
 
-#: src/preferences.rs:742
+#: src/preferences.rs:739
 #, rust-format
 msgid "Line {line}: the start time can't be read."
 msgstr "第 {line} 行：无法读取开始时间。"
 
-#: src/preferences.rs:743
+#: src/preferences.rs:740
 #, rust-format
 msgid "Line {line}: the duration can't be read."
 msgstr "第 {line} 行：无法读取时长。"
 
-#: src/preferences.rs:747
+#: src/preferences.rs:744
 #, rust-format
 msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
 msgstr[0] "另有 {n} 行也无法读取。"
 
-#: src/preferences.rs:752
+#: src/preferences.rs:749
 msgid "Nothing in this file can be imported."
 msgstr "此文件中没有可导入的内容。"
 
-#: src/preferences.rs:762
+#: src/preferences.rs:759
 #, rust-format
 msgid "Imported 1 session"
 msgid_plural "Imported {n} sessions"
 msgstr[0] "已导入 {n} 个会话"
 
-#: src/preset_subtitle.rs:18 src/timer/imp.rs:3189
+#: src/preset_subtitle.rs:18 src/timer/imp.rs:2690
 msgid "Stopwatch"
 msgstr "秒表"
 
@@ -1114,7 +1114,7 @@ msgstr[0] "{n} 个铃"
 msgid "Save Preset"
 msgstr "保存预设"
 
-#: src/presets.rs:66 data/ui/timer_view.blp:159
+#: src/presets.rs:66 data/ui/timer_view.blp:153
 msgid "Manage Presets"
 msgstr "管理预设"
 
@@ -1466,152 +1466,144 @@ msgstr "{date}：超额达成目标，{mins} 分钟"
 msgid "{date}: {mins} minutes"
 msgstr "{date}：{mins} 分钟"
 
-#: src/timer/imp.rs:887
+#: src/timer/imp.rs:718
 msgid "Meditation session running"
 msgstr "冥想会话进行中"
 
-#: src/timer/imp.rs:890
+#: src/timer/imp.rs:721
 msgid "Couldn't keep the computer awake for the bells"
 msgstr "无法让电脑保持唤醒以按时响铃"
 
-#: src/timer/imp.rs:962
+#: src/timer/imp.rs:793
 msgid "Bell Sound"
 msgstr "铃声"
 
-#: src/timer/imp.rs:1144
+#: src/timer/imp.rs:925
 msgid "This device can't vibrate, so nothing plays"
 msgstr "此设备无法振动，因此不会播放任何提示"
 
-#: src/timer/imp.rs:1145
+#: src/timer/imp.rs:926
 msgid "This device can't vibrate, so only the sound plays"
 msgstr "此设备无法振动，因此只会播放声音"
 
-#: src/timer/imp.rs:1325
-msgid "Paused"
-msgstr "已暂停"
-
-#: src/timer/imp.rs:1343 data/ui/timer_view.blp:57
-msgid "Hours · Minutes"
-msgstr "小时 · 分钟"
-
-#: src/timer/imp.rs:1445
+#: src/timer/imp.rs:1098
 msgid "Couldn't start playback"
 msgstr "无法开始播放"
 
-#: src/timer/imp.rs:1482
+#: src/timer/imp.rs:1135
 msgid "Guided audio stopped playing"
 msgstr "引导音频已停止播放"
 
-#: src/timer/imp.rs:1489
+#: src/timer/imp.rs:1142
 #, rust-format
 msgid "Couldn't start playback: {error}"
 msgstr "无法开始播放：{error}"
 
-#: src/timer/imp.rs:1689
+#: src/timer/imp.rs:1339
 msgid "Pause"
 msgstr "暂停"
 
-#: src/timer/imp.rs:1690
+#: src/timer/imp.rs:1340
 msgid "Resume"
 msgstr "继续"
 
-#: src/timer/imp.rs:1691 src/vibration_editor.rs:140
+#: src/timer/imp.rs:1341 src/vibration_editor.rs:140
 msgid "Save"
 msgstr "保存"
 
-#: src/timer/imp.rs:1735
+#: src/timer/imp.rs:1386
 msgid "Meditation Complete"
 msgstr "冥想完成"
 
-#: src/timer/imp.rs:1736
+#: src/timer/imp.rs:1387
 #, rust-format
 msgid "Session: {duration}"
 msgstr "会话：{duration}"
 
-#: src/timer/imp.rs:1815
+#: src/timer/imp.rs:1443
 msgid "Couldn't save session: storage error"
 msgstr "无法保存会话：存储错误"
 
-#: src/timer/imp.rs:1826
+#: src/timer/imp.rs:1454
 msgid "Couldn't save session: storage unavailable"
 msgstr "无法保存会话：存储不可用"
 
-#: src/timer/imp.rs:1841
+#: src/timer/imp.rs:1469
 msgid "Session saved"
 msgstr "会话已保存"
 
-#: src/timer/imp.rs:1867
+#: src/timer/imp.rs:1495
 msgid "Discard Session?"
 msgstr "放弃会话？"
 
-#: src/timer/imp.rs:1868
+#: src/timer/imp.rs:1496
 msgid "Your note will be lost."
 msgstr "您的笔记将会丢失。"
 
-#: src/timer/imp.rs:1877 src/window/imp.rs:526
+#: src/timer/imp.rs:1505 src/window/imp.rs:522
 msgid "Discard"
 msgstr "放弃"
 
-#: src/timer/imp.rs:2181
+#: src/timer/imp.rs:1782
 msgid "Start your streak today"
 msgstr "今天开始连续打卡"
 
-#: src/timer/imp.rs:2183
+#: src/timer/imp.rs:1784
 #, rust-format
 msgid "1 day streak"
 msgid_plural "{n} day streak"
 msgstr[0] "连续 {n} 天"
 
-#: src/timer/imp.rs:2366
+#: src/timer/imp.rs:1911
 msgid "Tap Save Settings to create your first preset"
 msgstr "点按“保存设置”创建你的第一个预设"
 
-#: src/timer/imp.rs:2453
+#: src/timer/imp.rs:1998
 msgid "No starred files"
 msgstr "没有已收藏的文件"
 
-#: src/timer/imp.rs:2455
+#: src/timer/imp.rs:2000
 msgid "Tap Open File then Import File, or star a file in Manage Imports"
 msgstr "点按“打开文件”，再点按“导入文件”，或在“管理导入”中为文件加星标"
 
-#: src/timer/imp.rs:2555
+#: src/timer/imp.rs:2100
 msgid "not found"
 msgstr "找不到"
 
-#: src/timer/imp.rs:2559
+#: src/timer/imp.rs:2104
 msgid "Local file"
 msgstr "本地文件"
 
-#: src/timer/imp.rs:2615 src/timer/imp.rs:2616
+#: src/timer/imp.rs:2160 src/timer/imp.rs:2161
 msgid "Local folder"
 msgstr "本地文件夹"
 
-#: src/timer/imp.rs:2629 data/ui/timer_view.blp:246
+#: src/timer/imp.rs:2174 data/ui/timer_view.blp:228
 msgid "No file selected"
 msgstr "未选择文件"
 
-#: src/timer/imp.rs:2631 data/ui/timer_view.blp:247
+#: src/timer/imp.rs:2176 data/ui/timer_view.blp:229
 msgid "Tap Open File or pick from list below"
 msgstr "点按“打开文件”或从下方列表选择"
 
-#: src/timer/imp.rs:2639
+#: src/timer/imp.rs:2184
 msgid "Open New File"
 msgstr "打开新文件"
 
-#: src/timer/imp.rs:2641 data/ui/timer_view.blp:263
+#: src/timer/imp.rs:2186 data/ui/timer_view.blp:245
 msgid "Open File"
 msgstr "打开文件"
 
-#: src/timer/imp.rs:2812
+#: src/timer/imp.rs:2356
 msgid "This preset can't be read"
 msgstr "无法读取此预设"
 
-#: src/timer/imp.rs:2841
+#: src/timer/imp.rs:2385
 #, rust-format
 msgid "'{name}' applied"
 msgstr "已应用“{name}”"
 
-#: src/timer/imp.rs:2955
+#: src/timer/imp.rs:2463
 msgid "Off"
 msgstr "关闭"
 
@@ -1620,80 +1612,80 @@ msgstr "关闭"
 #. / position it anywhere in the localised string. Core returns the
 #. / formatted MM:SS via `format_time`; the shell owns word order via
 #. / this gettext template.
-#: src/timer/imp.rs:3181
+#: src/timer/imp.rs:2682
 #, rust-format
 msgid "+ {time} and Save"
 msgstr "+ {time} 并保存"
 
-#: src/timer/imp.rs:3191 data/ui/timer_view.blp:431
+#: src/timer/imp.rs:2692 data/ui/timer_view.blp:411
 msgid "Auto-Finish"
 msgstr "自动结束"
 
-#: src/timer/imp.rs:3198
+#: src/timer/imp.rs:2699
 msgid "No bells"
 msgstr "无铃声"
 
-#: src/timer/imp.rs:3201 data/ui/timer_view.blp:532
+#: src/timer/imp.rs:2702 data/ui/timer_view.blp:512
 msgid "Starting Bell"
 msgstr "起始铃"
 
-#: src/timer/imp.rs:3202
+#: src/timer/imp.rs:2703
 #, rust-format
 msgid "1 interval bell"
 msgid_plural "{n} interval bells"
 msgstr[0] "{n} 个间隔铃"
 
-#: src/timer/imp.rs:3204 data/ui/timer_view.blp:577
+#: src/timer/imp.rs:2705 data/ui/timer_view.blp:557
 msgid "End Bell"
 msgstr "结束铃"
 
-#: src/timer/imp.rs:3205 data/ui/timer_view.blp:607
+#: src/timer/imp.rs:2706 data/ui/timer_view.blp:587
 msgid "Cues during phases"
 msgstr "各阶段的提示音"
 
-#: src/timer/imp.rs:3215
+#: src/timer/imp.rs:2717
 msgid "None enabled"
 msgstr "未启用"
 
-#: src/timer/imp.rs:3216
+#: src/timer/imp.rs:2718
 #, rust-format
 msgid "1 enabled"
 msgid_plural "{n} enabled"
 msgstr[0] "已启用 {n} 个"
 
-#: src/timer/imp.rs:3239 data/ui/timer_view.blp:613
+#: src/timer/imp.rs:2730 data/ui/timer_view.blp:593
 msgid "Inhale"
 msgstr "吸气"
 
-#: src/timer/imp.rs:3240
+#: src/timer/imp.rs:2731
 msgid "Hold (full)"
 msgstr "屏息（吸气后）"
 
-#: src/timer/imp.rs:3241 data/ui/timer_view.blp:625
+#: src/timer/imp.rs:2732 data/ui/timer_view.blp:605
 msgid "Exhale"
 msgstr "呼气"
 
-#: src/timer/imp.rs:3242
+#: src/timer/imp.rs:2733
 msgid "Hold (empty)"
 msgstr "屏息（呼气后）"
 
-#: src/timer/imp.rs:3304
+#: src/timer/imp.rs:2795
 msgid "Decrease"
 msgstr "减少"
 
-#: src/timer/imp.rs:3315
+#: src/timer/imp.rs:2806
 msgid "Increase"
 msgstr "增加"
 
-#: src/timer/imp.rs:3520
+#: src/timer/imp.rs:2979
 msgid "Custom Time"
 msgstr "自定义时间"
 
-#: src/timer/imp.rs:3521
+#: src/timer/imp.rs:2980
 msgid "Hours : Minutes"
 msgstr "小时 : 分钟"
 
-#: src/timer/imp.rs:3527
+#: src/timer/imp.rs:2986
 msgid "Set"
 msgstr "设置"
 
@@ -1774,145 +1766,145 @@ msgstr "引用此模式的铃声和箱式呼吸阶段将失去振动。"
 msgid "Volume"
 msgstr "音量"
 
-#: src/window/imp.rs:205
+#: src/window/imp.rs:201
 msgid "Meditating"
 msgstr "正在冥想"
 
-#: src/window/imp.rs:329 src/window/imp.rs:516
+#: src/window/imp.rs:325 src/window/imp.rs:512
 msgid "Box Breathing"
 msgstr "箱式呼吸"
 
-#: src/window/imp.rs:492
+#: src/window/imp.rs:488
 msgid "Breathe in"
 msgstr "吸气"
 
-#: src/window/imp.rs:493
+#: src/window/imp.rs:489
 msgid "Hold"
 msgstr "屏息"
 
-#: src/window/imp.rs:494
+#: src/window/imp.rs:490
 msgid "Breathe out"
 msgstr "呼气"
 
-#: src/window/imp.rs:827
+#: src/window/imp.rs:824
 msgid "Syncing with Nextcloud…"
 msgstr "正在与 Nextcloud 同步…"
 
-#: src/window/imp.rs:829
+#: src/window/imp.rs:826
 msgid "Last sync failed"
 msgstr "上次同步失败"
 
-#: src/window/imp.rs:833
+#: src/window/imp.rs:830
 msgid "Some files weren't synced"
 msgstr "部分文件未同步"
 
-#: src/window/imp.rs:835
+#: src/window/imp.rs:832
 msgid "No password saved"
 msgstr "未保存密码"
 
-#: src/window/imp.rs:837
+#: src/window/imp.rs:834
 msgid "Sync configured (waiting for first run)"
 msgstr "同步已配置（等待首次运行）"
 
-#: src/window/imp.rs:866
+#: src/window/imp.rs:863
 msgid "Network error"
 msgstr "网络错误"
 
-#: src/window/imp.rs:867
+#: src/window/imp.rs:864
 msgid "Authentication failed"
 msgstr "认证失败"
 
-#: src/window/imp.rs:868
+#: src/window/imp.rs:865
 msgid "Server error"
 msgstr "服务器错误"
 
-#: src/window/imp.rs:870
+#: src/window/imp.rs:867
 #, rust-format
 msgid "Server error ({status})"
 msgstr "服务器错误（{status}）"
 
-#: src/window/imp.rs:872
+#: src/window/imp.rs:869
 msgid "The server redirected the address"
 msgstr "服务器重定向了该地址"
 
-#: src/window/imp.rs:873
+#: src/window/imp.rs:870
 msgid "The server's reply can't be read"
 msgstr "无法读取服务器的回复"
 
-#: src/window/imp.rs:874
+#: src/window/imp.rs:871
 msgid "Local database error"
 msgstr "本地数据库错误"
 
-#: src/window/imp.rs:875
+#: src/window/imp.rs:872
 msgid "A file couldn't be saved on this device"
 msgstr "无法在此设备上保存文件"
 
-#: src/window/imp.rs:876
+#: src/window/imp.rs:873
 msgid "Not a WebDAV folder"
 msgstr "不是 WebDAV 文件夹"
 
-#: src/window/imp.rs:877
+#: src/window/imp.rs:874
 msgid "The password couldn't be read"
 msgstr "无法读取密码"
 
-#: src/window/imp.rs:904
+#: src/window/imp.rs:901
 #, rust-format
 msgid "{name}: too large to sync"
 msgstr "{name}：太大，无法同步"
 
-#: src/window/imp.rs:905
+#: src/window/imp.rs:902
 #, rust-format
 msgid "{name}: too large for the server"
 msgstr "{name}：对服务器来说太大"
 
-#: src/window/imp.rs:906
+#: src/window/imp.rs:903
 #, rust-format
 msgid "{name}: the server is full"
 msgstr "{name}：服务器空间已满"
 
-#: src/window/imp.rs:907
+#: src/window/imp.rs:904
 #, rust-format
 msgid "{name}: too large to download"
 msgstr "{name}：太大，无法下载"
 
-#: src/window/imp.rs:908
+#: src/window/imp.rs:905
 #, rust-format
 msgid "{name}: can't be read on this device"
 msgstr "{name}：无法在此设备上读取"
 
-#: src/window/imp.rs:909
+#: src/window/imp.rs:906
 #, rust-format
 msgid "{name}: couldn't be saved on this device"
 msgstr "{name}：无法保存到此设备"
 
-#: src/window/imp.rs:911
+#: src/window/imp.rs:908
 #, rust-format
 msgid "{name}: refused by the server ({status})"
 msgstr "{name}：被服务器拒绝（{status}）"
 
-#: src/window/imp.rs:922
+#: src/window/imp.rs:919
 msgid "Synced just now"
 msgstr "刚刚同步"
 
-#: src/window/imp.rs:924
+#: src/window/imp.rs:921
 #, rust-format
 msgid "Synced 1 minute ago"
 msgid_plural "Synced {n} minutes ago"
 msgstr[0] "{n} 分钟前已同步"
 
-#: src/window/imp.rs:927
+#: src/window/imp.rs:924
 #, rust-format
 msgid "Synced 1 hour ago"
 msgid_plural "Synced {n} hours ago"
 msgstr[0] "{n} 小时前已同步"
 
-#: src/window/imp.rs:930
+#: src/window/imp.rs:927
 #, rust-format
 msgid "Synced 1 day ago"
 msgid_plural "Synced {n} days ago"
 msgstr[0] "{n} 天前已同步"
 
-#: src/window/imp.rs:1239
+#: src/window/imp.rs:1236
 #, rust-format
 msgid "{rung} of {total}"
 msgstr "{rung}/{total}"
@@ -1993,123 +1985,127 @@ msgstr "按标签"
 msgid "Type"
 msgstr "类型"
 
-#: data/ui/bell_rows.blp:23 data/ui/timer_view.blp:512
+#: data/ui/bell_rows.blp:23 data/ui/timer_view.blp:492
 msgid "Vibration"
 msgstr "振动"
 
-#: data/ui/bell_rows.blp:28 data/ui/timer_view.blp:517
+#: data/ui/bell_rows.blp:28 data/ui/timer_view.blp:497
 msgid "Both"
 msgstr "两者"
 
-#: data/ui/timer_view.blp:80 data/ui/window.blp:135 data/ui/shortcuts.ui:10
+#: data/ui/timer_view.blp:51
+msgid "Hours · Minutes"
+msgstr "小时 · 分钟"
+
+#: data/ui/timer_view.blp:74 data/ui/window.blp:135 data/ui/shortcuts.ui:10
 msgid "Timer"
 msgstr "计时器"
 
-#: data/ui/timer_view.blp:85
+#: data/ui/timer_view.blp:79
 msgid "Guided"
 msgstr "引导"
 
-#: data/ui/timer_view.blp:90
+#: data/ui/timer_view.blp:84
 msgid "Box Breath"
 msgstr "箱式呼吸"
 
-#: data/ui/timer_view.blp:112
+#: data/ui/timer_view.blp:106
 msgid "Start Session"
 msgstr "开始会话"
 
-#: data/ui/timer_view.blp:142
+#: data/ui/timer_view.blp:136
 msgid "Presets"
 msgstr "预设"
 
-#: data/ui/timer_view.blp:154
+#: data/ui/timer_view.blp:148
 msgid "Save Settings"
 msgstr "保存设置"
 
-#: data/ui/timer_view.blp:196
+#: data/ui/timer_view.blp:178
 msgid "Breath Phases"
 msgstr "呼吸阶段"
 
-#: data/ui/timer_view.blp:243
+#: data/ui/timer_view.blp:225
 msgid "Current file"
 msgstr "当前文件"
 
-#: data/ui/timer_view.blp:268
+#: data/ui/timer_view.blp:250
 msgid "Import File"
 msgstr "导入文件"
 
-#: data/ui/timer_view.blp:277
+#: data/ui/timer_view.blp:259
 msgid "Starred Files"
 msgstr "收藏的文件"
 
-#: data/ui/timer_view.blp:310 data/ui/timer_view.blp:337
+#: data/ui/timer_view.blp:292 data/ui/timer_view.blp:317
 msgid "Session"
 msgstr "会话"
 
-#: data/ui/timer_view.blp:318 data/ui/timer_view.blp:451
+#: data/ui/timer_view.blp:300 data/ui/timer_view.blp:431
 msgid "Bells"
 msgstr "铃声"
 
-#: data/ui/timer_view.blp:376
+#: data/ui/timer_view.blp:356
 msgid "Stopwatch Mode"
 msgstr "秒表模式"
 
-#: data/ui/timer_view.blp:377
+#: data/ui/timer_view.blp:357
 msgid "Count up from zero"
 msgstr "从零开始计时"
 
-#: data/ui/timer_view.blp:432
+#: data/ui/timer_view.blp:412
 msgid "Saves the session without asking when the time is up"
 msgstr "时间到时不询问直接保存会话"
 
-#: data/ui/timer_view.blp:436
+#: data/ui/timer_view.blp:416
 msgid "Keep Screen Awake"
 msgstr "保持屏幕常亮"
 
-#: data/ui/timer_view.blp:437
+#: data/ui/timer_view.blp:417
 msgid "Prevent display sleep during a session"
 msgstr "会话期间防止屏幕休眠"
 
-#: data/ui/timer_view.blp:497
+#: data/ui/timer_view.blp:477
 msgid "Cues"
 msgstr "提示音"
 
-#: data/ui/timer_view.blp:533
+#: data/ui/timer_view.blp:513
 msgid "Play a signal when the session begins"
 msgstr "会话开始时发出信号"
 
-#: data/ui/timer_view.blp:538
+#: data/ui/timer_view.blp:518
 msgid "Preparation Time"
 msgstr "准备时间"
 
-#: data/ui/timer_view.blp:539
+#: data/ui/timer_view.blp:519
 msgid "Silence before the starting bell"
 msgstr "起始铃前的静默"
 
-#: data/ui/timer_view.blp:558
+#: data/ui/timer_view.blp:538
 msgid "Ring during the session"
 msgstr "会话期间响铃"
 
-#: data/ui/timer_view.blp:563
+#: data/ui/timer_view.blp:543
 msgid "Manage Bells"
 msgstr "管理铃声"
 
-#: data/ui/timer_view.blp:578
+#: data/ui/timer_view.blp:558
 msgid "Play a signal when the session ends"
 msgstr "会话结束时发出信号"
 
-#: data/ui/timer_view.blp:604
+#: data/ui/timer_view.blp:584
 msgid "Box Breath cues"
 msgstr "箱式呼吸提示音"
 
-#: data/ui/timer_view.blp:608
+#: data/ui/timer_view.blp:588
 msgid "Different cue per phase to feel the cycle"
 msgstr "每个阶段使用不同提示音以感受循环"
 
-#: data/ui/timer_view.blp:619
+#: data/ui/timer_view.blp:599
 msgid "Hold (in)"
 msgstr "屏息（吸气后）"
 
-#: data/ui/timer_view.blp:631
+#: data/ui/timer_view.blp:611
 msgid "Hold (out)"
 msgstr "屏息（呼气后）"
 
@@ -2879,6 +2875,9 @@ msgstr "自适应布局最窄支持 360 像素；强调色和无障碍功能符�
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:280
 msgid "Initial release."
 msgstr "首个版本。"
+
+#~ msgid "Paused"
+#~ msgstr "已暂停"
 
 #~ msgid "AM or PM"
 #~ msgstr "上午或下午"

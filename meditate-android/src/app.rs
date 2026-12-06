@@ -351,34 +351,7 @@ pub fn parse_clock_format(raw: &str) -> ClockFormat {
     }
 }
 
-/// What a Start fixes for the session's save: when it began and the
-/// guided file it plays (library uuid, title, Local Folder row).
-#[derive(Debug, Clone)]
-#[cfg_attr(test, derive(Default, PartialEq, Eq))]
-pub struct Started {
-    /// The local start text, made once: a time zone change mid-session
-    /// must not give the same session another one.
-    pub start_iso: String,
-    pub guided_file: Option<meditate_core::db::GuidedFileUuid>,
-    pub guided_name: Option<String>,
-    pub local_file: Option<i64>,
-}
-
-impl Started {
-    /// The row Save writes for `session` once it ended: Start's time
-    /// and file, never the Guided tab's selection at Save.
-    pub fn record(&self, session: &Session, note: Option<String>, label_id: Option<i64>) -> meditate_core::db::Session {
-        meditate_core::db::Session::started(
-            self.start_iso.clone(),
-            i64::try_from(session.final_duration_secs().unwrap_or(0)).unwrap_or(i64::MAX),
-            label_id,
-            note,
-            session.mode(),
-            self.guided_file.clone(),
-            self.guided_name.clone(),
-        )
-    }
-}
+pub use meditate_core::session::Started;
 
 /// The running page's session: none on Setup; live, or ended and
 /// waiting for Save or Discard, as on Linux. Every transition goes to
@@ -525,14 +498,9 @@ impl AppState {
         self.session().map_or(meditate_core::session::EndButtons::ENDED, Session::end_buttons)
     }
 
-    /// Save tap on a live session: paused keeps the time so far, in
-    /// overtime the planned length.
+    /// Save tap: core's `save_end`.
     pub fn save_end(&mut self, now: Duration) -> Vec<Effect> {
-        if self.is_overtime() {
-            self.finish_overtime()
-        } else {
-            self.stop(now)
-        }
+        self.with(|s| s.save_end(now))
     }
 
     /// The bell ring and counters when they changed since the last look.
@@ -3112,8 +3080,7 @@ mod tests {
 
         let builder = code.find("fn session_in_progress_snapshot(").unwrap();
         let builder = &code[builder..builder + code[builder..].find("\n}\n").unwrap()];
-        assert!(!builder.contains("guided_file_uuid: None"), "the guided file was always dropped");
-        assert!(builder.contains("guided_file_uuid: started.guided_file.clone()"), "every snapshot reads the session's file");
+        assert!(builder.contains("started.snapshot("), "every snapshot is the session's Start (core `the_save_and_the_backup_come_from_the_start`)");
 
         // The file is fixed in the state at Start, so the first snapshot,
         // written on apply's start edge, already names it.
@@ -4452,11 +4419,12 @@ mod tests {
             assert_eq!(body.matches("lock_db()").count(), 1, "{writer} locks once");
             assert!(body.find("lock_db()") < body.find("session_in_progress_snapshot(&db, state, now)"), "{writer}");
         }
-        // A session kept from a crash, saved by the first heartbeat or
-        // the hold, shows in a Log and Stats already built.
-        assert!(body("fn write_session_in_progress_snapshot(").contains("snapshot_written(db.set_session_in_progress(&snapshot), \"set\");"));
-        assert!(body("fn hold_ended_session_snapshot(").contains("snapshot_written(db.hold_ended_session(&snapshot), \"hold\");"));
-        assert!(body("fn snapshot_written(").contains("Ok(true) => mark_pulled(meditate_core::db::Refresh::SESSIONS),"));
+        // Through core's retry, so a failed write is tried again; a
+        // session kept from a crash, saved by the first heartbeat or the
+        // hold, shows in a Log and Stats already built.
+        assert!(body("fn write_session_in_progress_snapshot(").contains("b.write(&db, snapshot, false, now)"));
+        assert!(body("fn hold_ended_session_snapshot(").contains("b.write(&db, snapshot, true, now)"));
+        assert!(body("fn backup_written(").contains("mark_pulled(meditate_core::db::Refresh::SESSIONS);"));
         // A hold with no session of its own clears nothing (a session
         // kept from a crash waits to be saved).
         let hold = body("fn hold_ended_session_snapshot(");
@@ -4684,7 +4652,7 @@ mod tests {
 
     fn start_with(settings: SessionSettings, now: Duration) -> Run {
         let mut state = AppState::default();
-        let effects = state.start_session(settings, Started::default(), now);
+        let effects = state.start_session(settings, started(), now);
         Run { state, effects }
     }
 
@@ -4767,14 +4735,14 @@ mod tests {
         let settings = |secs| two_minutes_ringing_every(secs, Some(120));
         let t = Duration::from_millis(500);
         let mut state = AppState::default();
-        let _ = state.start_session(settings(30), Started::default(), Duration::ZERO);
+        let _ = state.start_session(settings(30), started(), Duration::ZERO);
         let first = state.bell_ring_if_changed(t).expect("the first look builds the ring");
         assert_eq!(first.ring.map(|r| r.beads.len()), Some(3), "at 30, 60 and 90 s");
         assert_eq!(state.bell_ring_if_changed(t), None, "unchanged");
         // Discarded within its first second, another starts at the same moment.
         let _ = state.stop(t);
         let _ = state.dismiss();
-        let _ = state.start_session(settings(60), Started::default(), Duration::ZERO);
+        let _ = state.start_session(settings(60), started(), Duration::ZERO);
         let second = state.bell_ring_if_changed(t).expect("its own ring");
         assert_eq!(second.ring.map(|r| r.beads.len()), Some(1), "at 60 s");
         // Without a session the page gets the empty ring, so nothing old stays.
@@ -4797,26 +4765,31 @@ mod tests {
         assert_eq!(Effect::ended_secs(&run.effects), Some(60));
     }
 
+    /// A Timer Start with no time or file, for tests that need any.
+    fn started() -> Started {
+        Started::new(String::new(), meditate_core::SessionMode::Timer, None)
+    }
+
     #[test]
     fn a_session_keeps_the_start_text_of_its_start() {
         // A time zone change mid-session gives the same instant another
         // local text: Save, every snapshot and Discard use Start's.
         let at = Duration::from_secs;
-        let started = Started { start_iso: "2026-05-13T10:00:00".into(), ..Started::default() };
+        let started = Started::new("2026-05-13T10:00:00".into(), meditate_core::SessionMode::Guided, None);
         let shape = SessionShape::Guided { duration_secs: 60, count_up_display: false };
         let mut state = AppState::default();
         state.start_session(SessionSettings { shape, ..Default::default() }, started, Duration::ZERO);
         state.enter_overtime(at(60));
         state.finish_overtime();
         let (started, session) = state.ended().expect("ended");
-        assert_eq!(started.record(session, None, None).start_iso, "2026-05-13T10:00:00");
+        assert_eq!(started.record(session.final_duration_secs().unwrap_or(0), None, None).start_iso, "2026-05-13T10:00:00");
         // ui.rs is Android-only: the snapshot and Discard read the same text.
         let ui = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui.rs")).unwrap();
         let code = ui.split("#[cfg(test)]\nmod tests").next().unwrap();
-        assert!(code.contains("start_iso: meditate_core::time::unix_to_local_iso(meditate_core::time::unix_now()),"), "made once, at Start");
+        assert!(code.contains("app::Started::new(\n        meditate_core::time::unix_to_local_iso(meditate_core::time::unix_now()),"), "made once, at Start");
         assert!(!code.contains("started.unix_start"), "no start time to make it from again");
-        assert!(code.contains("start_iso: started.start_iso.clone(),"), "the snapshot");
-        assert!(code.contains("db.clear_session_in_progress(&started.start_iso)"), "Discard");
+        assert!(code.contains("started.snapshot("), "the snapshot");
+        assert!(code.contains("b.clear(&db, &started.start_iso, "), "Discard");
     }
 
     #[test]
@@ -4824,6 +4797,7 @@ mod tests {
         let at = Duration::from_secs;
         let a = Started {
             start_iso: "2023-11-14T23:13:20".into(),
+            mode: meditate_core::SessionMode::Guided,
             guided_file: Some(meditate_core::db::GuidedFileUuid::new("file-a")),
             guided_name: Some("A".into()),
             local_file: Some(7),
@@ -4840,20 +4814,20 @@ mod tests {
         assert_eq!(state.started(), Some(&a));
         assert_eq!(state.mode(), Some(meditate_core::SessionMode::Guided));
         let (started, session) = state.ended().expect("ended");
-        let row = started.record(session, None, None);
+        let row = started.record(session.final_duration_secs().unwrap_or(0), None, None);
         assert_eq!(row.guided_file_uuid.as_ref().map(|u| u.as_str()), Some("file-a"));
         assert_eq!(row.guided_file_name.as_deref(), Some("A"));
         assert_eq!((row.start_iso.as_str(), row.duration_secs, row.mode), ("2023-11-14T23:13:20", 60, meditate_core::SessionMode::Guided));
         // An Open-File pick: its title, no library file.
         let open = Started { guided_file: None, guided_name: Some("pick".into()), ..a };
-        let row = open.record(session, None, None);
+        let row = open.record(60, None, None);
         assert_eq!((row.guided_file_uuid, row.guided_file_name.as_deref()), (None, Some("pick")));
         // ui.rs is Android-only: Save builds the row from the state alone.
         let ui = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui.rs")).unwrap();
         let save = &ui[ui.find("ui.on_save_tap(").unwrap()..];
         let save = &save[..save.find("\n        });").unwrap()];
         assert!(!save.contains("guided_sel"), "not the selection at Save");
-        assert!(save.contains("(started.record(session, note, session_label_id(session.mode())), started.local_file)"), "the row and the play are the state's");
+        assert!(save.contains("started.record(session.final_duration_secs().unwrap_or(0), note, session_label_id(session.mode()))"), "the row and the play are the state's");
         let fin = &ui[ui.find("fn finalize_session(").unwrap()..];
         assert!(fin[..fin.find("\n}\n").unwrap()].contains("insert_session_counting_local_play(&session, local_file)"), "A's Local Folder play is counted");
     }
@@ -5109,7 +5083,7 @@ mod tests {
         let send = &ui[ui.find("fn send_media_buttons(").unwrap()..];
         let send = &send[..send.find("\n}\n").unwrap()];
         assert!(send.contains("media_title(state.started().and_then(|s| s.guided_name.as_deref()))"), "title from the session's name");
-        assert!(ui.contains("let pick = mode.guided_file(guided.pick()).cloned();") && ui.contains("guided_name: pick.map(|g| g.name.clone()),"), "a Timer after a Guided session has no name");
+        // A Timer after a Guided session has no name: core's `only_guided_carries_a_guided_file`.
     }
 
     #[test]

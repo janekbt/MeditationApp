@@ -358,16 +358,12 @@ pub fn mode_supports_presets(mode: SessionMode) -> bool {
     !matches!(mode, SessionMode::Guided)
 }
 
-/// Per-mode visibility table for the Setup view's content rows.
-/// The gtk shell currently runs the same eight-row truth table in
-/// two places (`on_mode_switched` and `show_idle_ui`); collecting
-/// the decision into one struct removes the parallel-edit hazard
-/// and lets Android dispatch off the same shape.
+/// Per-mode visibility table for the Setup view's content rows,
+/// which both apps follow.
 ///
 /// `true` means "show the row in this mode"; `false` means "hide".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModeSetupVisibility {
-    pub countdown: bool,
     pub boxbreath: bool,
     pub guided: bool,
     pub boxbreath_phase: bool,
@@ -387,7 +383,6 @@ pub fn setup_visibility(mode: SessionMode) -> ModeSetupVisibility {
     let is_breath = matches!(mode, SessionMode::BoxBreath);
     let is_guided = matches!(mode, SessionMode::Guided);
     ModeSetupVisibility {
-        countdown: is_timer,
         boxbreath: is_breath,
         guided: is_guided,
         boxbreath_phase: is_breath,
@@ -469,8 +464,8 @@ pub fn bells_summary(db: &Database, mode: SessionMode) -> Vec<BellsSummaryPart> 
 /// Derived, never stored, so it follows every change, local or synced.
 /// `starred` is the caller's list of the mode's starred presets.
 pub fn active_presets(db: &Database, mode: SessionMode, starred: &[crate::db::Preset]) -> std::collections::HashSet<String> {
-    use crate::settings_keys::{read_bool, stopwatch_key_for_mode, timer_session_secs_from_db};
-    let stopwatch = read_bool(db, stopwatch_key_for_mode(mode), false);
+    use crate::settings_keys::{stopwatch_from_db, timer_session_secs_from_db};
+    let stopwatch = stopwatch_from_db(db, mode);
     let timing = if mode == SessionMode::BoxBreath {
         PresetTiming::box_breath_from_db(db, stopwatch)
     } else {

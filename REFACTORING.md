@@ -10,7 +10,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
-| [ ] | P14. GTK structure | #312, #315, #318, #319, #321, #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382, #323 |
+| [ ] | P14. GTK structure (part 1, the Timer page, done in gtk-timer-page 2026-12-06; parts 2-5 left) | #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
@@ -241,52 +241,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are under `meditate-gtk/` unless named. Ordered by gain.
 
-#### #312 Decisions the timer page makes that belong in core
-- Related: #395 (the Android side, done in one-android-session: `app::Started` fixed at Start, core `labels::session_label`).
-- Where and problem:
-  - The session shape: done (#272, one-android-session: core `SessionShape::new`).
-  - The saved session and the crash-recovery snapshot are built separately from the same facts: `on_save` (2609) and `write_in_progress_snapshot` (2835), with the "guided uuid only in Guided" rule now core's `SessionMode::guided_file`. Android builds both from `app::Started`, fixed at Start, with `record()` (one-android-session); that type and its snapshot builder are platform-free and belong in core for both apps (/simplify 2026-11-11), after which `guided_file` can go. The 60 s heartbeat re-reads the Setup label each time.
-  - Which length counts for a mode: `on_start` and the idle hero share GTK's `setup_target_secs` since editors (`format::idle_hero_label_from_modes` is gone); a core helper returning the seconds would leave one choice (/simplify 2026-11-11).
-  - What the Save button does (`end_button_clicked` 2521-2527: Overtime finishes, Done does nothing, else stop), again in Android `AppState::save_end`.
-  - Which ending gets a completion notice (`notify_complete` 2547, called from 2534, 3015, 3073), again in Android `completion_notice_secs`.
-- Fix: build the record once at Start (core already turns a snapshot into a session in `finalize_session_in_progress`); the heartbeat only updates `accumulated_secs`, Save saves it with the final seconds and note. A core `Session::press(EndButton, now)`. The notice decision is core's `Completed` (done, one-session-end). Related: slice 18.
-
-- Also (from #505, /simplify 2026-11-10): `refresh_shown` (`window/imp.rs`) follows the `Refresh` argument for the Timer page but the dirty flags for Log and Stats, which is why the session save must add its card before `data_changed` (a source test pins the order). Fix: a Setup mark beside the two, and `refresh_shown` re-reads only what is marked; with the one `load_setup()`.
-
-#### #315 One setup reload
-- Where: `refresh_streak` (3209) reloads the whole Setup page under a streak name; `on_mode_switched` (1921) repeats most of it by hand; `reload_setup` (4715) calls it and then `refresh_setup_label_chooser_subtitle`, which it already ran. Inside: `refresh_volume_rows` twice (1529, 3361), the interval-bell count twice (3255-3264/3316-3319 and `refresh_stopwatch_dependent_ui` 2132), `refresh_auto_finish_state` twice (2135 and 3332; `on_mode_switched` 1956 runs it once with a stale stopwatch flag), the starting-bell sound read and thrown away (3245, 3302; in #61), the prep and bell keys read by hand where core has readers (3244-3279), the stopwatch reload block four times (1986, 3284, 3921, 3936). A tab switch also maps the view, so `refresh_bell_row_names` (391) resolves eight names that `refresh_streak` resolves again. `on_save` reloads twice (`reset_mode`, then 2704).
-- Fix: one `load_setup()`; a mode switch is "save the last mode, `load_setup()`". Related: #61, #299.
-
-#### #318 Dead parts of the timer page
-- The `timer-paused` signal, its emit and `connect_timer_paused` (`mod.rs:108`, `imp.rs:371, 2415`): nobody listens (`window/imp.rs:171` says so).
-- `show_paused_ui` (2067-2077) and the `UiState::Paused` arm of `on_mode_switched` (2003): the running page covers Setup while paused, so `show_idle_ui` (2017-2024) re-enables widgets nothing visible disabled. Check on a device that Setup is never visible while paused.
-- `end_in_flight` returns a duration no caller reads (2421, callers 2518-2525); the `find_map` in `core_session_end` (3129-3145) is dead.
-- `view_stack` in `timer_view.blp:6-11` has one page; `set_visible_child_name("setup")` (2015, 2069) does nothing. `countdown_inputs` (165-175) is an empty box kept "for future knobs", still toggled (2017, 2036, 2070).
-- Template children never read: `guided_selected_group`, `cues_signal_mode_row`, `starting_bell_signal_mode_row`, `end_bell_signal_mode_row`, `guided_inputs`. `stopwatch_mode_row.set_visible(true)` (1948, 2021): nothing hides it.
-- Unused parameters: `apply_preferred_label_for_mode(_mode)` (4707, in #61), the `_obj` of the three tick functions (2971, 3023, 3099); `reset_mode`'s match with two empty arms (2788-2798).
-- Related: #61 (the older GTK dead-code list).
-
-#### #319 Redundant state and copied switch handlers
-- `stopwatch_toggle_on` (255) mirrors `stopwatch_mode_row.is_active()`, set together in five places with a set-guard-set-set-unguard ritual.
-- `tick_mode` (208) duplicates `Session::mode()`; `on_pause` (2401) reads it, `on_resume` (2355) reads `current_mode()`.
-- `TimerMode` (36-67) renames core's `SessionMode` one to one; two hand-written matches (2609, 2843) copy its `From` impl.
-- The stopwatch, keep-awake and auto-finish switch handlers (443-495) and the starting-bell, prep and interval-bell expander handlers (880-988), plus the cues master (1323-1336): seven copies of about 15 lines; `read_bool(stopwatch_key_for_mode(..))` five times across both apps, with no core `stopwatch_from_db`.
-- 53 `*_loading` guards (fields 246, 258, 264) suppress writes core already skips when unchanged (`db/settings.rs:20-30`); one missed guard caused the Cues bug. Caveat: the first save of a default value still records an event.
-- Fix: read the switch; the session's mode; `SessionMode` directly; a `bind_per_mode_switch(row, key_fn)`; a core `stopwatch_from_db`; drop guards whose only job is the write, after checking the first-save case.
-
-#### #321 Smaller ones
-- The Import File callback (654-663) builds what `library_pick(&row)` (4453) returns.
-- `lookup_sound_name_for_setting`/`lookup_pattern_name_for_setting` (4426-4447) repeat `bells.rs:440-453` and turn a read error into "" instead of the default uuid. Related: #284.
-- The fallback `PresetConfig` (3869-3879) spells out every field; `..Default::default()`.
-- `get_app()` (4206) is the same as in Log (`log/imp.rs:1298`) and Stats (`stats/imp.rs:569`); `sound.rs:387` has `app()`.
-- Overtime rebuilds both end buttons every second (3120 via `refresh_end_buttons` 2484); only the Add label changes.
-- `follow_selected_guided_file` (3752-3763) looks the file up twice; `refresh_media` (2449-2457) clones the guided name each tick; `refresh_guided_selected_row` (3690) reads the remembered file on every refresh (the write is skipped when unchanged).
-- `show_custom_time_dialog` (4078-4150): both arms compute h:m the same way, `mode_for_response` copies `mode`, the Guided arm is `unreachable!()` in one place and `{}` in the other.
-- Docs on the wrong item or cut off: 51-55, 156, 1240-1253, 2824-2830, 2890-2901, 3147, 3203-3206, 3889-3892, 4254-4257, 4500, `mod.rs:89`; `timer_view.blp:380-383, 420-429`. Mid-file `use`s (4257, 4513-4521).
-
 #### #322 Tests
 - Five source-slicing helpers across `mod.rs:237-286, 431` and `imp.rs:4798-4807` (`method` and `body` are the same); "split imp.rs at `#[cfg(test)]`" inline about six times; some `mod.rs` tests check only `window/imp.rs` or `application.rs` (353-382).
-- Most tests grep source text (exact signatures, counts of `.duration_value_label`), so #312 to #319 would break them without a behaviour change. Where a decision moves to core, replace the grep with a core unit test.
+- Most tests grep source text (exact signatures, counts of `.duration_value_label`), so a refactor breaks them without a behaviour change. Where a decision moves to core, replace the grep with a core unit test.
 
 ### Slice 9: gtk window, log, stats, application, gtk `db/`, their `.blp` (swept 2026-11-10 at 9c72061)
 
@@ -297,7 +254,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Fix: keep the last `SyncIndicatorState` (it is `PartialEq`) and return early; refresh from the sync worker's main-loop hop and when a sync starts; a separate day watch. (`state_from_db` reads the sync state in one query since sync-requests.)
 
 #### #337 Finding the app, the window and the accent colour
-- `get_app()` is the same in Log (`log/imp.rs:1298`), Stats (`stats/imp.rs:569`) and Timer (`timer/imp.rs:4206`); `application().and_then(downcast)` five more times in `window/imp.rs` (123, 700, 722, 781, 797) and twice in `application.rs`; `build_card` looks the window up three times (`log/imp.rs:554-596`) though `get_window` (1305) exists. One `MeditateApplication::of(widget)`. Related: #321.
+- `get_app()` is the same in Log (`log/imp.rs:1298`), Stats (`stats/imp.rs:569`) and Timer (`timer/imp.rs:4206`); `application().and_then(downcast)` five more times in `window/imp.rs` (123, 700, 722, 781, 797) and twice in `application.rs`; `build_card` looks the window up three times (`log/imp.rs:554-596`) though `get_window` (1305) exists. One `MeditateApplication::of(widget)`.
 - `accent_rgb` (`window/imp.rs:946`, unused `_widget`) and two inline copies (`stats/imp.rs:603-608, 680-685`) plus `vibration_editor.rs:622`: one parameterless helper; drop `let _ = area;` (679).
 - The note editor (caption, TextView, ScrolledWindow, LabelledBy) is built twice (`window/imp.rs:549-575`, `log/imp.rs:1009-1050`).
 
@@ -333,7 +290,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - The lead-in is read through core but written raw (118-121, 137-140; Android `ui.rs:6644-6658`): core writers like `goal::write_daily_goal_mins`. `f64::from(lead_ms) / 1000.0` (127) next to `ms()` (102).
 - Spin rows write on every tick (lead-in 132-144, daily goal 77-88): #363.
 - CSV export, parse and import run on the main thread (614, 722, 777); `with_db_blocking`/`spawn_blocking` exist (Test uses them, 344).
-- After an import or Delete All on the Timer page, `refresh_streak` runs twice: `data_changed(ALL)`, then the closed handler's `refresh_shown(setup)`. Three import buttons wired by the same `clone!` with a seven-parameter `wire_data_actions` (629-653); the CSV filter built twice (599-602, 708-711). Stale tombstones (37-51).
+- After an import or Delete All on the Timer page, `load_setup` may run twice: `data_changed(ALL)`, then the closed handler's `data_changed(SETUP)`. Three import buttons wired by the same `clone!` with a seven-parameter `wire_data_actions` (629-653); the CSV filter built twice (599-602, 708-711). Stale tombstones (37-51).
 
 #### #360 Smaller ones
 - `presets.rs`: `chooser_mode` tested four times (233-267, one `match`); Save mode clones everything twice per tap and deep-copies the `PresetConfig` per row (267-339); `toast_slot` threaded through to be dropped (434-436, also in #61).
@@ -395,7 +352,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 ### Slice 12: android `ui.rs` lines 1-5627 (swept 2026-11-10 at 9c72061)
 
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the session shape (#272), the saved session and snapshot built separately (#312). Ordered by gain.
+/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the session shape (#272), the saved session and snapshot built separately (#312, done in gtk-timer-page). Ordered by gain.
 
 ### Slice 13: android `ui.rs` lines 5628-10584 (swept 2026-11-10 at 9c72061)
 
@@ -442,9 +399,8 @@ Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base su
 - `service.rs::call` (105-152) repeats `jni_call::load_class` (112-125).
 
 ### #61 GTK dead code
-- Related: #318 and #315 (more dead parts of the timer page; do the `timer/imp.rs` bullet with them).
 - Dead: in `bells.rs` the `populating` guards at 760 and 872 can only fire on re-entry (it is set at 770/773 for the guard at 788), and the comment at 926-930 with `let _ = populating;` (931) is stale. Unused `toast_slot` (`presets.rs:332, 357-359`, one call site near 239); `chart_h` (`stats/imp.rs:443, 474`); `area` (`stats/imp.rs:669, 679`, caller 101); `let _ = BellSoundCategory::General` (`db/mod.rs:431`; check the import). Half-deleted "Throwaway" comments at `timer/imp.rs:1175-1180` and 153 (`setup_vibration_proto` no longer exists).
-- `timer/imp.rs` (related: #281, one reader per bell slot): the `starting_bell_sound` read with its `"bowl"` fallback bound to `_starting_bell_sound_legacy` (3110-3112, 3133, 3141, 3167); `apply_preferred_label_for_mode(_mode)` (4451, callers 1891, 3230); `build_breathing_setup` (4268) and `breath_elapsed` (3040; keep the public wrapper `timer/mod.rs:126`) only pass through; 2484-2486 and 2717-2719 hand-copy `From<TimerMode>` (55-61). `PKGDATADIR` (`config.rs:6-7`, `#[allow(dead_code)]`) has no reader; it is also set in `build.rs:49-50`, `src/meson.build:14` and the Flatpak manifest (37).
+- `PKGDATADIR` (`config.rs:6-7`, `#[allow(dead_code)]`) has no reader; it is also set in `build.rs:49-50`, `src/meson.build:14` and the Flatpak manifest (37).
 
 ### #85 Dead code, duplicates and a test that cannot fail
 - Core: `tick_running` rings `ring_due_bells` for Box Breath too, though core never gives Box Breath bells (test `box_breath_session_fires_interval_bells` 1541 injects them). `Stopwatch` serde derives (`timer.rs:5-12`) and the restart test (86-113) are unused and assert a false claim (`Stopwatch` is `Copy` since one-session-end). `list_box_breath_phases` (`box_breath_phases.rs:17-48`) repeats `get_box_breath_phase` (52-76; the readers of all four use the list since one-breath-rule); seed uuids hard-coded at 142, 144 (use `seeds::BUNDLED_BOWL_UUID`, `BUNDLED_PATTERN_PULSE_UUID`). `list_bell_sounds_for_category` (`bell_sounds.rs:240-264`) copies `list_bell_sounds` (206-233) except the WHERE. `count_labels_from_db` (`labels.rs:65`, export `db/mod.rs:80`) is test-only.

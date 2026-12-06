@@ -823,11 +823,7 @@ pub fn end_bell_cue_from_db(
 /// what the End Bell row and the Manage Bells count follow on the
 /// Setup view. Reads inside the caller's DB borrow.
 pub fn display_mode_from_db(db: &Database, mode: crate::db::SessionMode) -> DisplayMode {
-    DisplayMode::from_stopwatch_flag(read_bool(
-        db,
-        crate::settings_keys::stopwatch_key_for_mode(mode),
-        false,
-    ))
+    DisplayMode::from_stopwatch_flag(crate::settings_keys::stopwatch_from_db(db, mode))
 }
 
 /// What decides whether a Timer bell can ring: the end (none in

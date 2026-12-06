@@ -2627,31 +2627,24 @@ fn session_label_id(mode: meditate_core::SessionMode) -> Option<i64> {
 /// ended) and the mode's label now. Mirrors GTK's
 /// `write_in_progress_snapshot`. `None` without a session.
 fn session_in_progress_snapshot(db: &meditate_core::db::Database, state: &AppState, now: Duration) -> Option<meditate_core::db::SessionInProgress> {
-    let (started, mode) = (state.started()?, state.mode()?);
-    Some(meditate_core::db::SessionInProgress {
-        start_iso: started.start_iso.clone(),
-        accumulated_secs: u32::try_from(state.saved_secs(now)).unwrap_or(u32::MAX),
-        mode,
-        guided_file_name: started.guided_name.clone(),
-        label_id: meditate_core::labels::session_label(db, mode).map(|l| l.id),
-        guided_file_uuid: started.guided_file.clone(),
-    })
+    let started = state.started()?;
+    let label = meditate_core::labels::session_label(db, started.mode).map(|l| l.id);
+    Some(started.snapshot(u32::try_from(state.saved_secs(now)).unwrap_or(u32::MAX), label))
 }
 
-/// Write the snapshot for a running session (the heartbeat).
+/// Write the snapshot for a running session (the heartbeat); one
+/// that fails is tried again from the tick.
 fn write_session_in_progress_snapshot(state: &AppState, now: Duration) {
     let Some(db) = lock_db() else { return; };
     let Some(snapshot) = session_in_progress_snapshot(&db, state, now) else { return; };
-    snapshot_written(db.set_session_in_progress(&snapshot), "set");
+    backup_written(BACKUP.with_borrow_mut(|b| b.write(&db, snapshot, false, now)));
 }
 
-/// After a snapshot write: a session kept from a crash, saved first,
-/// shows on the next tick; a failure is logged.
-fn snapshot_written(written: meditate_core::db::Result<bool>, what: &str) {
-    match written {
-        Ok(true) => mark_pulled(meditate_core::db::Refresh::SESSIONS),
-        Ok(false) => {}
-        Err(e) => meditate_core::log("session.recovery", &format!("{what} snapshot FAILED err={e:?}")),
+/// After a backup write: a session kept from a crash, saved first,
+/// shows on the next tick. A failure is core's to try again.
+fn backup_written(written: meditate_core::db::Result<bool>) {
+    if let Ok(true) = written {
+        mark_pulled(meditate_core::db::Refresh::SESSIONS);
     }
 }
 
@@ -2690,7 +2683,7 @@ fn hold_ended_session_snapshot(state: &AppState, now: Duration) {
     let Some(db) = lock_db() else { return; };
     // No session began, so none of its own to hold.
     let Some(snapshot) = session_in_progress_snapshot(&db, state, now) else { return; };
-    snapshot_written(db.hold_ended_session(&snapshot), "hold");
+    backup_written(BACKUP.with_borrow_mut(|b| b.write(&db, snapshot, true, now)));
 }
 
 thread_local! {
@@ -2702,6 +2695,8 @@ thread_local! {
     /// Auto-Finish ended the session: its save says "Session saved"
     /// with Undo.
     static AUTO_FINISHED: Cell<bool> = const { Cell::new(false) };
+    /// The crash backup's writes and clears; a failed one is tried again.
+    static BACKUP: RefCell<meditate_core::session::BackupRetry> = RefCell::default();
 }
 
 /// What Start would start in `mode`: the session's shape and, in
@@ -2713,7 +2708,7 @@ fn session_shape(
     guided: &GuidedChoice,
 ) -> Option<(meditate_core::session::SessionShape, Option<GuidedPick>)> {
     // The guided file goes with a Guided session only.
-    let pick = mode.guided_file(guided.pick()).cloned();
+    let pick = guided.pick().filter(|_| mode == meditate_core::SessionMode::Guided).cloned();
     if mode == meditate_core::SessionMode::Guided && pick.is_none() {
         return None;
     }
@@ -2743,12 +2738,11 @@ fn begin_session(
         Some(db) => meditate_core::session::SessionSettings::from_db(&db, shape),
         None => meditate_core::session::SessionSettings { shape, ..Default::default() },
     };
-    let started = app::Started {
-        start_iso: meditate_core::time::unix_to_local_iso(meditate_core::time::unix_now()),
-        guided_file: pick.and_then(|g| g.uuid.clone()).map(meditate_core::db::GuidedFileUuid::new),
-        guided_name: pick.map(|g| g.name.clone()),
-        local_file: pick.and_then(|g| g.local.as_ref()).map(|l| l.id),
-    };
+    let started = app::Started::new(
+        meditate_core::time::unix_to_local_iso(meditate_core::time::unix_now()),
+        settings.shape.mode(),
+        pick,
+    );
     apply(ui, state, |s| s.start_session(settings, started, now));
 }
 
@@ -2805,19 +2799,13 @@ fn start_snapshot_heartbeat(state: Rc<RefCell<AppState>>) {
 
 /// Drop the crash-recovery snapshot: on Discard, and when an ended
 /// session has nothing to hold, so the next launch recovers nothing
-/// (which would double-count). An end holds it instead. DB
-/// errors are logged but swallowed — at worst the next launch
-/// auto-finalizes a stale row.
+/// (which would double-count). An end holds it instead.
 fn clear_session_in_progress_snapshot(state: &AppState) {
     // Only this session's: one kept from a crash waits to be saved.
     let Some(started) = state.started() else { return; };
     let Some(db) = lock_db() else { return; };
-    if let Err(e) = db.clear_session_in_progress(&started.start_iso) {
-        meditate_core::log(
-            "session.recovery",
-            &format!("clear snapshot FAILED err={e:?}"),
-        );
-    }
+    // A failure is core's to try again, before the next session's backup.
+    let _ = BACKUP.with_borrow_mut(|b| b.clear(&db, &started.start_iso, meditate_core::time::boot_time_now()));
 }
 
 thread_local! {
@@ -2937,6 +2925,8 @@ fn finalize_session(
                 "session.insert",
                 &format!("ok rowid={rowid} duration_secs={elapsed_secs} start_unix={unix_start}"),
             );
+            // An Undo of this save must not find its failed backup waiting.
+            BACKUP.with_borrow_mut(meditate_core::session::BackupRetry::session_saved);
             Ok(Some(saved.uuid.as_str().to_owned()))
         }
         Err(e) => {
@@ -3884,6 +3874,14 @@ fn build_ui(startup: Startup) -> MainWindow {
                 // Local Folder: a chosen folder, a finished walk,
                 // lengths read.
                 poll_local_folder(&ui, &events, folder_pick);
+                // A crash backup write or clear that failed, again.
+                // ponytail: an attempt runs on the UI thread and can wait out the busy timeout while a sync holds the lock.
+                let now = meditate_core::time::boot_time_now();
+                if BACKUP.with_borrow(|b| b.due(now)) {
+                    if let Some(db) = lock_db() {
+                        backup_written(BACKUP.with_borrow_mut(|b| b.retry(&db, now)));
+                    }
+                }
                 // Midnight passed (or the phone woke up after it):
                 // "today" on Stats and the Log headers are stale.
                 if day_watch.new_day(meditate_core::time::today_local()) {
@@ -4137,7 +4135,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             // The Setup label (Setup already keeps it for next time),
             // and Start's file, whatever is selected now.
             let ended = state.borrow().ended().map(|(started, session)| {
-                (started.record(session, note, session_label_id(session.mode())), started.local_file)
+                (started.record(session.final_duration_secs().unwrap_or(0), note, session_label_id(session.mode())), started.local_file)
             });
             if let Some((row, local_file)) = ended {
                 match finalize_session(row, local_file) {
