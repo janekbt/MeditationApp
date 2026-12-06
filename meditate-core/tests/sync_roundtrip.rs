@@ -68,7 +68,7 @@ fn label_then_preset_round_trip_keeps_uuid_reference_intact() {
         .find(|l| l.id == label_rowid)
         .expect("label survives the round-trip");
     let preset_uuid = "11111111-aaaa-bbbb-cccc-222222222222";
-    let preset_config = format!(r#"{{"label_uuid":"{}","duration_min":10}}"#, label.uuid.0);
+    let preset_config = format!(r#"{{"label_uuid":"{}","duration_min":10}}"#, label.uuid);
     a.insert_preset_with_uuid(
         preset_uuid,
         "Quick sit",
@@ -96,7 +96,7 @@ fn label_then_preset_round_trip_keeps_uuid_reference_intact() {
     let b_label = list_labels_from_db(&b)
         .expect("list labels on B")
         .into_iter()
-        .find(|l| l.uuid.0 == label.uuid.0)
+        .find(|l| l.uuid == label.uuid)
         .expect("label materialised on B with the same UUID");
     assert_eq!(b_label.name, "Morning");
 
@@ -105,10 +105,10 @@ fn label_then_preset_round_trip_keeps_uuid_reference_intact() {
     let b_preset = list_presets_for_mode_from_db(&b, SessionMode::Timer)
         .expect("list presets")
         .into_iter()
-        .find(|p| p.uuid.0 == preset_uuid)
+        .find(|p| p.uuid == preset_uuid)
         .expect("preset materialised on B");
     assert!(
-        b_preset.config_json.contains(&label.uuid.0),
+        b_preset.config_json.contains(label.uuid.as_str()),
         "preset config_json must still reference the label UUID, got {:?}",
         b_preset.config_json,
     );
@@ -120,7 +120,7 @@ fn label_then_preset_round_trip_keeps_uuid_reference_intact() {
     let a2_label = list_labels_from_db(&a2)
         .expect("list labels on reopened A")
         .into_iter()
-        .find(|l| l.uuid.0 == label.uuid.0)
+        .find(|l| l.uuid == label.uuid)
         .expect("label survives close-reopen on A");
     assert_eq!(a2_label.name, "Morning");
 }
@@ -189,7 +189,7 @@ fn session_arriving_before_its_label_in_a_batch_links_after_recompute() {
     let b_label = list_labels_from_db(&b)
         .expect("list labels on B")
         .into_iter()
-        .find(|l| l.uuid.0 == a_label.uuid.0)
+        .find(|l| l.uuid == a_label.uuid)
         .expect("label materialised");
     let sessions = list_sessions_from_db(&b).expect("list sessions on B");
     assert_eq!(sessions.len(), 1);
@@ -249,7 +249,7 @@ fn replay_events_covers_every_entity_kind_in_one_batch() {
         .find(|s| s.name == "Custom Chime")
         .expect("bell sound row")
         .uuid
-        .0;
+        .into_string();
     let pattern_uuid = a
         .insert_vibration_pattern(
             "Test Pulse",
@@ -414,7 +414,7 @@ fn custom_bell_sound_audio_file_round_trips_through_webdav() {
         .list_bell_sounds()
         .expect("list bell sounds on B")
         .into_iter()
-        .find(|s| s.uuid.0 == sound_uuid)
+        .find(|s| s.uuid == sound_uuid)
         .expect("bell sound row materialised on B");
     assert_eq!(b_sound.name, "My Chime");
     assert!(!b_sound.is_bundled);
@@ -482,7 +482,7 @@ fn custom_guided_file_audio_round_trips_through_webdav() {
     let b_guided = meditate_core::db::list_guided_files_from_db(&b)
         .expect("list guided on B")
         .into_iter()
-        .find(|g| g.uuid.0 == guided_uuid)
+        .find(|g| g.uuid == guided_uuid)
         .expect("guided row materialised on B");
     assert_eq!(b_guided.name, "Morning Body Scan");
     assert_eq!(b_guided.duration_secs, 720);
@@ -524,7 +524,7 @@ fn last_writer_wins_when_two_devices_rename_the_same_label() {
         .find(|l| l.id == label_rowid_a)
         .expect("label exists on A")
         .uuid
-        .0;
+        .into_string();
     sync_for(&a, &remote, &tempdir, "device_a").sync().expect("A initial sync");
 
     let b = open_test_db(&tempdir, "device_b");
@@ -532,7 +532,7 @@ fn last_writer_wins_when_two_devices_rename_the_same_label() {
     let label_rowid_b = list_labels_from_db(&b)
         .expect("list labels B")
         .into_iter()
-        .find(|l| l.uuid.0 == label_uuid)
+        .find(|l| l.uuid == label_uuid)
         .expect("label exists on B")
         .id;
 
@@ -554,12 +554,12 @@ fn last_writer_wins_when_two_devices_rename_the_same_label() {
     let final_a = list_labels_from_db(&a)
         .unwrap()
         .into_iter()
-        .find(|l| l.uuid.0 == label_uuid)
+        .find(|l| l.uuid == label_uuid)
         .expect("label still on A");
     let final_b = list_labels_from_db(&b)
         .unwrap()
         .into_iter()
-        .find(|l| l.uuid.0 == label_uuid)
+        .find(|l| l.uuid == label_uuid)
         .expect("label still on B");
     assert_eq!(final_a.name, "B-Wins-Last",
         "A's recompute must adopt B's higher-ts rename");
@@ -862,7 +862,7 @@ fn label_from_a_reaches_c_via_b_through_the_shared_remote() {
         .find(|l| l.id == a_label_rowid)
         .unwrap()
         .uuid
-        .0;
+        .into_string();
     sync_for(&a, &remote, &tempdir, "device_a").sync().expect("A sync");
 
     // B pulls A's label, authors a preset referencing it, pushes.
@@ -891,7 +891,7 @@ fn label_from_a_reaches_c_via_b_through_the_shared_remote() {
         list_labels_from_db(&c)
             .unwrap()
             .iter()
-            .any(|l| l.uuid.0 == label_uuid && l.name == "Shared-Across-Chain"),
+            .any(|l| l.uuid == label_uuid && l.name == "Shared-Across-Chain"),
         "A's label must reach C via B's pushed bundle",
     );
     // B's preset reached C, AND its embedded label_uuid still
@@ -899,7 +899,7 @@ fn label_from_a_reaches_c_via_b_through_the_shared_remote() {
     let c_preset = list_presets_for_mode_from_db(&c, SessionMode::Timer)
         .unwrap()
         .into_iter()
-        .find(|p| p.uuid.0 == preset_uuid)
+        .find(|p| p.uuid == preset_uuid)
         .expect("B's preset reaches C");
     assert!(
         c_preset.config_json.contains(&label_uuid),

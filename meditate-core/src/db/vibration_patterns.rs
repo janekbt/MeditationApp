@@ -6,6 +6,7 @@
 use rusqlite::params;
 
 use super::events::EventKind;
+use super::synced_row::SyncedRow;
 use super::{Database, DbError, Result};
 use crate::vibration::ChartKind;
 
@@ -16,7 +17,7 @@ use crate::vibration::ChartKind;
 /// holds each sample (sample-and-hold step). Bundled rows ship with
 /// the app under stable UUIDs so a peer device that already has the
 /// bundle doesn't end up with duplicate rows after a sync round-trip.
-/// `updated_iso` advances on every edit so chooser sorts by recency.
+/// `updated_iso` marks the last edit; lists sort by `created_iso`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VibrationPattern {
     pub id: i64,
@@ -39,25 +40,57 @@ impl VibrationPattern {
     }
 }
 
-
 const COLUMNS: &str =
     "id, uuid, name, duration_ms, intensities_json, chart_kind, is_bundled, created_iso, updated_iso";
 
-fn from_row(row: &rusqlite::Row) -> rusqlite::Result<VibrationPattern> {
-    let intensities_json: String = row.get(4)?;
-    let chart_kind: String = row.get(5)?;
-    Ok(VibrationPattern {
-        id: row.get(0)?,
-        uuid: row.get(1)?,
-        name: row.get(2)?,
-        duration_ms: row.get::<_, i64>(3)? as u32,
-        intensities: serde_json::from_str(&intensities_json).unwrap_or_default(),
-        chart_kind: ChartKind::from_db_str(&chart_kind)
-            .expect("vibration_patterns.chart_kind violates CHECK constraint"),
-        is_bundled: row.get::<_, i64>(6)? != 0,
-        created_iso: row.get(7)?,
-        updated_iso: row.get(8)?,
-    })
+impl SyncedRow for VibrationPattern {
+    const TABLE: &'static str = "vibration_patterns";
+    const COLUMNS: &'static str = COLUMNS;
+    const INSERT: EventKind = EventKind::VibrationPatternInsert;
+    const UPDATE: EventKind = EventKind::VibrationPatternUpdate;
+    const DELETE: EventKind = EventKind::VibrationPatternDelete;
+    const DUPLICATE: Option<fn(String) -> DbError> = Some(DbError::DuplicateVibrationPattern);
+    fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Self> {
+        let intensities_json: String = row.get(4)?;
+        let chart_kind: String = row.get(5)?;
+        Ok(VibrationPattern {
+            id: row.get(0)?,
+            uuid: row.get(1)?,
+            name: row.get(2)?,
+            duration_ms: row.get::<_, i64>(3)? as u32,
+            intensities: serde_json::from_str(&intensities_json).unwrap_or_default(),
+            chart_kind: ChartKind::from_db_str(&chart_kind)
+                .expect("vibration_patterns.chart_kind violates CHECK constraint"),
+            is_bundled: row.get::<_, i64>(6)? != 0,
+            created_iso: row.get(7)?,
+            updated_iso: row.get(8)?,
+        })
+    }
+    fn uuid(&self) -> &str {
+        self.uuid.as_str()
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn payload(&self) -> serde_json::Value {
+        serde_json::json!({
+            "uuid": self.uuid,
+            "name": self.name,
+            "duration_ms": self.duration_ms,
+            "intensities_json": serde_json::to_string(&self.intensities).expect("a list of numbers serialises"),
+            "chart_kind": self.chart_kind.as_db_str(),
+            "is_bundled": self.is_bundled,
+            "created_iso": self.created_iso,
+            "updated_iso": self.updated_iso,
+        })
+    }
+    /// Points within 1e-6 are the same: the editor resamples.
+    fn unchanged(&mut self, stored: &Self) -> bool {
+        crate::vibration::patterns_equivalent(self, stored)
+    }
+    fn touch(&mut self) {
+        self.updated_iso = chrono::Utc::now().to_rfc3339();
+    }
 }
 
 /// Custom rows first, then the bundled set, as `list_bell_sounds`
@@ -66,12 +99,12 @@ pub fn list_vibration_patterns_from_db(db: &Database) -> Result<Vec<VibrationPat
     db.query_rows(
         &format!("SELECT {COLUMNS} FROM vibration_patterns ORDER BY is_bundled ASC, created_iso ASC, uuid ASC"),
         [],
-        from_row,
+        VibrationPattern::from_row,
     )
 }
 
 pub fn find_vibration_pattern_by_uuid_from_db(db: &Database, uuid_str: &str) -> Result<Option<VibrationPattern>> {
-    db.query_one(&format!("SELECT {COLUMNS} FROM vibration_patterns WHERE uuid = ?1"), params![uuid_str], from_row)
+    db.find(uuid_str)
 }
 
 /// True iff a row other than `except_uuid` already holds `name`
@@ -79,18 +112,8 @@ pub fn find_vibration_pattern_by_uuid_from_db(db: &Database, uuid_str: &str) -> 
 /// validation; `except_uuid` is the row currently being renamed
 /// (or "" for fresh inserts) so the user's own case-only renames
 /// don't false-positive.
-pub fn is_vibration_pattern_name_taken_from_db(
-    db: &Database,
-    name: &str,
-    except_uuid: &str,
-) -> Result<bool> {
-    let count: i64 = db.conn.query_row(
-        "SELECT COUNT(*) FROM vibration_patterns
-          WHERE name = ?1 COLLATE NOCASE AND uuid != ?2",
-        params![name, except_uuid],
-        |row| row.get(0),
-    )?;
-    Ok(count > 0)
+pub fn is_vibration_pattern_name_taken_from_db(db: &Database, name: &str, except_uuid: &str) -> Result<bool> {
+    super::synced_row::is_name_taken(db, VibrationPattern::TABLE, name, except_uuid)
 }
 impl Database {
     /// Insert a row keyed on `uuid_str`. Idempotent — a second call
@@ -108,7 +131,7 @@ impl Database {
         is_bundled: bool,
     ) -> Result<i64> {
         let now_iso = chrono::Utc::now().to_rfc3339();
-        self.insert_vibration_pattern_at(&VibrationPattern {
+        self.insert_row(&VibrationPattern {
             id: 0,
             uuid: super::VibrationPatternUuid::new(uuid_str),
             name: name.to_string(),
@@ -118,52 +141,15 @@ impl Database {
             is_bundled,
             created_iso: now_iso.clone(),
             updated_iso: now_iso,
-        })
+        }, true)
     }
 
     /// Undo of a delete: the pattern comes back with its uuid and its
     /// creation time, so it takes its old place in the list.
     pub fn restore_vibration_pattern(&self, pattern: &VibrationPattern) -> Result<i64> {
-        self.insert_vibration_pattern_at(pattern)
+        self.insert_row(pattern, true)
     }
 
-    /// Insert `pattern` under its uuid and creation time (its id is
-    /// ignored).
-    fn insert_vibration_pattern_at(&self, pattern: &VibrationPattern) -> Result<i64> {
-        let uuid_str = pattern.uuid.as_str();
-        let tx = self.tx()?;
-        let rowid = self.insert_new_in("vibration_patterns", uuid_str, || {
-            // Checked first: the rebuild would suffix a taken name instead.
-            if is_vibration_pattern_name_taken_from_db(self, &pattern.name, uuid_str)? {
-                return Err(DbError::DuplicateVibrationPattern(pattern.name.clone()));
-            }
-            self.write_vibration_pattern_in(&tx, EventKind::VibrationPatternInsert, pattern)
-        })?;
-        tx.commit()?;
-        Ok(rowid)
-    }
-
-    /// Record `pattern` as `kind` and store it the way a peer stores it.
-    fn write_vibration_pattern_in(
-        &self,
-        tx: &super::Tx<'_>,
-        kind: EventKind,
-        pattern: &VibrationPattern,
-    ) -> Result<()> {
-        let uuid = pattern.uuid.as_str();
-        let intensities_json = serde_json::to_string(&pattern.intensities)
-            .map_err(|e| DbError::Decode(format!("serialise intensities: {e}")))?;
-        self.emit_and_rebuild_in(tx, kind, uuid, serde_json::json!({
-            "uuid": uuid,
-            "name": pattern.name,
-            "duration_ms": pattern.duration_ms,
-            "intensities_json": intensities_json,
-            "chart_kind": pattern.chart_kind.as_db_str(),
-            "is_bundled": pattern.is_bundled,
-            "created_iso": pattern.created_iso,
-            "updated_iso": pattern.updated_iso,
-        }))
-    }
 
     /// Insert a row with a freshly-minted UUID. Returns the new uuid
     /// so the caller (typically the editor's Save handler) can use it
@@ -185,7 +171,6 @@ impl Database {
         Ok(uuid_str)
     }
 
-
     /// Update the four mutable fields on an existing pattern. Unknown
     /// uuids, and the values the pattern already has (points within
     /// 1e-6, as the editor resamples), write nothing and return
@@ -201,7 +186,7 @@ impl Database {
         chart_kind: ChartKind,
     ) -> Result<bool> {
         let name = crate::naming::clean(name)?;
-        self.edit_vibration_pattern(uuid_str, |p| {
+        self.edit_row(uuid_str, |p: &mut VibrationPattern| {
             p.name = name.to_string();
             p.duration_ms = duration_ms;
             p.intensities = intensities.to_vec();
@@ -226,32 +211,10 @@ impl Database {
         }
     }
 
-    /// Apply `edit` to the stored pattern and write it, unless that
-    /// changes nothing (see `update_vibration_pattern`).
-    fn edit_vibration_pattern(&self, uuid_str: &str, edit: impl FnOnce(&mut VibrationPattern)) -> Result<bool> {
-        let Some(stored) = find_vibration_pattern_by_uuid_from_db(self, uuid_str)? else {
-            return Ok(false);
-        };
-        let mut pattern = stored.clone();
-        edit(&mut pattern);
-        if crate::vibration::patterns_equivalent(&pattern, &stored) {
-            return Ok(false);
-        }
-        if pattern.name != stored.name && is_vibration_pattern_name_taken_from_db(self, &pattern.name, uuid_str)? {
-            return Err(DbError::DuplicateVibrationPattern(pattern.name));
-        }
-        pattern.updated_iso = chrono::Utc::now().to_rfc3339();
-        let tx = self.tx()?;
-        self.write_vibration_pattern_in(&tx, EventKind::VibrationPatternUpdate, &pattern)?;
-        tx.commit()?;
-        Ok(true)
-    }
-
     /// See `delete_synced_row`.
     pub fn delete_vibration_pattern(&self, uuid_str: &str) -> Result<()> {
-        self.delete_synced_row("vibration_patterns", uuid_str, EventKind::VibrationPatternDelete).map(drop)
+        self.delete::<VibrationPattern>(uuid_str)
     }
-
 
     /// Recompute the `vibration_patterns` row for `pattern_uuid` from
     /// the events table. Same precedence rules as guided_files /
@@ -267,32 +230,30 @@ impl Database {
             self.delete_row("vibration_patterns", pattern_uuid)?;
             return Ok(None);
         };
-        {
-            let name = v["name"].as_str().unwrap_or_default();
-            let duration_ms = super::events::peer_u32(&v["duration_ms"]);
-            let intensities_json = v["intensities_json"].as_str().unwrap_or("[]");
-            let chart_kind = v["chart_kind"].as_str().unwrap_or("line");
-            let is_bundled = v["is_bundled"].as_bool().unwrap_or(false);
-            let created_iso = v["created_iso"].as_str().unwrap_or_default();
-            let updated_iso = v["updated_iso"].as_str().unwrap_or(created_iso);
-            let upsert_sql = "INSERT INTO vibration_patterns
-                    (uuid, name, duration_ms, intensities_json, chart_kind,
-                     is_bundled, created_iso, updated_iso)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(uuid) DO UPDATE SET
-                    name             = excluded.name,
-                    duration_ms      = excluded.duration_ms,
-                    intensities_json = excluded.intensities_json,
-                    chart_kind       = excluded.chart_kind,
-                    is_bundled       = excluded.is_bundled,
-                    created_iso      = excluded.created_iso,
-                    updated_iso      = excluded.updated_iso";
-            self.claim_name("vibration_patterns", pattern_uuid, name, |name| self.conn.execute(upsert_sql, params![
-                pattern_uuid, name, duration_ms, intensities_json,
-                chart_kind, i64::from(is_bundled), created_iso, updated_iso,
-            ]))
-            .map(Some)
-        }
+        let name = v["name"].as_str().unwrap_or_default();
+        let duration_ms = super::events::peer_u32(&v["duration_ms"]);
+        let intensities_json = v["intensities_json"].as_str().unwrap_or("[]");
+        let chart_kind = v["chart_kind"].as_str().unwrap_or("line");
+        let is_bundled = v["is_bundled"].as_bool().unwrap_or(false);
+        let created_iso = v["created_iso"].as_str().unwrap_or_default();
+        let updated_iso = v["updated_iso"].as_str().unwrap_or(created_iso);
+        let upsert_sql = "INSERT INTO vibration_patterns
+                (uuid, name, duration_ms, intensities_json, chart_kind,
+                 is_bundled, created_iso, updated_iso)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(uuid) DO UPDATE SET
+                name             = excluded.name,
+                duration_ms      = excluded.duration_ms,
+                intensities_json = excluded.intensities_json,
+                chart_kind       = excluded.chart_kind,
+                is_bundled       = excluded.is_bundled,
+                created_iso      = excluded.created_iso,
+                updated_iso      = excluded.updated_iso";
+        self.claim_name("vibration_patterns", pattern_uuid, name, |name| self.conn.execute(upsert_sql, params![
+            pattern_uuid, name, duration_ms, intensities_json,
+            chart_kind, i64::from(is_bundled), created_iso, updated_iso,
+        ]))
+        .map(Some)
     }
 }
 

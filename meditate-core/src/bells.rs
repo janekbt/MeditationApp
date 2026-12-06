@@ -709,14 +709,18 @@ pub fn edit_slot_bell(db: &Database, slot: BellSlot, edit: &SlotEdit) -> crate::
             });
         }
     };
-    let tx = db.tx()?;
-    let set = |key: &str, value: Option<&str>| value.map_or(Ok(()), |v| db.set_setting(key, v));
-    set(keys.on, edit.on.map(crate::settings_keys::format_bool))?;
-    set(keys.sound, edit.sound_uuid.as_ref().map(|u| u.as_str()))?;
-    set(keys.pattern, edit.pattern_uuid.as_ref().map(|u| u.as_str()))?;
-    set(keys.signal_mode, edit.signal_mode.map(SignalMode::as_db_str))?;
-    set(keys.volume, edit.volume.map(|v| v.percent().to_string()).as_deref())?;
-    tx.commit()
+    let volume = edit.volume.map(|v| v.percent().to_string());
+    let pairs: Vec<(&str, &str)> = [
+        (keys.on, edit.on.map(crate::settings_keys::format_bool)),
+        (keys.sound, edit.sound_uuid.as_ref().map(|u| u.as_str())),
+        (keys.pattern, edit.pattern_uuid.as_ref().map(|u| u.as_str())),
+        (keys.signal_mode, edit.signal_mode.map(SignalMode::as_db_str)),
+        (keys.volume, volume.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some((key, value?)))
+    .collect();
+    db.set_settings(&pairs)
 }
 
 /// Box-Breath per-phase cue config. Each phase carries its own

@@ -1,6 +1,5 @@
 //! Version sentinels + the SQL schema string applied at DB init.
 
-use crate::bell_volume::DEFAULT as BELL_VOLUME_DEFAULT;
 use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
 
 /// On-disk schema version. Bumped when the SQL in `SCHEMA` changes in
@@ -103,8 +102,7 @@ pub(super) fn schema() -> String {
     -- Three kinds (see IntervalBellKind): periodic with jitter, fixed
     -- offset from start, fixed offset from end. `enabled` is the
     -- per-row checkmark — disabled rows stay in the library but don't
-    -- ring. `sound` mirrors the existing bowl/bell/gong vocabulary
-    -- and transitions to a UUID into the bell-sound library in B.4.
+    -- ring. `sound_uuid` names a row of the bell-sound library.
     -- `created_iso` is captured at insert and never updated; it lets
     -- list views sort newest-first or oldest-first without an extra
     -- column on the row.
@@ -115,29 +113,13 @@ pub(super) fn schema() -> String {
         minutes                INTEGER NOT NULL,
         jitter_pct             INTEGER NOT NULL DEFAULT 0,
         sound_uuid             TEXT NOT NULL DEFAULT '{BUNDLED_BOWL_UUID}',
-        -- Default uses the bundled Pulse pattern's stable UUID
-        -- (BUNDLED_PATTERN_PULSE_UUID in src/db/mod.rs). Kept literal
-        -- here to avoid plumbing a shell-side const into the core
-        -- schema string.
+        -- The bundled Pulse pattern, substituted from crate::seeds.
         vibration_pattern_uuid TEXT NOT NULL DEFAULT '{BUNDLED_PATTERN_PULSE_UUID}',
         signal_mode            TEXT NOT NULL DEFAULT 'sound'
                                CHECK (signal_mode IN ('sound', 'vibration', 'both')),
         enabled                INTEGER NOT NULL DEFAULT 1,
-        created_iso            TEXT NOT NULL,
-        -- Bell volume in percent (meditate_core::bell_volume).
-        -- Added after v26.8.5; `add_missing_columns` adds it to older
-        -- databases.
-        volume_pct             INTEGER NOT NULL DEFAULT {BELL_VOLUME_DEFAULT},
-        -- Time, jitter and step in seconds, each with its unit ('s' or
-        -- 'min'). Added after v26.10.1 like volume_pct; NULL reads
-        -- from minutes and jitter_pct, which are still written for
-        -- older versions (meditate_core::bells::resolve_bell_times).
-        secs                   INTEGER,
-        secs_unit              TEXT,
-        jitter_secs            INTEGER,
-        jitter_unit            TEXT,
-        step_secs              INTEGER,
-        step_unit              TEXT
+        created_iso            TEXT NOT NULL
+        -- volume_pct and the seconds columns: ADDED_COLUMNS.
     );
     CREATE TABLE IF NOT EXISTS sessions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -152,10 +134,8 @@ pub(super) fn schema() -> String {
         -- per-file stats can resolve later. NULL for non-Guided rows
         -- AND for transient one-off guided sessions where the user
         -- played a file without importing it into the library.
-        guided_file_uuid TEXT,
-        -- The played file's title, for the Log when the file isn't in
-        -- the library (local folder, Open File). Added after v26.10.1.
-        guided_file_name TEXT
+        guided_file_uuid TEXT
+        -- guided_file_name: ADDED_COLUMNS.
     );
     -- Sessions are queried in two hot shapes that scan the table
     -- without these indexes: `ORDER BY start_iso DESC` (the log
@@ -241,9 +221,8 @@ pub(super) fn schema() -> String {
         signal_mode  TEXT NOT NULL DEFAULT 'sound'
                      CHECK (signal_mode IN ('sound', 'vibration', 'both')),
         sound_uuid   TEXT NOT NULL DEFAULT '{BUNDLED_BOWL_UUID}',
-        pattern_uuid TEXT NOT NULL DEFAULT '{BUNDLED_PATTERN_PULSE_UUID}',
-        -- See interval_bells.volume_pct.
-        volume_pct   INTEGER NOT NULL DEFAULT {BELL_VOLUME_DEFAULT}
+        pattern_uuid TEXT NOT NULL DEFAULT '{BUNDLED_PATTERN_PULSE_UUID}'
+        -- volume_pct: ADDED_COLUMNS.
     );
     CREATE TABLE IF NOT EXISTS settings (
         key   TEXT PRIMARY KEY,

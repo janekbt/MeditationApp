@@ -81,7 +81,7 @@ fn label_row(row: &rusqlite::Row) -> rusqlite::Result<Label> {
 
 /// Label names by uuid, for preset subtitles: one read per list.
 pub fn label_names_from_db(db: &Database) -> Result<std::collections::HashMap<String, String>> {
-    Ok(list_labels_from_db(db)?.into_iter().map(|l| (l.uuid.0, l.name)).collect())
+    Ok(list_labels_from_db(db)?.into_iter().map(|l| (l.uuid.into_string(), l.name)).collect())
 }
 
 /// How many colours the Log's label palette has; places wrap after it.
@@ -140,29 +140,17 @@ impl Database {
     /// row being updated.
     pub fn update_label(&self, id: i64, name: &str) -> Result<()> {
         let name = crate::naming::clean(name)?;
-        let tx = self.tx()?;
-        let row: Option<(String, String)> = self.conn.query_row(
-            "SELECT uuid, name FROM labels WHERE id = ?1",
-            params![id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional()?;
-        let Some((label_uuid, stored)) = row else { return Ok(()); };
         // Unchanged (Enter on the prefilled dialog): a fresh event would
         // undo a rename another device made in the meantime.
-        if stored == name { return Ok(()); }
-        self.conn
-            .execute(
-                "UPDATE labels SET name = ?1 WHERE id = ?2",
-                params![name, id],
-            )
-            .map_err(|e| map_unique_err(e, || DbError::DuplicateLabel(name.to_string())))?;
-        let payload = serde_json::json!({
-            "uuid": label_uuid,
-            "name": name,
-        }).to_string();
-        self.emit_event(&tx, EventKind::LabelRename, &label_uuid, payload)?;
-        tx.commit()?;
-        Ok(())
+        let change = || Ok(find_label_by_id_from_db(self, id)?.filter(|label| label.name != name));
+        self.write_if(change, |tx, label| {
+            self.conn
+                .execute("UPDATE labels SET name = ?1 WHERE id = ?2", params![name, id])
+                .map_err(|e| map_unique_err(e, || DbError::DuplicateLabel(name.to_string())))?;
+            let payload = serde_json::json!({ "uuid": label.uuid, "name": name }).to_string();
+            self.emit_event(tx, EventKind::LabelRename, label.uuid.as_str(), payload)
+        })
+        .map(drop)
     }
 
     /// Insert a new label (trimmed) and return it. Returns
@@ -289,7 +277,7 @@ impl Database {
             // A preset pinned to the merged-away label takes the kept one.
             for preset in crate::db::list_presets_from_db(self)? {
                 if let Some(config) = crate::preset_config::retarget_label(&preset.config_json, preset.mode, &from_uuid, &into_uuid) {
-                    self.edit_preset(preset.uuid.as_str(), |p| p.config_json = config)?;
+                    self.update_preset_config(preset.uuid.as_str(), &config)?;
                 }
             }
         }
@@ -901,7 +889,7 @@ mod tests {
         db.insert_label("Morning").unwrap();
         let row_uuid = list_labels_from_db(&db).unwrap()[0].uuid.clone();
         let payload = event_payload(&db.pending_events().unwrap()[0].1);
-        assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.0));
+        assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.into_string()));
         assert_eq!(payload["name"], "Morning");
     }
 
@@ -926,7 +914,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].1.kind, "label_rename");
         let payload = event_payload(&events[0].1);
-        assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.0));
+        assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.into_string()));
         assert_eq!(payload["name"], "Sunrise");
     }
 
@@ -960,7 +948,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].1.kind, "label_delete");
         let payload = event_payload(&events[0].1);
-        assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.0));
+        assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.into_string()));
     }
 
     #[test]

@@ -11,7 +11,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
 | [x] | P14. GTK structure (five parts, the Timer page, the choosers, vibration, the window with Preferences, and the keychain with the small ones, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook, gtk-window-prefs and gtk-keychain-and-small-ones 2026-12-06) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
-| [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
+| [ ] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232) | #219, #221, #223, #227, #232 (the device row), #238, #299, #303, #487, #494, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499 (preset apply), #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
 
@@ -136,17 +136,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Related: worst inside the cache-upgrade walk; do after #218.
 - Fix: re-link only when this recompute created the row (a deleted and re-created label counts). Needs a test that sessions still link when the label arrives later.
 
-#### #229 Preset and guided-file moves read too much
-- Where: `presets.rs:358-359, 401-415` (`move_preset`, `move_starred_preset`: four queries carrying `config_json` where two do); `starred_order.rs:100` (`move_guided_file` loads the starred list, a setting and all local files on every move, used only in the no-room branch); `presets.rs:265-281` (`update_preset_name` reads the row twice); `presets.rs:423-432`, `labels.rs:131-137` (existence SELECT before DELETE).
-- Fix: a private `move_preset_in(tx, list, from, to)` for both moves; load the starred list inside the fallback branch; read the full row once as `update_preset_config` does; `DELETE ... RETURNING` or the changed-row count.
-
-#### #232 Smaller ones
-- Extra `{ ... }` block after `let Some(v) = self.winning_mutate(..) else {..};` in six recompute functions (`labels.rs:360-398`, `presets.rs:457-478`, `guided_files.rs:338`, `bell_sounds.rs:287`, `vibration_patterns.rs:356`, `interval_bells.rs:358`).
-- `schema.rs:31-41` vs `137-150`: post-release columns are written in `ADDED_COLUMNS` and again in `CREATE TABLE`, the volume default once as `50` and once as `{BELL_VOLUME_DEFAULT}`; leave them out of `CREATE TABLE` and let `add_missing_columns` add them on fresh databases too.
-- `read_kv`, `write_kv`, `existing_rowid_by_uuid` (`mod.rs:339, 359, 380`) build SQL with `format!` and prepare it fresh; static SQL per table with `prepare_cached`.
-- `device`: seed the row once in `init`, then `UPDATE ... RETURNING` (part of #221; do it there); `observe_remote_lamport` runs three statements per pulled event; a single-row CHECK as `session_in_progress` has.
-- `uuids.rs`: the public `.0` field and cross-type `PartialEq<str>` are a test-compat shim (`starred_order.rs` uses `g.uuid.0`).
-- Docs: `mod.rs:135-144` (`Event`'s doc on `Database`), `schema.rs:128-131` ("kept literal", but it's substituted), `116-117` (`sound`, now `sound_uuid`), `23` (says three fields, has four); `presets.rs:250-256` blank run. The busy-timeout comments (`mod.rs:24-26, 193`) are #157.
+#### #232 The device row
+- `device`: seed the row once in `init`, then `UPDATE ... RETURNING` (part of #221; do it there); `observe_remote_lamport` runs three statements per pulled event; a single-row CHECK as `session_in_progress` has. (The rest of #232 done in core-one-write-path, 2026-12-06.)
 
 #### #233 Tests
 - `labels.rs` tests 1130-1325: nine hand-built `Event` literals; `synth_event`/`synth_label_insert` exist (also `error.rs:206`). `presets.rs:595`: use `test_helpers::event_payload`.
@@ -162,14 +153,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 #### #238 Replay and startup statements
 - Where: the recompute upserts and deletes use `conn.execute` (`bell_sounds.rs:281, 297`, `interval_bells.rs:352, 379`, `vibration_patterns.rs:350, 376`, `guided_files.rs:332, 355`, `box_breath_phases.rs:125, 150`); `mod.rs:314-321` raised the statement cache for exactly these, but only `winning_mutate` uses it. `recompute_box_breath_phase` (125-144) rewrites `winning_mutate`'s query with the kind as a string literal. `recompute_interval_bells_from_events` (`interval_bells.rs:323-338`) upserts every bell on every open, even when the row is already right.
 - Fix: `prepare_cached`; a `latest_mutate` helper that `winning_mutate` and the box-breath recompute share; the startup upsert only when values differ (`ON CONFLICT ... DO UPDATE ... WHERE ... IS NOT excluded...`). The startup upsert is superseded by #226: do #226 instead of that part.
+- Also (/simplify of core-one-write-path, 2026-12-06; maintainer: in P15 part 2): the `recompute_*` of the five `SyncedRow` tables each parse the payload field by field and list every column in their own upsert, so a new column still touches them; a `SyncedRow::from_payload` (the inverse of `payload`, with the peer clamps and old-payload defaults) and one upsert built from `COLUMNS` would leave one.
 - Also (2026-11-10, change writes-keep-peer-edits): `reclaim_suffixed_names` now holds its own copy of `claim_name`'s rule ("the smaller uuid keeps the name") to skip settled pairs (#241). With the no-op upserts above and `claim_name` logging only when it renames, reclaim can recompute every suffixed row with no rule of its own.
-
-#### #239 Smaller ones
-- `is_*_name_taken_from_db` is the same query three times (`guided_files.rs:131`, `vibration_patterns.rs:106`, `presets.rs:129`); one table-parameterised helper.
-- `interval_bells.rs`: the `(time, jitter, step)` match twice (`from_row` and `recompute_interval_bell`).
-- `session_in_progress.rs`: `finalize_session_in_progress` writes the singleton DELETE twice (211, 227-230) instead of `clear_session_in_progress()`; the comment at 197 says "first minute", the check is 0 s; `insert_session_clearing_snapshot` (161-163) is only called by tests (both apps call `insert_session_counting_local_play`); the 60 s snapshot upsert (61-85) could use `prepare_cached`.
-- `local_guided_files.rs:84-103` (`walk_folder`) stats and allocates every non-audio file before filtering; check `is_guided_audio` first.
-- Docs: `vibration_patterns.rs:22` (`updated_iso` "so chooser sorts by recency", it sorts by `created_iso`), `261` and `guided_files.rs:215` (say `updated_iso` resolves concurrent edits; recompute uses lamport order), `bell_sounds.rs:203` ("creation order", bundled rows sort last). Blank runs at `vibration_patterns.rs:39, 223, 315, 337`, `guided_files.rs:213, 296-298`.
 
 #### #240 Tests
 - `bell_sounds.rs:328-355`, `interval_bells.rs:454-518`: five `synth_*` helpers hand-build `Event`; make them wrappers over `test_helpers::synth_event`.
@@ -356,8 +341,6 @@ Only together with other work in the same area; none has a bug behind it.
 
 - **#533, the Bluetooth answer from device-change messages** (2026-11-28, /simplify of change guided-choice): `sound.rs` keeps the last "is the output Bluetooth" answer and refreshes it at app start, Preferences, a session start and after each bell; a running `DeviceMonitor` with its device-changed messages would keep it current and drop the refresh calls and the one-stale-bell trade-off. Changes Janek's #389 decision (2026-11-28): ask first.
 - **#494, one index for the winner of a target** (2026-11-10, /simplify of change writes-keep-peer-edits): `winning_mutate` (`db/events.rs`) and the Box Breath recompute sort every event of a target to pick one, with only `events_target_idx ON events(target_id)` (`db/schema.rs`); every local write now runs it. An additive `CREATE INDEX IF NOT EXISTS events(target_id, lamport_ts, device_id)` makes it one index seek, for replay and the start-up rebuild too. No migration.
-- **#495, one row type per synced table** (2026-11-10, /simplify of change one-path-per-table): each table still hand-writes its keyed lookup, its edit function (load, edit, compare, name check, write; vibration patterns return `bool`, bell sounds and Box Breath have no closure form) and passes its table name as a string to `insert_new_in` / `delete_synced_row`. A small `SyncedRow` trait (`TABLE`, `COLUMNS`, `from_row`, `write_in`, an equality hook for patterns and preset configs, an optional name check) with one generic `find`, `edit_row_in` and delete would make a new column one edit. K3 (change writes-all-or-nothing) added the nesting `Database::tx()` and folded the `_in` twins, so a generic `edit_row` now needs no transaction parameter.
-- **#501, one "read first, lock only for a change" helper** (2026-11-10, /simplify of change writes-all-or-nothing): the seeds, crash recovery and the Box Breath phase edit each check before `tx()` and again inside it; `set_setting` and the `edit_*` helpers don't (OPEN-ISSUES #499). One core helper (`write_if(needs, write)`) would give every write the same rule.
 - **#502, readers that return `Result`** (2026-11-10, /simplify of change writes-all-or-nothing; one-breath-rule 2026-11-27: the four Box Breath phase rows are now one read, so a failed read gives a session no phase cues at all and leaves both apps' cue rows as they were, silently): `settings_keys` now has `read_bool`/`try_read_bool`, `read_u32`/`try_read_u32`, `breathing_from_db`/`try_breathing_from_db`, two ways to read every setting. Readers returning `Result`, with `.unwrap_or(default)` at the callers that want a default, would leave one; touches every caller in both apps.
 - **#503, savepoints through the statement cache** (2026-11-10, /simplify of change writes-all-or-nothing): `tx()`, `commit` and `Drop` send `SAVEPOINT w` / `RELEASE w` / `ROLLBACK TO w` through `execute_batch`, parsed each time; `prepare_cached` would skip the parse. Microseconds per nested write today; matters for a label merge over thousands of sessions.
 - **#504, presets carry a real label uuid** (2026-11-10, /simplify of change writes-all-or-nothing): "label on, none picked" means "the mode's default", a rule now in `apply`, `retarget_label` and `resolve_label_for_mode`. Storing the default's uuid when a preset is saved (and once for stored presets) would leave one rule; changes stored presets, so it needs a migration and is the root fix for OPEN-ISSUES #498.

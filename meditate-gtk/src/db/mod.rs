@@ -296,7 +296,7 @@ fn session_from_core(id: i64, core: &meditate_core::db::Session) -> Session {
         mode: core.mode,
         label_id: core.label_id,
         note: core.notes.clone(),
-        guided_file_uuid: core.guided_file_uuid.as_ref().map(|u| u.0.clone()),
+        guided_file_uuid: core.guided_file_uuid.as_ref().map(ToString::to_string),
         guided_file_name: core.guided_file_name.clone(),
     }
 }

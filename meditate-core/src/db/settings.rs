@@ -22,22 +22,30 @@ impl Database {
     /// here, and a fresh event would only push noise and could beat a
     /// newer value a peer set in the meantime.
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
-        let tx = self.tx()?;
-        let stored: Option<String> = self.conn.query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            params![key],
-            |row| row.get(0),
-        ).optional()?;
-        if stored.as_deref() == Some(value) {
-            return Ok(());
-        }
-        self.write_kv("settings", key, value)?;
-        let payload = serde_json::json!({
-            "key": key,
-            "value": value,
-        }).to_string();
-        self.emit_event(&tx, EventKind::SettingChanged, key, payload)?;
-        tx.commit()
+        self.set_settings(&[(key, value)])
+    }
+
+    /// Write several settings in one write: all of them or none. Only
+    /// the keys whose value differs are written and sent; when none
+    /// does there is no write at all (no lock).
+    pub fn set_settings(&self, pairs: &[(&str, &str)]) -> Result<()> {
+        let changed = || {
+            let mut changed = Vec::new();
+            for &(key, value) in pairs {
+                if self.read_kv_opt("settings", key)?.as_deref() != Some(value) {
+                    changed.push((key, value));
+                }
+            }
+            Ok((!changed.is_empty()).then_some(changed))
+        };
+        self.write_if(changed, |tx, changed| {
+            changed.into_iter().try_for_each(|(key, value)| {
+                self.write_kv("settings", key, value)?;
+                let payload = serde_json::json!({ "key": key, "value": value }).to_string();
+                self.emit_event(tx, EventKind::SettingChanged, key, payload)
+            })
+        })
+        .map(drop)
     }
 
     /// Recompute the `settings` value for `key` from the events table.
@@ -119,6 +127,16 @@ mod tests {
         assert_eq!(db.get_setting("note_template", "fallback").unwrap(), "");
         db.set_setting("greeting", "こんにちは ☀️").unwrap();
         assert_eq!(db.get_setting("greeting", "").unwrap(), "こんにちは ☀️");
+    }
+
+    #[test]
+    fn several_settings_land_when_only_the_last_one_changes() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_settings(&[("a", "1"), ("b", "2")]).unwrap();
+        let before = sent(&db);
+        db.set_settings(&[("a", "1"), ("b", "3")]).unwrap();
+        assert_eq!(db.get_setting("b", "").unwrap(), "3");
+        assert_eq!(sent(&db), before + 1, "only the changed key is sent");
     }
 
     #[test]

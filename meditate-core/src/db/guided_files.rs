@@ -6,6 +6,7 @@
 use rusqlite::params;
 
 use super::events::EventKind;
+use super::synced_row::SyncedRow;
 use super::{Database, DbError, Result};
 
 /// One entry in the user's guided-meditation file library — an audio
@@ -31,21 +32,49 @@ pub struct GuidedFile {
 
 const COLUMNS: &str = "id, uuid, name, file_path, duration_secs, is_starred, created_iso, updated_iso";
 
-fn from_row(row: &rusqlite::Row) -> rusqlite::Result<GuidedFile> {
-    Ok(GuidedFile {
-        id: row.get(0)?,
-        uuid: row.get(1)?,
-        name: row.get(2)?,
-        file_path: row.get(3)?,
-        duration_secs: row.get::<_, i64>(4)? as u32,
-        is_starred: row.get::<_, i64>(5)? != 0,
-        created_iso: row.get(6)?,
-        updated_iso: row.get(7)?,
-    })
+impl SyncedRow for GuidedFile {
+    const TABLE: &'static str = "guided_files";
+    const COLUMNS: &'static str = COLUMNS;
+    const INSERT: EventKind = EventKind::GuidedFileInsert;
+    const UPDATE: EventKind = EventKind::GuidedFileUpdate;
+    const DELETE: EventKind = EventKind::GuidedFileDelete;
+    const DUPLICATE: Option<fn(String) -> DbError> = Some(DbError::DuplicateGuidedFile);
+    fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Self> {
+        Ok(GuidedFile {
+            id: row.get(0)?,
+            uuid: row.get(1)?,
+            name: row.get(2)?,
+            file_path: row.get(3)?,
+            duration_secs: row.get::<_, i64>(4)? as u32,
+            is_starred: row.get::<_, i64>(5)? != 0,
+            created_iso: row.get(6)?,
+            updated_iso: row.get(7)?,
+        })
+    }
+    fn uuid(&self) -> &str {
+        self.uuid.as_str()
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn payload(&self) -> serde_json::Value {
+        serde_json::json!({
+            "uuid": self.uuid,
+            "name": self.name,
+            "file_path": self.file_path,
+            "duration_secs": self.duration_secs,
+            "is_starred": self.is_starred,
+            "created_iso": self.created_iso,
+            "updated_iso": self.updated_iso,
+        })
+    }
+    fn touch(&mut self) {
+        self.updated_iso = chrono::Utc::now().to_rfc3339();
+    }
 }
 
 pub fn list_guided_files_from_db(db: &Database) -> Result<Vec<GuidedFile>> {
-    db.query_rows(&format!("SELECT {COLUMNS} FROM guided_files ORDER BY created_iso ASC, uuid ASC"), [], from_row)
+    db.query_rows(&format!("SELECT {COLUMNS} FROM guided_files ORDER BY created_iso ASC, uuid ASC"), [], GuidedFile::from_row)
 }
 /// Display name of every library file and of every deleted file a
 /// session played, keyed by uuid, for the Log's per-session file line. Current
@@ -95,21 +124,13 @@ pub fn guided_file_name_for<'a>(
 /// uuid → row → file_path / duration), and the import flow's
 /// "did this UUID land?" check.
 pub fn find_guided_file_by_uuid_from_db(db: &Database, uuid_str: &str) -> Result<Option<GuidedFile>> {
-    db.query_one(&format!("SELECT {COLUMNS} FROM guided_files WHERE uuid = ?1"), params![uuid_str], from_row)
+    db.find(uuid_str)
 }
 /// True iff a row other than `except_uuid` already holds `name`
-/// (case-insensitive). The import / rename dialogs use this to
-/// live-validate input — `except_uuid` must be the row currently
-/// being renamed (or "" for fresh imports) so the user's own
-/// case-only renames don't false-positive.
+/// (case-insensitive): the import and rename dialogs' live check;
+/// `except_uuid` is the row being renamed, "" for an import.
 pub fn is_guided_file_name_taken_from_db(db: &Database, name: &str, except_uuid: &str) -> Result<bool> {
-    let count: i64 = db.conn.query_row(
-        "SELECT COUNT(*) FROM guided_files
-          WHERE name = ?1 COLLATE NOCASE AND uuid != ?2",
-        params![name, except_uuid],
-        |row| row.get(0),
-    )?;
-    Ok(count > 0)
+    super::synced_row::is_name_taken(db, GuidedFile::TABLE, name, except_uuid)
 }
 impl Database {
     /// Insert a row keyed on `uuid_str`. Idempotent — a second call
@@ -128,7 +149,7 @@ impl Database {
         is_starred: bool,
     ) -> Result<i64> {
         let now_iso = chrono::Utc::now().to_rfc3339();
-        self.insert_guided_file_at(&GuidedFile {
+        self.insert_row(&GuidedFile {
             id: 0,
             uuid: super::GuidedFileUuid::new(uuid_str),
             name: name.to_string(),
@@ -137,7 +158,7 @@ impl Database {
             is_starred,
             created_iso: now_iso.clone(),
             updated_iso: now_iso,
-        })
+        }, true)
     }
 
     /// The user imports a file under `name`: starred, as a saved
@@ -149,75 +170,27 @@ impl Database {
     /// Undo of a delete: the file comes back with its uuid and its
     /// creation time, so it takes its old place in the list.
     pub fn restore_guided_file(&self, file: &GuidedFile) -> Result<i64> {
-        self.insert_guided_file_at(file)
+        self.insert_row(file, true)
     }
 
-    /// Insert `file` under its uuid and times (its id is ignored).
-    fn insert_guided_file_at(&self, file: &GuidedFile) -> Result<i64> {
-        let uuid_str = file.uuid.as_str();
-        let tx = self.tx()?;
-        let rowid = self.insert_new_in("guided_files", uuid_str, || {
-            // Checked first: the rebuild would suffix a taken name instead.
-            if is_guided_file_name_taken_from_db(self, &file.name, uuid_str)? {
-                return Err(DbError::DuplicateGuidedFile(file.name.clone()));
-            }
-            self.write_guided_file_in(&tx, EventKind::GuidedFileInsert, file)
-        })?;
-        tx.commit()?;
-        Ok(rowid)
-    }
-
-    /// Record `file` as `kind` and store it the way a peer stores it.
-    fn write_guided_file_in(&self, tx: &super::Tx<'_>, kind: EventKind, file: &GuidedFile) -> Result<()> {
-        let uuid = file.uuid.as_str();
-        self.emit_and_rebuild_in(tx, kind, uuid, serde_json::json!({
-            "uuid": uuid,
-            "name": file.name,
-            "file_path": file.file_path,
-            "duration_secs": file.duration_secs,
-            "is_starred": file.is_starred,
-            "created_iso": file.created_iso,
-            "updated_iso": file.updated_iso,
-        }))
-    }
-
-    /// Apply `edit` to the stored file and write it, unless that
-    /// changes nothing: a fresh event would undo an edit another
-    /// device made in the meantime. Unknown uuids write nothing. A
-    /// new name another file holds returns `DuplicateGuidedFile`.
-    pub(super) fn edit_guided_file(&self, uuid_str: &str, edit: impl FnOnce(&mut GuidedFile)) -> Result<()> {
-        let tx = self.tx()?;
-        let Some(stored) = find_guided_file_by_uuid_from_db(self, uuid_str)? else { return Ok(()) };
-        let mut file = stored.clone();
-        edit(&mut file);
-        if file == stored {
-            return Ok(());
-        }
-        if file.name != stored.name && is_guided_file_name_taken_from_db(self, &file.name, uuid_str)? {
-            return Err(DbError::DuplicateGuidedFile(file.name));
-        }
-        file.updated_iso = chrono::Utc::now().to_rfc3339();
-        self.write_guided_file_in(&tx, EventKind::GuidedFileUpdate, &file)?;
-        tx.commit()
-    }
 
     /// Rename a guided-file row. Unknown uuids and the current name
     /// write nothing. Returns `DuplicateGuidedFile(name)` if another
     /// row already holds the new name (case-insensitive).
     pub fn rename_guided_file(&self, uuid_str: &str, name: &str) -> Result<()> {
         let name = crate::naming::clean(name)?;
-        self.edit_guided_file(uuid_str, |f| f.name = name.to_string())
+        self.edit_row(uuid_str, |f: &mut GuidedFile| f.name = name.to_string()).map(drop)
     }
 
     /// Toggle the home-screen-pin flag. Unknown uuids and the current
     /// state write nothing.
     pub fn set_guided_file_starred(&self, uuid_str: &str, starred: crate::db::StarredState) -> Result<()> {
-        self.edit_guided_file(uuid_str, |f| f.is_starred = starred.is_starred())
+        self.edit_row(uuid_str, |f: &mut GuidedFile| f.is_starred = starred.is_starred()).map(drop)
     }
 
     /// See `delete_synced_row`.
     pub fn delete_guided_file(&self, uuid_str: &str) -> Result<()> {
-        self.delete_synced_row("guided_files", uuid_str, EventKind::GuidedFileDelete).map(drop)
+        self.delete::<GuidedFile>(uuid_str)
     }
 
     /// Recompute the `guided_files` row for `file_uuid` from the events
@@ -235,29 +208,27 @@ impl Database {
             self.delete_row("guided_files", file_uuid)?;
             return Ok(None);
         };
-        {
-            let name = v["name"].as_str().unwrap_or_default();
-            let file_path = v["file_path"].as_str().unwrap_or_default();
-            let duration_secs = super::events::peer_u32(&v["duration_secs"]);
-            let is_starred = v["is_starred"].as_bool().unwrap_or(false);
-            let created_iso = v["created_iso"].as_str().unwrap_or_default();
-            let updated_iso = v["updated_iso"].as_str().unwrap_or(created_iso);
-            let upsert_sql = "INSERT INTO guided_files
-                    (uuid, name, file_path, duration_secs, is_starred, created_iso, updated_iso)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(uuid) DO UPDATE SET
-                    name          = excluded.name,
-                    file_path     = excluded.file_path,
-                    duration_secs = excluded.duration_secs,
-                    is_starred    = excluded.is_starred,
-                    created_iso   = excluded.created_iso,
-                    updated_iso   = excluded.updated_iso";
-            self.claim_name("guided_files", file_uuid, name, |name| self.conn.execute(upsert_sql, params![
-                file_uuid, name, file_path, duration_secs,
-                i64::from(is_starred), created_iso, updated_iso,
-            ]))
-            .map(Some)
-        }
+        let name = v["name"].as_str().unwrap_or_default();
+        let file_path = v["file_path"].as_str().unwrap_or_default();
+        let duration_secs = super::events::peer_u32(&v["duration_secs"]);
+        let is_starred = v["is_starred"].as_bool().unwrap_or(false);
+        let created_iso = v["created_iso"].as_str().unwrap_or_default();
+        let updated_iso = v["updated_iso"].as_str().unwrap_or(created_iso);
+        let upsert_sql = "INSERT INTO guided_files
+                (uuid, name, file_path, duration_secs, is_starred, created_iso, updated_iso)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(uuid) DO UPDATE SET
+                name          = excluded.name,
+                file_path     = excluded.file_path,
+                duration_secs = excluded.duration_secs,
+                is_starred    = excluded.is_starred,
+                created_iso   = excluded.created_iso,
+                updated_iso   = excluded.updated_iso";
+        self.claim_name("guided_files", file_uuid, name, |name| self.conn.execute(upsert_sql, params![
+            file_uuid, name, file_path, duration_secs,
+            i64::from(is_starred), created_iso, updated_iso,
+        ]))
+        .map(Some)
     }
 }
 

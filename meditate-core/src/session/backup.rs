@@ -182,7 +182,7 @@ mod tests {
         unlock(&sync);
         // Save stores it (and clears the backup) before the retry.
         let saved = crate::db::Session::started("2026-12-06T08:00:00".into(), 60, None, None, SessionMode::Timer, None, None);
-        app.insert_session_clearing_snapshot(&saved).unwrap();
+        app.insert_session_counting_local_play(&saved, None).unwrap();
         assert!(!backup.retry(&app, T0 + RETRY_AFTER).unwrap());
         assert!(!backup.pending());
         assert_eq!(app.get_session_in_progress().unwrap(), None, "not brought back");
@@ -205,7 +205,7 @@ mod tests {
         assert!(backup.write(&app, snapshot("2026-12-06T08:00:00", 600), true, T0).is_err());
         unlock(&sync);
         let saved = crate::db::Session::started("2026-12-06T08:00:00".into(), 600, None, None, SessionMode::Timer, None, None);
-        let (_, saved) = app.insert_session_clearing_snapshot(&saved).unwrap();
+        let (_, saved) = app.insert_session_counting_local_play(&saved, None).unwrap();
         backup.session_saved();
         app.undo_session_save(saved.uuid.as_str(), None).unwrap();
         assert!(!backup.due(T0 + RETRY_AFTER));

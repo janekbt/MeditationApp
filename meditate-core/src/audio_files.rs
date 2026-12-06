@@ -77,9 +77,9 @@ pub fn remove_orphan_files(
     guided_dir: &Path,
 ) -> crate::db::Result<usize> {
     let sounds: std::collections::HashSet<String> =
-        db.list_bell_sounds()?.into_iter().map(|s| s.uuid.0).collect();
+        db.list_bell_sounds()?.into_iter().map(|s| s.uuid.into_string()).collect();
     let guided: std::collections::HashSet<String> =
-        crate::db::list_guided_files_from_db(db)?.into_iter().map(|g| g.uuid.0).collect();
+        crate::db::list_guided_files_from_db(db)?.into_iter().map(|g| g.uuid.into_string()).collect();
     Ok(remove_unowned(sounds_dir, &sounds) + remove_unowned(guided_dir, &guided))
 }
 

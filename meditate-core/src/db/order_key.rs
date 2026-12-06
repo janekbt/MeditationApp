@@ -41,6 +41,14 @@ pub(crate) fn key_between(before: Option<&str>, after: Option<&str>, uuid: &str)
     (before.map_or(true, |lo| lo < key.as_str()) && after.map_or(true, |hi| key.as_str() < hi)).then_some(key)
 }
 
+/// Move `list[from]` to `to` and return its new key, between the keys
+/// (`key`) of its new neighbours; None when they leave no room.
+pub(crate) fn move_and_key<T>(list: &mut Vec<T>, from: usize, to: usize, key: impl Fn(&T) -> &str, tail: &str) -> Option<String> {
+    let moved = list.remove(from);
+    list.insert(to, moved);
+    key_between(to.checked_sub(1).map(|i| key(&list[i])), list.get(to + 1).map(&key), tail)
+}
+
 /// `n` fresh keys from now, 1 ms apart, in order: the fallback when a
 /// list has no room left between neighbours.
 pub(crate) fn fresh_keys(n: usize) -> Vec<String> {

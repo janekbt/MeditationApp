@@ -432,7 +432,7 @@ fn rebuild_chooser_rows(
             &file, app, changed.clone(),
             preview.clone(),
         );
-        crate::presets::add_reordering(&row, file.uuid.0.clone(), index, move_to.clone());
+        crate::presets::add_reordering(&row, file.uuid.to_string(), index, move_to.clone());
         group.add(&row);
         rows.borrow_mut().push(row);
     }
@@ -530,7 +530,7 @@ fn build_guided_file_row(
         .valign(gtk::Align::Center)
         .build();
     let app_for_star = app.clone();
-    let uuid_for_star = file.uuid.0.clone();
+    let uuid_for_star = file.uuid.to_string();
     let new_starred = meditate_core::db::StarredState::from_flag(!file.is_starred);
     let changed_for_star = changed.clone();
     star_btn.connect_clicked(move |btn| {
@@ -543,7 +543,7 @@ fn build_guided_file_row(
     row.add_prefix(&star_btn);
 
     let playing = file.clone();
-    add_preview_button(&row, &file.uuid.0, gettext("Preview"), &preview, move || {
+    add_preview_button(&row, file.uuid.as_str(), gettext("Preview"), &preview, move || {
         RevertWhen::NotPlaying(crate::sound::play_guided_preview(&playing))
     });
 
@@ -556,7 +556,7 @@ fn build_guided_file_row(
         .build();
     {
         let app = app.clone();
-        let uuid = file.uuid.0.clone();
+        let uuid = file.uuid.to_string();
         let current_name = file.name.clone();
         let changed = changed.clone();
         rename_btn.connect_clicked(move |btn| {
@@ -582,7 +582,7 @@ fn build_guided_file_row(
         .build();
     {
         let app = app.clone();
-        let uuid = file.uuid.0.clone();
+        let uuid = file.uuid.to_string();
         let display_name = file.name.clone();
         let changed = changed.clone();
         let preview = preview.clone();

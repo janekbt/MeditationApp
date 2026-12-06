@@ -151,13 +151,12 @@ With #504:
 - Scenario: the mode's default label was deleted (not merged; a merge now carries such presets along), the user picks "Walking" and applies a preset saved with the label on and none picked: "Walking" stays, and the preset never shows as active. As before K3.
 - Fix: let a label delete do what `merge_labels` does for these presets (pin them, or switch their label off), or store presets with a real label uuid (Related: REFACTORING #504).
 
-With #501:
+With #501 (done in core-one-write-path, 2026-12-06, except this):
 
-#### #499 Unchanged writes still wait for the write lock
-- Where: `set_setting`, `edit_bell`, `edit_preset`, `edit_guided_file`, `update_label`, `update_session` open `tx()` (BEGIN IMMEDIATE) before seeing that nothing changes.
-- Scenario: a Setup refresh writes stored values back while a sync holds the lock: the refresh waits out busy_timeout and can say "Save failed" for a write that changes nothing. K3 fixed it for the Box Breath phase edit, the seeds and crash recovery.
-- Fix: one "read first, lock only for a change" helper in core for all of them (Related: REFACTORING #501).
-- Also check: `Database::open` stamps `PRAGMA user_version` at every open; if that takes the write lock, an open during a sync write still waits (from K3's review; on 2026-11-11 the code shows `init` stamps it at every open with no check, `db/mod.rs:381`, and a header write needs the write lock).
+#### #499 Applying a preset whose values are all stored still waits for the write lock
+- Where: `preset_config::apply` opens `tx()` (BEGIN IMMEDIATE) before its many reads and writes; every other unchanged write looks first without the lock (`Database::write_if`).
+- Scenario: the user taps the preset that is already applied while a sync holds the lock: the tap waits out busy_timeout and can say "Save failed".
+- Fix: a "would anything change" look for the whole apply (its settings, slots, phases and bell switches), or an optimistic write that takes the lock only at its first real write.
 
 With #299: the daily goal is never capped at 1440 on write or read (`goal.rs:38-48`; `DAILY_GOAL_MAX` is unused there). From the sweep, not checked to the end.
 

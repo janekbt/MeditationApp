@@ -208,7 +208,7 @@ fn build_preset_row(
                 let rows = rows.borrow();
                 if let Some(row) = rows.get(to).or(rows.last()) { row.grab_focus(); }
             });
-            add_reordering(&row, preset.uuid.0.clone(), index, move_to);
+            add_reordering(&row, preset.uuid.to_string(), index, move_to);
             add_rename_button(&row, preset, app, rebuilder.clone());
             add_delete_button(&row, preset, app, rebuilder);
         }
@@ -228,7 +228,7 @@ fn build_preset_row(
                     &preset.name.clone(),
                     Box::new(move || {
                         let json = snapshot.to_json();
-                        let written = app.with_db(|db| db.update_preset_config(&preset.uuid.0, &json));
+                        let written = app.with_db(|db| db.update_preset_config(preset.uuid.as_str(), &json));
                         // Failed: stay on the page, so Override can be pressed again.
                         if !write_ok(&row_for_failure, "preset.override", written, Failed::Save) {
                             return;
@@ -244,7 +244,7 @@ fn build_preset_row(
                             let (app, preset, window_undo) = (app.clone(), preset.clone(), window.clone());
                             let toast = crate::db::undo_toast(title, move || {
                                 let written = app.with_db(|db| {
-                                    db.update_preset_config(&preset.uuid.0, &preset.config_json)
+                                    db.update_preset_config(preset.uuid.as_str(), &preset.config_json)
                                 });
                                 write_ok(&window_undo, "preset.override.undo", written, Failed::Save);
                             }, || {});
@@ -340,7 +340,7 @@ fn build_star_button(
         .tooltip_text(tooltip)
         .build();
     let app = app.clone();
-    let preset_uuid = preset.uuid.0.clone();
+    let preset_uuid = preset.uuid.to_string();
     let new_starred = meditate_core::db::StarredState::from_flag(!preset.is_starred);
     btn.connect_clicked(move |btn| {
         let written = app.with_db(|db| db.update_preset_starred(&preset_uuid, new_starred));
@@ -363,7 +363,7 @@ fn add_rename_button(
         .valign(gtk::Align::Center)
         .build();
     let app = app.clone();
-    let preset_uuid = preset.uuid.0.clone();
+    let preset_uuid = preset.uuid.to_string();
     let preset_name = preset.name.clone();
     rename_btn.connect_clicked(move |btn| {
         present_rename_preset_dialog(

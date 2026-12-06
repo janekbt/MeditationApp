@@ -93,7 +93,7 @@ fn wipe_then_replay_reconstructs_every_cache_row_from_the_event_log() {
         .find(|s| s.name == "Snapshot-Bell")
         .unwrap()
         .uuid
-        .0;
+        .into_string();
     db.insert_interval_bell(&meditate_core::db::IntervalBell { kind: IntervalBellKind::Interval, time: meditate_core::bells::BellTime::new(3, meditate_core::bells::TimeUnit::Min), jitter: meditate_core::bells::BellTime::new(27, meditate_core::bells::TimeUnit::Sec), sound_uuid: meditate_core::db::BellSoundUuid::new(&bell_sound_uuid), vibration_pattern_uuid: meditate_core::db::VibrationPatternUuid::new(&pattern_uuid), ..meditate_core::db::IntervalBell::new_default() })
     .expect("interval bell");
     db.insert_preset_with_uuid(
@@ -233,7 +233,7 @@ fn preset_config_round_trips_through_db_and_drives_a_session() {
     let stored = list_presets_for_mode_from_db(&db, SessionMode::Timer)
         .unwrap()
         .into_iter()
-        .find(|p| p.uuid.0 == preset_uuid)
+        .find(|p| p.uuid == preset_uuid)
         .expect("preset stored");
     assert!(stored.is_starred);
     let restored = PresetConfig::from_json(&stored.config_json)
@@ -415,7 +415,7 @@ fn every_entity_table_survives_a_database_close_reopen_cycle() {
         .find(|l| l.id == label_rowid)
         .unwrap()
         .uuid
-        .0;
+        .into_string();
 
     let session_rowid = db
         .insert_session(&Session {
@@ -476,7 +476,7 @@ fn every_entity_table_survives_a_database_close_reopen_cycle() {
         .find(|s| s.name == "Persistent Chime")
         .unwrap()
         .uuid
-        .0;
+        .into_string();
 
     db.insert_interval_bell(&meditate_core::db::IntervalBell { kind: IntervalBellKind::Interval, time: meditate_core::bells::BellTime::new(4, meditate_core::bells::TimeUnit::Min), jitter: meditate_core::bells::BellTime::new(60, meditate_core::bells::TimeUnit::Sec), sound_uuid: meditate_core::db::BellSoundUuid::new(&bell_sound_uuid), vibration_pattern_uuid: meditate_core::db::VibrationPatternUuid::new(&pattern_uuid), signal_mode: SignalMode::Both, ..meditate_core::db::IntervalBell::new_default() })
     .expect("interval bell");
@@ -498,7 +498,7 @@ fn every_entity_table_survives_a_database_close_reopen_cycle() {
         .find(|l| l.id == label_rowid)
         .expect("label survived reopen");
     assert_eq!(label.name, "Persistent");
-    assert_eq!(label.uuid.0, label_uuid);
+    assert_eq!(label.uuid, label_uuid);
 
     let sessions = list_sessions_from_db(&reopened).unwrap();
     let (_, session) = sessions
@@ -512,7 +512,7 @@ fn every_entity_table_survives_a_database_close_reopen_cycle() {
     let preset = list_presets_for_mode_from_db(&reopened, SessionMode::Timer)
         .unwrap()
         .into_iter()
-        .find(|p| p.uuid.0 == preset_uuid)
+        .find(|p| p.uuid == preset_uuid)
         .expect("preset survived");
     assert_eq!(preset.name, "Persistent Preset");
     assert!(preset.is_starred);
@@ -520,14 +520,14 @@ fn every_entity_table_survives_a_database_close_reopen_cycle() {
     let guided = meditate_core::db::list_guided_files_from_db(&reopened)
         .unwrap()
         .into_iter()
-        .find(|g| g.uuid.0 == guided_uuid)
+        .find(|g| g.uuid == guided_uuid)
         .expect("guided file survived");
     assert_eq!(guided.name, "Persistent Guided");
 
     let pattern = meditate_core::db::list_vibration_patterns_from_db(&reopened)
         .unwrap()
         .into_iter()
-        .find(|p| p.uuid.0 == pattern_uuid)
+        .find(|p| p.uuid == pattern_uuid)
         .expect("vibration pattern survived");
     assert_eq!(pattern.name, "Persistent Pulse");
 

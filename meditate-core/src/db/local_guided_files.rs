@@ -135,7 +135,7 @@ pub fn walk_folder(root: &std::path::Path) -> std::io::Result<FolderScan> {
             };
             if kind.is_dir() {
                 pending.push((entry.path(), format!("{rel_path}/")));
-            } else {
+            } else if is_guided_audio(&rel_path) {
                 let meta = match std::fs::metadata(entry.path()) {
                     Ok(meta) => meta,
                     // A link to a deleted file: gone.
@@ -310,7 +310,6 @@ pub fn list_local_files_from_db(db: &Database, root: &str) -> Result<Vec<LocalGu
 mod tests {
     use super::*;
     use crate::db::test_helpers::release_v26_10_1_database;
-
 
     #[test]
     fn a_database_from_the_last_release_gains_the_local_folder_table() {

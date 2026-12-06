@@ -31,7 +31,7 @@ macro_rules! entity_uuid {
         #[doc = $doc]
         #[derive(Debug, Clone, Default, Hash, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
         #[serde(transparent)]
-        pub struct $name(pub String);
+        pub struct $name(String);
 
         impl $name {
             /// Construct from anything `Into<String>`. Accepts both
@@ -46,6 +46,10 @@ macro_rules! entity_uuid {
             /// to import the trait.
             pub fn as_str(&self) -> &str {
                 &self.0
+            }
+
+            pub fn into_string(self) -> String {
+                self.0
             }
 
             /// `true` iff the wrapped string is empty. Used as the
@@ -69,14 +73,9 @@ macro_rules! entity_uuid {
             fn as_ref(&self) -> &str { &self.0 }
         }
 
-        // Cross-type comparison so call sites that pre-date the
-        // newtype migration (`assert_eq!(label.uuid, "abc-123")`,
-        // `if row.uuid == some_string`, JSON-payload comparisons)
-        // continue to work without rewriting hundreds of tests.
-        // The type-safety guarantee is at the struct field level
-        // (you can't put a BellSoundUuid in a Label's uuid slot);
-        // letting str/String values compare equal to the wrapped
-        // string doesn't weaken that.
+        // A uuid compares with the text it holds: payloads, settings
+        // and the apps' widgets carry uuids as plain strings. The type
+        // safety is in the fields (no BellSoundUuid in a Label's slot).
         impl PartialEq<str> for $name {
             fn eq(&self, other: &str) -> bool { self.0 == other }
         }

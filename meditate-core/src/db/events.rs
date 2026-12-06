@@ -1484,7 +1484,6 @@ mod tests {
         assert!(db.pending_events().unwrap().is_empty());
     }
 
-
     #[test]
     fn append_event_persists_across_database_reopens() {
         let dir = tempfile::tempdir().unwrap();
@@ -1499,7 +1498,6 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(&rows[0].1, &event);
     }
-
 
     // ── B1.0: events carry target_id for fast lookup ─────────────────────────
     //

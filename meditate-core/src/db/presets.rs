@@ -5,7 +5,7 @@
 use rusqlite::params;
 
 use super::events::EventKind;
-use super::order_key::key_between;
+use super::synced_row::SyncedRow;
 use super::{
     mint_uuid,
     Database, DbError, Result, SessionMode,
@@ -37,25 +37,61 @@ pub struct Preset {
 
 const COLUMNS: &str = "id, uuid, name, mode, is_starred, config_json, created_iso, updated_iso";
 
-fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Preset> {
-    let mode_str: String = row.get(3)?;
-    Ok(Preset {
-        id: row.get(0)?,
-        uuid: row.get(1)?,
-        name: row.get(2)?,
-        mode: SessionMode::from_db_str(&mode_str).expect("presets.mode violates CHECK constraint"),
-        is_starred: row.get::<_, i64>(4)? != 0,
-        config_json: row.get(5)?,
-        created_iso: row.get(6)?,
-        updated_iso: row.get(7)?,
-    })
+impl SyncedRow for Preset {
+    const TABLE: &'static str = "presets";
+    const COLUMNS: &'static str = COLUMNS;
+    const INSERT: EventKind = EventKind::PresetInsert;
+    const UPDATE: EventKind = EventKind::PresetUpdate;
+    const DELETE: EventKind = EventKind::PresetDelete;
+    const DUPLICATE: Option<fn(String) -> DbError> = Some(DbError::DuplicatePreset);
+    fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Self> {
+        let mode_str: String = row.get(3)?;
+        Ok(Preset {
+            id: row.get(0)?,
+            uuid: row.get(1)?,
+            name: row.get(2)?,
+            mode: SessionMode::from_db_str(&mode_str).expect("presets.mode violates CHECK constraint"),
+            is_starred: row.get::<_, i64>(4)? != 0,
+            config_json: row.get(5)?,
+            created_iso: row.get(6)?,
+            updated_iso: row.get(7)?,
+        })
+    }
+    fn uuid(&self) -> &str {
+        self.uuid.as_str()
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn payload(&self) -> serde_json::Value {
+        serde_json::json!({
+            "uuid": self.uuid,
+            "name": self.name,
+            "mode": self.mode.as_db_str(),
+            "is_starred": self.is_starred,
+            "config_json": self.config_json,
+            "created_iso": self.created_iso,
+            "updated_iso": self.updated_iso,
+        })
+    }
+    fn unchanged(&mut self, stored: &Self) -> bool {
+        // The same settings may come back serialised in another key order.
+        let config = |p: &Preset| serde_json::from_str::<serde_json::Value>(&p.config_json).ok();
+        if config(self).is_some_and(|c| Some(c) == config(stored)) {
+            self.config_json = stored.config_json.clone();
+        }
+        self == stored
+    }
+    fn touch(&mut self) {
+        self.updated_iso = chrono::Utc::now().to_rfc3339();
+    }
 }
 
 /// Every preset, ordered by mode (as text: box_breath before timer)
 /// then created_iso ASC. Stable order: rows don't shuffle when a
 /// star toggles or a config gets overwritten.
 pub fn list_presets_from_db(db: &Database) -> Result<Vec<Preset>> {
-    db.query_rows(&format!("SELECT {COLUMNS} FROM presets ORDER BY mode, created_iso ASC, uuid ASC"), [], from_row)
+    db.query_rows(&format!("SELECT {COLUMNS} FROM presets ORDER BY mode, created_iso ASC, uuid ASC"), [], Preset::from_row)
 }
 /// Presets for one mode, ordered by created_iso ASC. Used by the
 /// chooser pages (Save / Manage), both of which are mode-strict
@@ -66,7 +102,7 @@ pub fn list_presets_for_mode_from_db(db: &Database, mode: SessionMode) -> Result
     db.query_rows(
         &format!("SELECT {COLUMNS} FROM presets WHERE mode = ?1 ORDER BY created_iso ASC, uuid ASC"),
         params![mode.as_db_str()],
-        from_row,
+        Preset::from_row,
     )
 }
 /// Starred presets for one mode, ordered by created_iso ASC.
@@ -77,7 +113,7 @@ pub fn list_starred_presets_for_mode_from_db(db: &Database, mode: SessionMode) -
     db.query_rows(
         &format!("SELECT {COLUMNS} FROM presets WHERE mode = ?1 AND is_starred = 1 ORDER BY created_iso ASC, uuid ASC"),
         params![mode.as_db_str()],
-        from_row,
+        Preset::from_row,
     )
 }
 /// True iff any preset other than `except_uuid` already uses
@@ -86,15 +122,10 @@ pub fn list_starred_presets_for_mode_from_db(db: &Database, mode: SessionMode) -
 /// uuid as `except_uuid` so renaming to its current name (or a
 /// case variant) doesn't false-positive.
 pub fn is_preset_name_taken_from_db(db: &Database, name: &str, except_uuid: &str) -> Result<bool> {
-    let n: i64 = db.conn.query_row(
-        "SELECT COUNT(*) FROM presets WHERE name = ?1 AND uuid != ?2",
-        params![name, except_uuid],
-        |row| row.get(0),
-    )?;
-    Ok(n > 0)
+    super::synced_row::is_name_taken(db, Preset::TABLE, name, except_uuid)
 }
 pub fn find_preset_by_uuid_from_db(db: &Database, uuid_str: &str) -> Result<Option<Preset>> {
-    db.query_one(&format!("SELECT {COLUMNS} FROM presets WHERE uuid = ?1"), params![uuid_str], from_row)
+    db.find(uuid_str)
 }
 impl Database {
     /// Create a preset under a freshly-minted v4 UUID, starred, with
@@ -133,7 +164,7 @@ impl Database {
         config_json: &str,
     ) -> Result<i64> {
         let now_iso = chrono::Utc::now().to_rfc3339();
-        self.insert_preset_at(&Preset {
+        self.insert_row(&Preset {
             id: 0,
             uuid: super::PresetUuid::new(uuid_str),
             name: name.to_string(),
@@ -142,67 +173,15 @@ impl Database {
             config_json: config_json.to_string(),
             created_iso: now_iso.clone(),
             updated_iso: now_iso,
-        })
+        }, true)
     }
 
     /// Undo of a delete: the preset comes back with its uuid and its
     /// creation time, so it takes its old place in the list.
     pub fn restore_preset(&self, preset: &Preset) -> Result<i64> {
-        self.insert_preset_at(preset)
+        self.insert_row(preset, true)
     }
 
-    /// Insert `preset` under its uuid and times (its id is ignored).
-    fn insert_preset_at(&self, preset: &Preset) -> Result<i64> {
-        let uuid_str = preset.uuid.as_str();
-        let tx = self.tx()?;
-        let rowid = self.insert_new_in("presets", uuid_str, || {
-            // Checked first: the rebuild would suffix a taken name instead.
-            if is_preset_name_taken_from_db(self, &preset.name, uuid_str)? {
-                return Err(DbError::DuplicatePreset(preset.name.clone()));
-            }
-            self.write_preset_in(&tx, EventKind::PresetInsert, preset)
-        })?;
-        tx.commit()?;
-        Ok(rowid)
-    }
-
-    /// Record `preset` as `kind` and store it the way a peer stores it.
-    fn write_preset_in(&self, tx: &super::Tx<'_>, kind: EventKind, preset: &Preset) -> Result<()> {
-        let uuid = preset.uuid.as_str();
-        self.emit_and_rebuild_in(tx, kind, uuid, serde_json::json!({
-            "uuid": uuid,
-            "name": preset.name,
-            "mode": preset.mode.as_db_str(),
-            "is_starred": preset.is_starred,
-            "config_json": preset.config_json,
-            "created_iso": preset.created_iso,
-            "updated_iso": preset.updated_iso,
-        }))
-    }
-
-    /// Apply `edit` to the stored preset and write it, unless that
-    /// changes nothing: a fresh event would undo an edit another
-    /// device made in the meantime. Unknown uuids write nothing.
-    pub(super) fn edit_preset(&self, uuid_str: &str, edit: impl FnOnce(&mut Preset)) -> Result<()> {
-        let tx = self.tx()?;
-        let Some(stored) = find_preset_by_uuid_from_db(self, uuid_str)? else { return Ok(()) };
-        let mut preset = stored.clone();
-        edit(&mut preset);
-        // The same settings may come back serialised in another key order.
-        let config = |p: &Preset| serde_json::from_str::<serde_json::Value>(&p.config_json).ok();
-        if config(&preset).is_some_and(|c| Some(c) == config(&stored)) {
-            preset.config_json = stored.config_json.clone();
-        }
-        if preset == stored {
-            return Ok(());
-        }
-        if preset.name != stored.name && is_preset_name_taken_from_db(self, &preset.name, uuid_str)? {
-            return Err(DbError::DuplicatePreset(preset.name));
-        }
-        preset.updated_iso = chrono::Utc::now().to_rfc3339();
-        self.write_preset_in(&tx, EventKind::PresetUpdate, &preset)?;
-        tx.commit()
-    }
 
     /// Rename a preset. Unknown uuids and the current name write
     /// nothing. A name another preset holds (case-insensitive)
@@ -210,19 +189,19 @@ impl Database {
     /// of its own name is a rename.
     pub fn update_preset_name(&self, uuid_str: &str, name: &str) -> Result<()> {
         let name = crate::naming::clean(name)?;
-        self.edit_preset(uuid_str, |p| p.name = name.to_string())
+        self.edit_row(uuid_str, |p: &mut Preset| p.name = name.to_string()).map(drop)
     }
 
     /// Replace the config JSON for a preset (the "Override" path in
     /// Save mode). Unknown uuids and the same settings write nothing.
     pub fn update_preset_config(&self, uuid_str: &str, config_json: &str) -> Result<()> {
-        self.edit_preset(uuid_str, |p| p.config_json = config_json.to_string())
+        self.edit_row(uuid_str, |p: &mut Preset| p.config_json = config_json.to_string()).map(drop)
     }
 
     /// Star or unstar a preset. Unknown uuids and the current state
     /// write nothing.
     pub fn update_preset_starred(&self, uuid_str: &str, starred: crate::db::StarredState) -> Result<()> {
-        self.edit_preset(uuid_str, |p| p.is_starred = starred.is_starred())
+        self.edit_row(uuid_str, |p: &mut Preset| p.is_starred = starred.is_starred()).map(drop)
     }
 
     /// Move a preset to `to` in its mode's list (clamped to the end).
@@ -233,49 +212,57 @@ impl Database {
     /// presets get fresh times 1 ms apart from now.
     /// Unknown uuids and a move onto the same place write nothing.
     pub fn move_preset(&self, uuid_str: &str, to: usize) -> Result<()> {
-        let tx = self.tx()?;
-        let Some(row) = find_preset_by_uuid_from_db(self, uuid_str)? else { return Ok(()); };
-        let mut list = list_presets_for_mode_from_db(self, row.mode)?;
-        let from = list.iter().position(|p| p.uuid == row.uuid).expect("a preset is listed under its mode");
-        let to = to.min(list.len() - 1);
-        if from == to { return Ok(()); }
-        let moved = list.remove(from);
-        list.insert(to, moved);
-        let mut times: Vec<String> = list.iter().map(|p| p.created_iso.clone()).collect();
-        match key_between(to.checked_sub(1).map(|i| times[i].as_str()), times.get(to + 1).map(String::as_str), uuid_str) {
-            Some(key) => times[to] = key,
-            None => times = super::order_key::fresh_keys(list.len()),
-        }
-        for (p, created_iso) in list.iter().zip(times) {
-            self.edit_preset(p.uuid.as_str(), |p| p.created_iso = created_iso)?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.move_preset_in(uuid_str, |_, _| Some(to))
     }
 
     /// Move a starred preset to place `to` among its mode's starred
     /// presets (the Setup list): the same move as `move_preset`.
     /// Unknown uuids write nothing.
     pub fn move_starred_preset(&self, uuid_str: &str, to: usize) -> Result<()> {
-        let Some(row) = find_preset_by_uuid_from_db(self, uuid_str)? else { return Ok(()); };
-        let mut others = list_presets_for_mode_from_db(self, row.mode)?;
-        let from = others.iter().filter(|p| p.is_starred).position(|p| p.uuid == row.uuid);
-        let to = to.min(others.iter().filter(|p| p.is_starred).count().saturating_sub(1));
-        if from == Some(to) { return Ok(()); }
-        others.retain(|p| p.uuid != row.uuid);
-        let starred: Vec<usize> = (0..others.len()).filter(|&i| others[i].is_starred).collect();
-        // Before the starred preset now at `to`, else right after the last one.
-        let place = match (starred.get(to), starred.last()) {
-            (Some(&i), _) => i,
-            (None, Some(&last)) => last + 1,
-            (None, None) => 0,
+        self.move_preset_in(uuid_str, |list, from| {
+            let starred: Vec<usize> = (0..list.len()).filter(|&i| list[i].is_starred).collect();
+            let to = to.min(starred.len().saturating_sub(1));
+            if starred.get(to) == Some(&from) { return None; }
+            // The starred places in the list without the moved preset.
+            let others: Vec<usize> = starred.into_iter().filter(|&i| i != from).map(|i| if i > from { i - 1 } else { i }).collect();
+            // Before the starred preset now at `to`, else right after the last one.
+            Some(match (others.get(to), others.last()) {
+                (Some(&i), _) => i,
+                (None, Some(&last)) => last + 1,
+                (None, None) => 0,
+            })
+        })
+    }
+
+    /// Move preset `uuid_str` within its mode's list to the place
+    /// `place(list, from)` names (in the list without it, clamped).
+    fn move_preset_in(&self, uuid_str: &str, place: impl Fn(&[Preset], usize) -> Option<usize>) -> Result<()> {
+        // A drop on the same place: a read, no lock.
+        let change = || {
+            let Some(row) = find_preset_by_uuid_from_db(self, uuid_str)? else { return Ok(None) };
+            let list = list_presets_for_mode_from_db(self, row.mode)?;
+            let from = list.iter().position(|p| p.uuid == row.uuid).expect("a preset is listed under its mode");
+            Ok(place(&list, from).map(|to| to.min(list.len() - 1)).filter(|&to| to != from).map(|to| (list, from, to)))
         };
-        self.move_preset(uuid_str, place)
+        self.write_if(change, |_, (mut list, from, to)| {
+            match super::order_key::move_and_key(&mut list, from, to, |p| &p.created_iso, uuid_str) {
+                Some(key) => {
+                    self.edit_row(uuid_str, |p: &mut Preset| p.created_iso = key.clone())?;
+                }
+                None => {
+                    for (p, key) in list.iter().zip(super::order_key::fresh_keys(list.len())) {
+                        self.edit_row(p.uuid.as_str(), |p: &mut Preset| p.created_iso = key.clone())?;
+                    }
+                }
+            }
+            Ok(())
+        })
+        .map(drop)
     }
 
     /// See `delete_synced_row`.
     pub fn delete_preset(&self, uuid_str: &str) -> Result<()> {
-        self.delete_synced_row("presets", uuid_str, EventKind::PresetDelete).map(drop)
+        self.delete::<Preset>(uuid_str)
     }
 
     /// Recompute the `presets` row for `preset_uuid` from the events
@@ -293,29 +280,27 @@ impl Database {
             self.delete_row("presets", preset_uuid)?;
             return Ok(None);
         };
-        {
-            let name = v["name"].as_str().unwrap_or_default();
-            let mode = v["mode"].as_str().unwrap_or("timer");
-            let is_starred = v["is_starred"].as_bool().unwrap_or(false);
-            let config_json = v["config_json"].as_str().unwrap_or("{}");
-            let created_iso = v["created_iso"].as_str().unwrap_or_default();
-            let updated_iso = v["updated_iso"].as_str().unwrap_or_default();
-            let upsert_sql = "INSERT INTO presets
-                    (uuid, name, mode, is_starred, config_json, created_iso, updated_iso)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(uuid) DO UPDATE SET
-                    name        = excluded.name,
-                    mode        = excluded.mode,
-                    is_starred  = excluded.is_starred,
-                    config_json = excluded.config_json,
-                    created_iso = excluded.created_iso,
-                    updated_iso = excluded.updated_iso";
-            self.claim_name("presets", preset_uuid, name, |name| self.conn.execute(upsert_sql, params![
-                preset_uuid, name, mode, i64::from(is_starred),
-                config_json, created_iso, updated_iso,
-            ]))
-            .map(Some)
-        }
+        let name = v["name"].as_str().unwrap_or_default();
+        let mode = v["mode"].as_str().unwrap_or("timer");
+        let is_starred = v["is_starred"].as_bool().unwrap_or(false);
+        let config_json = v["config_json"].as_str().unwrap_or("{}");
+        let created_iso = v["created_iso"].as_str().unwrap_or_default();
+        let updated_iso = v["updated_iso"].as_str().unwrap_or_default();
+        let upsert_sql = "INSERT INTO presets
+                (uuid, name, mode, is_starred, config_json, created_iso, updated_iso)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(uuid) DO UPDATE SET
+                name        = excluded.name,
+                mode        = excluded.mode,
+                is_starred  = excluded.is_starred,
+                config_json = excluded.config_json,
+                created_iso = excluded.created_iso,
+                updated_iso = excluded.updated_iso";
+        self.claim_name("presets", preset_uuid, name, |name| self.conn.execute(upsert_sql, params![
+            preset_uuid, name, mode, i64::from(is_starred),
+            config_json, created_iso, updated_iso,
+        ]))
+        .map(Some)
     }
 }
 
@@ -871,7 +856,7 @@ mod tests {
     }
 
     fn uuid_of(db: &Database, name: &str) -> String {
-        list_presets_from_db(db).unwrap().into_iter().find(|p| p.name == name).unwrap().uuid.0
+        list_presets_from_db(db).unwrap().into_iter().find(|p| p.name == name).unwrap().uuid.into_string()
     }
 
     fn timer_presets(db: &Database, names: &[&str]) {

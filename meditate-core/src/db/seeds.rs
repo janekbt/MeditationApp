@@ -48,20 +48,22 @@ impl Database {
     /// pointless overwrite.
     pub fn seed_box_breath_phases(&self) -> Result<()> {
         // Seeded: a read, so a sync write elsewhere doesn't hold up the open.
-        let have: i64 = self.conn.query_row("SELECT COUNT(*) FROM box_breath_phases", [], |r| r.get(0))?;
-        if have as usize == Phase::all().len() {
-            return Ok(());
-        }
-        let tx = self.tx()?;
+        let missing = || {
+            let have: i64 = self.conn.query_row("SELECT COUNT(*) FROM box_breath_phases", [], |r| r.get(0))?;
+            Ok((have as usize != Phase::all().len()).then_some(()))
+        };
         let mut new_rows = 0;
-        for phase in Phase::all() {
-            new_rows += self.conn.execute(
-                "INSERT OR IGNORE INTO box_breath_phases (phase) VALUES (?1)",
-                params![phase.as_db_str()],
-            )?;
-        }
-        tx.commit()?;
-        if new_rows > 0 {
+        self.write_if(missing, |_, ()| {
+            for phase in Phase::all() {
+                new_rows += self.conn.execute(
+                    "INSERT OR IGNORE INTO box_breath_phases (phase) VALUES (?1)",
+                    params![phase.as_db_str()],
+                )?;
+            }
+            Ok(())
+        })?;
+        // Inside an open write the rows land with it, or not at all.
+        if new_rows > 0 && self.outermost() {
             crate::diag::log("seed.box_breath_phases", &format!("rows={new_rows}"));
         }
         Ok(())
@@ -127,20 +129,17 @@ impl Database {
     /// it done, so a seeded row the user deleted never comes back. The
     /// rows and the marker land together.
     fn seed_once(&self, key: &str, tag: &str, seed: impl FnOnce() -> Result<usize>) -> Result<()> {
-        // Done: a read, so a sync write elsewhere doesn't hold up the
-        // open. Checked again inside the write, which another
-        // connection may have beaten.
-        if self.get_setting(key, "0")? == "1" {
-            return Ok(());
+        // Done: a read, so a sync write elsewhere doesn't hold up the open.
+        let undone = || Ok((self.get_setting(key, "0")? != "1").then_some(()));
+        let mut rows = 0;
+        if self.write_if(undone, |_, ()| {
+            rows = seed()?;
+            self.set_setting(key, "1")
+        })? && self.outermost()
+        {
+            // Inside an open write the rows land with it, or not at all.
+            crate::diag::log(tag, &format!("rows={rows}"));
         }
-        let tx = self.tx()?;
-        if self.get_setting(key, "0")? == "1" {
-            return Ok(());
-        }
-        let rows = seed()?;
-        self.set_setting(key, "1")?;
-        tx.commit()?;
-        crate::diag::log(tag, &format!("rows={rows}"));
         Ok(())
     }
 

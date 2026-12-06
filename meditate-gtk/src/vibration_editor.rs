@@ -71,7 +71,7 @@ impl Editor {
             // A bundled pattern is changed through a copy: a new
             // pattern with its shape.
             Some(p) if p.is_bundled => (None, gettext("{name} copy").replace("{name}", &p.name), open(&p), p.chart_kind),
-            Some(p) => (Some(p.uuid.0.clone()), p.name.clone(), open(&p), p.chart_kind),
+            Some(p) => (Some(p.uuid.to_string()), p.name.clone(), open(&p), p.chart_kind),
             None => (None, String::new(), editor_start_new(), ChartKind::Bar),
         };
         let editor = Rc::new(Self {

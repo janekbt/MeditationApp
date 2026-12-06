@@ -211,7 +211,7 @@ fn build_sound_row(
 
     let playing = sound.clone();
     let volume = selection.volume;
-    add_preview_button(&row, &sound.uuid.0, gettext("Preview sound"), &selection.preview, move || {
+    add_preview_button(&row, sound.uuid.as_str(), gettext("Preview sound"), &selection.preview, move || {
         RevertWhen::NotPlaying(crate::sound::play_preview(&playing, volume))
     });
     add_rename_button(&row, sound, app, rebuilder.clone());
@@ -222,7 +222,7 @@ fn build_sound_row(
         add_delete_button(&row, sound, app, rebuilder, &selection.preview);
     }
 
-    let uuid = sound.uuid.0.clone();
+    let uuid = sound.uuid.to_string();
     let on_selected = selection.on_selected.clone();
     let nav_view = selection.nav_view.clone();
     row.connect_activated(move |_| {
@@ -245,7 +245,7 @@ fn add_rename_button(
         .valign(gtk::Align::Center)
         .build();
     let app = app.clone();
-    let uuid = sound.uuid.0.clone();
+    let uuid = sound.uuid.to_string();
     let name = sound.name.clone();
     rename_btn.connect_clicked(move |btn| {
         present_rename_dialog(btn, &app, &uuid, &name, rebuilder.clone());
@@ -267,7 +267,7 @@ fn add_delete_button(
         .valign(gtk::Align::Center)
         .build();
     let app = app.clone();
-    let uuid = sound.uuid.0.clone();
+    let uuid = sound.uuid.to_string();
     let preview = preview.clone();
     delete_btn.connect_clicked(move |btn| {
         present_delete_dialog(btn, &app, &uuid, rebuilder.clone(), preview.clone());
@@ -784,7 +784,7 @@ mod tests {
             }
             let (app_for_stop, uuid_for_stop) = (app.clone(), uuid.clone());
             let (preview, stops) = crate::gtk_test::recording_preview(move || {
-                app_for_stop.with_db(|db| db.list_bell_sounds().unwrap()).unwrap().iter().any(|s| s.uuid.0 == uuid_for_stop)
+                app_for_stop.with_db(|db| db.list_bell_sounds().unwrap()).unwrap().iter().any(|s| s.uuid == uuid_for_stop)
             });
             let playing = start_preview(&preview, &uuid);
             for doomed in [&other, &uuid] {

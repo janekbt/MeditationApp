@@ -756,7 +756,7 @@ impl TimerView {
                 if !setting_saved(key.expander(this.imp()), "bell_volume.write", app.with_db(|db| edit_slot_bell(db, slot, &SlotEdit { volume: Some(volume), ..Default::default() }))) {
                     return None;
                 }
-                Some(setup_slot_bell(&app, slot).cue.sound_uuid.0)
+                Some(setup_slot_bell(&app, slot).cue.sound_uuid.into_string())
             };
             installed.push((key, crate::volume_row::VolumeRow::install(row, target, save)));
         }
@@ -858,11 +858,11 @@ impl TimerView {
             view.imp().refresh_bell(key);
         };
         match what {
-            Choose::Sound => window.push_sound_chooser(&app, slot.category(), Some(cue.sound_uuid.0), cue.volume, move |uuid| {
+            Choose::Sound => window.push_sound_chooser(&app, slot.category(), Some(cue.sound_uuid.into_string()), cue.volume, move |uuid| {
                 // The row as stored now: a volume dragged since stays (#325).
                 picked(SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() });
             }),
-            Choose::Pattern => window.push_vibrations_chooser(&app, Some(cue.vibration_pattern_uuid.0), move |uuid| {
+            Choose::Pattern => window.push_vibrations_chooser(&app, Some(cue.vibration_pattern_uuid.into_string()), move |uuid| {
                 picked(SlotEdit { pattern_uuid: Some(uuid.as_str().into()), ..Default::default() });
             }),
         }
@@ -1962,7 +1962,7 @@ impl TimerView {
                 .subtitle(preset_subtitle(&p, &label_names))
                 .activatable(true)
                 .build();
-            if active.contains(&p.uuid.0) {
+            if active.contains(p.uuid.as_str()) {
                 // Setup matches this preset: the choosers' check plus
                 // the accent title.
                 let check = gtk::Image::from_icon_name("object-select-symbolic");
@@ -1971,16 +1971,16 @@ impl TimerView {
                 row.add_css_class("accent");
                 row.update_state(&[gtk::accessible::State::Selected(Some(true))]);
             }
-            let uuid = p.uuid.0.clone();
+            let uuid = p.uuid.to_string();
             row.connect_activated(clone!(
                 #[weak(rename_to = this)] obj,
                 #[strong] uuid,
                 move |_| this.imp().on_preset_row_activated(&uuid),
             ));
-            crate::presets::add_reordering(&row, p.uuid.0.clone(), index, move_to.clone());
-            row.set_widget_name(&p.uuid.0);
+            crate::presets::add_reordering(&row, p.uuid.to_string(), index, move_to.clone());
+            row.set_widget_name(p.uuid.as_str());
             self.presets_group.add(&row);
-            tracked.push((row, p.uuid.0));
+            tracked.push((row, p.uuid.into_string()));
         }
         refocus_row(focused.as_deref(), tracked.iter().map(|(row, _)| row));
         *self.starred_preset_rows.borrow_mut() = tracked;

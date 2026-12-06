@@ -206,7 +206,7 @@ fn build_pattern_row(
     let (play_slot, app_for_play, playing) = (selection.play_slot.clone(), app.clone(), pattern.clone());
     add_preview_button(
         &row,
-        &pattern.uuid.0,
+        pattern.uuid.as_str(),
         gettext("Preview pattern"),
         &selection.preview,
         move || {
@@ -232,7 +232,7 @@ fn build_pattern_row(
         add_delete_button(&row, pattern, app, rebuilder, selection);
     }
 
-    let uuid = pattern.uuid.0.clone();
+    let uuid = pattern.uuid.to_string();
     let on_selected = selection.on_selected.clone();
     let nav_view = selection.nav_view.clone();
     row.connect_activated(move |_| {
@@ -301,7 +301,7 @@ fn add_delete_button(
         .valign(gtk::Align::Center)
         .build();
     let app = app.clone();
-    let uuid = pattern.uuid.0.clone();
+    let uuid = pattern.uuid.to_string();
     let preview = selection.preview.clone();
     delete_btn.connect_clicked(move |btn| {
         let Some(toast_overlay) = crate::db::page_overlay(btn) else { return };

@@ -1076,7 +1076,7 @@ fn guided_file_item(
     f: meditate_core::db::GuidedFile,
 ) -> GuidedFileItem {
     GuidedFileItem {
-        uuid: f.uuid.0.into(),
+        uuid: f.uuid.into_string().into(),
         name: f.name.into(),
         subtitle: meditate_core::format::format_duration_brief(
             f.duration_secs,
@@ -3226,7 +3226,7 @@ fn open_bell_chooser(ui: &MainWindow, target: ChooserTarget) {
 /// Open the pattern chooser for `target`, its pattern ticked.
 fn open_pattern_chooser(ui: &MainWindow, target: ChooserTarget, at: &Cell<ChooserTarget>) {
     let uuid = match target {
-        ChooserTarget::Bell(slot) => setup_slot_bell(slot).cue.vibration_pattern_uuid.0,
+        ChooserTarget::Bell(slot) => setup_slot_bell(slot).cue.vibration_pattern_uuid.into_string(),
         ChooserTarget::IntervalEditor => ui.get_ie_pattern_uuid().to_string(),
     };
     at.set(target);
@@ -3439,7 +3439,7 @@ fn populate_bell_chooser(
 fn refill_bell_chooser(ui: &MainWindow) {
     let target = BELL_CHOOSER_TARGET.get();
     let uuid = match target {
-        ChooserTarget::Bell(slot) => setup_slot_bell(slot).cue.sound_uuid.0,
+        ChooserTarget::Bell(slot) => setup_slot_bell(slot).cue.sound_uuid.into_string(),
         ChooserTarget::IntervalEditor => ui.get_ie_sound_uuid().to_string(),
     };
     populate_bell_chooser(ui, &uuid, target.category());
@@ -6308,7 +6308,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     // Setup flow (existing behavior)
                     let mode = current_mode.get();
                     if let Some(Some(label)) = find_label(&ui, id as i64) {
-                        write_label_uuid_for_mode(&ui, mode, &label.uuid.0);
+                        write_label_uuid_for_mode(&ui, mode, label.uuid.as_str());
                     }
                     refresh_setup_label_name(&ui, mode);
                 }
@@ -6877,7 +6877,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     if !setting_saved(&ui, "bell_volume.write", lock_db().map(|db| meditate_core::bells::edit_slot_bell(&db, bell, &edit))) {
                         return;
                     }
-                    setup_slot_bell(bell).cue.sound_uuid.0
+                    setup_slot_bell(bell).cue.sound_uuid.into_string()
                 }
                 // The bell editor: saved with the bell on Save.
                 None => ui.get_ie_sound_uuid().to_string(),

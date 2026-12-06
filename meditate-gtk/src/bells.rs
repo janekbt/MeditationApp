@@ -157,7 +157,7 @@ fn build_create_row(
     row.connect_activated(move |row| {
         let created = app_for_create.with_db(|db| db.insert_interval_bell(&meditate_core::IntervalBell::new_default()));
         let new_uuid = match created {
-            Some(Ok(uuid)) => Some(uuid.0),
+            Some(Ok(uuid)) => Some(uuid.into_string()),
             failed => {
                 write_ok(row, "bell.add", failed, Failed::Save);
                 None
@@ -209,7 +209,7 @@ fn build_bell_row(
     // Toggle persists immediately. No list rebuild needed for an
     // enabled flip — the row's title/subtitle don't change, only the
     // count subtitle on the timer setup page.
-    let bell_uuid_for_toggle = bell.uuid.0.clone();
+    let bell_uuid_for_toggle = bell.uuid.to_string();
     let app_for_toggle = app.clone();
     let on_changed_for_toggle = on_changed.clone();
     switch.connect_active_notify(move |s| {
@@ -232,7 +232,7 @@ fn build_bell_row(
         .css_classes(["flat", "circular", "destructive-action"])
         .valign(gtk::Align::Center)
         .build();
-    let bell_uuid_for_del = bell.uuid.0.clone();
+    let bell_uuid_for_del = bell.uuid.to_string();
     let app_for_del = app.clone();
     let rebuilder_for_del = rebuilder.clone();
     let on_changed_for_del = on_changed.clone();
@@ -251,7 +251,7 @@ fn build_bell_row(
     // emit `activated` and push the edit page; taps on the switch
     // and delete button handle themselves as their own widgets.
 
-    let bell_uuid_for_edit = bell.uuid.0.clone();
+    let bell_uuid_for_edit = bell.uuid.to_string();
     let app_for_edit = app.clone();
     let nav_view_for_edit = nav_view.clone();
     let on_changed_for_edit = on_changed.clone();
@@ -706,7 +706,7 @@ fn push_edit_page(
         let Some(window) = row.root()
             .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
         else { return; };
-        let current = Some(snap_for_sound.borrow().sound_uuid.0.clone());
+        let current = Some(snap_for_sound.borrow().sound_uuid.to_string());
         let snap = snap_for_sound.clone();
         let app = app_for_sound.clone();
         let on_changed = on_changed_for_sound.clone();
@@ -733,7 +733,7 @@ fn push_edit_page(
         let Some(window) = row.root()
             .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
         else { return; };
-        let current = Some(snap_for_pat.borrow().vibration_pattern_uuid.0.clone());
+        let current = Some(snap_for_pat.borrow().vibration_pattern_uuid.to_string());
         let snap = snap_for_pat.clone();
         let app = app_for_pat.clone();
         let on_changed = on_changed_for_pat.clone();

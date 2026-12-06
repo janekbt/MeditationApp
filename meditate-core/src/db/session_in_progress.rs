@@ -30,7 +30,7 @@ pub struct FinalizedSession {
 /// this on session start + on a ~60s tick cadence + on state
 /// transitions (pause/resume/mode-specific changes), then clears it
 /// on normal completion inside the same transaction that records
-/// the session (`insert_session_clearing_snapshot`). A crash between two writes preserves the latest
+/// the session (`insert_session_counting_local_play`). A crash between two writes preserves the latest
 /// snapshot; the next launch finalises from that.
 ///
 /// `start_iso` is when the session began (already-formatted local
@@ -78,7 +78,7 @@ impl Database {
                 saved_kept = true;
             }
         }
-        self.conn.execute(
+        self.conn.prepare_cached(
             "INSERT INTO session_in_progress
                 (id, start_iso, accumulated_secs, mode, mode_payload, label_id, guided_file_uuid)
              VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
@@ -89,7 +89,7 @@ impl Database {
                 mode_payload     = excluded.mode_payload,
                 label_id         = excluded.label_id,
                 guided_file_uuid = excluded.guided_file_uuid",
-            params![
+        )?.execute(params![
                 snapshot.start_iso,
                 i64::from(snapshot.accumulated_secs),
                 snapshot.mode.as_db_str(),
@@ -98,8 +98,7 @@ impl Database {
                 serde_json::json!({ "guided_file_name": snapshot.guided_file_name }).to_string(),
                 snapshot.label_id,
                 snapshot.guided_file_uuid,
-            ],
-        )?;
+        ])?;
         tx.commit()?;
         Ok(saved_kept)
     }
@@ -147,7 +146,7 @@ impl Database {
     /// Drop the in-flight session row of the session that began at
     /// `start_iso`. Idempotent — a no-op when the row is absent. Called
     /// when a session is discarded; Save clears it through
-    /// `insert_session_clearing_snapshot` instead.
+    /// `insert_session_counting_local_play` instead.
     pub fn clear_session_in_progress(&self, start_iso: &str) -> Result<()> {
         // Never a session kept from a crash: it waits to be saved.
         self.conn.execute(
@@ -180,13 +179,8 @@ impl Database {
     /// started meanwhile keeps its own. A note that is only whitespace
     /// is saved as no note. Returns the new rowid and the row as
     /// stored.
-    pub fn insert_session_clearing_snapshot(&self, session: &Session) -> Result<(i64, Session)> {
-        self.insert_session_counting_local_play(session, None)
-    }
-
-    /// `insert_session_clearing_snapshot` that also counts one play
-    /// of the local-folder file the session played, in the same
-    /// transaction.
+    /// With `local_file_id`, it also counts one play of that
+    /// local-folder file, in the same transaction.
     pub fn insert_session_counting_local_play(
         &self,
         session: &Session,
@@ -238,41 +232,28 @@ impl Database {
     /// session — the typical clean shutdown), and for a 0 s one,
     /// which it drops.
     pub fn finalize_session_in_progress(&self) -> Result<Option<FinalizedSession>> {
+        let mut finalized = None;
         // Nothing to recover (every clean start): a read, no lock.
-        if self.get_session_in_progress()?.is_none() {
-            return Ok(None);
-        }
-        let tx = self.tx()?;
-        let snapshot = self.get_session_in_progress()?;
-        let Some(snapshot) = snapshot else {
-            return Ok(None);
-        };
-        // Killed in its first minute: no time to recover.
-        if snapshot.accumulated_secs == 0 {
+        self.write_if(|| self.get_session_in_progress(), |_, snapshot| {
+            // Killed before a second was counted: nothing to recover.
+            if snapshot.accumulated_secs > 0 {
+                let session = Session {
+                    start_iso: snapshot.start_iso,
+                    duration_secs: snapshot.accumulated_secs,
+                    label_id: snapshot.label_id,
+                    notes: None,
+                    mode: snapshot.mode,
+                    uuid: super::SessionUuid::new(""),
+                    guided_file_uuid: snapshot.guided_file_uuid,
+                    guided_file_name: snapshot.guided_file_name,
+                };
+                let (_rowid, session_uuid) = self.insert_new_session(&session)?;
+                finalized = Some(FinalizedSession { session_uuid, duration_secs: snapshot.accumulated_secs });
+            }
             self.conn.execute("DELETE FROM session_in_progress WHERE id = 1", [])?;
-            tx.commit()?;
-            return Ok(None);
-        }
-        let session = Session {
-            start_iso: snapshot.start_iso,
-            duration_secs: snapshot.accumulated_secs,
-            label_id: snapshot.label_id,
-            notes: None,
-            mode: snapshot.mode,
-            uuid: super::SessionUuid::new(""),
-            guided_file_uuid: snapshot.guided_file_uuid,
-            guided_file_name: snapshot.guided_file_name,
-        };
-        let (_rowid, session_uuid) = self.insert_new_session(&session)?;
-        self.conn.execute(
-            "DELETE FROM session_in_progress WHERE id = 1",
-            [],
-        )?;
-        tx.commit()?;
-        Ok(Some(FinalizedSession {
-            session_uuid,
-            duration_secs: snapshot.accumulated_secs,
-        }))
+            Ok(())
+        })?;
+        Ok(finalized)
     }
 }
 
@@ -298,7 +279,7 @@ mod tests {
         // session must not bring it back as a recovered second copy.
         let db = Database::open_in_memory().unwrap();
         let saved = crate::db::Session::started("2026-05-13T10:00:00".into(), 300, None, None, SessionMode::Timer, None, None);
-        db.insert_session_clearing_snapshot(&saved).unwrap();
+        db.insert_session_counting_local_play(&saved, None).unwrap();
         assert!(!db.set_session_in_progress(&sample(300)).unwrap());
         assert!(!db.hold_ended_session(&sample(300)).unwrap());
         assert_eq!(db.get_session_in_progress().unwrap(), None);
@@ -470,7 +451,7 @@ mod tests {
 
     #[test]
     fn a_zero_second_snapshot_is_dropped_not_saved() {
-        // Killed in its first minute, a session left a 0 s snapshot:
+        // Killed before a second was counted, a session left a 0 s snapshot:
         // "Recovered 0 min", synced and exported, and one such row
         // made the whole backup unimportable.
         let db = Database::open_in_memory().unwrap();
@@ -783,7 +764,7 @@ mod tests {
     fn saving_a_session_clears_its_snapshot_in_the_same_write() {
         let db = Database::open_in_memory().unwrap();
         db.hold_ended_session(&sample(600)).unwrap();
-        db.insert_session_clearing_snapshot(&ended("2026-05-13T10:00:00", None, None))
+        db.insert_session_counting_local_play(&ended("2026-05-13T10:00:00", None, None), None)
             .unwrap();
         assert_eq!(db.get_session_in_progress().unwrap(), None);
         assert_eq!(crate::db::list_sessions_from_db(&db).unwrap().len(), 1);
@@ -796,7 +777,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let newer = SessionInProgress { start_iso: "2026-05-13T11:00:00".into(), ..sample(5) };
         db.set_session_in_progress(&newer).unwrap();
-        db.insert_session_clearing_snapshot(&ended("2026-05-13T10:00:00", None, None))
+        db.insert_session_counting_local_play(&ended("2026-05-13T10:00:00", None, None), None)
             .unwrap();
         assert_eq!(db.get_session_in_progress().unwrap(), Some(newer));
     }
@@ -809,7 +790,7 @@ mod tests {
         db.conn.execute_batch(
             "CREATE TEMP TRIGGER fail BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
         ).unwrap();
-        let r = db.insert_session_clearing_snapshot(&ended("2026-05-13T10:00:00", None, None));
+        let r = db.insert_session_counting_local_play(&ended("2026-05-13T10:00:00", None, None), None);
         assert!(r.is_err());
         assert_eq!(db.get_session_in_progress().unwrap(), Some(sample(600)));
         assert!(crate::db::list_sessions_from_db(&db).unwrap().is_empty());
@@ -818,9 +799,9 @@ mod tests {
     #[test]
     fn a_note_of_only_whitespace_is_saved_as_no_note() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_session_clearing_snapshot(&ended("2026-05-13T10:00:00", Some(" \n\t"), None))
+        db.insert_session_counting_local_play(&ended("2026-05-13T10:00:00", Some(" \n\t"), None), None)
             .unwrap();
-        db.insert_session_clearing_snapshot(&ended("2026-05-13T12:00:00", Some(" kept as typed "), None))
+        db.insert_session_counting_local_play(&ended("2026-05-13T12:00:00", Some(" kept as typed "), None), None)
             .unwrap();
         let notes: Vec<Option<String>> = crate::db::list_sessions_from_db(&db)
             .unwrap()

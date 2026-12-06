@@ -213,7 +213,7 @@ mod tests {
     }
 
     fn sound_uuid(db: &crate::db::Database, slot: BellSlot) -> String {
-        crate::bells::slot_bell(db, slot).unwrap().cue.sound_uuid.0
+        crate::bells::slot_bell(db, slot).unwrap().cue.sound_uuid.into_string()
     }
 
     fn write(db: &crate::db::Database, slot: BellSlot, volume: BellVolume) -> crate::db::Result<()> {

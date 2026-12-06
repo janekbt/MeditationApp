@@ -109,7 +109,7 @@ impl GuidedPick {
             name: f.name.clone(),
             path: crate::audio_files::guided_file_path(guided_dir, f.uuid.as_str()).to_string_lossy().into_owned(),
             duration_secs: f.duration_secs,
-            uuid: Some(f.uuid.0.clone()),
+            uuid: Some(f.uuid.to_string()),
             local: None,
         }
     }

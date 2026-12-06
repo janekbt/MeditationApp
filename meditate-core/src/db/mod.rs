@@ -56,6 +56,7 @@ pub(crate) use seeds::NON_AUDIO_SEEDS;
 mod session_in_progress;
 mod sessions;
 mod starred_order;
+mod synced_row;
 mod settings;
 mod sync_state;
 mod upload_failures;
@@ -138,16 +139,8 @@ impl StarredState {
     }
 }
 
-/// One entry in the append-only sync event log. A self-contained
-/// description of a state-changing operation — sessions inserted /
-/// updated / deleted, labels renamed, settings changed. Every field
-/// is part of the cross-device identity or ordering contract:
-///
-/// - `event_uuid` is the dedup key. Receiving the same uuid twice
-///   (retry, peer-forwarding) is a silent no-op.
-/// - `lamport_ts` orders events; ties break on `device_id` per the
-///   conflict-resolution rules.
-/// - `device_id` records authorship.
+/// The app's SQLite database: one connection, with the write and
+/// change bookkeeping around it.
 pub struct Database {
     conn: Connection,
     local_changes: LocalChanges,
@@ -241,7 +234,6 @@ impl std::ops::Deref for Tx<'_> {
 pub fn mint_uuid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
-
 
 impl Database {
     /// Open an ephemeral in-memory database — same shape as
@@ -384,18 +376,17 @@ impl Database {
         // SQLite's "size in KiB" convention.
         conn.execute_batch(&format!("PRAGMA foreign_keys=ON; PRAGMA cache_size=-16000; {}", schema()))?;
         schema::add_missing_columns(&conn)?;
-        // Stamp the current version. `execute_batch` is required because
-        // PRAGMA values aren't bindable via params.
-        conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
-        // Bump the prepared-statement cache so the `recompute_*`
-        // family + hot stats queries all stay parsed. rusqlite
-        // defaults to 16 — too small once you count the seven
-        // recompute targets times two queries each (winning_mutate)
-        // plus the per-tab stats queries. 64 fits the working set
-        // with headroom, now that every table's readers, deletes and
-        // the known-remote trackers are cached too; cost is
-        // per-statement memory, negligible at this count.
-        conn.set_prepared_statement_cache_capacity(64);
+        // Stamp the current version, only when it differs: the stamp takes
+        // the write lock. `execute_batch`: PRAGMA values aren't bindable.
+        if db_version != SCHEMA_VERSION {
+            conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+        }
+        // Keep every hot statement parsed: the recompute family
+        // (`winning_mutate` per kind), each synced table's find, name
+        // check and rowid lookup, the key-value tables, the stats and
+        // Log queries. rusqlite's 16 is too small; 128 fits them with
+        // headroom at negligible memory.
+        conn.set_prepared_statement_cache_capacity(128);
         let db = Self { conn, local_changes: LocalChanges::default(), changed: std::cell::Cell::default(), committed: std::cell::Cell::default(), depth: std::cell::Cell::new(0), broken: std::cell::Cell::new(false) };
         db.rebuild_events_from_older_builds()?;
         db.rename_unrebuilt_kansho()?;
@@ -422,9 +413,7 @@ impl Database {
 
     /// `read_kv`, with None for a key never set.
     pub(super) fn read_kv_opt(&self, table: &'static str, key: &str) -> Result<Option<String>> {
-        use rusqlite::OptionalExtension;
-        let sql = format!("SELECT value FROM {table} WHERE key = ?1");
-        Ok(self.conn.query_row(&sql, rusqlite::params![key], |row| row.get(0)).optional()?)
+        self.query_one(&format!("SELECT value FROM {table} WHERE key = ?1"), rusqlite::params![key], |row| row.get(0))
     }
 
     /// UPSERT a `(key, value)` row. The settings table caller wraps
@@ -437,11 +426,8 @@ impl Database {
         key: &str,
         value: &str,
     ) -> Result<()> {
-        let sql = format!(
-            "INSERT INTO {table} (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-        );
-        self.conn.execute(&sql, rusqlite::params![key, value])?;
+        let sql = format!("INSERT INTO {table} (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+        self.conn.prepare_cached(&sql)?.execute(rusqlite::params![key, value])?;
         Ok(())
     }
 
@@ -451,7 +437,7 @@ impl Database {
     /// busy_timeout; a deferred one that reads first would fail at once
     /// (SQLITE_BUSY) when another connection writes in between.
     pub(crate) fn tx(&self) -> Result<Tx<'_>> {
-        let outer = self.depth.get() == 0;
+        let outer = self.outermost();
         if outer && !self.conn.is_autocommit() {
             // Left open by an undo that failed (its write already said
             // so); nesting in it would lose every later write.
@@ -466,6 +452,38 @@ impl Database {
         self.conn.execute_batch(if outer { "BEGIN IMMEDIATE" } else { "SAVEPOINT w" })?;
         self.depth.set(self.depth.get() + 1);
         Ok(Tx { db: self, outer, changed_before: self.changed.get(), committed: false })
+    }
+
+    /// No write is open on this connection.
+    pub(super) fn outermost(&self) -> bool {
+        self.depth.get() == 0
+    }
+
+    /// Run `write` only when `change` finds something to change, and
+    /// say whether it ran. Outside a write, `change` runs first without
+    /// the lock, so a save that changes nothing never waits for a sync;
+    /// it runs again under the lock, so a sync's write in between is
+    /// seen, never undone.
+    pub(super) fn write_if<T>(
+        &self,
+        change: impl Fn() -> Result<Option<T>>,
+        write: impl FnOnce(&Tx<'_>, T) -> Result<()>,
+    ) -> Result<bool> {
+        let outermost = self.outermost();
+        // Not in a transaction a failed undo left open: its changes never
+        // landed, and `tx()` ends it before the look under the lock.
+        let clean = self.conn.is_autocommit();
+        // One snapshot, so the look's reads agree with each other.
+        if outermost && clean && self.snapshot(&change)?.is_none() {
+            return Ok(false);
+        }
+        let tx = self.tx()?;
+        let wrote = match change()? {
+            Some(c) => write(&tx, c).map(|()| true)?,
+            None => false,
+        };
+        tx.commit()?;
+        Ok(wrote)
     }
 
     /// Write a new synced row through `write` and return its rowid. A
@@ -488,13 +506,10 @@ impl Database {
     /// An unknown uuid writes nothing and sends no tombstone: a peer
     /// would otherwise get one for a row it never knew.
     pub(super) fn delete_synced_row(&self, table: &'static str, uuid: &str, kind: EventKind) -> Result<bool> {
-        let tx = self.tx()?;
-        let deleted = self.delete_row(table, uuid)?;
-        if deleted {
-            self.emit_tombstone(&tx, kind, uuid)?;
-        }
-        tx.commit()?;
-        Ok(deleted)
+        self.write_if(|| self.existing_rowid_by_uuid(table, uuid), |tx, _| {
+            self.delete_row(table, uuid)?;
+            self.emit_tombstone(tx, kind, uuid)
+        })
     }
 
     /// Delete row `uuid` from `table`; the caller decides on the event.
@@ -1175,5 +1190,134 @@ mod tests {
         wait.recv().unwrap();
         app.update_label(id, "New").expect("the edit waits instead of failing");
         sync.join().unwrap();
+    }
+
+    /// A connection to `path` holding the write lock, as a sync's write does.
+    fn hold_write(path: &Path) -> Connection {
+        let other = Connection::open(path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        other
+    }
+
+    #[test]
+    fn an_unchanged_save_does_not_wait_for_a_sync() {
+        use crate::db::{test_helpers::sent, BellSoundCategory, StarredState};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("unchanged.db");
+        let db = Database::open(&path).unwrap();
+        db.seed_box_breath_phases().unwrap();
+        db.set_setting("k", "v").unwrap();
+        let preset = db.insert_preset("Morning", SessionMode::Timer, r#"{"a":1}"#).unwrap();
+        let preset = db.uuid_by_id("presets", preset).unwrap().unwrap();
+        let bell = db.insert_interval_bell(&interval_bells::IntervalBell::new_default()).unwrap();
+        let bell = db.find_interval_bell(bell.as_str()).unwrap().unwrap();
+        let pattern = db.insert_vibration_pattern("Wave", 1000, &[0.3, 0.6], crate::vibration::ChartKind::Line, false).unwrap();
+        db.insert_guided_file_with_uuid("g-1", "Body Scan", "g-1.ogg", 600, true).unwrap();
+        db.insert_bell_sound_with_uuid("s-1", "Gong", "s-1.ogg", false, "audio/ogg", BellSoundCategory::General).unwrap();
+        let label = db.insert_label("Zen").unwrap();
+        let louder = crate::bells::SlotEdit { volume: Some(crate::bell_volume::BellVolume::from_percent(70.0)), ..Default::default() };
+        crate::bells::edit_slot_bell(&db, crate::bell_volume::BellSlot::Starting, &louder).unwrap();
+        let session = db.insert_session(&test_helpers::guided_session()).unwrap();
+        let stored_session = sessions::session_by_id(&db, session).unwrap().unwrap();
+        let before = sent(&db);
+        db.set_busy_timeout(Duration::ZERO).unwrap();
+        let _sync = hold_write(&path);
+        let saves: [(&str, Result<()>); 16] = [
+            ("setting", db.set_setting("k", "v")),
+            ("preset", db.update_preset_config(&preset, r#"{"a":1}"#)),
+            ("interval bell", db.update_interval_bell(&bell)),
+            ("box breath phase", db.edit_box_breath_phase(crate::breath::Phase::In, |_| {})),
+            ("pattern", db.update_vibration_pattern(&pattern, "Wave", 1000, &[0.3, 0.6], crate::vibration::ChartKind::Line).map(drop)),
+            ("guided file", db.set_guided_file_starred("g-1", StarredState::Starred)),
+            ("bell sound", db.rename_bell_sound("s-1", "Gong")),
+            ("label", db.update_label(label.id, "Zen")),
+            ("session", db.update_session(session, &stored_session)),
+            ("label delete of a gone label", db.delete_label(label.id + 1000)),
+            ("preset delete of a gone preset", db.delete_preset("gone")),
+            ("preset moved onto its place", db.move_preset(&preset, 0)),
+            ("starred preset dropped on its place", db.move_starred_preset(&preset, 0)),
+            ("guided file moved onto its place", db.move_guided_file("g-1", 0)),
+            ("starred file dropped on its place", db.move_starred_guided(&crate::local_folder::StarredGuidedId::Library("g-1".into()), 0)),
+            ("starting bell", crate::bells::edit_slot_bell(&db, crate::bell_volume::BellSlot::Starting, &louder)),
+        ];
+        for (what, saved) in saves {
+            assert!(saved.is_ok(), "an unchanged {what} save waited for the lock: {saved:?}");
+        }
+        assert_eq!(sent(&db), before);
+    }
+
+    #[test]
+    fn a_changed_setting_waits_for_a_sync() {
+        use crate::db::test_helpers::sent;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("changed.db");
+        let db = Database::open(&path).unwrap();
+        db.set_setting("k", "v").unwrap();
+        let before = sent(&db);
+        let sync = hold_write(&path);
+        let commit = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            sync.execute_batch("COMMIT").unwrap();
+        });
+        db.set_setting("k", "w").expect("the save waits for the sync instead of failing");
+        commit.join().unwrap();
+        assert_eq!(kv(&db, "k").as_deref(), Some("w"));
+        assert_eq!(sent(&db), before + 1);
+    }
+
+    #[test]
+    fn a_change_gone_by_the_lock_writes_nothing() {
+        // A sync wrote between the look without the lock and the one
+        // under it: the second look decides.
+        let db = Database::open_in_memory().unwrap();
+        let looks = std::cell::Cell::new(0);
+        let change = || {
+            looks.set(looks.get() + 1);
+            Ok((looks.get() == 1).then_some(()))
+        };
+        let wrote = db.write_if(change, |_, ()| panic!("written from the first look")).unwrap();
+        assert!(!wrote);
+        assert_eq!(looks.get(), 2);
+    }
+
+    #[test]
+    fn the_first_look_reads_one_commit() {
+        // Its reads must agree: a sync committing between them could
+        // show an item found and then missing from its list. Callers do
+        // their whole look inside `change` (a preset move reads the
+        // preset and its list there).
+        let db = Database::open_in_memory().unwrap();
+        let in_one_read = std::cell::Cell::new(None);
+        let change = || {
+            if in_one_read.get().is_none() {
+                in_one_read.set(Some(!db.conn.is_autocommit()));
+            }
+            Ok(None::<()>)
+        };
+        db.write_if(change, |_, ()| Ok(())).unwrap();
+        assert_eq!(in_one_read.get(), Some(true));
+    }
+
+    #[test]
+    fn a_save_after_a_failed_undo_is_not_taken_as_unchanged() {
+        // An undo that failed left a write's change visible but not
+        // committed; saving that value again must still land it.
+        let db = Database::open_in_memory().unwrap();
+        db.conn.execute_batch("BEGIN; INSERT INTO settings (key, value) VALUES ('k', 'v');").unwrap();
+        db.set_setting("k", "v").unwrap();
+        assert!(db.conn.is_autocommit(), "the write committed");
+        assert_eq!(kv(&db, "k").as_deref(), Some("v"));
+    }
+
+    #[test]
+    fn opening_during_a_sync_write_does_not_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("open.db");
+        drop(Database::open(&path).unwrap());
+        let _sync = hold_write(&path);
+        let started = std::time::Instant::now();
+        Database::open(&path).expect("opens while a sync writes");
+        // Well under the 1 s a wait for the lock would take.
+        assert!(started.elapsed() < Duration::from_millis(800), "waited {:?}", started.elapsed());
     }
 }

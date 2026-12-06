@@ -3,7 +3,6 @@
 //! buckets, label aggregates, longest session, etc.) and CSV
 //! import/export.
 
-
 use rusqlite::{params, OptionalExtension};
 
 use super::events::EventKind;
@@ -242,7 +241,7 @@ fn session_from_row(row: &rusqlite::Row) -> rusqlite::Result<(i64, Session)> {
 }
 
 /// The stored session with rowid `id`.
-fn session_by_id(db: &Database, id: i64) -> Result<Option<Session>> {
+pub(super) fn session_by_id(db: &Database, id: i64) -> Result<Option<Session>> {
     Ok(db.query_one(&format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"), params![id], session_from_row)?
         .map(|(_, s)| s))
 }
@@ -480,7 +479,6 @@ impl Database {
         Ok((uuid.as_ref().map(|_| id), uuid))
     }
 
-
     pub fn insert_session(&self, session: &Session) -> Result<i64> {
         Ok(self.insert_new_session(session)?.0)
     }
@@ -608,47 +606,44 @@ impl Database {
     /// no-ops AND emit no event — peers would otherwise receive an update
     /// referencing a uuid we don't have.
     pub fn update_session(&self, id: i64, session: &Session) -> Result<()> {
-        let tx = self.tx()?;
-        let Some(stored) = session_by_id(self, id)? else {
-            return Ok(());
-        };
-        let (label_id, label_uuid) = self.session_label(session.label_id)?;
-        // An edit without the file name keeps the stored one, as a peer
-        // rebuilding the row from this event does.
-        let session = &Session {
-            label_id,
-            notes: note_or_none(&session.notes).map(str::to_owned),
-            uuid: stored.uuid.clone(),
-            guided_file_name: session.guided_file_name.clone().or_else(|| stored.guided_file_name.clone()),
-            ..session.clone()
-        };
-        // Unchanged as stored: a fresh event would undo an edit another
-        // device made in the meantime.
-        if *session == stored {
-            return Ok(());
-        }
-        self.conn.execute(
-            "UPDATE sessions
-             SET start_iso = ?1, duration_secs = ?2, label_id = ?3,
-                 notes = ?4, mode = ?5, guided_file_uuid = ?6, guided_file_name = ?7
-             WHERE id = ?8",
-            params![
-                session.start_iso,
-                session.duration_secs,
+        let change = || {
+            let Some(stored) = session_by_id(self, id)? else { return Ok(None) };
+            let (label_id, label_uuid) = self.session_label(session.label_id)?;
+            // An edit without the file name keeps the stored one, as a peer
+            // rebuilding the row from this event does.
+            let session = Session {
                 label_id,
-                note_or_none(&session.notes),
-                session.mode.as_db_str(),
-                session.guided_file_uuid,
-                session.guided_file_name,
-                id,
-            ],
-        )?;
-        let payload = session_payload(session.uuid.as_str(), session, label_uuid.as_deref());
-        self.emit_event(&tx, EventKind::SessionUpdate, session.uuid.as_str(), payload)?;
-        tx.commit()
+                notes: note_or_none(&session.notes).map(str::to_owned),
+                uuid: stored.uuid.clone(),
+                guided_file_name: session.guided_file_name.clone().or_else(|| stored.guided_file_name.clone()),
+                ..session.clone()
+            };
+            // Unchanged as stored: a fresh event would undo an edit another
+            // device made in the meantime.
+            Ok((session != stored).then_some((session, label_uuid)))
+        };
+        self.write_if(change, |tx, (session, label_uuid)| {
+            self.conn.execute(
+                "UPDATE sessions
+                 SET start_iso = ?1, duration_secs = ?2, label_id = ?3,
+                     notes = ?4, mode = ?5, guided_file_uuid = ?6, guided_file_name = ?7
+                 WHERE id = ?8",
+                params![
+                    session.start_iso,
+                    session.duration_secs,
+                    session.label_id,
+                    session.notes,
+                    session.mode.as_db_str(),
+                    session.guided_file_uuid,
+                    session.guided_file_name,
+                    id,
+                ],
+            )?;
+            let payload = session_payload(session.uuid.as_str(), &session, label_uuid.as_deref());
+            self.emit_event(tx, EventKind::SessionUpdate, session.uuid.as_str(), payload)
+        })
+        .map(drop)
     }
-
-
 
     /// `(day, secs)` rows of `sql`; a day that isn't a date is skipped.
     fn day_totals(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<(chrono::NaiveDate, i64)>> {
@@ -956,7 +951,7 @@ mod tests {
         assert_eq!(s.notes, Some("hello".into()));
         assert_eq!(s.mode, SessionMode::BoxBreath);
         // uuid is left blank; insert_session overwrites it.
-        assert_eq!(s.uuid.0, "");
+        assert_eq!(s.uuid.into_string(), "");
     }
 
     #[test]
@@ -1240,7 +1235,6 @@ mod tests {
     // those events; if the cache and the log disagree, the log wins on
     // every other device.
 
-
     // ── A3.1: insert_session emits a session_insert event ────────────────────
 
     #[test]
@@ -1279,7 +1273,7 @@ mod tests {
         let row_uuid = list_sessions_from_db(&db).unwrap()[0].1.uuid.clone();
         let events = db.pending_events().unwrap();
         let payload = event_payload(&events[0].1);
-        assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.0));
+        assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.into_string()));
     }
 
     #[test]
@@ -1333,7 +1327,7 @@ mod tests {
             guided_file_name: None,
         }).unwrap();
         let payload = event_payload(&db.pending_events().unwrap()[0].1);
-        assert_eq!(payload["label_uuid"], serde_json::Value::String(label_uuid.0));
+        assert_eq!(payload["label_uuid"], serde_json::Value::String(label_uuid.into_string()));
     }
 
     #[test]
@@ -1421,7 +1415,6 @@ mod tests {
         assert_ne!(events[0].1.event_uuid, events[1].1.event_uuid);
     }
 
-
     // ── A3.2: update_session and delete_sessions emit events ──────────────────
 
     #[test]
@@ -1485,7 +1478,7 @@ mod tests {
             guided_file_name: None,
         }).unwrap();
         let payload = event_payload(&db.pending_events().unwrap()[0].1);
-        assert_eq!(payload["uuid"], serde_json::Value::String(original_uuid.0));
+        assert_eq!(payload["uuid"], serde_json::Value::String(original_uuid.into_string()));
     }
 
     #[test]
@@ -1550,7 +1543,7 @@ mod tests {
             guided_file_name: None,
         }).unwrap();
         let payload = event_payload(&db.pending_events().unwrap()[0].1);
-        assert_eq!(payload["label_uuid"], serde_json::Value::String(label_uuid.0));
+        assert_eq!(payload["label_uuid"], serde_json::Value::String(label_uuid.into_string()));
     }
 
     #[test]
@@ -1598,7 +1591,7 @@ mod tests {
         // Payload is just the uuid — peers don't need any other field
         // since the tombstone semantics is "drop the row by this id".
         let payload = event_payload(&events[0].1);
-        assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.0));
+        assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.into_string()));
     }
 
     #[test]
@@ -1766,7 +1759,7 @@ mod tests {
         import(&db, &to_insert).unwrap();
         let row_uuids: std::collections::HashSet<String> = list_sessions_from_db(&db)
             .unwrap()
-            .iter().map(|(_, s)| s.uuid.0.clone()).collect();
+            .iter().map(|(_, s)| s.uuid.to_string()).collect();
         let event_uuids: std::collections::HashSet<String> = db
             .pending_events()
             .unwrap()
@@ -1822,7 +1815,7 @@ mod tests {
         }
         let row_uuids: std::collections::HashSet<String> = list_sessions_from_db(&db)
             .unwrap()
-            .iter().map(|(_, s)| s.uuid.0.clone()).collect();
+            .iter().map(|(_, s)| s.uuid.to_string()).collect();
         drain_events(&db);
 
         let removed = db.delete_all_sessions().unwrap();
@@ -2592,7 +2585,6 @@ mod tests {
         sorted.dedup();
         assert_eq!(sorted.len(), 10);
     }
-
 
     #[test]
     fn empty_database_has_zero_sessions() {

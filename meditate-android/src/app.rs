@@ -6617,7 +6617,7 @@ mod tests {
         assert!(ui_fn(&code, "fn refresh_after_pull(").contains("bell_names_changed(ui);"), "the choosers refill");
         let names = ui_fn(&code, "fn bell_names_changed(");
         let refill = ui_fn(&code, "fn refill_bell_chooser(");
-        assert!(refill.contains("setup_slot_bell(slot).cue.sound_uuid.0") && refill.contains("ui.get_ie_sound_uuid()") && refill.contains("populate_bell_chooser(ui, &uuid, target.category())"), "keeps its category and ticks the bell's own sound");
+        assert!(refill.contains("setup_slot_bell(slot).cue.sound_uuid.into_string()") && refill.contains("ui.get_ie_sound_uuid()") && refill.contains("populate_bell_chooser(ui, &uuid, target.category())"), "keeps its category and ticks the bell's own sound");
         assert!(ui_fn(&code, "fn open_bell_chooser(").contains("BELL_CHOOSER_TARGET.set(target);\n    refill_bell_chooser(ui);"), "opening fills the same way, for the new target");
         assert!(names.contains("refill_bell_chooser(ui);"));
         let import = ui_fn(&code, "fn finish_import(");

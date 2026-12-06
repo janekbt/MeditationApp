@@ -76,24 +76,25 @@ mod foos;
 pub use foos::Foo;
 ```
 
-CRUD methods on `Database` must:
-- Open a write with `let tx = self.tx()?;` before any mutation and end
-  it with `tx.commit()`. Writes nest (savepoints), so a caller that
-  needs several writes as one wraps them in its own `tx()` and calls
-  the plain methods; no `_in` twin per method.
-- Write through one `write_foo_in(tx, kind, &Foo)` that builds the
-  payload from the row, emits it via `self.emit_event(&tx, ...)` (see
-  step 5) and calls `recompute_foo`, so the local row is built the way
-  a peer builds it. Send the name without the row's own conflict
-  suffix (`strip_conflict_suffix`).
-- Compare the edited row with the stored one before stamping
-  `updated_iso` and return without an event when they are equal: a
-  fresh event would undo an edit a peer made meanwhile.
-- Check a new name with `is_foo_name_taken_from_db` before the write;
-  the rebuild would suffix a clash instead of failing.
-- Be idempotent on uuid via `existing_rowid_by_uuid` (re-inserting
-  an existing uuid returns silently; deleting an unknown uuid
-  silently no-ops AND emits no event).
+CRUD methods on `Database`: a uuid-keyed row implements
+`SyncedRow` (`db/synced_row.rs`: `TABLE`, `COLUMNS`, the three event
+kinds, `DUPLICATE` for a UNIQUE name, `from_row`, `payload`, and
+`unchanged`/`touch` where the plain compare or `updated_iso` need
+them), then each method is one line over the shared ones:
+- `self.insert_row(&foo, check_name)`: idempotent on uuid, name
+  checked under the lock, the event built from `payload` and the row
+  rebuilt the way a peer builds it.
+- `self.edit_row(uuid, |f: &mut Foo| ...)`: writes nothing (no lock,
+  no event) when the edit changes nothing, since a fresh event would
+  undo a peer's edit; a new name another row holds is refused.
+- `self.delete::<Foo>(uuid)`: an unknown uuid writes nothing and
+  sends no tombstone.
+- `find`, and `is_name_taken(db, Foo::TABLE, ..)` for the dialogs'
+  live check.
+A method that writes some other way goes through `write_if` (look
+without the lock, write under it) and opens no `tx()` of its own
+before it knows something changes. Writes nest (savepoints), so a
+caller that needs several writes as one wraps them in its own `tx()`.
 - Surface `DbError::DuplicateFoo(name)` if the row has a UNIQUE
   collision on a user-visible name column. Also map the new variant
   in `meditate-gtk/src/db/mod.rs` and `meditate-core/src/data_io.rs`
@@ -123,19 +124,12 @@ forces `as_db_str` and `entity()`, but not `from_db_str`, which
 falls through `_ => None`. A forgotten arm there means the kind is
 silently recorded and never applied.
 
-## 5. emit_event call sites
+## 5. The payload
 
-In each of the three CRUD methods (insert / update / delete),
-build a JSON payload and call:
-
-```rust
-self.emit_event(&tx, EventKind::FooInsert, uuid_str, payload)?;
-```
-
-The payload schema is your choice, but every mutable field
-should be present in `FooInsert` AND `FooUpdate` so the events
-are self-sufficient (replay can materialise a row from a single
-event without needing the insert event to have arrived first).
+`SyncedRow::payload` is the event's JSON. Its schema is your choice,
+but every mutable field must be in it, so `FooInsert` and `FooUpdate`
+are self-sufficient (replay can materialise a row from a single event
+without needing the insert event to have arrived first).
 
 ## 6. recompute_for dispatch arm
 
@@ -239,7 +233,7 @@ as `target_id`, no tombstone.
 - [ ] Row struct, CRUD and `*_from_db` readers
 - [ ] `EventKind` variants with `as_db_str`, `from_db_str` and
       `entity()`, a new `EntityKind`, and the round-trip test list
-- [ ] `emit_event(&tx, …)` in each CRUD method
+- [ ] `impl SyncedRow for Foo` (`payload` carries every field)
 - [ ] `recompute_foo` and its `recompute_for` arm; `claim_name` and
       `reclaim_suffixed_names` if the name is unique
 - [ ] `restore_foo` if the delete has an Undo

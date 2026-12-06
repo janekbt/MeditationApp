@@ -13,7 +13,7 @@ use crate::local_folder::{starred_guided_from_db, StarredGuided, StarredGuidedId
 impl StarredGuided {
     pub fn id(&self) -> StarredGuidedId {
         match self {
-            StarredGuided::Library(g) => StarredGuidedId::Library(g.uuid.0.clone()),
+            StarredGuided::Library(g) => StarredGuidedId::Library(g.uuid.to_string()),
             StarredGuided::Local { file, .. } => StarredGuidedId::Local(file.id),
         }
     }
@@ -43,45 +43,49 @@ impl Database {
     /// Move a Starred Files row to place `to` in that list (clamped to
     /// the end). Unknown rows and a drop on the same place write nothing.
     pub fn move_starred_guided(&self, id: &StarredGuidedId, to: usize) -> Result<()> {
-        let tx = self.tx()?;
-        let mut rows = starred_guided_from_db(self)?;
-        let Some(from) = rows.iter().position(|r| r.id() == *id) else { return Ok(()); };
-        let to = to.min(rows.len() - 1);
-        if from == to { return Ok(()); }
-        self.key_unkeyed_locals(&mut rows)?;
-        let library_order = |rows: &[StarredGuided]| -> Vec<StarredGuidedId> {
-            rows.iter().filter(|r| matches!(r, StarredGuided::Library(_))).map(StarredGuided::id).collect()
+        // A drop on the same place: a read, no lock.
+        let change = || {
+            let rows = starred_guided_from_db(self)?;
+            let Some(from) = rows.iter().position(|r| r.id() == *id) else { return Ok(None) };
+            let to = to.min(rows.len() - 1);
+            Ok((from != to).then_some((rows, from, to)))
         };
-        let before = library_order(&rows);
-        let moved = rows.remove(from);
-        rows.insert(to, moved);
-        // A library file that kept its order among the library files
-        // keeps its key; the local rows it passed move instead (below).
-        let tail = match &rows[to] {
-            StarredGuided::Library(_) if library_order(&rows) == before => None,
-            StarredGuided::Library(g) => Some(g.uuid.0.clone()),
-            StarredGuided::Local { file, .. } => Some(local_tail(file.id)),
-        };
-        if let Some(tail) = tail {
-            let prev = to.checked_sub(1).and_then(|i| rows[i].key());
-            let next = rows.get(to + 1).and_then(StarredGuided::key);
-            match key_between(prev, next, &tail) {
-                Some(key) => {
-                    match &rows[to] {
-                        StarredGuided::Library(g) => self.write_library_key(g, &key)?,
-                        StarredGuided::Local { file, .. } => self.write_star_key(file.id, &key)?,
+        self.write_if(change, |_, (mut rows, from, to)| {
+            self.key_unkeyed_locals(&mut rows)?;
+            let library_order = |rows: &[StarredGuided]| -> Vec<StarredGuidedId> {
+                rows.iter().filter(|r| matches!(r, StarredGuided::Library(_))).map(StarredGuided::id).collect()
+            };
+            let before = library_order(&rows);
+            let moved = rows.remove(from);
+            rows.insert(to, moved);
+            // A library file that kept its order among the library files
+            // keeps its key; the local rows it passed move instead (below).
+            let tail = match &rows[to] {
+                StarredGuided::Library(_) if library_order(&rows) == before => None,
+                StarredGuided::Library(g) => Some(g.uuid.to_string()),
+                StarredGuided::Local { file, .. } => Some(local_tail(file.id)),
+            };
+            if let Some(tail) = tail {
+                let prev = to.checked_sub(1).and_then(|i| rows[i].key());
+                let next = rows.get(to + 1).and_then(StarredGuided::key);
+                match key_between(prev, next, &tail) {
+                    Some(key) => {
+                        match &rows[to] {
+                            StarredGuided::Library(g) => self.write_library_key(g, &key)?,
+                            StarredGuided::Local { file, .. } => self.write_star_key(file.id, &key)?,
+                        }
+                        rows[to].set_key(key);
                     }
-                    rows[to].set_key(key);
+                    None => self.retime_starred_library(&mut rows)?,
                 }
-                None => self.retime_starred_library(&mut rows)?,
             }
-        }
-        if !self.repair_local_runs(&mut rows)? {
-            self.retime_starred_library(&mut rows)?;
-            self.repair_local_runs(&mut rows)?;
-        }
-        tx.commit()?;
-        Ok(())
+            if !self.repair_local_runs(&mut rows)? {
+                self.retime_starred_library(&mut rows)?;
+                self.repair_local_runs(&mut rows)?;
+            }
+            Ok(())
+        })
+        .map(drop)
     }
 
     /// Move a library file to place `to` among all library files
@@ -90,31 +94,30 @@ impl Database {
     /// follows by key. Unknown uuids and a drop on the same place write
     /// nothing.
     pub fn move_guided_file(&self, uuid_str: &str, to: usize) -> Result<()> {
-        let tx = self.tx()?;
-        let mut list = super::list_guided_files_from_db(self)?;
-        let Some(from) = list.iter().position(|g| g.uuid.0 == uuid_str) else { return Ok(()); };
-        let to = to.min(list.len() - 1);
-        if from == to { return Ok(()); }
-        // The starred order as it reads before the move, for the fallback.
-        let rows = starred_guided_from_db(self)?;
-        let moved = list.remove(from);
-        list.insert(to, moved);
-        let prev = to.checked_sub(1).map(|i| list[i].created_iso.as_str());
-        let next = list.get(to + 1).map(|g| g.created_iso.as_str());
-        match key_between(prev, next, uuid_str) {
-            Some(key) => self.write_library_key(&list[to], &key)?,
-            None => {
-                // No room: every library file gets a fresh time in the
-                // new order, as `move_preset` does, and the local files
-                // keep the places they had among the starred rows.
-                let mut rows = rows;
-                self.retime_library(&mut list, &mut rows)?;
-                self.key_unkeyed_locals(&mut rows)?;
-                self.repair_local_runs(&mut rows)?;
+        // A drop on the same place: a read, no lock.
+        let change = || {
+            let list = super::list_guided_files_from_db(self)?;
+            let Some(from) = list.iter().position(|g| g.uuid == uuid_str) else { return Ok(None) };
+            let to = to.min(list.len() - 1);
+            Ok((from != to).then_some((list, from, to)))
+        };
+        self.write_if(change, |_, (mut list, from, to)| {
+            match super::order_key::move_and_key(&mut list, from, to, |g| &g.created_iso, uuid_str) {
+                Some(key) => self.write_library_key(&list[to], &key)?,
+                None => {
+                    // No room: every library file gets a fresh time in the
+                    // new order, as `move_preset` does, and the local files
+                    // keep the places they had among the starred rows
+                    // (nothing is written yet, so they read as before).
+                    let mut rows = starred_guided_from_db(self)?;
+                    self.retime_library(&mut list, &mut rows)?;
+                    self.key_unkeyed_locals(&mut rows)?;
+                    self.repair_local_runs(&mut rows)?;
+                }
             }
-        }
-        tx.commit()?;
-        Ok(())
+            Ok(())
+        })
+        .map(drop)
     }
 
     /// Starred local rows without a key (from before keys, in their
@@ -199,7 +202,7 @@ impl Database {
     /// A library file's new place: its `created_iso`, in one synced
     /// update carrying every field, as a rename's.
     fn write_library_key(&self, g: &GuidedFile, key: &str) -> Result<()> {
-        self.edit_guided_file(g.uuid.as_str(), |f| f.created_iso = key.to_string())
+        self.edit_row(g.uuid.as_str(), |f: &mut GuidedFile| f.created_iso = key.to_string()).map(drop)
     }
 
     fn write_star_key(&self, id: i64, key: &str) -> Result<()> {

@@ -7,6 +7,7 @@ use crate::bell_volume::BellVolume;
 use rusqlite::params;
 
 use super::events::EventKind;
+use super::synced_row::SyncedRow;
 use super::{Database, Result};
 use crate::bells::{legacy_jitter_pct, legacy_minutes, resolve_bell_times, BellTime, SignalMode, TimeUnit};
 use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
@@ -115,12 +116,12 @@ impl Database {
     /// creation time (`bell`'s are ignored) and returns the uuid.
     pub fn insert_interval_bell(&self, bell: &IntervalBell) -> Result<super::IntervalBellUuid> {
         let uuid: super::IntervalBellUuid = super::mint_uuid().into();
-        self.insert_bell(&IntervalBell {
+        self.insert_row(&IntervalBell {
             id: 0,
             uuid: uuid.clone(),
             created_iso: chrono::Utc::now().to_rfc3339(),
             ..bell.clone()
-        })?;
+        }, false)?;
         Ok(uuid)
     }
 
@@ -130,36 +131,10 @@ impl Database {
     pub fn copy_interval_bell(&self, old: &IntervalBell, edited: &IntervalBell, uuid: &str) -> Result<super::IntervalBellUuid> {
         let tx = self.tx()?;
         let uuid: super::IntervalBellUuid = uuid.into();
-        self.insert_bell(&IntervalBell { uuid: uuid.clone(), created_iso: old.created_iso.clone(), ..edited.clone() })?;
+        self.insert_row(&IntervalBell { uuid: uuid.clone(), created_iso: old.created_iso.clone(), ..edited.clone() }, false)?;
         self.update_interval_bell(&IntervalBell { enabled: false, ..old.clone() })?;
         tx.commit()?;
         Ok(uuid)
-    }
-
-    /// Insert `bell` as it is (its `id` is ignored) and record it.
-    fn insert_bell(&self, bell: &IntervalBell) -> Result<i64> {
-        let tx = self.tx()?;
-        // A uuid already there (a repeated copy) is left as it is.
-        let rowid = self.insert_new_in("interval_bells", bell.uuid.as_str(), || self.write_bell_in(&tx, EventKind::IntervalBellInsert, bell))?;
-        tx.commit()?;
-        Ok(rowid)
-    }
-
-    /// Record `bell` as `kind` and store it the way a peer stores it
-    /// from the event.
-    fn write_bell_in(&self, tx: &super::Tx<'_>, kind: EventKind, bell: &IntervalBell) -> Result<()> {
-        let mut payload = serde_json::json!({
-            "uuid": bell.uuid,
-            "kind": bell.kind.as_db_str(),
-            "sound_uuid": bell.sound_uuid,
-            "vibration_pattern_uuid": bell.vibration_pattern_uuid,
-            "signal_mode": bell.signal_mode.as_db_str(),
-            "enabled": bell.enabled,
-            "created_iso": bell.created_iso,
-            "volume": bell.volume.percent(),
-        });
-        add_time_fields(&mut payload, bell.time, bell.jitter, bell.step);
-        self.emit_and_rebuild_in(tx, kind, bell.uuid.as_str(), payload)
     }
 
     /// Overwrite every mutable field of the bell. UUID + created_iso
@@ -171,43 +146,29 @@ impl Database {
     /// write nothing either: a fresh event would undo an edit another
     /// device made in the meantime.
     pub fn update_interval_bell(&self, bell: &IntervalBell) -> Result<()> {
-        self.edit_bell(bell.uuid.as_str(), |b| *b = IntervalBell { id: b.id, created_iso: b.created_iso.clone(), ..bell.clone() })
-    }
-
-    /// Apply `edit` to the stored bell and write it, unless that
-    /// changes nothing. Unknown uuids write nothing.
-    fn edit_bell(&self, uuid: &str, edit: impl FnOnce(&mut IntervalBell)) -> Result<()> {
-        let tx = self.tx()?;
-        let Some(stored) = self.find_interval_bell(uuid)? else { return Ok(()) };
-        let mut bell = stored.clone();
-        edit(&mut bell);
-        if bell == stored {
-            return Ok(());
-        }
-        self.write_bell_in(&tx, EventKind::IntervalBellUpdate, &bell)?;
-        tx.commit()
+        self.edit_row(bell.uuid.as_str(), |b: &mut IntervalBell| *b = IntervalBell { id: b.id, created_iso: b.created_iso.clone(), ..bell.clone() }).map(drop)
     }
 
     /// Switch a bell on or off; the same `interval_bell_update` event
     /// as a full update, so replay handles one update kind.
     pub fn set_interval_bell_enabled(&self, uuid: &str, enabled: bool) -> Result<()> {
-        self.edit_bell(uuid, |b| b.enabled = enabled)
+        self.edit_row(uuid, |b: &mut IntervalBell| b.enabled = enabled).map(drop)
     }
 
     /// See `delete_synced_row`.
     pub fn delete_interval_bell(&self, uuid: &str) -> Result<()> {
-        self.delete_synced_row("interval_bells", uuid, EventKind::IntervalBellDelete).map(drop)
+        self.delete::<IntervalBell>(uuid)
     }
 
     /// Every bell row in creation order: the first one added is at the
     /// top, on every device (`created_iso` syncs; rowids follow arrival
     /// order). The B.3.3 list page renders this directly.
     pub fn list_interval_bells(&self) -> Result<Vec<IntervalBell>> {
-        self.query_rows(&format!("SELECT {COLUMNS} FROM interval_bells ORDER BY created_iso ASC, uuid ASC"), [], from_row)
+        self.query_rows(&format!("SELECT {COLUMNS} FROM interval_bells ORDER BY created_iso ASC, uuid ASC"), [], IntervalBell::from_row)
     }
 
     pub fn find_interval_bell(&self, uuid: &str) -> Result<Option<IntervalBell>> {
-        self.query_one(&format!("SELECT {COLUMNS} FROM interval_bells WHERE uuid = ?1"), params![uuid], from_row)
+        self.find(uuid)
     }
 
     /// Recompute the `interval_bells` row for `bell_uuid` from the
@@ -225,71 +186,65 @@ impl Database {
             self.delete_row("interval_bells", bell_uuid)?;
             return Ok(());
         };
-        {
-            let kind = v["kind"].as_str().unwrap_or("interval");
-            let minutes = super::events::peer_u32(&v["minutes"]);
-            let jitter_pct = super::events::peer_u32(&v["jitter_pct"]);
-            // Events from builds before seconds carry only minutes and percent.
-            let [time, jitter, step] =
-                TIME_KEYS.map(|(secs, unit)| stored_time(
-                    v[secs].is_number().then(|| super::events::peer_u32(&v[secs])), v[unit].as_str()));
-            let stored = match (time, jitter, step) {
-                (Some(t), Some(j), Some(s)) => Some((t, j, s)),
-                _ => None,
-            };
-            let (time, jitter, step) = resolve_bell_times(minutes, jitter_pct, stored);
-            let sound_uuid = v["sound_uuid"].as_str().unwrap_or(BUNDLED_BOWL_UUID);
-            let vibration_pattern_uuid = v["vibration_pattern_uuid"]
-                .as_str()
-                .unwrap_or(BUNDLED_PATTERN_PULSE_UUID);
-            let signal_mode = v["signal_mode"].as_str().unwrap_or("sound");
-            let enabled = v["enabled"].as_bool().unwrap_or(true);
-            let created_iso = v["created_iso"].as_str().unwrap_or_default();
-            // Events from builds before per-bell volumes carry none.
-            let volume = v["volume"].as_f64().map_or_else(BellVolume::default, BellVolume::from_percent);
-            self.conn.execute(
-                "INSERT INTO interval_bells
-                    (uuid, kind, minutes, jitter_pct, sound_uuid,
-                     vibration_pattern_uuid, signal_mode, enabled, created_iso,
-                     volume_pct, secs, secs_unit, jitter_secs, jitter_unit,
-                     step_secs, step_unit)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
-                 ON CONFLICT(uuid) DO UPDATE SET
-                    kind                   = excluded.kind,
-                    minutes                = excluded.minutes,
-                    jitter_pct             = excluded.jitter_pct,
-                    sound_uuid             = excluded.sound_uuid,
-                    vibration_pattern_uuid = excluded.vibration_pattern_uuid,
-                    signal_mode            = excluded.signal_mode,
-                    enabled                = excluded.enabled,
-                    created_iso            = excluded.created_iso,
-                    volume_pct             = excluded.volume_pct,
-                    secs                   = excluded.secs,
-                    secs_unit              = excluded.secs_unit,
-                    jitter_secs            = excluded.jitter_secs,
-                    jitter_unit            = excluded.jitter_unit,
-                    step_secs              = excluded.step_secs,
-                    step_unit              = excluded.step_unit",
-                params![
-                    bell_uuid,
-                    kind,
-                    minutes,
-                    jitter_pct,
-                    sound_uuid,
-                    vibration_pattern_uuid,
-                    signal_mode,
-                    i64::from(enabled),
-                    created_iso,
-                    volume.percent(),
-                    time.secs,
-                    time.unit.as_db_str(),
-                    jitter.secs,
-                    jitter.unit.as_db_str(),
-                    step.secs,
-                    step.unit.as_db_str(),
-                ],
-            )?;
-        }
+        let kind = v["kind"].as_str().unwrap_or("interval");
+        let minutes = super::events::peer_u32(&v["minutes"]);
+        let jitter_pct = super::events::peer_u32(&v["jitter_pct"]);
+        // Events from builds before seconds carry only minutes and percent.
+        let stored = all_three(
+            TIME_KEYS.map(|(secs, unit)| stored_time(
+                v[secs].is_number().then(|| super::events::peer_u32(&v[secs])), v[unit].as_str())));
+        let (time, jitter, step) = resolve_bell_times(minutes, jitter_pct, stored);
+        let sound_uuid = v["sound_uuid"].as_str().unwrap_or(BUNDLED_BOWL_UUID);
+        let vibration_pattern_uuid = v["vibration_pattern_uuid"]
+            .as_str()
+            .unwrap_or(BUNDLED_PATTERN_PULSE_UUID);
+        let signal_mode = v["signal_mode"].as_str().unwrap_or("sound");
+        let enabled = v["enabled"].as_bool().unwrap_or(true);
+        let created_iso = v["created_iso"].as_str().unwrap_or_default();
+        // Events from builds before per-bell volumes carry none.
+        let volume = v["volume"].as_f64().map_or_else(BellVolume::default, BellVolume::from_percent);
+        self.conn.execute(
+            "INSERT INTO interval_bells
+                (uuid, kind, minutes, jitter_pct, sound_uuid,
+                 vibration_pattern_uuid, signal_mode, enabled, created_iso,
+                 volume_pct, secs, secs_unit, jitter_secs, jitter_unit,
+                 step_secs, step_unit)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             ON CONFLICT(uuid) DO UPDATE SET
+                kind                   = excluded.kind,
+                minutes                = excluded.minutes,
+                jitter_pct             = excluded.jitter_pct,
+                sound_uuid             = excluded.sound_uuid,
+                vibration_pattern_uuid = excluded.vibration_pattern_uuid,
+                signal_mode            = excluded.signal_mode,
+                enabled                = excluded.enabled,
+                created_iso            = excluded.created_iso,
+                volume_pct             = excluded.volume_pct,
+                secs                   = excluded.secs,
+                secs_unit              = excluded.secs_unit,
+                jitter_secs            = excluded.jitter_secs,
+                jitter_unit            = excluded.jitter_unit,
+                step_secs              = excluded.step_secs,
+                step_unit              = excluded.step_unit",
+            params![
+                bell_uuid,
+                kind,
+                minutes,
+                jitter_pct,
+                sound_uuid,
+                vibration_pattern_uuid,
+                signal_mode,
+                i64::from(enabled),
+                created_iso,
+                volume.percent(),
+                time.secs,
+                time.unit.as_db_str(),
+                jitter.secs,
+                jitter.unit.as_db_str(),
+                step.secs,
+                step.unit.as_db_str(),
+            ],
+        )?;
         Ok(())
     }
 }
@@ -302,39 +257,65 @@ const COLUMNS: &str = "id, uuid, kind, minutes, jitter_pct, sound_uuid,
     vibration_pattern_uuid, signal_mode, enabled, created_iso,
     volume_pct, secs, secs_unit, jitter_secs, jitter_unit, step_secs, step_unit";
 
-fn from_row(row: &rusqlite::Row) -> rusqlite::Result<IntervalBell> {
-    let kind_str: String = row.get(2)?;
-    let signal_mode_str: String = row.get(7)?;
-    let time = |secs: usize| -> rusqlite::Result<Option<BellTime>> {
-        let n: Option<i64> = row.get(secs)?;
-        let unit: Option<String> = row.get(secs + 1)?;
-        Ok(stored_time(n.and_then(|n| u32::try_from(n).ok()), unit.as_deref()))
-    };
-    let stored = match (time(11)?, time(13)?, time(15)?) {
-        (Some(t), Some(j), Some(s)) => Some((t, j, s)),
-        _ => None,
-    };
-    let (time, jitter, step) = resolve_bell_times(
-        row.get::<_, i64>(3)? as u32,
-        row.get::<_, i64>(4)? as u32,
-        stored,
-    );
-    Ok(IntervalBell {
-        id: row.get(0)?,
-        uuid: row.get(1)?,
-        kind: IntervalBellKind::from_db_str(&kind_str)
-            .expect("interval_bells.kind violates CHECK constraint"),
-        time,
-        jitter,
-        step,
-        sound_uuid: row.get(5)?,
-        vibration_pattern_uuid: row.get(6)?,
-        signal_mode: SignalMode::from_db_str(&signal_mode_str)
-            .expect("interval_bells.signal_mode violates CHECK constraint"),
-        enabled: row.get::<_, i64>(8)? != 0,
-        created_iso: row.get(9)?,
-        volume: BellVolume::from_percent(row.get::<_, i64>(10)? as f64),
-    })
+impl SyncedRow for IntervalBell {
+    const TABLE: &'static str = "interval_bells";
+    const COLUMNS: &'static str = COLUMNS;
+    const INSERT: EventKind = EventKind::IntervalBellInsert;
+    const UPDATE: EventKind = EventKind::IntervalBellUpdate;
+    const DELETE: EventKind = EventKind::IntervalBellDelete;
+    fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Self> {
+        let kind_str: String = row.get(2)?;
+        let signal_mode_str: String = row.get(7)?;
+        let time = |secs: usize| -> rusqlite::Result<Option<BellTime>> {
+            let n: Option<i64> = row.get(secs)?;
+            let unit: Option<String> = row.get(secs + 1)?;
+            Ok(stored_time(n.and_then(|n| u32::try_from(n).ok()), unit.as_deref()))
+        };
+        let stored = all_three([time(11)?, time(13)?, time(15)?]);
+        let (time, jitter, step) = resolve_bell_times(
+            row.get::<_, i64>(3)? as u32,
+            row.get::<_, i64>(4)? as u32,
+            stored,
+        );
+        Ok(IntervalBell {
+            id: row.get(0)?,
+            uuid: row.get(1)?,
+            kind: IntervalBellKind::from_db_str(&kind_str)
+                .expect("interval_bells.kind violates CHECK constraint"),
+            time,
+            jitter,
+            step,
+            sound_uuid: row.get(5)?,
+            vibration_pattern_uuid: row.get(6)?,
+            signal_mode: SignalMode::from_db_str(&signal_mode_str)
+                .expect("interval_bells.signal_mode violates CHECK constraint"),
+            enabled: row.get::<_, i64>(8)? != 0,
+            created_iso: row.get(9)?,
+            volume: BellVolume::from_percent(row.get::<_, i64>(10)? as f64),
+        })
+    }
+    fn uuid(&self) -> &str {
+        self.uuid.as_str()
+    }
+    fn payload(&self) -> serde_json::Value {
+        let mut payload = serde_json::json!({
+            "uuid": self.uuid,
+            "kind": self.kind.as_db_str(),
+            "sound_uuid": self.sound_uuid,
+            "vibration_pattern_uuid": self.vibration_pattern_uuid,
+            "signal_mode": self.signal_mode.as_db_str(),
+            "enabled": self.enabled,
+            "created_iso": self.created_iso,
+            "volume": self.volume.percent(),
+        });
+        add_time_fields(&mut payload, self.time, self.jitter, self.step);
+        payload
+    }
+}
+
+/// Time, jitter and step when all three were stored.
+fn all_three([time, jitter, step]: [Option<BellTime>; 3]) -> Option<(BellTime, BellTime, BellTime)> {
+    Some((time?, jitter?, step?))
 }
 
 /// A stored seconds field and its unit, `None` when either is missing
@@ -616,7 +597,7 @@ mod tests {
             .collect();
         assert_eq!(updates.len(), 1);
         let payload: serde_json::Value = serde_json::from_str(&updates[0].1.payload).unwrap();
-        assert_eq!(payload["uuid"], original.uuid.0);
+        assert_eq!(payload["uuid"], original.uuid.into_string());
         assert_eq!(payload["kind"], "interval");
         assert_eq!(payload["minutes"], 9);
         assert_eq!(payload["jitter_pct"], 30);
@@ -668,9 +649,9 @@ mod tests {
             .filter(|(_, e)| e.kind == "interval_bell_delete")
             .collect();
         assert_eq!(deletes.len(), 1);
-        assert_eq!(deletes[0].1.target_id, uuid.0);
+        assert_eq!(deletes[0].1.target_id, uuid.as_str());
         let payload: serde_json::Value = serde_json::from_str(&deletes[0].1.payload).unwrap();
-        assert_eq!(payload["uuid"], uuid.0);
+        assert_eq!(payload["uuid"], uuid.into_string());
     }
 
     #[test]

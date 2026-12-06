@@ -5,6 +5,7 @@
 use rusqlite::params;
 
 use super::events::EventKind;
+use super::synced_row::SyncedRow;
 use super::{Database, DbError, Result};
 
 /// Bundled and user-imported audio files for cue playback. Categories
@@ -66,19 +67,44 @@ impl BellSound {
 
 const COLUMNS: &str = "id, uuid, name, file_path, is_bundled, mime_type, category, created_iso";
 
-fn from_row(row: &rusqlite::Row) -> rusqlite::Result<BellSound> {
-    let category: String = row.get(6)?;
-    Ok(BellSound {
-        id: row.get(0)?,
-        uuid: row.get(1)?,
-        name: row.get(2)?,
-        file_path: row.get(3)?,
-        is_bundled: row.get::<_, i64>(4)? != 0,
-        mime_type: row.get(5)?,
-        category: BellSoundCategory::from_db_str(&category)
-            .expect("bell_sounds.category violates CHECK constraint"),
-        created_iso: row.get(7)?,
-    })
+impl SyncedRow for BellSound {
+    const TABLE: &'static str = "bell_sounds";
+    const COLUMNS: &'static str = COLUMNS;
+    const INSERT: EventKind = EventKind::BellSoundInsert;
+    const UPDATE: EventKind = EventKind::BellSoundUpdate;
+    const DELETE: EventKind = EventKind::BellSoundDelete;
+    const DUPLICATE: Option<fn(String) -> DbError> = Some(DbError::DuplicateBellSound);
+    fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Self> {
+        let category: String = row.get(6)?;
+        Ok(BellSound {
+            id: row.get(0)?,
+            uuid: row.get(1)?,
+            name: row.get(2)?,
+            file_path: row.get(3)?,
+            is_bundled: row.get::<_, i64>(4)? != 0,
+            mime_type: row.get(5)?,
+            category: BellSoundCategory::from_db_str(&category)
+                .expect("bell_sounds.category violates CHECK constraint"),
+            created_iso: row.get(7)?,
+        })
+    }
+    fn uuid(&self) -> &str {
+        self.uuid.as_str()
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn payload(&self) -> serde_json::Value {
+        serde_json::json!({
+            "uuid": self.uuid,
+            "name": self.name,
+            "file_path": self.file_path,
+            "is_bundled": self.is_bundled,
+            "mime_type": self.mime_type,
+            "category": self.category.as_db_str(),
+            "created_iso": self.created_iso,
+        })
+    }
 }
 
 const OLD_KANSHO: &str = "Kanshō";
@@ -95,11 +121,7 @@ fn bundled_name<'a>(uuid: &str, name: &'a str) -> &'a str {
 /// True iff a bell sound other than `except_uuid` uses `name`,
 /// ignoring case, in either category.
 pub fn is_bell_sound_name_taken_from_db(db: &Database, name: &str, except_uuid: &str) -> Result<bool> {
-    Ok(db.conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM bell_sounds WHERE name = ?1 COLLATE NOCASE AND uuid != ?2)",
-        params![name, except_uuid],
-        |row| row.get(0),
-    )?)
+    super::synced_row::is_name_taken(db, BellSound::TABLE, name, except_uuid)
 }
 
 /// A new row, stamped now.
@@ -121,11 +143,16 @@ impl Database {
     /// bundled rows and drops their events) is never rebuilt; it gets
     /// the same name here, without an event.
     pub(super) fn rename_unrebuilt_kansho(&self) -> Result<()> {
-        self.conn.execute(
-            "UPDATE bell_sounds SET name = ?2 WHERE uuid = ?1 AND name = ?3",
-            params![crate::seeds::BUNDLED_KANSHO_UUID, KANSHO, OLD_KANSHO],
-        )?;
-        Ok(())
+        let old = "SELECT 1 FROM bell_sounds WHERE uuid = ?1 AND name = ?2";
+        let unrebuilt = || self.query_one(old, params![crate::seeds::BUNDLED_KANSHO_UUID, OLD_KANSHO], |_| Ok(()));
+        self.write_if(unrebuilt, |_, ()| {
+            self.conn.execute(
+                "UPDATE bell_sounds SET name = ?2 WHERE uuid = ?1 AND name = ?3",
+                params![crate::seeds::BUNDLED_KANSHO_UUID, KANSHO, OLD_KANSHO],
+            )?;
+            Ok(())
+        })
+        .map(drop)
     }
 
     /// Insert a bell-sound row with a fresh UUID. Used by custom-file
@@ -159,7 +186,8 @@ impl Database {
         category: BellSoundCategory,
     ) -> Result<i64> {
         let sound = new_sound(uuid_str, crate::naming::clean(name)?, file_path, false, mime_type, category);
-        self.insert_bell_sound_at(&sound, true)
+        // The name is checked under the write lock, so a sync can't slip it in between.
+        self.insert_row(&sound, true)
     }
 
     /// Insert with a caller-supplied UUID. Idempotent on uuid: a re-
@@ -176,35 +204,7 @@ impl Database {
         mime_type: &str,
         category: BellSoundCategory,
     ) -> Result<i64> {
-        self.insert_bell_sound_at(&new_sound(uuid_str, name, file_path, is_bundled, mime_type, category), false)
-    }
-
-    /// The insert; `refuse_taken` checks the name under the write lock,
-    /// so a sync can't slip the same name in between.
-    fn insert_bell_sound_at(&self, sound: &BellSound, refuse_taken: bool) -> Result<i64> {
-        let tx = self.tx()?;
-        if refuse_taken && is_bell_sound_name_taken_from_db(self, &sound.name, sound.uuid.as_str())? {
-            return Err(DbError::DuplicateBellSound(sound.name.clone()));
-        }
-        let rowid = self.insert_new_in("bell_sounds", sound.uuid.as_str(), || {
-            self.write_bell_sound_in(&tx, EventKind::BellSoundInsert, sound)
-        })?;
-        tx.commit()?;
-        Ok(rowid)
-    }
-
-    /// Record `sound` as `kind` and store it the way a peer stores it
-    /// from the event.
-    fn write_bell_sound_in(&self, tx: &super::Tx<'_>, kind: EventKind, sound: &BellSound) -> Result<()> {
-        self.emit_and_rebuild_in(tx, kind, sound.uuid.as_str(), serde_json::json!({
-            "uuid": sound.uuid,
-            "name": sound.name,
-            "file_path": sound.file_path,
-            "is_bundled": sound.is_bundled,
-            "mime_type": sound.mime_type,
-            "category": sound.category.as_db_str(),
-            "created_iso": sound.created_iso,
-        }))
+        self.insert_row(&new_sound(uuid_str, name, file_path, is_bundled, mime_type, category), false)
     }
 
     /// Rename a bell sound. The only mutable property is `name`;
@@ -215,26 +215,13 @@ impl Database {
     /// materialise from this rename alone.
     pub fn rename_bell_sound(&self, uuid_str: &str, name: &str) -> Result<()> {
         let name = crate::naming::clean(name)?;
-        let Some(stored) = self.find_bell_sound(uuid_str)? else {
-            return Ok(());
-        };
-        let sound = BellSound { name: bundled_name(uuid_str, name).to_string(), ..stored.clone() };
-        // Unchanged: a fresh event would undo a rename another device
-        // made in the meantime.
-        if sound == stored { return Ok(()); }
-        let tx = self.tx()?;
-        if is_bell_sound_name_taken_from_db(self, &sound.name, uuid_str)? {
-            return Err(DbError::DuplicateBellSound(sound.name));
-        }
-        self.write_bell_sound_in(&tx, EventKind::BellSoundUpdate, &sound)?;
-        tx.commit()?;
-        Ok(())
+        self.edit_row(uuid_str, |s: &mut BellSound| s.name = bundled_name(uuid_str, name).to_string()).map(drop)
     }
 
     /// See `delete_synced_row`. The UI keeps bundled rows from being
     /// deleted; the database does not.
     pub fn delete_bell_sound(&self, uuid_str: &str) -> Result<()> {
-        self.delete_synced_row("bell_sounds", uuid_str, EventKind::BellSoundDelete).map(drop)
+        self.delete::<BellSound>(uuid_str)
     }
 
     /// Delete a custom bell sound and then its audio in `sounds_dir`;
@@ -265,13 +252,13 @@ impl Database {
             &format!("SELECT {COLUMNS} FROM bell_sounds WHERE ?1 IS NULL OR category = ?1
                       ORDER BY is_bundled ASC, created_iso ASC, uuid ASC"),
             params![category.map(BellSoundCategory::as_db_str)],
-            from_row,
+            BellSound::from_row,
         )
     }
 
     /// The bell sound with `uuid`, by its key: playing a bell reads one row.
     pub fn find_bell_sound(&self, uuid: &str) -> Result<Option<BellSound>> {
-        self.query_one(&format!("SELECT {COLUMNS} FROM bell_sounds WHERE uuid = ?1"), params![uuid], from_row)
+        self.find(uuid)
     }
 
     /// Recompute the `bell_sounds` row for `sound_uuid` from the events
@@ -289,38 +276,36 @@ impl Database {
             self.delete_row("bell_sounds", sound_uuid)?;
             return Ok(());
         };
-        {
-            let name = bundled_name(sound_uuid, v["name"].as_str().unwrap_or_default());
-            let file_path = v["file_path"].as_str().unwrap_or_default();
-            let is_bundled = v["is_bundled"].as_bool().unwrap_or(false);
-            let mime_type = v["mime_type"].as_str().unwrap_or("audio/wav");
-            // Old payloads (pre-categories) won't carry this field;
-            // default to 'general' so peer rows materialise into the
-            // bell context they came from.
-            let category = v["category"].as_str().unwrap_or("general");
-            let created_iso = v["created_iso"].as_str().unwrap_or_default();
-            self.conn.execute(
-                "INSERT INTO bell_sounds
-                    (uuid, name, file_path, is_bundled, mime_type, category, created_iso)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(uuid) DO UPDATE SET
-                    name        = excluded.name,
-                    file_path   = excluded.file_path,
-                    is_bundled  = excluded.is_bundled,
-                    mime_type   = excluded.mime_type,
-                    category    = excluded.category,
-                    created_iso = excluded.created_iso",
-                params![
-                    sound_uuid,
-                    name,
-                    file_path,
-                    i64::from(is_bundled),
-                    mime_type,
-                    category,
-                    created_iso,
-                ],
-            )?;
-        }
+        let name = bundled_name(sound_uuid, v["name"].as_str().unwrap_or_default());
+        let file_path = v["file_path"].as_str().unwrap_or_default();
+        let is_bundled = v["is_bundled"].as_bool().unwrap_or(false);
+        let mime_type = v["mime_type"].as_str().unwrap_or("audio/wav");
+        // Old payloads (pre-categories) won't carry this field;
+        // default to 'general' so peer rows materialise into the
+        // bell context they came from.
+        let category = v["category"].as_str().unwrap_or("general");
+        let created_iso = v["created_iso"].as_str().unwrap_or_default();
+        self.conn.execute(
+            "INSERT INTO bell_sounds
+                (uuid, name, file_path, is_bundled, mime_type, category, created_iso)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(uuid) DO UPDATE SET
+                name        = excluded.name,
+                file_path   = excluded.file_path,
+                is_bundled  = excluded.is_bundled,
+                mime_type   = excluded.mime_type,
+                category    = excluded.category,
+                created_iso = excluded.created_iso",
+            params![
+                sound_uuid,
+                name,
+                file_path,
+                i64::from(is_bundled),
+                mime_type,
+                category,
+                created_iso,
+            ],
+        )?;
         Ok(())
     }
 }
@@ -588,7 +573,7 @@ mod tests {
         assert_eq!(updates.len(), 1);
         let payload: serde_json::Value = serde_json::from_str(&updates[0].1.payload).unwrap();
         assert_eq!(payload["name"], "Singing Bowl");
-        assert_eq!(payload["uuid"], uuid.0);
+        assert_eq!(payload["uuid"], uuid.into_string());
         assert_eq!(payload["file_path"], "/p/bowl.wav");
         assert_eq!(payload["is_bundled"], true);
         assert_eq!(payload["mime_type"], "audio/wav");

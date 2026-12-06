@@ -75,9 +75,15 @@ inside it a savepoint, so several writes (a preset apply, a Box Breath
 pattern, a label merge) land as one or not at all. A write rolled back
 records no event, and the local-change signal that starts a sync is
 counted only when the outermost write commits. A write that would
-change nothing reads first and takes no lock where it runs at every
-start or on every Setup refresh (the seeds, crash recovery, a phase
-edit).
+change nothing takes no lock: `Database::write_if` looks first in one
+read snapshot, and only a change opens the write, where it looks again
+so a sync's write in between is seen. Settings, every synced row's
+edit and delete, the moves, the seeds and crash recovery go through
+it; a preset apply still opens its write first (OPEN-ISSUES #499).
+The five uuid-keyed tables with a name or none (guided files, presets,
+interval bells, vibration patterns, bell sounds) share one find,
+insert, edit and delete through the `SyncedRow` trait
+(`db/synced_row.rs`).
 Reads that must agree run in `Database::snapshot`, one read
 transaction: the Stats page (`insights::stats_page_from_db`) reads the
 day totals once and the rest in the same snapshot, so a sync's commit
@@ -218,12 +224,14 @@ the upgrade path.
 
 The mechanisms in `db/schema.rs`:
 
-- **`SCHEMA_VERSION`** is stamped into `PRAGMA user_version` on open.
+- **`SCHEMA_VERSION`** is stamped into `PRAGMA user_version` on open
+  when it differs (the stamp takes the write lock).
   A DB with a higher version is refused (`DbError::SchemaVersionTooNew`),
   because a downgrade could silently drop data it doesn't know.
   Bump it only for changes an older build cannot read.
 - **`ADDED_COLUMNS`**: additive, defaulted columns.
-  `add_missing_columns` adds them to older databases on open.
+  `add_missing_columns` adds them on open, to older and fresh
+  databases alike (they are not in `CREATE TABLE`).
   `SCHEMA_VERSION` stays put, so the previous release can still open
   the DB.
 - **Start-up rebuild** (`rebuild_events_from_older_builds`): the

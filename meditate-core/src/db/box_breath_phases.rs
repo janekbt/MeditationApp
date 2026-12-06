@@ -51,34 +51,25 @@ impl Database {
     /// the meantime. A row not seeded yet is made first, as the seed
     /// makes it, so the change lands.
     pub fn edit_box_breath_phase(&self, phase: Phase, edit: impl Fn(&mut BoxBreathPhase)) -> Result<()> {
-        // The edited row, or none when `edit` changes nothing.
-        let edited = |stored: &BoxBreathPhase| {
+        // A phase not seeded yet is made first, so the change lands.
+        self.seed_box_breath_phases()?;
+        let change = || {
+            let Some(stored) = self.get_box_breath_phase(phase)? else { return Ok(None) };
             let mut row = stored.clone();
             edit(&mut row);
-            (row != *stored).then_some(row)
+            Ok((row != stored).then_some(row))
         };
-        // Nothing to change: a read, no lock (Setup echoes stored values).
-        let seeded = match self.get_box_breath_phase(phase)? {
-            Some(stored) if edited(&stored).is_none() => return Ok(()),
-            stored => stored.is_some(),
-        };
-        let tx = self.tx()?;
-        if !seeded {
-            self.seed_box_breath_phases()?;
-        }
-        let Some(row) = edited(&self.get_box_breath_phase(phase)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?) else {
-            // Keeps a row just made, so the next unchanged write is a read.
-            return tx.commit();
-        };
-        self.emit_and_rebuild_in(&tx, EventKind::BoxBreathPhaseUpdate, phase.as_db_str(), serde_json::json!({
-            "phase": phase.as_db_str(),
-            "enabled": row.enabled,
-            "signal_mode": row.signal_mode.as_db_str(),
-            "sound_uuid": row.sound_uuid,
-            "pattern_uuid": row.pattern_uuid,
-            "volume": row.volume.percent(),
-        }))?;
-        tx.commit()
+        self.write_if(change, |tx, row| {
+            self.emit_and_rebuild_in(tx, EventKind::BoxBreathPhaseUpdate, phase.as_db_str(), serde_json::json!({
+                "phase": phase.as_db_str(),
+                "enabled": row.enabled,
+                "signal_mode": row.signal_mode.as_db_str(),
+                "sound_uuid": row.sound_uuid,
+                "pattern_uuid": row.pattern_uuid,
+                "volume": row.volume.percent(),
+            }))
+        })
+        .map(drop)
     }
 
     /// Set every mutable field of one phase (see `edit_box_breath_phase`);
