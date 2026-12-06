@@ -58,7 +58,7 @@ impl MeditateWindow {
             move || timer_view.refresh_interval_bells_count(),
         );
         // Its start bar can change the length, which greys or frees bells.
-        self.imp().timer_view.imp().manage_bells.replace(std::rc::Rc::downgrade(&rebuild));
+        self.imp().timer_view.imp().manage_bells.replace(rebuild);
     }
 
     /// Push one of the timer's settings pages (Session, Bells).

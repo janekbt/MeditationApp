@@ -182,12 +182,7 @@ pub fn import_picked_file(
         .build();
     dialog.add_response("cancel", &gettext("Cancel"));
 
-    let import_btn_for_enter = import_btn.clone();
-    row.entry.connect_activate(move |_| {
-        if import_btn_for_enter.is_sensitive() {
-            import_btn_for_enter.emit_clicked();
-        }
-    });
+    row.enter_taps(&import_btn);
 
     let converted: crate::name_dialog::PendingImport<String> = crate::name_dialog::pending_import(&dialog);
 
@@ -202,20 +197,20 @@ pub fn import_picked_file(
 
     // Store the converted file under the typed name: the dialog closes
     // with it, or stays with the name and says why (#428).
-    let store: Rc<dyn Fn(String, PathBuf)> = {
+    // The Import button comes in: it holds this.
+    let store = {
         let app = app.clone();
         let dialog = dialog.downgrade();
         let row = row.clone();
-        let import_btn = import_btn.clone();
         let converted = converted.clone();
         let on_done = Rc::new(on_done);
         let secs = pick.duration_secs;
-        Rc::new(move |uuid: String, path: PathBuf| {
+        Rc::new(move |import_btn: &gtk::Button, uuid: String, path: PathBuf| {
             let stored = app.with_db(|db| db.import_guided_file(&uuid, &row.name(), &path.to_string_lossy(), secs));
             match stored {
                 Some(Ok(_)) => {}
                 failed => {
-                    row.import_failed(&import_btn, "guided.import", failed.map(|r| r.map(drop)));
+                    row.import_failed(import_btn, "guided.import", failed.map(|r| r.map(drop)));
                     *converted.borrow_mut() = Some((uuid, path));
                     return;
                 }
@@ -240,7 +235,7 @@ pub fn import_picked_file(
         // Converted already, its store failed: store it again.
         let pending = converted.borrow_mut().take();
         if let Some((uuid, path)) = pending {
-            store(uuid, path);
+            store(btn, uuid, path);
             return;
         }
         // Freeze the form fields but leave Cancel responsive so the
@@ -254,7 +249,7 @@ pub fn import_picked_file(
         let parent = anchor_for_click.clone();
         let pick = pick_for_click.clone();
         let cancel_flag = cancel_flag_for_click.clone();
-        let store = store.clone();
+        let (store, btn) = (store.clone(), btn.clone());
         glib::MainContext::default().spawn_local(async move {
             let source = source_path(&pick);
             let cancel_for_worker = cancel_flag.clone();
@@ -272,7 +267,7 @@ pub fn import_picked_file(
             }
 
             match import_result.unwrap_or_else(|_| Err(AudioFileError::Other("import worker died".into()))) {
-                Ok((new_uuid, dest_path)) => return store(new_uuid, dest_path),
+                Ok((new_uuid, dest_path)) => return store(&btn, new_uuid, dest_path),
                 Err(e) => crate::db::show_toast(&parent, crate::sound::audio_error_text(&e)),
             }
             // A failed conversion used up its pick: a retry starts anew.
@@ -341,16 +336,18 @@ pub(crate) fn too_large_to_sync() -> String {
 
 // ── 3. Manage Files chooser ──────────────────────────────────────────
 
+/// What a write on Manage Imports runs: the page's rebuild (nothing
+/// once it closed) and the host's refresh (Setup's starred list).
+type Changed = Rc<dyn Fn()>;
+
 /// Push the Manage Files page onto `nav_view`. `on_changed` fires
 /// after every DB write (rename / delete / star toggle / import) so
 /// the host (timer Setup view) can refresh its starred-list in place.
-pub fn push_guided_files_chooser<F>(
+pub fn push_guided_files_chooser(
     nav_view: &adw::NavigationView,
     app: &MeditateApplication,
-    on_changed: F,
-) where
-    F: Fn() + Clone + 'static,
-{
+    on_changed: impl Fn() + 'static,
+) {
     let group = adw::PreferencesGroup::new();
     let rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::new(RefCell::new(Vec::new()));
 
@@ -371,49 +368,22 @@ pub fn push_guided_files_chooser<F>(
         .child(&toolbar)
         .build();
 
-    // Self-referential rebuilder closure: per-row buttons + the
-    // synthetic create-row need to fire it after a DB write. RefCell-
-    // wrapped Box<dyn Fn()> matches the bells.rs / labels.rs idiom.
-    let rebuilder: crate::Rebuilder = Rc::new(RefCell::new(None));
+    // Back stops it, so a guided meditation doesn't play on into Setup.
+    let preview = Preview::new(crate::sound::stop_preview);
+    crate::preview_button::stop_when_hidden(&page, &preview);
 
-    // One shared preview slot across every row. Rebuilt-as-empty on
-    // each `rebuilder()` call indirectly: the chooser is a single
-    // NavigationPage instance, so a rebuild only swaps rows in/out;
-    // the toggle stays consistent across rebuilds within the page's
-    // lifetime. `connect_hidden` below stops in-flight playback so a
-    // preview doesn't outlast the user's choice to leave.
-    let preview = Preview::default();
-
-    let group_for_init = group.clone();
-    let rows_for_init = rows.clone();
-    let app_for_init = app.clone();
-    let nav_view_for_init = nav_view.clone();
-    let on_changed_for_init = on_changed.clone();
-    let rebuilder_for_init = rebuilder.clone();
-    let toast_overlay_for_rb = toast_overlay.clone();
-    let preview_for_rb = preview.clone();
-    *rebuilder.borrow_mut() = Some(Box::new(move || {
-        rebuild_chooser_rows(
-            &group_for_init,
-            &rows_for_init,
-            &app_for_init,
-            &nav_view_for_init,
-            rebuilder_for_init.clone(),
-            on_changed_for_init.clone(),
-            &toast_overlay_for_rb,
-            preview_for_rb.clone(),
-        );
-        on_changed_for_init();
-    }));
-
-    if let Some(rb) = rebuilder.borrow().as_ref() {
-        rb();
-    }
-
-    // Stop any in-flight preview when the user pops the page so a
-    // guided meditation doesn't keep playing through the next setup
-    // screen.
-    page.connect_hidden(move |_| crate::sound::stop_preview());
+    let app_for_rb = app.clone();
+    let nav_view_for_rb = nav_view.clone();
+    let on_changed = Rc::new(on_changed);
+    crate::Rebuilder::new(&page, move |rebuilder| {
+        let (rebuilder, on_changed) = (rebuilder.clone(), on_changed.clone());
+        let changed: Changed = Rc::new(move || {
+            rebuilder.rebuild();
+            on_changed();
+        });
+        rebuild_chooser_rows(&group, &rows, &app_for_rb, &nav_view_for_rb, changed, preview.clone());
+    })
+    .rebuild();
 
     nav_view.push(&page);
 }
@@ -423,9 +393,7 @@ fn rebuild_chooser_rows(
     rows: &Rc<RefCell<Vec<adw::ActionRow>>>,
     app: &MeditateApplication,
     nav_view: &adw::NavigationView,
-    rebuilder: crate::Rebuilder,
-    on_changed: impl Fn() + Clone + 'static,
-    toast_overlay: &adw::ToastOverlay,
+    changed: Changed,
     preview: Preview,
 ) {
     for row in rows.borrow_mut().drain(..) {
@@ -434,7 +402,7 @@ fn rebuild_chooser_rows(
 
     // Synthetic create row — re-enters the file picker → import
     // pipeline. Mirrors how labels / interval bells handle creation.
-    let create_row = build_create_row(app, nav_view, rebuilder.clone(), on_changed.clone());
+    let create_row = build_create_row(app, nav_view, changed.clone());
     group.add(&create_row);
     rows.borrow_mut().push(create_row);
 
@@ -451,12 +419,13 @@ fn rebuild_chooser_rows(
     }
 
     let move_to: crate::presets::MoveTo = {
-        let (app, rows, rebuilder, on_changed) = (app.clone(), rows.clone(), rebuilder.clone(), on_changed.clone());
+        // Weak: the rows hold this.
+        let (app, rows, changed) = (app.clone(), Rc::downgrade(rows), changed.clone());
         Rc::new(move |anchor, uuid, to| {
             let written = app.with_db(|db| db.move_guided_file(uuid, to));
             write_ok(anchor, "guided.move", written, Failed::Save);
-            on_changed();
-            if let Some(rb) = rebuilder.borrow().as_ref() { rb(); }
+            changed();
+            let Some(rows) = rows.upgrade() else { return };
             // The create row comes first.
             let rows = rows.borrow();
             if let Some(row) = rows.get(to + 1).or(rows.last()) { row.grab_focus(); }
@@ -464,8 +433,8 @@ fn rebuild_chooser_rows(
     };
     for (index, file) in files.into_iter().enumerate() {
         let row = build_guided_file_row(
-            &file, app, rebuilder.clone(), on_changed.clone(),
-            toast_overlay, preview.clone(),
+            &file, app, changed.clone(),
+            preview.clone(),
         );
         crate::presets::add_reordering(&row, file.uuid.0.clone(), index, move_to.clone());
         group.add(&row);
@@ -476,8 +445,7 @@ fn rebuild_chooser_rows(
 fn build_create_row(
     app: &MeditateApplication,
     nav_view: &adw::NavigationView,
-    rebuilder: crate::Rebuilder,
-    on_changed: impl Fn() + Clone + 'static,
+    changed: Changed,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(gettext("Create new guided file…"))
@@ -491,13 +459,11 @@ fn build_create_row(
     // The import's dialog and messages hang on the navigation view:
     // a rebuild can remove this row meanwhile.
     let nav_view_for_create = nav_view.clone();
-    let rebuilder_for_create = rebuilder.clone();
-    let on_changed_for_create = on_changed.clone();
+    let changed_for_create = changed.clone();
     row.connect_activated(move |_| {
         let anchor = nav_view_for_create.clone().upcast::<gtk::Widget>();
         let app_for_pick = app_for_create.clone();
-        let rebuilder_for_pick = rebuilder_for_create.clone();
-        let on_changed_for_pick = on_changed_for_create.clone();
+        let changed_for_pick = changed_for_create.clone();
         let nav_view = nav_view_for_create.clone();
         let reading = Rc::new(std::cell::Cell::new(false));
         pick_file_for_open(&anchor.clone(), move |picked| {
@@ -519,17 +485,13 @@ fn build_create_row(
             // The user picked it: the dialog comes even if they left the page meanwhile.
             reading.set(false);
             let app = app_for_pick.clone();
-            let rebuilder = rebuilder_for_pick.clone();
-            let on_changed = on_changed_for_pick.clone();
+            let changed = changed_for_pick.clone();
             import_picked_file(
                 &anchor,
                 &app,
                 pick,
                 move |_row| {
-                    if let Some(rb) = rebuilder.borrow().as_ref() {
-                        rb();
-                    }
-                    on_changed();
+                    changed();
                 },
             );
         });
@@ -541,9 +503,7 @@ fn build_create_row(
 fn build_guided_file_row(
     file: &GuidedFile,
     app: &MeditateApplication,
-    rebuilder: crate::Rebuilder,
-    on_changed: impl Fn() + Clone + 'static,
-    toast_overlay: &adw::ToastOverlay,
+    changed: Changed,
     preview: Preview,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
@@ -575,22 +535,18 @@ fn build_guided_file_row(
     let app_for_star = app.clone();
     let uuid_for_star = file.uuid.0.clone();
     let new_starred = meditate_core::db::StarredState::from_flag(!file.is_starred);
-    let rebuilder_for_star = rebuilder.clone();
-    let on_changed_for_star = on_changed.clone();
+    let changed_for_star = changed.clone();
     star_btn.connect_clicked(move |btn| {
         let written = app_for_star.with_db(|db| {
             db.set_guided_file_starred(&uuid_for_star, new_starred)
         });
         write_ok(btn, "guided.star", written, Failed::Save);
-        if let Some(rb) = rebuilder_for_star.borrow().as_ref() {
-            rb();
-        }
-        on_changed_for_star();
+        changed_for_star();
     });
     row.add_prefix(&star_btn);
 
     let playing = file.clone();
-    add_preview_button(&row, &file.uuid.0, gettext("Preview"), &preview, crate::sound::stop_preview, move || {
+    add_preview_button(&row, &file.uuid.0, gettext("Preview"), &preview, move || {
         RevertWhen::NotPlaying(crate::sound::play_guided_preview(&playing))
     });
 
@@ -605,17 +561,15 @@ fn build_guided_file_row(
         let app = app.clone();
         let uuid = file.uuid.0.clone();
         let current_name = file.name.clone();
-        let rebuilder = rebuilder.clone();
-        let on_changed = on_changed.clone();
-        let toast_overlay = toast_overlay.clone();
+        let changed = changed.clone();
         rename_btn.connect_clicked(move |btn| {
+            let Some(toast_overlay) = crate::db::page_overlay(btn) else { return };
             present_rename_dialog(
                 btn,
                 &app,
                 &uuid,
                 &current_name,
-                rebuilder.clone(),
-                on_changed.clone(),
+                changed.clone(),
                 &toast_overlay,
             );
         });
@@ -633,18 +587,18 @@ fn build_guided_file_row(
         let app = app.clone();
         let uuid = file.uuid.0.clone();
         let display_name = file.name.clone();
-        let rebuilder = rebuilder.clone();
-        let on_changed = on_changed.clone();
-        let toast_overlay = toast_overlay.clone();
+        let changed = changed.clone();
+        let preview = preview.clone();
         delete_btn.connect_clicked(move |btn| {
+            let Some(toast_overlay) = crate::db::page_overlay(btn) else { return };
             present_delete_dialog(
                 btn,
                 &app,
                 &uuid,
                 &display_name,
-                rebuilder.clone(),
-                on_changed.clone(),
+                changed.clone(),
                 &toast_overlay,
+                preview.clone(),
             );
         });
     }
@@ -669,8 +623,7 @@ fn present_rename_dialog(
     app: &MeditateApplication,
     uuid: &str,
     current_name: &str,
-    rebuilder: crate::Rebuilder,
-    on_changed: impl Fn() + Clone + 'static,
+    changed: Changed,
     toast_overlay: &adw::ToastOverlay,
 ) {
     let except = uuid.to_string();
@@ -687,10 +640,7 @@ fn present_rename_dialog(
         if !matches!(renamed, Some(Ok(()))) {
             return renamed;
         }
-        if let Some(rb) = rebuilder.borrow().as_ref() {
-            rb();
-        }
-        on_changed.clone()();
+        changed();
 
         // Undo: rename back to old_name. Same DB call, fires another
         // guided_file_update event with the old name as the new value
@@ -699,18 +649,14 @@ fn present_rename_dialog(
         let app_for_undo = app.clone();
         let uuid_for_undo = uuid.clone();
         let old_name_for_undo = old_name.clone();
-        let on_changed_for_undo = on_changed.clone();
-        let rebuilder_for_undo = rebuilder.clone();
+        let changed_for_undo = changed.clone();
         let overlay_for_failure = toast_overlay.clone();
         let toast = crate::db::undo_toast(gettext("File renamed"), move || {
             let renamed = app_for_undo.with_db(|db| {
                 db.rename_guided_file(&uuid_for_undo, &old_name_for_undo)
             });
             write_ok(&overlay_for_failure, "guided.rename.undo", renamed, Failed::Save);
-            if let Some(rb) = rebuilder_for_undo.borrow().as_ref() {
-                rb();
-            }
-            on_changed_for_undo();
+            changed_for_undo();
         }, || {});
         crate::db::post_toast(&toast_overlay, Some("guided"), toast);
         renamed
@@ -722,9 +668,9 @@ fn present_delete_dialog(
     app: &MeditateApplication,
     uuid: &str,
     display_name: &str,
-    rebuilder: crate::Rebuilder,
-    on_changed: impl Fn() + Clone + 'static,
+    changed: Changed,
     toast_overlay: &adw::ToastOverlay,
+    preview: Preview,
 ) {
     let dialog = adw::AlertDialog::builder()
         .heading(gettext("Delete Guided File?"))
@@ -749,6 +695,7 @@ fn present_delete_dialog(
         if id != "delete" {
             return;
         }
+        preview.stop_if(&uuid);
         // The audio stays for the Undo offer (core). A row already gone
         // (deleted on another device) offers nothing.
         let dir = crate::sync_runner::local_guided_dir();
@@ -760,18 +707,14 @@ fn present_delete_dialog(
                 return;
             }
         };
-        if let Some(rb) = rebuilder.borrow().as_ref() {
-            rb();
-        }
-        on_changed.clone()();
+        changed();
 
         offer_guided_undo(
             &toast_overlay_for_response,
             &gettext("'{name}' deleted").replace("{name}", &display_name_for_response),
             &app,
             file,
-            rebuilder.clone(),
-            Rc::new(on_changed.clone()),
+            changed.clone(),
         );
     });
 
@@ -789,8 +732,7 @@ fn offer_guided_undo(
     title: &str,
     app: &MeditateApplication,
     file: GuidedFile,
-    rebuilder: crate::Rebuilder,
-    on_changed: Rc<dyn Fn()>,
+    changed: Changed,
 ) {
     let ended = file.clone();
     let (overlay_again, app) = (overlay.clone(), app.clone());
@@ -798,17 +740,14 @@ fn offer_guided_undo(
         title,
         move || match app.with_db(|db| meditate_core::guided::undo_delete(db, &file)) {
             Some(Ok(())) => {
-                if let Some(rb) = rebuilder.borrow().as_ref() {
-                    rb();
-                }
-                on_changed();
+                changed();
             }
             Some(Err(clash @ meditate_core::db::DbError::DuplicateGuidedFile(_))) => {
                 write_ok(&overlay_again, "guided.restore", Some(Err::<(), _>(clash)), Failed::Save);
             }
             failed => {
                 meditate_core::log("guided.restore", &format!("failed: {failed:?}"));
-                offer_guided_undo(&overlay_again, &gettext("Save failed"), &app, file.clone(), rebuilder.clone(), on_changed.clone());
+                offer_guided_undo(&overlay_again, &gettext("Save failed"), &app, file.clone(), changed.clone());
             }
         },
         move || meditate_core::guided::drop_deleted(&ended),
@@ -1066,6 +1005,66 @@ fn duration_by_parsing(abs: &Path) -> Option<gstreamer::ClockTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Deleting the file that previews in Manage Imports stops it and
+    /// turns its button back (#530), with nothing run in between: the
+    /// preview of a file that isn't there (no sound) would end by itself.
+    #[test]
+    fn deleting_a_previewing_guided_file_stops_it() {
+        use crate::gtk_test::PLAY;
+        crate::gtk_test::run(|| {
+            let (app, window, nav) = crate::gtk_test::chooser_host();
+            push_guided_files_chooser(&nav, &app, || {});
+            let playing = crate::gtk_test::delete_while_previewing(&window, &nav, "Body Scan");
+            assert_eq!(playing.icon_name().as_deref(), Some(PLAY));
+            assert!(!crate::sound::previewing(), "stopped with its file");
+            crate::gtk_test::settle();
+        });
+    }
+
+    /// Another file's delete leaves the preview playing; its own stops
+    /// it while the file is still stored.
+    #[test]
+    fn a_guided_preview_stops_before_its_delete() {
+        use crate::gtk_test::{page_anchor, respond, start_preview, PLAY};
+        crate::gtk_test::run(|| {
+            let (app, window, nav) = crate::gtk_test::chooser_host();
+            let app_for_stop = app.clone();
+            let (preview, stops) = crate::gtk_test::recording_preview(move || {
+                app_for_stop.with_db(|db| meditate_core::db::find_guided_file_by_uuid_from_db(db, "guided-a")).unwrap().unwrap().is_some()
+            });
+            let playing = start_preview(&preview, "guided-a");
+            for uuid in ["guided-b", "guided-a"] {
+                present_delete_dialog(&page_anchor(&nav), &app, uuid, "x", Rc::new(|| {}), &adw::ToastOverlay::new(), preview.clone());
+                respond(&window, "delete");
+                assert_eq!(*stops.borrow(), if uuid == "guided-a" { vec![true] } else { vec![] }, "{uuid}");
+            }
+            assert_eq!(playing.icon_name().as_deref(), Some(PLAY));
+        });
+    }
+
+    #[test]
+    fn a_closed_guided_import_dialog_is_freed() {
+        crate::gtk_test::run(|| {
+            let (app, _window, _nav) = crate::gtk_test::chooser_host();
+            let pick = GuidedPick { name: "Body Scan".into(), path: "/nonexistent/a.ogg".into(), duration_secs: 600, uuid: None, local: None };
+            crate::gtk_test::assert_dialog_freed(|anchor| import_picked_file(anchor.upcast_ref(), &app, pick, |_| {}));
+        });
+    }
+
+    /// Leaving the page frees it and every widget in it (#352).
+    #[test]
+    fn a_closed_guided_chooser_is_freed() {
+        crate::gtk_test::run(|| {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            crate::gtk_test::assert_freed_when_popped(&nav, || push_guided_files_chooser(&nav, &app, || {}));
+            // Closed while its preview plays (a file that isn't there: no sound).
+            crate::gtk_test::assert_freed_when_popped(&nav, || {
+                push_guided_files_chooser(&nav, &app, || {});
+                crate::gtk_test::row_button(&nav, "Body Scan", crate::gtk_test::PLAY).emit_clicked();
+            });
+        });
+    }
 
     #[test]
     fn a_local_file_gone_since_the_scan_is_missing() {

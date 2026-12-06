@@ -10,7 +10,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
-| [ ] | P14. GTK structure (part 1, the Timer page, done in gtk-timer-page 2026-12-06; parts 2-5 left) | #337, #338, #352, #359, #360, #368, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382 |
+| [ ] | P14. GTK structure (parts 1 and 2, the Timer page and the choosers, done in gtk-timer-page and gtk-choosers-free 2026-12-06; parts 3-5 left) | #337, #338, #359, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
@@ -40,6 +40,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - android-tick-loop (2026-12-06): FP5, a Log card with a note of five lines: two lines show, the second ends in "…", not a box.
 - android-tick-loop (2026-12-06): phone, home-screen widget: pick a guided file, a bell sound and a CSV, export a backup, tap a widget preset with the app open and with it swiped away: each lands as before. A widget preset deleted on the laptop and synced: "This preset no longer exists", a dialog that was open stays.
 - android-tick-loop (2026-12-06): phone, a session running: the notification's minutes, Pause/Resume and the Add button's seconds in overtime follow the session as before.
+- gtk-choosers-free (2026-12-06): Librem 5, preview a 10 s vibration pattern in the pattern chooser and delete it: the vibration stops at once.
 - android-previews-editor (2026-12-05): phone, interval bell editor: release Volume twice on a long bell: it rings again from the start each time, the Stop pill stays until the second ring ends. Open the sound chooser on top, preview a sound: only that one plays; delete the sound the Volume row rang: it goes quiet.
 - android-settings-lists (2026-12-05): phone: every settings switch (Session, Bells, Box Breath cues, Preferences, Edit Session's label, an interval bell) moves at once under the finger and stays; Stopwatch on greys End Bell, which keeps its state for when Stopwatch goes off; with TalkBack, a double tap on the greyed End Bell changes nothing.
 - android-settings-lists (2026-12-05): phone, German: tap a Local Folder file, open Edit Session, the label chooser and Preferences: each opens as before; "Datenbank nicht verfügbar" and "Speichern fehlgeschlagen" show in full when a read or save fails (needs a damaged database; simulated on the emulator).
@@ -276,15 +277,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are under `meditate-gtk/src/` unless named. Ordered by gain.
 
-#### #352 Closures that keep closed pages alive
-- Related: #368 (the Rebuilder part, done once with a weak self-reference); Local Folder's own leak (#391) went in local-folder-job.
-- Where:
-  - Each `Rebuilder` closure captures a strong `Rc` of the `Rebuilder` that owns it (`bells.rs:62-79`, `sounds.rs:92-105`, `presets.rs:107-121`), and nothing sets it back to `None`: every open of Interval Bells, a sound chooser or the preset chooser keeps its group, rows, `on_changed` closures, preview state and, in Save mode, a `PresetConfig` per row.
-  - The bell edit page's Delete handler captures its own page and `prefs_page` strongly (`bells.rs:893-933`); the Volume row's `save` closure captures the row that owns the scale (`bells.rs:744-755`, `volume_row.rs:203-229`), keeping a GStreamer `MediaFile` per previewed edit page; rows captured in their own handlers (`bells.rs:293, 816, 827, 847, 858`, `sounds.rs:350`); each preset row's `move_to` holds the `rows` Vec (`presets.rs:245-253`).
-  - Create, rename and import dialogs: the validate closure on the entry holds the dialog that owns the entry (`presets.rs:526, 584`, `sounds.rs:578, 928`).
-- Problem: reference cycles, so these pages and dialogs are never freed; memory grows with every visit (Librem 5). Seen in the code, not measured.
-- Fix: `Rc::downgrade` for the rebuilder, `#[weak]` in `clone!` for widgets (as `preferences.rs:275` does). Check with a heap or refcount test before and after. labels.rs and vibrations.rs use the same Rebuilder pattern (slice 11).
-
 #### #359 Preferences
 - The `SyncSettingsError` toast mapping twice (`preferences.rs:305-326, 416-435`; Android twice more, `ui.rs:9119-9140, 9638-9660`); the keychain read wrapped in a 10-line match for an MSRV note that no longer applies (291-303 vs 411-415).
 - The lead-in is read through core but written raw (118-121, 137-140; Android `ui.rs:6644-6658`): core writers like `goal::write_daily_goal_mins`. `f64::from(lead_ms) / 1000.0` (127) next to `ms()` (102).
@@ -292,25 +284,12 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - CSV export, parse and import run on the main thread (614, 722, 777); `with_db_blocking`/`spawn_blocking` exist (Test uses them, 344).
 - After an import or Delete All on the Timer page, `load_setup` may run twice: `data_changed(ALL)`, then the closed handler's `data_changed(SETUP)`. Three import buttons wired by the same `clone!` with a seven-parameter `wire_data_actions` (629-653); the CSV filter built twice (599-602, 708-711). Stale tombstones (37-51).
 
-#### #360 Smaller ones
-- `presets.rs`: `chooser_mode` tested four times (233-267, one `match`); Save mode clones everything twice per tap and deep-copies the `PresetConfig` per row (267-339); `toast_slot` threaded through to be dropped (434-436, also in #61).
-- `bells.rs`: `let _ = populating;` and its wrong comment (935-940, also in #61), and the signal handler's check can't fire (878-880); the doc of `push_edit_page` split around `write_back_bell` (529-559); `type Rebuilder = crate::Rebuilder` carrying `rebuild_list`'s doc (95-99); "once B.3.3.B lands" (22); `lookup_bell` lists all bells to find one (945-951); two copies of the chevron suffix (663-667, 681-685) and of the sound/pattern row handlers with double clones (809-864).
-- `if let Some(rb) = rebuilder.borrow().as_ref() { rb(); }` 35 times: one `crate::rebuild(&r)`.
-- `sounds.rs`: `SelectionContext` is pub but local, the module doc describes a mode that doesn't exist (9-10, 203-211); orphan comment (377-381); `std::cell::RefCell` by full path (80-84).
-- `preset_subtitle.rs`: "Stopwatch" twice (33, 46).
-- `volume_row.rs:146-150` re-implements `sound::app()`.
-
 #### #361 Tests
 - `volume_row.rs:305-383`, `preferences.rs:818-838`, `bells.rs:1005-1026` assert exact source substrings and their order, so #353 to #359 each need test rewrites without a behaviour change. The volume settle, hold and release decision (231-280) could be a pure state machine with real unit tests. Related: #322, #339.
 
 ### Slice 11: gtk vibrations, vibration editor, guided, labels, keychain, local folder, the rest (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Files: `vibrations.rs`, `vibration_editor.rs`, `vibration.rs`, `guided.rs`, `labels.rs`, `keychain.rs`, `local_folder.rs`, `announcement.rs`, `config.rs`, `data_io.rs`, `format.rs`, `i18n.rs`, `main.rs`, `mpris.rs`, `recovery_dialog.rs`, `sound.rs`, `sync_runner.rs`, `time.rs`, `data/ui/shortcuts.ui`. Paths are under `meditate-gtk/src/` unless named. Ordered by gain.
-
-#### #368 One Rebuilder that frees itself
-- Where: `if let Some(rb) = rebuilder.borrow().as_ref() { rb(); }` about 38 times in 7 files; the `Rebuilder` alias (`main.rs:44`) documents the self-capture as the pattern, and every chooser holds a strong `Rc` to itself (`vibrations.rs:81-97`, `labels.rs:76-87`, `guided.rs:614-630`), with about ten `*_for_rb` clones each. `local_folder.rs:365-380` already uses `Rc::downgrade`.
-- Also: the guided rebuilder calls `on_changed` itself (`guided.rs:629`) and every caller calls it again (674, 720, 829, 1022, 1051, 1123, 1179), so the Setup view's starred list rebuilds twice per action; after creating a label the chooser is popped and then rebuilt (`labels.rs:131-137`).
-- Fix: a `Rebuilder` newtype holding a weak self-reference with `rebuild()`; drop the second `on_changed` and the rebuild after `pop()`. This is the general form of the Rebuilder part of #352: do it once here. Related: #352.
 
 #### #369 Vibration editor rules and the throwaway pattern row (both apps)
 - Android's #420 is done (android-previews-editor, 2026-12-05): one throwaway row there, `ve_transient_pattern`, for Preview and Save.
@@ -399,7 +378,7 @@ Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base su
 - `service.rs::call` (105-152) repeats `jni_call::load_class` (112-125).
 
 ### #61 GTK dead code
-- Dead: in `bells.rs` the `populating` guards at 760 and 872 can only fire on re-entry (it is set at 770/773 for the guard at 788), and the comment at 926-930 with `let _ = populating;` (931) is stale. Unused `toast_slot` (`presets.rs:332, 357-359`, one call site near 239); `chart_h` (`stats/imp.rs:443, 474`); `area` (`stats/imp.rs:669, 679`, caller 101); `let _ = BellSoundCategory::General` (`db/mod.rs:431`; check the import). Half-deleted "Throwaway" comments at `timer/imp.rs:1175-1180` and 153 (`setup_vibration_proto` no longer exists).
+- Dead: in `bells.rs` the `populating` guards at 760 and 872 can only fire on re-entry (it is set at 770/773 for the guard at 788). `chart_h` (`stats/imp.rs:443, 474`); `area` (`stats/imp.rs:669, 679`, caller 101); `let _ = BellSoundCategory::General` (`db/mod.rs:431`; check the import). Half-deleted "Throwaway" comments at `timer/imp.rs:1175-1180` and 153 (`setup_vibration_proto` no longer exists).
 - `PKGDATADIR` (`config.rs:6-7`, `#[allow(dead_code)]`) has no reader; it is also set in `build.rs:49-50`, `src/meson.build:14` and the Flatpak manifest (37).
 
 ### #85 Dead code, duplicates and a test that cannot fail

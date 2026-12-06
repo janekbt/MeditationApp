@@ -12,6 +12,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::application::MeditateApplication;
+use crate::Rebuilder;
 use crate::db::{write_ok, Failed, IntervalBell, IntervalBellKind};
 use meditate_core::bells::{bell_number_range, clamp_bell_time, BellTime, BellTimeField, TimeUnit};
 use crate::i18n::gettext;
@@ -19,10 +20,9 @@ use crate::i18n::gettext;
 /// Push the bell-library page onto the window's nav view.
 ///
 /// `on_changed` fires whenever the library's contents shift (an add,
-/// a per-row enabled toggle, or — once B.3.3.B lands — an edit or
-/// delete). The window uses it to re-read the count for the "Manage
+/// a per-row enabled toggle, an edit or a delete). The window uses it to re-read the count for the "Manage
 /// Bells" subtitle on the timer setup page.
-pub fn push_bells_page<F>(
+pub(crate) fn push_bells_page<F>(
     nav_view: &adw::NavigationView,
     app: &MeditateApplication,
     start_bar: &gtk::Widget,
@@ -55,57 +55,19 @@ where F: Fn() + Clone + 'static,
         .child(&toolbar)
         .build();
 
-    // Shared rebuild closure behind a RefCell, so the rows the list
-    // page writes from (create, inline delete) can fire it without
-    // threading Clone through a self-referential type.
-    let rebuilder: crate::Rebuilder =
-        Rc::new(RefCell::new(None));
-
-    let rebuilder_for_init = rebuilder.clone();
     let nav_view_clone = nav_view.clone();
     let app_clone = app.clone();
-    let on_changed_clone = on_changed.clone();
-    *rebuilder.borrow_mut() = Some(Box::new(move || {
-        rebuild_list(
-            &group,
-            &rows,
-            &app_clone,
-            &nav_view_clone,
-            rebuilder_for_init.clone(),
-            on_changed_clone.clone(),
-        );
-    }));
+    let rebuilder = crate::Rebuilder::new(&page, move |rebuilder| {
+        rebuild_list(&group, &rows, &app_clone, &nav_view_clone, rebuilder.clone(), on_changed.clone());
+    });
 
     // Built as the page starts to show: when pushed, and back from the
     // edit page or a chooser (a bell, sound or pattern may have changed).
     let rebuilder_for_showing = rebuilder.clone();
-    page.connect_showing(move |_| {
-        if let Some(rb) = rebuilder_for_showing.borrow().as_ref() {
-            rb();
-        }
-    });
-    // Leaving the page drops its rebuild: that frees the rows (they hold
-    // the rebuilder) and stops the Timer's handle from rebuilding it.
-    let handler: Rc<RefCell<Option<gtk::glib::SignalHandlerId>>> = Rc::default();
-    let (weak_page, weak_rebuilder, handler_in) = (page.downgrade(), Rc::downgrade(&rebuilder), handler.clone());
-    let id = nav_view.connect_popped(move |nav, popped| {
-        if weak_page.upgrade().as_ref() != Some(popped) {
-            return;
-        }
-        // Not while it runs; then the page stays (a rare, small leak).
-        if let Some(Ok(mut rebuild)) = weak_rebuilder.upgrade().as_ref().map(|rb| rb.try_borrow_mut()) {
-            rebuild.take();
-        }
-        if let Some(id) = handler_in.borrow_mut().take() {
-            nav.disconnect(id);
-        }
-    });
-    handler.replace(Some(id));
+    page.connect_showing(move |_| rebuilder_for_showing.rebuild());
     nav_view.push(&page);
     rebuilder
 }
-
-type Rebuilder = crate::Rebuilder;
 
 /// Drop all rows from the group and re-add them from the current DB
 /// state. Called as the page starts to show, and after a write on the
@@ -202,7 +164,7 @@ fn build_create_row(
         // shows again. Without one, rebuild it now.
         match new_uuid {
             Some(uuid) => push_edit_page(&nav_view_for_create, &app_for_create, &uuid, on_changed_for_create.clone()),
-            None => if let Some(rb) = rebuilder_for_create.borrow().as_ref() { rb(); },
+            None => rebuilder_for_create.rebuild(),
         }
     });
 
@@ -273,7 +235,7 @@ fn build_bell_row(
         let Some(row) = row_for_del.upgrade() else { return };
         let (rebuilder, on_changed) = (rebuilder_for_del.clone(), on_changed_for_del.clone());
         confirm_and_delete(&row, &app_for_del, &bell_uuid_for_del, move || {
-            if let Some(rb) = rebuilder.borrow().as_ref() { rb(); }
+            rebuilder.rebuild();
             on_changed();
         });
     });
@@ -492,9 +454,10 @@ impl TimeRow {
             let Some(unit) = unit_of(&group) else { return };
             f2(row, clamp_bell_time(field, row.value().round() as u32, unit));
         });
-        let row = self.row.clone();
+        // Weak: the row holds its unit toggle.
+        let row = self.row.downgrade();
         self.unit.connect_active_name_notify(move |group| {
-            let Some(unit) = unit_of(group) else { return };
+            let (Some(unit), Some(row)) = (unit_of(group), row.upgrade()) else { return };
             let (lo, hi) = bell_number_range(field, unit);
             flipping.set(true);
             let adj = row.adjustment();
@@ -660,10 +623,13 @@ fn push_edit_page(
         let snap = snapshot.clone();
         let app = app.clone();
         let on_changed = on_changed.clone();
-        let volume_row = volume_row.clone();
+        // Weak: the row holds this. A row already gone still saves; its
+        // failure goes to the page in view.
+        let volume_row = volume_row.downgrade();
         move |(), volume| {
+            let anchor = volume_row.upgrade().map_or_else(|| gtk::Label::new(None).upcast(), Cast::upcast::<gtk::Widget>);
             snap.borrow_mut().volume = volume;
-            write_back_bell(&volume_row, &app, &snap, &on_changed);
+            write_back_bell(&anchor, &app, &snap, &on_changed);
             Some(snap.borrow().sound_uuid.to_string())
         }
     });
@@ -720,27 +686,25 @@ fn push_edit_page(
     let snap_for_sound = snapshot.clone();
     let app_for_sound = app.clone();
     let on_changed_for_sound = on_changed.clone();
-    let sound_row_for_sub = sound_row.clone();
     sound_row.connect_activated(move |row| {
         let Some(window) = row.root()
             .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
         else { return; };
         let current = Some(snap_for_sound.borrow().sound_uuid.0.clone());
         let snap = snap_for_sound.clone();
-        let app_outer = app_for_sound.clone();
-        let app_inner = app_for_sound.clone();
+        let app = app_for_sound.clone();
         let on_changed = on_changed_for_sound.clone();
-        let sound_row = sound_row_for_sub.clone();
+        let sound_row = row.clone();
         let volume = snap.borrow().volume;
         window.push_sound_chooser(
-            &app_outer,
+            &app_for_sound,
             crate::db::BellSoundCategory::General,
             current,
             volume,
             move |uuid| {
                 snap.borrow_mut().sound_uuid = uuid.clone().into();
-                sound_row.set_subtitle(&sound_name(&app_inner, &uuid));
-                write_back_bell(&sound_row, &app_inner, &snap, &on_changed);
+                sound_row.set_subtitle(&sound_name(&app, &uuid));
+                write_back_bell(&sound_row, &app, &snap, &on_changed);
             },
         );
     });
@@ -749,21 +713,19 @@ fn push_edit_page(
     let snap_for_pat = snapshot.clone();
     let app_for_pat = app.clone();
     let on_changed_for_pat = on_changed.clone();
-    let pattern_row_for_sub = pattern_row.clone();
     pattern_row.connect_activated(move |row| {
         let Some(window) = row.root()
             .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
         else { return; };
         let current = Some(snap_for_pat.borrow().vibration_pattern_uuid.0.clone());
         let snap = snap_for_pat.clone();
-        let app_outer = app_for_pat.clone();
-        let app_inner = app_for_pat.clone();
+        let app = app_for_pat.clone();
         let on_changed = on_changed_for_pat.clone();
-        let pattern_row = pattern_row_for_sub.clone();
-        window.push_vibrations_chooser(&app_outer, current, move |uuid| {
+        let pattern_row = row.clone();
+        window.push_vibrations_chooser(&app_for_pat, current, move |uuid| {
             snap.borrow_mut().vibration_pattern_uuid = uuid.clone().into();
-            pattern_row.set_subtitle(&pattern_name(&app_inner, &uuid));
-            write_back_bell(&pattern_row, &app_inner, &snap, &on_changed);
+            pattern_row.set_subtitle(&pattern_name(&app, &uuid));
+            write_back_bell(&pattern_row, &app, &snap, &on_changed);
         });
     });
 
@@ -794,27 +756,34 @@ fn push_edit_page(
         });
     });
 
-    // No need for actual populating-guard flips here because we set the
-    // initial values on widget construction (via builder()), which
-    // doesn't fire notify::* signals — set_value does, set_selected
-    // does, but not the builder. Guard left in place only as a safety
-    // hook for future reset flows.
-    let _ = populating;
-
     nav_view.push(&page);
 }
 
 fn lookup_bell(app: &MeditateApplication, uuid: &str) -> Option<IntervalBell> {
-    app.with_db(super::db::Database::list_interval_bells)
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|b| b.uuid == uuid)
+    app.with_db(|db| db.find_interval_bell(uuid)).and_then(std::result::Result::ok).flatten()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Leaving the page frees it and every widget in it (#352).
+    /// The bell's edit page too, pushed over the list.
+    #[test]
+    fn a_closed_bells_page_is_freed() {
+        crate::gtk_test::run(|| {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            let bell = app.with_db(|db| db.list_interval_bells().unwrap()).unwrap().remove(0);
+            // The Timer's own start bar: its time follows the Timer's.
+            let timer: crate::timer::TimerView = gtk::glib::Object::new();
+            crate::gtk_test::assert_freed_when_popped(&nav, || {
+                push_bells_page(&nav, &app, &timer.build_start_bar(), || {});
+                // Its rows are there.
+                crate::gtk_test::row_button(&nav, &bell_title(&bell), crate::gtk_test::DELETE);
+            });
+            crate::gtk_test::assert_freed_when_popped(&nav, || push_edit_page(&nav, &app, bell.uuid.as_str(), || {}));
+        });
+    }
 
     fn b(kind: IntervalBellKind, time: BellTime, jitter: BellTime, step: BellTime) -> IntervalBell {
         IntervalBell {
@@ -877,13 +846,13 @@ mod tests {
     fn bell_pages_reread_names_when_shown() {
         // #84: a sound or pattern renamed or deleted in a chooser
         // shows its new name (or "Missing") on coming back.
-        let list = production_fn("pub fn push_bells_page<");
+        let list = production_fn("pub(crate) fn push_bells_page<");
         let shown = list.find("page.connect_showing(").expect("the list re-reads as it starts to show");
-        assert!(list[shown..].contains("rb()"), "by rebuilding its rows");
+        assert!(list[shown..].contains(".rebuild()"), "by rebuilding its rows");
         // #353: built once per showing, not again after the push or on
         // every edit-page change; the library once per rebuild.
-        assert_eq!(list.matches("rb()").count(), 1, "one build when opened");
-        assert!(!production_fn("fn write_back_bell(").contains("rb()"), "an edit doesn't rebuild the hidden list");
+        assert_eq!(list.matches(".rebuild()").count(), 1, "one build when opened");
+        assert!(!production_fn("fn write_back_bell(").contains(".rebuild()"), "an edit doesn't rebuild the hidden list");
         assert_eq!(production_fn("fn rebuild_list(").matches("list_bell_sounds").count(), 1);
         let edit = production_fn("fn push_edit_page(");
         let shown = edit.find("page.connect_shown(").expect("the edit page re-reads when shown");

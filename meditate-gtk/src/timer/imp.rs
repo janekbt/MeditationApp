@@ -192,7 +192,7 @@ pub struct TimerView {
     /// A rebuild queued by a write (`queue_presets_rebuild`).
     presets_rebuild_queued: RefCell<Option<glib::SourceId>>,
     /// The open Manage Bells list's rebuild, while that page lives.
-    pub(crate) manage_bells: RefCell<crate::WeakRebuilder>,
+    pub(crate) manage_bells: RefCell<crate::Rebuilder>,
     /// The Setup view's bell blocks, built in `setup_bells`.
     bells: std::cell::OnceCell<Vec<(SetupBell, super::bell_rows::BellRows)>>,
     /// The Setup view's bell Volume rows, set from stored state by
@@ -444,8 +444,7 @@ impl TimerView {
                 }
                 // A failure has said so already.
                 let Some(snapshot) = imp.snapshot_current_setup() else { return; };
-                let snapshot = Box::new(snapshot);
-                window.push_presets_chooser(&app, session_mode, crate::presets::ChooserMode::Save { snapshot });
+                window.push_presets_chooser(&app, session_mode, crate::presets::ChooserMode::Save { snapshot: snapshot.into() });
             },
         ));
         self.manage_presets_btn.connect_clicked(clone!(
@@ -2891,10 +2890,9 @@ impl TimerView {
 
     /// An open Manage Bells greys or frees its bells with new inputs.
     fn rebuild_open_manage_bells(&self) {
-        let Some(rebuild) = self.manage_bells.borrow().upgrade() else { return };
-        if let Some(rebuild) = rebuild.borrow().as_ref() {
-            rebuild();
-        };
+        // Not borrowed while it runs: a rebuild may open the page again.
+        let rebuilder = self.manage_bells.borrow().clone();
+        rebuilder.rebuild();
     }
 
     fn on_time_tapped(&self) {

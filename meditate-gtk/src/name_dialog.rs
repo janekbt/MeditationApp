@@ -71,6 +71,17 @@ impl NameRow {
         row
     }
 
+    /// Enter in the field taps `button` while it is on. Weak: the
+    /// button's click holds the field.
+    pub fn enter_taps(&self, button: &gtk::Button) {
+        let button = button.downgrade();
+        self.entry.connect_activate(move |_| {
+            if let Some(button) = button.upgrade().filter(gtk::Button::is_sensitive) {
+                button.emit_clicked();
+            }
+        });
+    }
+
     /// The typed name, trimmed.
     pub fn name(&self) -> String {
         self.entry.text().trim().to_string()
@@ -213,23 +224,17 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
 
-    fn descendants(root: &gtk::Widget) -> Vec<gtk::Widget> {
-        let mut all = vec![root.clone()];
-        let mut i = 0;
-        while i < all.len() {
-            let mut child = all[i].first_child();
-            while let Some(c) = child {
-                child = c.next_sibling();
-                all.push(c);
-            }
-            i += 1;
-        }
-        all
+    /// A closed name dialog is freed with its field (#352).
+    #[test]
+    fn a_closed_name_dialog_is_freed() {
+        crate::gtk_test::run(|| {
+            crate::gtk_test::assert_dialog_freed(|anchor| {
+                name_dialog(anchor, "Rename Sound", "Bowl", "", "Rename", |_| false, |_| Some(Ok(())));
+            });
+        });
     }
 
-    fn settle() {
-        while gtk::glib::MainContext::default().iteration(false) {}
-    }
+    use crate::gtk_test::{settle, widgets_in};
 
     /// A dialog shown in a window, its entry, its hint line, and
     /// whether it has closed.
@@ -254,7 +259,7 @@ mod tests {
             let flag = closed.clone();
             dialog.connect_closed(move |_| flag.set(true));
             settle();
-            let entry = descendants(dialog.upcast_ref()).into_iter().find_map(|w| w.downcast::<gtk::Entry>().ok()).unwrap();
+            let entry = widgets_in(&dialog).into_iter().find_map(|w| w.downcast::<gtk::Entry>().ok()).unwrap();
             Self { dialog, entry, closed, _window: window }
         }
 
@@ -269,7 +274,7 @@ mod tests {
 
         /// The line under the field, when shown.
         fn hint(&self) -> Option<String> {
-            descendants(self.dialog.upcast_ref())
+            widgets_in(&self.dialog)
                 .into_iter()
                 .filter_map(|w| w.downcast::<gtk::Label>().ok())
                 .find(|l| l.has_css_class("error"))
@@ -279,7 +284,7 @@ mod tests {
 
         /// Click a response button, as the user does.
         fn click(&self, label: &str) {
-            let button = descendants(self.dialog.upcast_ref())
+            let button = widgets_in(&self.dialog)
                 .into_iter()
                 .filter_map(|w| w.downcast::<gtk::Button>().ok())
                 .find(|b| b.label().as_deref() == Some(label))
@@ -325,7 +330,7 @@ mod tests {
             let seen = savable.clone();
             let row = NameRow::new("Pulse", |n| n.eq_ignore_ascii_case("pulse"), move |s| seen.set(s));
             assert!(!savable.get());
-            let hint = descendants(row.widget.upcast_ref()).into_iter().filter_map(|w| w.downcast::<gtk::Label>().ok()).find(|l| l.is_visible());
+            let hint = widgets_in(&row.widget).into_iter().filter_map(|w| w.downcast::<gtk::Label>().ok()).find(|l| l.is_visible());
             assert_eq!(hint.map(|l| l.label().to_string()).as_deref(), Some("This name is already in use"));
         });
     }

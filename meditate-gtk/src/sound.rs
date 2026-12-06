@@ -403,6 +403,12 @@ fn wake(noise: &gtk::MediaFile) {
     }
 }
 
+/// Whether a preview plays.
+#[cfg(test)]
+pub fn previewing() -> bool {
+    PREVIEW_MEDIA.with(|cell| cell.borrow().is_some())
+}
+
 /// Whether `media` is still in one of the slots.
 fn held(media: &gtk::MediaFile) -> bool {
     let is = |cell: &RefCell<Option<gtk::MediaFile>>| cell.borrow().as_ref() == Some(media);

@@ -20,6 +20,9 @@ use crate::db::{write_ok, Failed, VibrationPattern};
 use crate::i18n::gettext;
 use crate::preview_button::{add_preview_button, Preview, RevertWhen};
 
+/// The pattern preview playing, if any; clearing it cancels the buzz.
+type PlaySlot = Rc<RefCell<Option<crate::vibration::PatternPlayback>>>;
+
 /// Push the vibration-pattern chooser onto `nav_view` in selection
 /// mode. `current_uuid` is the row to mark with a checkmark when the
 /// page opens — pass `None` for "nothing selected yet". The
@@ -57,47 +60,32 @@ pub fn push_vibrations_chooser(
     // wouldn't return the rows we added.
     let rows: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
 
-    let rebuilder: crate::Rebuilder = Rc::new(RefCell::new(None));
-
     // Shared preview slot: each Play button replaces this, disarming
     // the previous handle so feedbackd's per-app supersede swaps the
     // pattern in-flight without the cancel-races-the-pattern bug.
     // Clearing the slot fires the empty-array cancel.
-    let play_slot: Rc<RefCell<Option<crate::vibration::PatternPlayback>>> =
-        Rc::new(RefCell::new(None));
-    let preview = Preview::default();
+    let play_slot = PlaySlot::default();
+    // Clearing the slot drops the handle, whose Drop cancels the buzz.
+    let slot_for_stop = play_slot.clone();
+    let preview = Preview::new(move || *slot_for_stop.borrow_mut() = None);
     // Back, a pick or the editor pushed over it: the pattern stops.
-    let slot_for_hide = play_slot.clone();
-    crate::preview_button::stop_when_hidden(&page, &preview, move || *slot_for_hide.borrow_mut() = None);
+    crate::preview_button::stop_when_hidden(&page, &preview);
 
-    let group_for_rb = group.clone();
-    let rows_for_rb = rows.clone();
     let app_for_rb = app.clone();
-    let nav_view_for_rb = nav_view_clone.clone();
-    let current_uuid_for_rb = current_uuid.clone();
-    let on_selected_for_rb = on_selected.clone();
-    let toast_overlay_for_rb = toast_overlay.clone();
-    let rebuilder_for_self = rebuilder.clone();
-    let play_slot_for_rb = play_slot.clone();
-    let preview_for_rb = preview.clone();
-    *rebuilder.borrow_mut() = Some(Box::new(move || {
+    crate::Rebuilder::new(&page, move |rebuilder| {
         rebuild_chooser_rows(
-            &group_for_rb,
-            &rows_for_rb,
+            &group,
+            &rows,
             &app_for_rb,
-            current_uuid_for_rb.as_deref(),
-            &nav_view_for_rb,
-            on_selected_for_rb.clone(),
-            rebuilder_for_self.clone(),
-            &toast_overlay_for_rb,
-            play_slot_for_rb.clone(),
-            preview_for_rb.clone(),
+            current_uuid.as_deref(),
+            &nav_view_clone,
+            on_selected.clone(),
+            rebuilder.clone(),
+            play_slot.clone(),
+            preview.clone(),
         );
-    }));
-
-    if let Some(rb) = rebuilder.borrow().as_ref() {
-        rb();
-    }
+    })
+    .rebuild();
 
     nav_view.push(&page);
 }
@@ -113,8 +101,7 @@ fn rebuild_chooser_rows(
     nav_view: &adw::NavigationView,
     on_selected: Rc<dyn Fn(String)>,
     rebuilder: crate::Rebuilder,
-    toast_overlay: &adw::ToastOverlay,
-    play_slot: Rc<RefCell<Option<crate::vibration::PatternPlayback>>>,
+    play_slot: PlaySlot,
     preview: Preview,
 ) {
     for row in rows.borrow_mut().drain(..) {
@@ -134,7 +121,6 @@ fn rebuild_chooser_rows(
         nav_view: nav_view.clone(),
         play_slot: play_slot.clone(),
         preview: preview.clone(),
-        toast_overlay: toast_overlay.clone(),
     };
 
     let patterns = app
@@ -159,9 +145,8 @@ struct SelectionContext {
     current_uuid: Option<String>,
     on_selected: Rc<dyn Fn(String)>,
     nav_view: adw::NavigationView,
-    play_slot: Rc<RefCell<Option<crate::vibration::PatternPlayback>>>,
+    play_slot: PlaySlot,
     preview: Preview,
-    toast_overlay: adw::ToastOverlay,
 }
 
 fn build_create_row(
@@ -186,9 +171,7 @@ fn build_create_row(
             &app,
             None,
             move |_uuid, _changed| {
-                if let Some(rb) = rebuilder.borrow().as_ref() {
-                    rb();
-                }
+                rebuilder.rebuild();
             },
         );
     });
@@ -219,15 +202,12 @@ fn build_pattern_row(
 
     // Play button comes before edit/delete so it's the
     // leftmost suffix — primary "test this on the motor" affordance.
-    let (stop_slot, play_slot) = (selection.play_slot.clone(), selection.play_slot.clone());
-    let (app_for_play, playing) = (app.clone(), pattern.clone());
+    let (play_slot, app_for_play, playing) = (selection.play_slot.clone(), app.clone(), pattern.clone());
     add_preview_button(
         &row,
         &pattern.uuid.0,
         gettext("Preview pattern"),
         &selection.preview,
-        // Clearing the slot drops the handle, whose Drop cancels the buzz.
-        move || *stop_slot.borrow_mut() = None,
         move || {
             let handle = crate::vibration::PatternPlayback::play(&app_for_play, &playing);
             crate::vibration::replace_playback(&mut play_slot.borrow_mut(), Some(handle));
@@ -246,10 +226,9 @@ fn build_pattern_row(
         app,
         &selection.nav_view,
         rebuilder.clone(),
-        &selection.toast_overlay,
     );
     if !pattern.is_bundled {
-        add_delete_button(&row, pattern, app, rebuilder, &selection.toast_overlay);
+        add_delete_button(&row, pattern, app, rebuilder, selection);
     }
 
     let uuid = pattern.uuid.0.clone();
@@ -268,7 +247,6 @@ fn add_edit_button(
     app: &MeditateApplication,
     nav_view: &adw::NavigationView,
     rebuilder: crate::Rebuilder,
-    toast_overlay: &adw::ToastOverlay,
 ) {
     let edit_btn = gtk::Button::builder()
         .icon_name("document-edit-symbolic")
@@ -279,8 +257,8 @@ fn add_edit_button(
     let app = app.clone();
     let nav_view = nav_view.clone();
     let pattern = pattern.clone();
-    let toast_overlay = toast_overlay.clone();
-    edit_btn.connect_clicked(move |_| {
+    edit_btn.connect_clicked(move |btn| {
+        let Some(toast_overlay) = crate::db::page_overlay(btn) else { return };
         let rebuilder = rebuilder.clone();
         // Snapshot the pre-edit state — passed into the editor as
         // `initial`, recovered here for the Undo toast.
@@ -293,9 +271,7 @@ fn add_edit_button(
             &app,
             Some(before.clone()),
             move |_saved_uuid, changed| {
-                if let Some(rb) = rebuilder_for_saved.borrow().as_ref() {
-                    rb();
-                }
+                rebuilder_for_saved.rebuild();
                 // A bundled pattern's copy is a new pattern: no Undo.
                 if changed && !before.is_bundled {
                     show_undo_edit_toast(
@@ -316,7 +292,7 @@ fn add_delete_button(
     pattern: &VibrationPattern,
     app: &MeditateApplication,
     rebuilder: crate::Rebuilder,
-    toast_overlay: &adw::ToastOverlay,
+    selection: &SelectionContext,
 ) {
     let delete_btn = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
@@ -326,9 +302,10 @@ fn add_delete_button(
         .build();
     let app = app.clone();
     let uuid = pattern.uuid.0.clone();
-    let toast_overlay = toast_overlay.clone();
+    let preview = selection.preview.clone();
     delete_btn.connect_clicked(move |btn| {
-        present_delete_dialog(btn, &app, &uuid, rebuilder.clone(), &toast_overlay);
+        let Some(toast_overlay) = crate::db::page_overlay(btn) else { return };
+        present_delete_dialog(btn, &app, &uuid, rebuilder.clone(), &toast_overlay, preview.clone());
     });
     row.add_suffix(&delete_btn);
 }
@@ -361,9 +338,7 @@ fn show_undo_edit_toast(
             )
         });
         write_ok(&overlay_for_failure, "pattern.edit.undo", restored, Failed::Save);
-        if let Some(rb) = rebuilder.borrow().as_ref() {
-            rb();
-        }
+        rebuilder.rebuild();
     }, || {});
     // No slot: pattern offers queue, so each stays undoable.
     crate::db::post_toast(overlay, None, toast);
@@ -385,9 +360,7 @@ fn show_undo_delete_toast(
     let toast = crate::db::undo_toast(title, move || {
         let restored = app.with_db(|db| db.restore_vibration_pattern(&snapshot));
         write_ok(&overlay_for_failure, "pattern.restore", restored, Failed::Save);
-        if let Some(rb) = rebuilder.borrow().as_ref() {
-            rb();
-        }
+        rebuilder.rebuild();
     }, || {});
     // No slot: pattern offers queue, so each stays undoable.
     crate::db::post_toast(overlay, None, toast);
@@ -399,6 +372,7 @@ fn present_delete_dialog(
     uuid: &str,
     rebuilder: crate::Rebuilder,
     toast_overlay: &adw::ToastOverlay,
+    preview: Preview,
 ) {
     let dialog = adw::AlertDialog::builder()
         .heading(gettext("Delete Pattern?"))
@@ -419,6 +393,7 @@ fn present_delete_dialog(
         if id != "delete" {
             return;
         }
+        preview.stop_if(&uuid);
         // Snapshot before deleting so the Undo toast can re-insert
         // with the same UUID.
         let snapshot = app
@@ -429,13 +404,66 @@ fn present_delete_dialog(
         if !write_ok(&toast_overlay, "pattern.delete", deleted, Failed::Delete) {
             return;
         }
-        if let Some(rb) = rebuilder.borrow().as_ref() {
-            rb();
-        }
+        rebuilder.rebuild();
         if let Some(snapshot) = snapshot {
             show_undo_delete_toast(&toast_overlay, &app, snapshot, rebuilder.clone());
         }
     });
 
     dialog.present(Some(anchor));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Deleting the pattern that previews in the chooser cancels it and
+    /// turns its button back (#530).
+    #[test]
+    fn deleting_a_previewing_pattern_stops_it() {
+        use crate::gtk_test::PLAY;
+        crate::gtk_test::run(|| {
+            let (app, window, nav) = crate::gtk_test::chooser_host();
+            push_vibrations_chooser(&nav, &app, None, |_| {});
+            let playing = crate::gtk_test::delete_while_previewing(&window, &nav, "Mine A");
+            assert_eq!(playing.icon_name().as_deref(), Some(PLAY), "stopped with its pattern");
+        });
+    }
+
+    /// Another pattern's delete leaves the preview going; its own
+    /// cancels it while the pattern is still stored.
+    #[test]
+    fn a_pattern_preview_stops_before_its_delete() {
+        use crate::gtk_test::{page_anchor, respond, start_preview, PLAY};
+        crate::gtk_test::run(|| {
+            let (app, window, nav) = crate::gtk_test::chooser_host();
+            let mine = |name| app.with_db(|db| db.insert_vibration_pattern(name, 1000, &[0.5], meditate_core::db::ChartKind::Line, false)).unwrap().unwrap();
+            let (uuid, other) = (mine("Mine C"), mine("Mine D"));
+            let (app_for_stop, uuid_for_stop) = (app.clone(), uuid.clone());
+            let (preview, stops) = crate::gtk_test::recording_preview(move || {
+                app_for_stop.with_db(|db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(db, &uuid_for_stop)).unwrap().unwrap().is_some()
+            });
+            let playing = start_preview(&preview, &uuid);
+            for doomed in [&other, &uuid] {
+                present_delete_dialog(&page_anchor(&nav), &app, doomed, crate::Rebuilder::default(), &adw::ToastOverlay::new(), preview.clone());
+                respond(&window, "delete");
+                assert_eq!(*stops.borrow(), if *doomed == uuid { vec![true] } else { vec![] });
+            }
+            assert_eq!(playing.icon_name().as_deref(), Some(PLAY));
+        });
+    }
+
+    /// Leaving the page frees it and every widget in it (#352).
+    #[test]
+    fn a_closed_pattern_chooser_is_freed() {
+        crate::gtk_test::run(|| {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            crate::gtk_test::assert_freed_when_popped(&nav, || push_vibrations_chooser(&nav, &app, None, |_| {}));
+            // Closed while a preview plays (no motor on the host).
+            crate::gtk_test::assert_freed_when_popped(&nav, || {
+                push_vibrations_chooser(&nav, &app, None, |_| {});
+                crate::gtk_test::row_button(&nav, "Mine A", crate::gtk_test::PLAY).emit_clicked();
+            });
+        });
+    }
 }

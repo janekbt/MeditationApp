@@ -206,7 +206,7 @@ impl Database {
         self.query_rows(&format!("SELECT {COLUMNS} FROM interval_bells ORDER BY created_iso ASC, uuid ASC"), [], from_row)
     }
 
-    fn find_interval_bell(&self, uuid: &str) -> Result<Option<IntervalBell>> {
+    pub fn find_interval_bell(&self, uuid: &str) -> Result<Option<IntervalBell>> {
         self.query_one(&format!("SELECT {COLUMNS} FROM interval_bells WHERE uuid = ?1"), params![uuid], from_row)
     }
 

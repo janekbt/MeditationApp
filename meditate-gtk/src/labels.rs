@@ -20,14 +20,15 @@ use crate::i18n::{gettext, ngettext};
 use crate::name_dialog::{name_dialog, taken_in};
 use meditate_core::labels::DeleteImpactKey;
 
-/// Selection-mode parameters: the row tapped becomes the active
-/// pick, the chooser pops, and `on_selected` fires with the chosen
-/// `Label` so the caller can persist whichever fields it cares about
-/// (id for session row, uuid for cross-device-stable settings).
-pub struct SelectionContext {
-    pub current_label_id: Option<i64>,
-    pub on_selected: Rc<dyn Fn(Label)>,
-    pub nav_view: adw::NavigationView,
+/// Pick `label` and close the chooser `row` is on. The view is looked
+/// up then: the page holding it would keep a dialog's view (the Log's
+/// edit dialog) alive with it.
+fn pick(row: &adw::ActionRow, on_selected: &dyn Fn(Label), label: Label) {
+    let nav = row.ancestor(adw::NavigationView::static_type()).and_downcast::<adw::NavigationView>();
+    on_selected(label);
+    if let Some(nav) = nav {
+        nav.pop();
+    }
 }
 
 /// Push the label chooser onto the navigation view. `on_selected`
@@ -59,7 +60,6 @@ pub fn push_labels_chooser(
         .build();
 
     let on_selected = Rc::new(on_selected) as Rc<dyn Fn(Label)>;
-    let nav_view_clone = nav_view.clone();
 
     // Track every row we add so a rebuild can drain them by ref —
     // same Adw.PreferencesGroup wrapper-walking caveat as the sound
@@ -67,30 +67,11 @@ pub fn push_labels_chooser(
     // rows, so iterating it spins).
     let rows: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
 
-    let rebuilder: crate::Rebuilder =
-        Rc::new(RefCell::new(None));
-
-    let group_for_rb = group.clone();
-    let rows_for_rb = rows.clone();
     let app_for_rb = app.clone();
-    let nav_view_for_rb = nav_view_clone.clone();
-    let on_selected_for_rb = on_selected.clone();
-    let rebuilder_for_self = rebuilder.clone();
-    *rebuilder.borrow_mut() = Some(Box::new(move || {
-        rebuild_chooser_rows(
-            &group_for_rb,
-            &rows_for_rb,
-            &app_for_rb,
-            current_label_id,
-            &nav_view_for_rb,
-            on_selected_for_rb.clone(),
-            rebuilder_for_self.clone(),
-        );
-    }));
-
-    if let Some(rb) = rebuilder.borrow().as_ref() {
-        rb();
-    }
+    crate::Rebuilder::new(&page, move |rebuilder| {
+        rebuild_chooser_rows(&group, &rows, &app_for_rb, current_label_id, on_selected.clone(), rebuilder.clone());
+    })
+    .rebuild();
 
     nav_view.push(&page);
 }
@@ -100,7 +81,6 @@ fn rebuild_chooser_rows(
     rows: &Rc<RefCell<Vec<gtk::Widget>>>,
     app: &MeditateApplication,
     current_label_id: Option<i64>,
-    nav_view: &adw::NavigationView,
     on_selected: Rc<dyn Fn(Label)>,
     rebuilder: crate::Rebuilder,
 ) {
@@ -117,27 +97,14 @@ fn rebuild_chooser_rows(
     plus.add_css_class("dim-label");
     create_row.add_suffix(&plus);
     let app_for_create = app.clone();
-    let rebuilder_for_create = rebuilder.clone();
     let on_selected_for_create = on_selected.clone();
-    let nav_view_for_create = nav_view.clone();
     create_row.connect_activated(move |row| {
-        let on_selected = on_selected_for_create.clone();
-        let nav_view = nav_view_for_create.clone();
-        let rebuilder = rebuilder_for_create.clone();
+        let (on_selected, row_for_pick) = (on_selected_for_create.clone(), row.clone());
         present_create_label_dialog(
             row,
             &app_for_create,
-            Box::new(move |label: Label| {
-                // Treat creation as selection: commit the new label
-                // through on_selected and pop the chooser. This matches
-                // "you imported a sound and we picked it for you" UX
-                // in the sound chooser.
-                on_selected(label);
-                nav_view.pop();
-                if let Some(rb) = rebuilder.borrow().as_ref() {
-                    rb();
-                }
-            }),
+            // Creation is selection, as an imported sound is picked.
+            Box::new(move |label: Label| pick(&row_for_pick, &*on_selected, label)),
         );
     });
     group.add(&create_row);
@@ -147,13 +114,8 @@ fn rebuild_chooser_rows(
         .with_db(meditate_core::db::list_labels_from_db)
         .and_then(std::result::Result::ok)
         .unwrap_or_default();
-    let selection = SelectionContext {
-        current_label_id,
-        on_selected: on_selected.clone(),
-        nav_view: nav_view.clone(),
-    };
     for label in labels {
-        let row = build_label_row(&label, app, rebuilder.clone(), &selection);
+        let row = build_label_row(&label, app, rebuilder.clone(), current_label_id, &on_selected);
         group.add(&row);
         rows.borrow_mut().push(row.upcast());
     }
@@ -163,14 +125,15 @@ fn build_label_row(
     label: &Label,
     app: &MeditateApplication,
     rebuilder: crate::Rebuilder,
-    selection: &SelectionContext,
+    current_label_id: Option<i64>,
+    on_selected: &Rc<dyn Fn(Label)>,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(&label.name)
         .activatable(true)
         .build();
 
-    if selection.current_label_id == Some(label.id) {
+    if current_label_id == Some(label.id) {
         let check = gtk::Image::from_icon_name("object-select-symbolic");
         check.add_css_class("selected-check");
         row.add_suffix(&check);
@@ -180,12 +143,8 @@ fn build_label_row(
     add_delete_button(&row, label, app, rebuilder);
 
     let label_clone = label.clone();
-    let on_selected = selection.on_selected.clone();
-    let nav_view = selection.nav_view.clone();
-    row.connect_activated(move |_| {
-        on_selected(label_clone.clone());
-        nav_view.pop();
-    });
+    let on_selected = on_selected.clone();
+    row.connect_activated(move |row| pick(row, &*on_selected, label_clone.clone()));
     row
 }
 
@@ -203,10 +162,9 @@ fn add_rename_button(
         .build();
     let app = app.clone();
     let label_id = label.id;
-    let row_clone = row.clone();
+    let name = label.name.clone();
     rename_btn.connect_clicked(move |btn| {
-        present_rename_label_dialog(
-            btn, &app, label_id, &row_clone.title(), rebuilder.clone());
+        present_rename_label_dialog(btn, &app, label_id, &name, rebuilder.clone());
     });
     row.add_suffix(&rename_btn);
 }
@@ -258,9 +216,7 @@ fn present_rename_label_dialog(
         if matches!(renamed, Some(Ok(()))) {
             // The chooser rebuilds here, Setup's row when the chooser
             // closes; the Log edit dialog re-reads on close.
-            if let Some(rb) = rebuilder.borrow().as_ref() {
-                rb();
-            }
+            rebuilder.rebuild();
         }
         renamed
     });
@@ -312,9 +268,7 @@ fn present_delete_label_dialog(
         if !write_ok(&anchor_for_failure, "label.delete", deleted, Failed::Delete) {
             return;
         }
-        if let Some(rb) = rebuilder.borrow().as_ref() {
-            rb();
-        }
+        rebuilder.rebuild();
     });
 
     dialog.present(Some(anchor));
@@ -387,6 +341,52 @@ pub(crate) fn ask_about_label_conflict(app: &MeditateApplication, win: &crate::w
 
 #[cfg(test)]
 mod tests {
+    /// Leaving the page frees it and every widget in it (#352).
+    /// The chooser holds nothing of the view it is open in, so a view
+    /// that goes away with it (a dialog closed over the chooser) is
+    /// freed with it. The Log dialog's own Label row is #554.
+    #[test]
+    fn a_label_chooser_goes_with_its_view() {
+        use gtk::prelude::*;
+        crate::gtk_test::run(|| {
+            let (app, _window, _nav) = crate::gtk_test::chooser_host();
+            let nav = crate::gtk_test::nav_view("Edit");
+            super::push_labels_chooser(&nav, &app, None, |_| {});
+            let (page, nav_weak) = (nav.visible_page().unwrap().downgrade(), nav.downgrade());
+            drop(nav);
+            crate::gtk_test::settle();
+            assert!(page.upgrade().is_none() && nav_weak.upgrade().is_none());
+        });
+    }
+
+    /// A tapped label is picked and the chooser closes, in the view
+    /// it was opened in (the Log's dialog has its own).
+    #[test]
+    fn picking_a_label_closes_its_chooser() {
+        use adw::prelude::*;
+        crate::gtk_test::run(|| {
+            let (app, _window, outer) = crate::gtk_test::chooser_host();
+            app.with_db(|db| db.insert_label("Dawn")).unwrap().unwrap();
+            let nav = crate::gtk_test::nav_view("Edit");
+            outer.visible_page().unwrap().set_child(Some(&nav));
+            let picked = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let seen = picked.clone();
+            super::push_labels_chooser(&nav, &app, None, move |label| *seen.borrow_mut() = Some(label.name));
+            crate::gtk_test::row(&nav, "Dawn").emit_activate();
+            assert_eq!(picked.borrow().as_deref(), Some("Dawn"));
+            assert_eq!(nav.visible_page().unwrap().title(), "Edit");
+            assert_eq!(outer.navigation_stack().n_items(), 1, "the outer view keeps its page");
+        });
+    }
+
+    #[test]
+    fn a_closed_label_chooser_is_freed() {
+        crate::gtk_test::run(|| {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            crate::gtk_test::assert_freed_when_popped(&nav, || super::push_labels_chooser(&nav, &app, None, |_| {}));
+        });
+    }
+
     fn read(path: &str) -> String {
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
     }

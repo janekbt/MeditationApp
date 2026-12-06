@@ -23,12 +23,10 @@ pub enum RevertWhen {
 
 /// Which row of one list previews now, and its button with its Play tooltip.
 #[derive(Default)]
-pub struct PreviewState {
+struct PreviewState {
     toggle: PreviewToggle,
     active: Option<(gtk::Button, String)>,
 }
-
-pub type Preview = Rc<RefCell<PreviewState>>;
 
 impl PreviewState {
     fn revert(&mut self) {
@@ -36,47 +34,71 @@ impl PreviewState {
             show_play(&btn, &tooltip);
         }
     }
+}
 
-    /// Forget the playing preview, if any, and turn its button back;
-    /// true when the caller must stop it.
-    pub fn stop(&mut self) -> bool {
-        let stopped = self.toggle.stop() == PreviewAction::StopOnly;
-        if stopped {
-            self.revert();
-        }
-        stopped
+/// One list's preview: which row plays, and how to stop it.
+#[derive(Clone)]
+pub struct Preview(Rc<Shared>);
+
+struct Shared {
+    state: RefCell<PreviewState>,
+    stop: Box<dyn Fn()>,
+}
+
+impl Preview {
+    /// `stop` ends the sound or pattern.
+    pub fn new(stop: impl Fn() + 'static) -> Self {
+        Self(Rc::new(Shared { state: RefCell::default(), stop: Box::new(stop) }))
     }
 
-    /// Forget the preview of `id` if it is the one playing (a deleted
-    /// item's) and turn its button back; true when the caller must stop it.
-    pub fn stop_if(&mut self, id: &str) -> bool {
-        let stopped = self.toggle.stop_if(id) == PreviewAction::StopOnly;
+    fn state(&self) -> std::cell::RefMut<'_, PreviewState> {
+        self.0.state.borrow_mut()
+    }
+
+    /// Stop the playing preview, if any, and turn its button back.
+    pub fn stop(&self) {
+        let stopped = self.state().toggle.stop() == PreviewAction::StopOnly;
+        self.stopped(stopped);
+    }
+
+    /// Stop the preview of `id` if it is the one playing (a deleted
+    /// item's) and turn its button back.
+    pub fn stop_if(&self, id: &str) {
+        let stopped = self.state().toggle.stop_if(id) == PreviewAction::StopOnly;
+        self.stopped(stopped);
+    }
+
+    // The stop runs unborrowed: it may report the player's end, which reverts.
+    fn stopped(&self, stopped: bool) {
         if stopped {
-            self.revert();
+            self.state().revert();
+            self.run_stop();
         }
-        stopped
+    }
+
+    fn run_stop(&self) {
+        (self.0.stop)();
     }
 }
 
+pub const PLAY_ICON: &str = "media-playback-start-symbolic";
+pub const STOP_ICON: &str = "media-playback-stop-symbolic";
+
 fn show_play(btn: &gtk::Button, tooltip: &str) {
-    btn.set_icon_name("media-playback-start-symbolic");
+    btn.set_icon_name(PLAY_ICON);
     btn.set_tooltip_text(Some(tooltip));
 }
 
 fn show_stop(btn: &gtk::Button) {
-    btn.set_icon_name("media-playback-stop-symbolic");
+    btn.set_icon_name(STOP_ICON);
     btn.set_tooltip_text(Some(&gettext("Stop preview")));
 }
 
 /// Stop `preview` when `page` is hidden (Back, Save, a pick, a page
-/// pushed over it): `stop` ends the sound or pattern.
-pub fn stop_when_hidden(page: &adw::NavigationPage, preview: &Preview, stop: impl Fn() + 'static) {
+/// pushed over it).
+pub fn stop_when_hidden(page: &adw::NavigationPage, preview: &Preview) {
     let preview = preview.clone();
-    page.connect_hidden(move |_| {
-        if preview.borrow_mut().stop() {
-            stop();
-        }
-    });
+    page.connect_hidden(move |_| preview.stop());
 }
 
 /// Add the row's Play/Stop button (`preview_button_for`).
@@ -85,52 +107,50 @@ pub fn add_preview_button(
     id: &str,
     tooltip: String,
     preview: &Preview,
-    stop: impl Fn() + 'static,
     play: impl Fn() -> RevertWhen + 'static,
 ) -> gtk::Button {
     let button = gtk::Button::builder()
         .css_classes(["flat", "circular"])
         .valign(gtk::Align::Center)
         .build();
-    preview_button_for(&button, id, tooltip, preview, stop, play);
+    preview_button_for(&button, id, tooltip, preview, play);
     row.add_suffix(&button);
     button
 }
 
 /// Make `button` the Play/Stop button of `id`: a tap on the playing
-/// one calls `stop`, any other tap stops the list's preview and calls `play`.
+/// one stops it, any other tap stops the list's preview and calls `play`.
 pub fn preview_button_for(
     button: &gtk::Button,
     id: &str,
     tooltip: String,
     preview: &Preview,
-    stop: impl Fn() + 'static,
     play: impl Fn() -> RevertWhen + 'static,
 ) {
     show_play(button, &tooltip);
     // A list rebuilt while this row's preview plays: the new button shows Stop.
-    if preview.borrow().toggle.active_id() == Some(id) {
+    if preview.state().toggle.active_id() == Some(id) {
         show_stop(button);
-        preview.borrow_mut().active = Some((button.clone(), tooltip.clone()));
+        preview.state().active = Some((button.clone(), tooltip.clone()));
     }
     let id = id.to_owned();
     let preview = preview.clone();
     button.connect_clicked(move |btn| {
-        let action = preview.borrow_mut().toggle.request(&id);
-        preview.borrow_mut().revert();
+        let action = preview.state().toggle.request(&id);
+        preview.state().revert();
         let PreviewAction::StopAndStart { generation, .. } = action else {
             if action == PreviewAction::StopOnly {
-                stop();
+                preview.run_stop();
             }
             return;
         };
         let when = play();
         show_stop(btn);
-        preview.borrow_mut().active = Some((btn.clone(), tooltip.clone()));
+        preview.state().active = Some((btn.clone(), tooltip.clone()));
         // Only this play's own end reverts: a Stop or another row moved the generation on.
         let preview = preview.clone();
         let revert = move || {
-            let mut state = preview.borrow_mut();
+            let mut state = preview.state();
             if state.toggle.timer_should_revert(generation) {
                 state.revert();
             }
@@ -153,28 +173,23 @@ pub fn preview_button_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
 
     /// A list rebuilt while its preview plays (a rename, an import)
     /// shows Stop on the new row, and a tap there stops it.
     #[test]
     fn a_rebuilt_row_of_the_playing_preview_shows_stop() {
         crate::gtk_test::run(|| {
-            let preview = Preview::default();
-            let stops = Rc::new(Cell::new(0));
+            let (preview, stops) = crate::gtk_test::recording_preview(|| true);
             let add = |row: &adw::ActionRow| {
-                let stops = stops.clone();
-                add_preview_button(row, "a", "Preview".into(), &preview, move || stops.set(stops.get() + 1), || {
-                    RevertWhen::After(Duration::from_secs(60))
-                })
+                add_preview_button(row, "a", "Preview".into(), &preview, || RevertWhen::After(Duration::from_secs(60)))
             };
             add(&adw::ActionRow::new()).emit_clicked();
             let rebuilt = add(&adw::ActionRow::new());
-            assert_eq!(rebuilt.icon_name().as_deref(), Some("media-playback-stop-symbolic"));
+            assert_eq!(rebuilt.icon_name().as_deref(), Some(STOP_ICON));
             assert_eq!(rebuilt.tooltip_text().as_deref(), Some("Stop preview"));
             rebuilt.emit_clicked();
-            assert_eq!(stops.get(), 1);
-            assert_eq!(rebuilt.icon_name().as_deref(), Some("media-playback-start-symbolic"));
+            assert_eq!(stops.borrow().len(), 1);
+            assert_eq!(rebuilt.icon_name().as_deref(), Some(PLAY_ICON));
             assert_eq!(rebuilt.tooltip_text().as_deref(), Some("Preview"));
         });
     }
@@ -185,18 +200,14 @@ mod tests {
     fn leaving_a_page_stops_its_preview() {
         crate::gtk_test::run(|| {
             let page = adw::NavigationPage::new(&gtk::Box::new(gtk::Orientation::Vertical, 0), "Patterns");
-            let preview = Preview::default();
-            let stops = Rc::new(Cell::new(0));
-            let counted = stops.clone();
-            stop_when_hidden(&page, &preview, move || counted.set(counted.get() + 1));
-            let button = gtk::Button::new();
-            preview_button_for(&button, "a", "Preview".into(), &preview, || {}, || RevertWhen::After(Duration::from_secs(60)));
-            button.emit_clicked();
+            let (preview, stops) = crate::gtk_test::recording_preview(|| true);
+            stop_when_hidden(&page, &preview);
+            let button = crate::gtk_test::start_preview(&preview, "a");
             page.emit_by_name::<()>("hidden", &[]);
-            assert_eq!(stops.get(), 1);
-            assert_eq!(button.icon_name().as_deref(), Some("media-playback-start-symbolic"));
+            assert_eq!(stops.borrow().len(), 1);
+            assert_eq!(button.icon_name().as_deref(), Some(PLAY_ICON));
             page.emit_by_name::<()>("hidden", &[]);
-            assert_eq!(stops.get(), 1, "nothing played");
+            assert_eq!(stops.borrow().len(), 1, "nothing played");
         });
     }
 
@@ -205,7 +216,8 @@ mod tests {
     #[test]
     fn both_pattern_pages_stop_their_preview_when_left() {
         use crate::source_test::{fn_body, source};
-        assert!(fn_body(&source("src/vibrations.rs"), "push_vibrations_chooser").contains("stop_when_hidden(&page, &preview,"));
-        assert!(fn_body(&source("src/vibration_editor.rs"), "push_pattern_editor").contains("stop_when_hidden(&page, &preview,"));
+        for (file, page) in [("vibrations", "push_vibrations_chooser"), ("vibration_editor", "push_pattern_editor")] {
+            assert!(fn_body(&source(&format!("src/{file}.rs")), page).contains("stop_when_hidden(&page, &preview);"), "{file}");
+        }
     }
 }

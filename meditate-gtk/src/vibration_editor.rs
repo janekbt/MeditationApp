@@ -552,13 +552,12 @@ pub fn push_pattern_editor(
         Rc::new(RefCell::new(None));
     // Play/Stop, its revert after the pattern's length, and the stop
     // when the page goes (Cancel, Save, Back), as in the lists.
-    let preview = crate::preview_button::Preview::default();
     let slot_for_stop = preview_slot.clone();
-    let stop = move || *slot_for_stop.borrow_mut() = None;
-    crate::preview_button::stop_when_hidden(&page, &preview, stop.clone());
+    let preview = crate::preview_button::Preview::new(move || *slot_for_stop.borrow_mut() = None);
+    crate::preview_button::stop_when_hidden(&page, &preview);
     let editor_for_preview = editor.clone();
     let app_for_preview = app.clone();
-    crate::preview_button::preview_button_for(&preview_btn, EDITOR_SLOT, gettext("Preview"), &preview, stop, move || {
+    crate::preview_button::preview_button_for(&preview_btn, EDITOR_SLOT, gettext("Preview"), &preview, move || {
         let duration_ms = (editor_for_preview.duration_s.get() * 1000.0) as u32;
         let pattern = crate::db::VibrationPattern {
             id: 0,

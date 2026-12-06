@@ -128,7 +128,7 @@ pub fn post_toast(anchor: &impl gtk::glib::object::IsA<gtk::Widget>, slot: Optio
     // A popped page keeps its overlay, out of the window. A dialog's own
     // overlay (Preferences has one) sits below the dialog itself.
     let own = anchor.root().filter(|_| in_stack(anchor)).and_then(|_| {
-        anchor.ancestor(adw::ToastOverlay::static_type()).and_downcast::<adw::ToastOverlay>()
+        page_overlay(anchor)
             .or_else(|| first_overlay(&anchor.ancestor(adw::Dialog::static_type())?))
     });
     match own {
@@ -137,6 +137,12 @@ pub fn post_toast(anchor: &impl gtk::glib::object::IsA<gtk::Widget>, slot: Optio
             post_in_view(slot, toast);
         }
     }
+}
+
+/// The toast overlay of `widget`'s page, looked up when needed: a
+/// handler on the page that kept it would keep the page.
+pub fn page_overlay(widget: &impl gtk::glib::object::IsA<gtk::Widget>) -> Option<adw::ToastOverlay> {
+    widget.as_ref().ancestor(adw::ToastOverlay::static_type()).and_downcast()
 }
 
 /// `anchor`'s page is still in its navigation view's stack: shown, or

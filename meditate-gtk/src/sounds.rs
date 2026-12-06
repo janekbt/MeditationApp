@@ -5,10 +5,8 @@
 //! button preview. Tapping a row body picks that sound and pops the
 //! page; the caller's `on_selected` callback receives the chosen
 //! UUID.
-//!
-//! B.4.5 reuses the same module's row builder for the Preferences
-//! tab in management mode (no selection, delete + rename).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -61,43 +59,28 @@ pub fn push_sounds_chooser(
     // would spin forever (and yell "tried to remove non-child" at
     // every loop). Holding row refs ourselves bypasses the wrapper
     // entirely.
-    let rows: Rc<std::cell::RefCell<Vec<gtk::Widget>>> =
-        Rc::new(std::cell::RefCell::new(Vec::new()));
+    let rows: Rc<RefCell<Vec<gtk::Widget>>> = Rc::default();
 
-    let rebuilder: crate::Rebuilder =
-        Rc::new(std::cell::RefCell::new(None));
-
-    let group_for_rb = group.clone();
-    let rows_for_rb = rows.clone();
-    let app_for_rb = app.clone();
-    let nav_view_for_rb = nav_view_clone.clone();
-    let current_uuid_for_rb = current_uuid.clone();
-    let on_selected_for_rb = on_selected.clone();
-    let rebuilder_for_self = rebuilder.clone();
     // One for the page: the sound playing outlives a rebuild of the rows.
-    let preview = Preview::default();
-    *rebuilder.borrow_mut() = Some(Box::new(move || {
+    // Back or a pick stops it, so a bell doesn't ring on into Setup.
+    let preview = Preview::new(crate::sound::stop_preview);
+    crate::preview_button::stop_when_hidden(&page, &preview);
+    let app_for_rb = app.clone();
+    crate::Rebuilder::new(&page, move |rebuilder| {
         rebuild_chooser_rows(
-            &group_for_rb,
-            &rows_for_rb,
+            &group,
+            &rows,
             &app_for_rb,
             category,
-            current_uuid_for_rb.as_deref(),
+            current_uuid.as_deref(),
             &preview,
             volume,
-            &nav_view_for_rb,
-            on_selected_for_rb.clone(),
-            rebuilder_for_self.clone(),
+            &nav_view_clone,
+            on_selected.clone(),
+            rebuilder.clone(),
         );
-    }));
-
-    if let Some(rb) = rebuilder.borrow().as_ref() {
-        rb();
-    }
-
-    // Stop any in-flight preview when the user pops the page so a
-    // bell doesn't keep ringing through the next setup screen.
-    page.connect_hidden(move |_| crate::sound::stop_preview());
+    })
+    .rebuild();
 
     nav_view.push(&page);
 }
@@ -107,7 +90,7 @@ pub fn push_sounds_chooser(
 /// "Choose your own…" row goes back at the top.
 fn rebuild_chooser_rows(
     group: &adw::PreferencesGroup,
-    rows: &Rc<std::cell::RefCell<Vec<gtk::Widget>>>,
+    rows: &Rc<RefCell<Vec<gtk::Widget>>>,
     app: &MeditateApplication,
     category: BellSoundCategory,
     current_uuid: Option<&str>,
@@ -142,9 +125,7 @@ fn rebuild_chooser_rows(
             &app_for_import,
             category,
             Box::new(move || {
-                if let Some(rb) = rebuilder.borrow().as_ref() {
-                    rb();
-                }
+                rebuilder.rebuild();
             }),
         );
     });
@@ -189,10 +170,10 @@ fn rebuild_chooser_rows(
 /// Selection-mode parameters for the unified row builder. The
 /// chooser tap-picks the row's uuid via `on_selected` and pops the
 /// nav view; `current_uuid` is the entry to mark with a checkmark.
-pub struct SelectionContext {
-    pub current_uuid: Option<String>,
-    pub on_selected: Rc<dyn Fn(String)>,
-    pub nav_view: adw::NavigationView,
+struct SelectionContext {
+    current_uuid: Option<String>,
+    on_selected: Rc<dyn Fn(String)>,
+    nav_view: adw::NavigationView,
     /// One preview for all rows: another row's Play supersedes it.
     preview: Preview,
     /// The volume of the bell the chooser is open for: previews play at it.
@@ -229,7 +210,7 @@ fn build_sound_row(
 
     let playing = sound.clone();
     let volume = selection.volume;
-    add_preview_button(&row, &sound.uuid.0, gettext("Preview sound"), &selection.preview, crate::sound::stop_preview, move || {
+    add_preview_button(&row, &sound.uuid.0, gettext("Preview sound"), &selection.preview, move || {
         RevertWhen::NotPlaying(crate::sound::play_preview(&playing, volume))
     });
     add_rename_button(&row, sound, app, rebuilder.clone());
@@ -264,9 +245,9 @@ fn add_rename_button(
         .build();
     let app = app.clone();
     let uuid = sound.uuid.0.clone();
-    let row_clone = row.clone();
+    let name = sound.name.clone();
     rename_btn.connect_clicked(move |btn| {
-        present_rename_dialog(btn, &app, &uuid, &row_clone.title(), rebuilder.clone());
+        present_rename_dialog(btn, &app, &uuid, &name, rebuilder.clone());
     });
     row.add_suffix(&rename_btn);
 }
@@ -292,12 +273,6 @@ fn add_delete_button(
     });
     row.add_suffix(&delete_btn);
 }
-
-// 10 MB cap matches the locked B.5 spec — same number is enforced
-// on the inbound sync side in B.6 so a peer can't push a file bigger
-// than what the local UI would accept. Source of truth lives in
-// `meditate_core::sound::MAX_CUSTOM_BELL_BYTES` so the Android shell
-// + the sync gate read the same constant.
 
 /// Open a file picker, validate the chosen file, and (on confirm)
 /// import it into the bell-sound library. Calls `on_imported` after
@@ -427,29 +402,20 @@ fn present_import_confirm_dialog(
         .default_response("cancel")
         .build();
     dialog.add_response("cancel", &gettext("Cancel"));
-
-    // Enter on the entry triggers Import (replaces the
-    // activates_default behavior we lost when Import left the
-    // response row).
-    let import_btn_for_enter = import_btn.clone();
-    row.entry.connect_activate(move |_| {
-        if import_btn_for_enter.is_sensitive() {
-            import_btn_for_enter.emit_clicked();
-        }
-    });
+    row.enter_taps(&import_btn);
 
     // (uuid, mime) of a converted file whose store failed.
     let converted: crate::name_dialog::PendingImport<(String, &'static str)> = crate::name_dialog::pending_import(&dialog);
 
     // Store the converted file under the typed name: the dialog closes
     // with it, or stays with the name and says why (#428).
-    let store: Rc<dyn Fn(String, std::path::PathBuf, &'static str)> = {
+    // The Import button comes in: it holds this.
+    let store = {
         let app = app.clone();
         let dialog = dialog.downgrade();
         let row = row.clone();
-        let import_btn = import_btn.clone();
         let converted = converted.clone();
-        Rc::new(move |uuid, path, mime| {
+        Rc::new(move |import_btn: &gtk::Button, uuid: String, path: std::path::PathBuf, mime: &'static str| {
             let Some(dialog) = dialog.upgrade() else { return };
             let stored = app.with_db(|db| {
                 db.import_bell_sound(&uuid, &row.name(), &path.to_string_lossy(), mime, category).map(drop)
@@ -461,7 +427,7 @@ fn present_import_confirm_dialog(
             }
             dialog.set_can_close(true);
             dialog.set_response_enabled("cancel", true);
-            row.import_failed(&import_btn, "sound.import", stored);
+            row.import_failed(import_btn, "sound.import", stored);
             *converted.borrow_mut() = Some(((uuid, mime), path));
         })
     };
@@ -475,7 +441,7 @@ fn present_import_confirm_dialog(
         // Converted already, its store failed: store it again.
         let pending = converted.borrow_mut().take();
         if let Some(((uuid, mime), path)) = pending {
-            store(uuid, path, mime);
+            store(btn, uuid, path, mime);
             return;
         }
 
@@ -495,14 +461,14 @@ fn present_import_confirm_dialog(
         // only the source PathBuf crosses into spawn_blocking.
         let source = source_for_click.clone();
         let anchor = anchor_for_click.clone();
-        let store = store.clone();
+        let (store, btn) = (store.clone(), btn.clone());
         glib::MainContext::default().spawn_local(async move {
             let import_result = gtk::gio::spawn_blocking(move || {
                 do_import_io(&source)
             }).await;
 
             match import_result.unwrap_or_else(|_| Err(AudioFileError::Other("import worker died".into()))) {
-                Ok((new_uuid, dest_path, mime)) => return store(new_uuid, dest_path, mime),
+                Ok((new_uuid, dest_path, mime)) => return store(&btn, new_uuid, dest_path, mime),
                 Err(e) => crate::db::show_toast(&anchor, crate::sound::audio_error_text(&e)),
             }
             // A failed conversion used up its pick: a retry starts anew.
@@ -729,9 +695,7 @@ fn present_rename_dialog(
     name_dialog(anchor, &gettext("Rename Sound"), current_name, "", &gettext("Rename"), taken, move |name| {
         let renamed = app.with_db(|db| db.rename_bell_sound(&uuid, name));
         if matches!(renamed, Some(Ok(()))) {
-            if let Some(rb) = rebuilder.borrow().as_ref() {
-                rb();
-            }
+            rebuilder.rebuild();
         }
         renamed
     });
@@ -759,14 +723,10 @@ fn present_delete_dialog(
     let anchor_for_failure = anchor.clone();
     dialog.connect_response(None, move |_, id| {
         if id != "delete" { return; }
-        if preview.borrow_mut().stop_if(&uuid) {
-            crate::sound::stop_preview();
-        }
+        preview.stop_if(&uuid);
         let deleted = app.with_db(|db| db.delete_bell_sound_with_files(&uuid, &crate::sync_runner::local_sounds_dir()));
         write_ok(&anchor_for_failure, "sound.delete", deleted, Failed::Delete);
-        if let Some(rb) = rebuilder.borrow().as_ref() {
-            rb();
-        }
+        rebuilder.rebuild();
     });
 
     dialog.present(Some(anchor));
@@ -776,19 +736,72 @@ fn present_delete_dialog(
 mod tests {
     use super::*;
 
+    /// A closed import dialog is freed with its field (#352).
+    #[test]
+    fn a_closed_sound_import_dialog_is_freed() {
+        crate::gtk_test::run(|| {
+            let (app, _window, _nav) = crate::gtk_test::chooser_host();
+            crate::gtk_test::assert_dialog_freed(|anchor| {
+                present_import_confirm_dialog(anchor, &app, BellSoundCategory::General, std::path::Path::new("/nonexistent/chime.ogg"), Rc::new(Box::new(|| {})));
+            });
+        });
+    }
+
+    /// Leaving the page frees it and every widget in it (#352), also
+    /// while a preview plays (a file that isn't there: no sound).
+    #[test]
+    fn a_closed_sound_chooser_is_freed() {
+        crate::gtk_test::run(|| {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            crate::gtk_test::assert_freed_when_popped(&nav, || {
+                push_sounds_chooser(&nav, &app, BellSoundCategory::General, None, Default::default(), |_| {});
+                crate::gtk_test::row_button(&nav, "My Chime", crate::gtk_test::DELETE);
+            });
+            crate::gtk_test::assert_freed_when_popped(&nav, || {
+                push_sounds_chooser(&nav, &app, BellSoundCategory::General, None, Default::default(), |_| {});
+                crate::gtk_test::row_button(&nav, "My Chime", crate::gtk_test::PLAY).emit_clicked();
+            });
+        });
+    }
+
     /// A deleted sound's preview stops before the write, as on the
-    /// phone, so it also stops when the delete fails.
+    /// phone, so it also stops when the delete fails; another sound's
+    /// delete leaves it. One preview per page: a rebuild after a
+    /// rename, import or delete keeps knowing what plays.
     #[test]
     fn the_sound_delete_stops_its_preview_first() {
+        use crate::gtk_test::{page_anchor, respond, start_preview, PLAY};
+        crate::gtk_test::run(|| {
+            let (app, window, nav) = crate::gtk_test::chooser_host();
+            // In the list.
+            push_sounds_chooser(&nav, &app, BellSoundCategory::General, None, Default::default(), |_| {});
+            let playing = crate::gtk_test::delete_while_previewing(&window, &nav, "My Chime");
+            assert_eq!(playing.icon_name().as_deref(), Some(PLAY));
+            assert!(!crate::sound::previewing(), "stopped with its sound");
+            crate::gtk_test::settle();
+            nav.pop();
+
+            // Ids no real file has.
+            let (uuid, other) = ("gong-a".to_string(), "gong-b".to_string());
+            for (id, name) in [(&uuid, "Gong A"), (&other, "Gong B")] {
+                app.with_db(|db| db.insert_bell_sound_with_uuid(id, name, "/nonexistent/x.ogg", false, "audio/ogg", BellSoundCategory::General)).unwrap().unwrap();
+            }
+            let (app_for_stop, uuid_for_stop) = (app.clone(), uuid.clone());
+            let (preview, stops) = crate::gtk_test::recording_preview(move || {
+                app_for_stop.with_db(|db| db.list_bell_sounds().unwrap()).unwrap().iter().any(|s| s.uuid.0 == uuid_for_stop)
+            });
+            let playing = start_preview(&preview, &uuid);
+            for doomed in [&other, &uuid] {
+                present_delete_dialog(&page_anchor(&nav), &app, doomed, crate::Rebuilder::default(), preview.clone());
+                respond(&window, "delete");
+                assert_eq!(*stops.borrow(), if *doomed == uuid { vec![true] } else { vec![] });
+            }
+            assert_eq!(playing.icon_name().as_deref(), Some(PLAY));
+        });
         use crate::source_test::{fn_body, source};
         let src = source("src/sounds.rs");
-        let body = fn_body(&src, "present_delete_dialog");
-        let stop = body.find("if preview.borrow_mut().stop_if(&uuid) {\n            crate::sound::stop_preview();").expect("stops its preview");
-        assert!(stop < body.find("db.delete_bell_sound").unwrap());
-        // One preview per page: a rebuild after a rename, import or
-        // delete keeps knowing what plays.
-        assert!(!fn_body(&src, "rebuild_chooser_rows").contains("Preview::default()"));
-        assert_eq!(fn_body(&src, "push_sounds_chooser").matches("Preview::default()").count(), 1);
+        assert!(!fn_body(&src, "rebuild_chooser_rows").contains("Preview::new("));
+        assert_eq!(fn_body(&src, "push_sounds_chooser").matches("Preview::new(").count(), 1);
     }
 
     #[test]

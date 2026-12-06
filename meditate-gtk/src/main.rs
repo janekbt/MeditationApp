@@ -16,6 +16,7 @@ mod preferences;
 pub mod preset_subtitle;
 pub mod presets;
 mod preview_button;
+mod rebuilder;
 mod recovery_dialog;
 pub mod sound;
 pub mod sounds;
@@ -31,20 +32,8 @@ mod window;
 
 use gtk::gio;
 use gtk::prelude::*;
-use std::cell::RefCell;
-use std::rc::Rc;
 
-/// Shared rebuilder slot used by the chooser pages (presets, labels,
-/// sounds, vibrations, bells, guided): a closure that drains and
-/// rebuilds the row list. Wrapped in Rc<RefCell<Option<…>>> so the
-/// closure can capture an Rc clone of itself for callbacks that
-/// need to re-trigger after a mutation (e.g. the Save handler in a
-/// row's edit dialog rebuilds the list once the DB write lands).
-/// Single alias keeps the chooser code from drowning in a 5-deep
-/// nested generic at every function signature.
-pub(crate) type Rebuilder = Rc<RefCell<Option<Box<dyn Fn()>>>>;
-/// A page's `Rebuilder` held without keeping the page alive.
-pub(crate) type WeakRebuilder = std::rc::Weak<RefCell<Option<Box<dyn Fn()>>>>;
+pub(crate) use rebuilder::Rebuilder;
 
 fn main() -> glib::ExitCode {
     // Diag comes up first so a panic anywhere below still lands in the log.
@@ -145,6 +134,173 @@ mod gtk_test {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
+    }
+
+    /// An app with a seeded in-memory database (sounds and one of the
+    /// user's own, patterns and two of the user's own, labels, presets,
+    /// one interval bell, two guided files; no audio file is there) and a navigation view in a window that is never shown.
+    pub fn chooser_host() -> (crate::application::MeditateApplication, adw::Window, adw::NavigationView) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        use meditate_core::db::ChartKind;
+        let _ = gtk::gio::resources_register_include!("compiled.gresource");
+        let app = crate::application::MeditateApplication::new();
+        let db = meditate_core::db::Database::open_in_memory().unwrap();
+        db.seed_all_non_audio().unwrap();
+        db.seed_bundled_bell_sounds(|name| name.to_string()).unwrap();
+        db.insert_interval_bell(&meditate_core::db::IntervalBell::new_default()).unwrap();
+        for (uuid, name) in [("guided-a", "Body Scan"), ("guided-b", "Breath")] {
+            db.insert_guided_file_with_uuid(uuid, name, "/nonexistent/a.ogg", 600, true).unwrap();
+        }
+        db.insert_bell_sound("My Chime", "/nonexistent/chime.ogg", false, "audio/ogg", meditate_core::db::BellSoundCategory::General).unwrap();
+        for name in ["Mine A", "Mine B"] {
+            db.insert_vibration_pattern(name, 1000, &[0.3, 0.6], ChartKind::Line, false).unwrap();
+        }
+        *app.imp().db.lock().unwrap() = Some(db);
+        let nav = nav_view("Setup");
+        let window = adw::Window::builder().content(&nav).build();
+        (app, window, nav)
+    }
+
+    /// A navigation view without transitions, on a first page `title`.
+    pub fn nav_view(title: &str) -> adw::NavigationView {
+        let nav = adw::NavigationView::builder().animate_transitions(false).build();
+        nav.add(&adw::NavigationPage::new(&gtk::Box::new(gtk::Orientation::Vertical, 0), title));
+        nav
+    }
+
+    /// `root` and every widget in it.
+    pub fn widgets_in(root: &impl gtk::prelude::IsA<gtk::Widget>) -> Vec<gtk::Widget> {
+        use gtk::prelude::*;
+        let mut widgets = vec![root.clone().upcast::<gtk::Widget>()];
+        let mut i = 0;
+        while i < widgets.len() {
+            let mut child = widgets[i].first_child();
+            while let Some(c) = child {
+                child = c.next_sibling();
+                widgets.push(c);
+            }
+            i += 1;
+        }
+        widgets
+    }
+
+    /// Run `close`, then every widget in `root` is freed.
+    fn assert_freed_after(root: gtk::Widget, close: impl FnOnce()) {
+        use gtk::prelude::*;
+        let weak: Vec<_> = widgets_in(&root).iter().map(|w| (w.type_().name(), w.downgrade())).collect();
+        drop(root);
+        close();
+        settle();
+        let alive: Vec<_> = weak.iter().filter(|(_, w)| w.upgrade().is_some()).map(|(name, _)| *name).collect();
+        assert!(alive.is_empty(), "still alive: {alive:?}");
+    }
+
+    /// The page `push` put on `nav`, popped again: it and every widget
+    /// in it are freed. Nothing runs in between, so a preview `push`
+    /// starts still plays as the page goes.
+    pub fn assert_freed_when_popped(nav: &adw::NavigationView, push: impl FnOnce()) {
+        use gtk::prelude::*;
+        push();
+        let page = nav.visible_page().expect("a pushed page");
+        assert_freed_after(page.upcast(), || {
+            nav.pop();
+        });
+    }
+
+    /// The dialog `open` shows over an anchor row in a window that is
+    /// never shown, closed again (Escape): it and every widget in it are freed.
+    pub fn assert_dialog_freed(open: impl FnOnce(&adw::ActionRow)) {
+        use adw::prelude::*;
+        let anchor = adw::ActionRow::new();
+        let window = adw::Window::builder().content(&anchor).build();
+        open(&anchor);
+        settle();
+        let dialog = window.visible_dialog().expect("a dialog");
+        assert_freed_after(dialog.clone().upcast(), move || {
+            dialog.close();
+            // An unshown window keeps the focus it gave the dialog's
+            // field, and so the dialog: gone with it, only a cycle stays.
+            window.destroy();
+        });
+    }
+
+    pub use crate::preview_button::{PLAY_ICON as PLAY, STOP_ICON as STOP};
+    pub const DELETE: &str = "user-trash-symbolic";
+
+    /// A Play button of `id`'s preview, tapped: it plays until stopped
+    /// (nothing sounds or vibrates).
+    pub fn start_preview(preview: &crate::preview_button::Preview, id: &str) -> gtk::Button {
+        use gtk::prelude::*;
+        let button = gtk::Button::new();
+        crate::preview_button::preview_button_for(&button, id, "Preview".into(), preview, || {
+            crate::preview_button::RevertWhen::After(std::time::Duration::from_secs(60))
+        });
+        button.emit_clicked();
+        button
+    }
+
+    /// A preview whose stop records what `stored` says then (whether
+    /// the item about to go is still stored), and those records.
+    pub fn recording_preview(stored: impl Fn() -> bool + 'static) -> (crate::preview_button::Preview, std::rc::Rc<std::cell::RefCell<Vec<bool>>>) {
+        let records = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = records.clone();
+        (crate::preview_button::Preview::new(move || seen.borrow_mut().push(stored())), records)
+    }
+
+    /// A button on the page in view, to show a dialog over.
+    pub fn page_anchor(nav: &adw::NavigationView) -> gtk::Button {
+        use adw::prelude::*;
+        let anchor = gtk::Button::new();
+        nav.visible_page().expect("a page").set_child(Some(&anchor));
+        anchor
+    }
+
+    /// The button with `icon` on the row titled `title` of the page in view.
+    pub fn row_button(nav: &adw::NavigationView, title: &str, icon: &str) -> gtk::Button {
+        use gtk::prelude::*;
+        widgets_in(&row(nav, title)).into_iter()
+            .find_map(|w| w.downcast::<gtk::Button>().ok().filter(|b| b.icon_name().as_deref() == Some(icon)))
+            .unwrap_or_else(|| panic!("no {icon} on {title:?}"))
+    }
+
+    /// The row titled `title` on the page in view.
+    pub fn row(nav: &adw::NavigationView, title: &str) -> adw::ActionRow {
+        use adw::prelude::*;
+        widgets_in(&nav.visible_page().expect("a page")).into_iter()
+            .find_map(|w| w.downcast::<adw::ActionRow>().ok().filter(|r| r.title() == title))
+            .unwrap_or_else(|| panic!("no row {title:?}"))
+    }
+
+    /// Answer the dialog in view with `response`, running what is pending
+    /// before and after.
+    pub fn respond(window: &adw::Window, response: &str) {
+        settle();
+        respond_now(window, response);
+        settle();
+    }
+
+    /// Answer the dialog in view with `response`, running nothing.
+    pub fn respond_now(window: &adw::Window, response: &str) {
+        use adw::prelude::*;
+        let dialog = window.visible_dialog().and_downcast::<adw::AlertDialog>().expect("an alert");
+        dialog.emit_by_name::<()>("response", &[&response]);
+    }
+
+    /// In the list in view: Play on `title`, then Delete it, with nothing
+    /// run in between (a missing file's preview would end by itself).
+    /// The button that showed Stop.
+    pub fn delete_while_previewing(window: &adw::Window, nav: &adw::NavigationView, title: &str) -> gtk::Button {
+        use gtk::prelude::*;
+        row_button(nav, title, PLAY).emit_clicked();
+        let playing = row_button(nav, title, STOP);
+        row_button(nav, title, DELETE).emit_clicked();
+        respond_now(window, "delete");
+        playing
+    }
+
+    /// Run the main loop until nothing is pending.
+    pub fn settle() {
+        while gtk::glib::MainContext::default().iteration(false) {}
     }
 
     /// Run `body` on the one GTK thread (libadwaita initialised) and

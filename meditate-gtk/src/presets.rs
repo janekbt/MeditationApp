@@ -29,11 +29,10 @@ use crate::name_dialog::{name_dialog, taken_in};
 use meditate_core::preset_config::PresetConfig;
 
 /// Two-mode chooser parameter. The `Save` variant carries the live
-/// Setup snapshot the caller wants to persist; the `Manage` variant
-/// has no payload. The snapshot is boxed so the enum's footprint
-/// doesn't pay the full PresetConfig size on every Manage-mode push.
+/// Setup snapshot the caller wants to persist, shared by every row;
+/// the `Manage` variant has no payload.
 pub enum ChooserMode {
-    Save { snapshot: Box<PresetConfig> },
+    Save { snapshot: Rc<PresetConfig> },
     Manage,
 }
 
@@ -87,36 +86,14 @@ pub fn push_presets_chooser(
         .child(&toolbar)
         .build();
 
-    let chooser_mode = Rc::new(chooser_mode);
     let nav_view_clone = nav_view.clone();
     let rows: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
 
-    let rebuilder: crate::Rebuilder =
-        Rc::new(RefCell::new(None));
-
-    let group_for_rb = group.clone();
-    let rows_for_rb = rows.clone();
     let app_for_rb = app.clone();
-    let nav_view_for_rb = nav_view_clone.clone();
-    let toast_overlay_for_rb = toast_overlay.clone();
-    let chooser_mode_for_rb = chooser_mode.clone();
-    let rebuilder_for_self = rebuilder.clone();
-    *rebuilder.borrow_mut() = Some(Box::new(move || {
-        rebuild_chooser_rows(
-            &group_for_rb,
-            &rows_for_rb,
-            &app_for_rb,
-            mode,
-            &nav_view_for_rb,
-            &toast_overlay_for_rb,
-            chooser_mode_for_rb.clone(),
-            rebuilder_for_self.clone(),
-        );
-    }));
-
-    if let Some(rb) = rebuilder.borrow().as_ref() {
-        rb();
-    }
+    crate::Rebuilder::new(&page, move |rebuilder| {
+        rebuild_chooser_rows(&group, &rows, &app_for_rb, mode, &nav_view_clone, &chooser_mode, rebuilder.clone());
+    })
+    .rebuild();
 
     nav_view.push(&page);
 }
@@ -127,8 +104,7 @@ fn rebuild_chooser_rows(
     app: &MeditateApplication,
     mode: SessionMode,
     nav_view: &adw::NavigationView,
-    toast_overlay: &adw::ToastOverlay,
-    chooser_mode: Rc<ChooserMode>,
+    chooser_mode: &ChooserMode,
     rebuilder: crate::Rebuilder,
 ) {
     for row in rows.borrow_mut().drain(..) {
@@ -144,7 +120,7 @@ fn rebuild_chooser_rows(
     // Synthetic "Create new preset…" entry — Save mode only. In
     // Manage mode taps shouldn't create new presets (we'd lack a
     // snapshot to save into them).
-    if matches!(*chooser_mode, ChooserMode::Save { .. }) {
+    if let ChooserMode::Save { snapshot } = chooser_mode {
         let create_row = adw::ActionRow::builder()
             .title(gettext("Create new preset…"))
             .activatable(true)
@@ -153,13 +129,10 @@ fn rebuild_chooser_rows(
         plus.add_css_class("dim-label");
         create_row.add_suffix(&plus);
         let app_for_create = app.clone();
-        let chooser_mode_for_create = chooser_mode.clone();
+        let snapshot_for_create = snapshot.clone();
         let nav_view_for_create = nav_view.clone();
         create_row.connect_activated(move |row| {
-            let snapshot = match &*chooser_mode_for_create {
-                ChooserMode::Save { snapshot } => (**snapshot).clone(),
-                ChooserMode::Manage => return,
-            };
+            let snapshot = snapshot_for_create.clone();
             let app = app_for_create.clone();
             let nav_view = nav_view_for_create.clone();
             // Core stars a new preset, as on Android.
@@ -190,7 +163,7 @@ fn rebuild_chooser_rows(
         .unwrap_or_default();
     for (index, preset) in presets.iter().enumerate() {
         let row = build_preset_row(
-            preset, index, app, &chooser_mode, nav_view, toast_overlay,
+            preset, index, app, chooser_mode, nav_view,
             &label_names, rows, rebuilder.clone(),
         );
         group.add(&row);
@@ -202,9 +175,8 @@ fn build_preset_row(
     preset: &Preset,
     index: usize,
     app: &MeditateApplication,
-    chooser_mode: &Rc<ChooserMode>,
+    chooser_mode: &ChooserMode,
     nav_view: &adw::NavigationView,
-    toast_overlay: &adw::ToastOverlay,
     label_names: &HashMap<String, String>,
     rows: &Rc<RefCell<Vec<gtk::Widget>>>,
     rebuilder: crate::Rebuilder,
@@ -212,7 +184,6 @@ fn build_preset_row(
     let row = adw::ActionRow::builder()
         .title(&preset.name)
         .subtitle(crate::preset_subtitle::preset_subtitle(preset, label_names))
-        .activatable(matches!(**chooser_mode, ChooserMode::Save { .. }))
         .build();
 
     // Star prefix — accent-coloured filled star when on, dimmed
@@ -223,80 +194,65 @@ fn build_preset_row(
         preset, app, rebuilder.clone(),
     );
     row.add_prefix(&star_btn);
-    if matches!(**chooser_mode, ChooserMode::Manage) {
-        let (app, rows, rebuilder) = (app.clone(), rows.clone(), rebuilder.clone());
-        let move_to: MoveTo = Rc::new(move |anchor, uuid, to| {
-            let written = app.with_db(|db| db.move_preset(uuid, to));
-            write_ok(anchor, "preset.move", written, Failed::Save);
-            if let Some(rb) = rebuilder.borrow().as_ref() { rb(); }
-            let rows = rows.borrow();
-            if let Some(row) = rows.get(to).or(rows.last()) { row.grab_focus(); }
-        });
-        add_reordering(&row, preset.uuid.0.clone(), index, move_to);
-    }
+    match chooser_mode {
+        // Reorder, rename and delete.
+        ChooserMode::Manage => {
+            // Weak: the rows hold this.
+            let (app_for_move, rows, rebuilder_for_move) = (app.clone(), Rc::downgrade(rows), rebuilder.clone());
+            let move_to: MoveTo = Rc::new(move |anchor, uuid, to| {
+                let written = app_for_move.with_db(|db| db.move_preset(uuid, to));
+                write_ok(anchor, "preset.move", written, Failed::Save);
+                rebuilder_for_move.rebuild();
+                let Some(rows) = rows.upgrade() else { return };
+                let rows = rows.borrow();
+                if let Some(row) = rows.get(to).or(rows.last()) { row.grab_focus(); }
+            });
+            add_reordering(&row, preset.uuid.0.clone(), index, move_to);
+            add_rename_button(&row, preset, app, rebuilder.clone());
+            add_delete_button(&row, preset, app, rebuilder);
+        }
+        // A tap on the row asks to override it with the snapshot.
+        ChooserMode::Save { snapshot } => {
+            row.set_activatable(true);
+            let (preset, snapshot, app, nav_view) = (preset.clone(), snapshot.clone(), app.clone(), nav_view.clone());
+            row.connect_activated(move |row| {
+                let (preset, snapshot, app, nav_view) = (preset.clone(), snapshot.clone(), app.clone(), nav_view.clone());
+                // The Undo toast goes on the window: Override pops the
+                // chooser and its overlay with it. Taken at tap time, when
+                // the row is in the window.
+                let window = row.root().and_downcast::<crate::window::MeditateWindow>();
+                let row_for_failure = row.clone();
+                present_override_dialog(
+                    row,
+                    &preset.name.clone(),
+                    Box::new(move || {
+                        let json = snapshot.to_json();
+                        let written = app.with_db(|db| db.update_preset_config(&preset.uuid.0, &json));
+                        // Failed: stay on the page, so Override can be pressed again.
+                        if !write_ok(&row_for_failure, "preset.override", written, Failed::Save) {
+                            return;
+                        }
+                        back_to_setup(&app, &nav_view);
 
-    // Manage-only suffixes: rename + delete buttons. In Save mode
-    // taps on the row body trigger the override dialog instead.
-    if matches!(**chooser_mode, ChooserMode::Manage) {
-        add_rename_button(&row, preset, app, rebuilder.clone());
-        add_delete_button(
-            &row, preset, app, rebuilder, toast_overlay,
-        );
-    }
-
-    if let ChooserMode::Save { snapshot } = &**chooser_mode {
-        let preset_uuid = preset.uuid.0.clone();
-        let preset_name = preset.name.clone();
-        let snapshot = snapshot.clone();
-        let prior_config_json = preset.config_json.clone();
-        let app = app.clone();
-        let nav_view = nav_view.clone();
-        row.connect_activated(move |btn| {
-            let preset_uuid = preset_uuid.clone();
-            let preset_name = preset_name.clone();
-            let snapshot = snapshot.clone();
-            let prior_config_json = prior_config_json.clone();
-            let app = app.clone();
-            let nav_view = nav_view.clone();
-            let dialog_name = preset_name.clone();
-            // The Undo toast goes on the window: Override pops the
-            // chooser and its overlay with it. Taken at tap time, when
-            // the row is in the window.
-            let window = btn.root().and_downcast::<crate::window::MeditateWindow>();
-            let row_for_failure = btn.clone();
-            present_override_dialog(
-                btn,
-                &dialog_name,
-                Box::new(move || {
-                    let json = snapshot.to_json();
-                    let written = app.with_db(|db| db.update_preset_config(&preset_uuid, &json));
-                    // Failed: stay on the page, so Override can be pressed again.
-                    if !write_ok(&row_for_failure, "preset.override", written, Failed::Save) {
-                        return;
-                    }
-                    back_to_setup(&app, &nav_view);
-
-                    // Undo: restore the prior config_json. The
-                    // forward write emitted preset_update; the undo
-                    // emits another preset_update with newer ts so
-                    // peers converge on the restored state.
-                    let app_undo = app.clone();
-                    let prior_undo = prior_config_json.clone();
-                    let preset_uuid_undo = preset_uuid.clone();
-                    if let Some(window) = window.as_ref() {
-                        let title = gettext("'{name}' overridden").replace("{name}", &preset_name);
-                        let window_undo = window.clone();
-                        let toast = crate::db::undo_toast(title, move || {
-                            let written = app_undo.with_db(|db| {
-                                db.update_preset_config(&preset_uuid_undo, &prior_undo)
-                            });
-                            write_ok(&window_undo, "preset.override.undo", written, Failed::Save);
-                        }, || {});
-                        crate::db::post_toast(window, Some("presets"), toast);
-                    }
-                }),
-            );
-        });
+                        // Undo: restore the prior config_json. The
+                        // forward write emitted preset_update; the undo
+                        // emits another preset_update with newer ts so
+                        // peers converge on the restored state.
+                        if let Some(window) = window.as_ref() {
+                            let title = gettext("'{name}' overridden").replace("{name}", &preset.name);
+                            let (app, preset, window_undo) = (app.clone(), preset.clone(), window.clone());
+                            let toast = crate::db::undo_toast(title, move || {
+                                let written = app.with_db(|db| {
+                                    db.update_preset_config(&preset.uuid.0, &preset.config_json)
+                                });
+                                write_ok(&window_undo, "preset.override.undo", written, Failed::Save);
+                            }, || {});
+                            crate::db::post_toast(window, Some("presets"), toast);
+                        }
+                    }),
+                );
+            });
+        }
     }
     row
 }
@@ -388,7 +344,7 @@ fn build_star_button(
     btn.connect_clicked(move |btn| {
         let written = app.with_db(|db| db.update_preset_starred(&preset_uuid, new_starred));
         write_ok(btn, "preset.star", written, Failed::Save);
-        if let Some(rb) = rebuilder.borrow().as_ref() { rb(); }
+        rebuilder.rebuild();
     });
     btn
 }
@@ -422,7 +378,6 @@ fn add_delete_button(
     preset: &Preset,
     app: &MeditateApplication,
     rebuilder: crate::Rebuilder,
-    toast_overlay: &adw::ToastOverlay,
 ) {
     let delete_btn = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
@@ -432,8 +387,8 @@ fn add_delete_button(
         .build();
     let app = app.clone();
     let preset_full = preset.clone();
-    let toast_overlay = toast_overlay.clone();
     delete_btn.connect_clicked(move |btn| {
+        let Some(toast_overlay) = crate::db::page_overlay(btn) else { return };
         present_delete_preset_dialog(
             btn, &app, &preset_full,
             rebuilder.clone(), &toast_overlay,
@@ -456,7 +411,7 @@ fn present_rename_preset_dialog(
     name_dialog(anchor, &gettext("Rename Preset"), current_name, "", &gettext("Rename"), taken, move |name| {
         let renamed = app.with_db(|db| db.update_preset_name(&preset_uuid, name));
         if matches!(renamed, Some(Ok(()))) {
-            if let Some(rb) = rebuilder.borrow().as_ref() { rb(); }
+            rebuilder.rebuild();
         }
         renamed
     });
@@ -490,7 +445,7 @@ fn present_delete_preset_dialog(
         if !write_ok(&toast_overlay, "preset.delete", deleted, Failed::Delete) {
             return;
         }
-        if let Some(rb) = rebuilder.borrow().as_ref() { rb(); }
+        rebuilder.rebuild();
 
         // Undo: re-insert with the same uuid + name + mode +
         // is_starred + config_json so the row resurrects identically.
@@ -505,7 +460,7 @@ fn present_delete_preset_dialog(
         let toast = crate::db::undo_toast(title, move || {
             let restored = app_undo.with_db(|db| db.restore_preset(&preset_undo));
             write_ok(&toast_overlay_undo, "preset.restore", restored, Failed::Save);
-            if let Some(rb) = rebuilder_undo.borrow().as_ref() { rb(); }
+            rebuilder_undo.rebuild();
         }, || {});
         crate::db::post_toast(&toast_overlay, Some("presets"), toast);
     });
@@ -539,3 +494,24 @@ fn present_override_dialog(
     dialog.present(Some(anchor));
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Leaving the page frees it and every widget in it (#352), in
+    /// both modes.
+    #[test]
+    fn a_closed_preset_chooser_is_freed() {
+        crate::gtk_test::run(|| {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            crate::gtk_test::assert_freed_when_popped(&nav, || {
+                push_presets_chooser(&nav, &app, SessionMode::Timer, ChooserMode::Manage);
+            });
+            let snapshot = Rc::new(PresetConfig::default());
+            crate::gtk_test::assert_freed_when_popped(&nav, || {
+                push_presets_chooser(&nav, &app, SessionMode::Timer, ChooserMode::Save { snapshot });
+            });
+        });
+    }
+}

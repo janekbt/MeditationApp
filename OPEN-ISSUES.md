@@ -29,7 +29,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | KK. Android screen recreate and widget | #553 (done: #406 in android-tick-loop) | rotation, recreate and widget taps |
 | [ ] | T. Text that doesn't fit | #159, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows, #434 in android-tick-loop) | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #363, #476, #511, #147 (done: #517, #477 in editors) | controls some users can't reach |
-| [ ] | MM. Linux small ones | #348, #492, #350, #393, #529, #530 | stale screens, leaks, warnings |
+| [ ] | MM. Linux small ones | #348, #492, #350, #393, #529, #554, #555 | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
 | [ ] | X. Release pipeline (ask first) | #168, #169, #201, #209 | builds that aren't what F-Droid or users get |
 | [ ] | Y2. Slint text fields (upstream) | #196, #198, #210 | a long press that selects nothing, a key that does nothing |
@@ -309,17 +309,20 @@ Z (#147, small touch targets) is part of this package.
 - Where: `sounds.rs::do_import_io` defaults a missing extension to `wav`, so the file is copied unchanged as `<uuid>.wav` with `audio/wav`, whatever it holds; the phone (`app.rs::import_dest`) converts it to `.ogg`. Found by /code-review of library-files (2026-11-28).
 - Fix: default to an empty extension, so it is converted as on the phone.
 
-### #530 Deleting a guided file or a pattern on Linux keeps its preview playing
-- Where: `guided.rs` and `vibrations.rs` delete handlers never stop the list's preview; the sound list does since library-files (`PreviewState::stop_if`), and the phone stops a guided preview on delete. Found by /code-review of library-files (2026-11-28).
-- Fix: `if preview.borrow_mut().stop_if(&uuid) { stop }` before each delete, as `sounds.rs::present_delete_dialog`.
+### #554 The Log's edit dialog may never be freed on Linux
+- Where: `log/imp.rs` `show_edit_dialog`: the Label row's handler holds `dialog_nav_view` and a copy of its own row (`label_chooser_row_outer`), and the row sits on that view's first page, so the view, its pages and the dialog's widgets hold each other after the dialog closes. Seen in the code by /code-review of gtk-choosers-free (2026-12-06), not measured; the dialog's other handlers are not checked.
+- Fix: the handler takes the activated row and looks its view up when tapped (as the label chooser's `pick` does since gtk-choosers-free), the chooser's `on_selected` holds the row weakly; a free-on-close test as in `labels.rs::a_label_chooser_goes_with_its_view`.
+
+### #555 A name with "&" or "<" shows blank in the Linux choosers
+- Where: the chooser rows set the item's name as an `AdwActionRow` title, which libadwaita reads as markup: `guided.rs` `build_guided_file_row`, `sounds.rs` `build_sound_row`, `labels.rs` `build_label_row`, `presets.rs` `build_preset_row`. Setup escapes the same names (`timer/imp.rs`, `glib::markup_escape_text`). Found by /code-review of gtk-choosers-free (2026-12-06), from the code.
+- Scenario: a guided file "Rain & Thunder" or a label "Work & Study": its row in the chooser shows no title (Pango logs a markup error), so the user can't tell which row to rename or delete.
+- Fix: `use_markup(false)` on those rows (or escape as Setup does), with a test per chooser.
 
 ### #350 Two `#[allow(deprecated)]`, against the no-suppression rule
 - `window/imp.rs:1065` (`set_help_overlay`/`ShortcutsWindow`) and `application.rs:215` (`style_context_add_provider_for_display`, which is the non-deprecated function, so that one is stale). Fix the cause or drop it. Same class: #393.
 
 ### #393 `#[allow(dead_code)]` on `PKGDATADIR`
 - `config.rs:6`, against the no-suppression rule; the constant has no user. Delete it (#379). Same class as #350.
-
-- Plausible, to measure (sweep, slice 10): the reference cycles in REFACTORING #352 keep every visited bell, sound and preset page and every name dialog in memory (same class as #391, fixed in local-folder-job).
 
 ## V. Randomised sync test
 
