@@ -814,8 +814,8 @@ msgstr "Edytuj wzór"
 msgid "Duplicate label"
 msgstr "Zduplikowana etykieta"
 
-msgid "'{}' has the same name as '{}'. It was created independently on another device."
-msgstr "'{}' ma tę samą nazwę co '{}'. Utworzono ją niezależnie na innym urządzeniu."
+msgid "Two labels are named '{}'. One was created independently on another device."
+msgstr "Dwie etykiety mają nazwę '{}'. Jedną utworzono niezależnie na innym urządzeniu."
 
 msgid "Merging moves {n} session and deletes the duplicate."
 msgid_plural "Merging moves {n} sessions and deletes the duplicate."

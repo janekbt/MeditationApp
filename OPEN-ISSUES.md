@@ -420,7 +420,6 @@ Findings of the 2026-11-10 sweep that turned out wrong, or that the maintainer c
 - #249, a session saved twice after a time zone change between the last recovery snapshot and Save: the snapshot is matched by its local start text. Too unlikely for a new column (maintainer, 2026-11-10).
 - Cases that need two devices editing at the same time before a sync (maintainer, 2026-11-10: one person uses one device at a time; fix such cases only when almost free, never with a new sync field):
   - A label merge rewrites the presets pinned to the merged-away label as full rows, so a preset edit made on another device before the merge syncs can be lost, or that preset can point at the deleted label again (#243's fix, change writes-keep-peer-edits).
-  - A new preset, guided file or pattern named like the base of an existing "(conflict-...)" row passes the name check and may be suffixed later without an event.
   - A Log entry whose start is stored in another text form (a space instead of "T") counts as changed on an unchanged save.
 - Two connections minting two device ids (`device.rs:14-31`): the startup seeds mint the row before any sync connection exists.
 - Presets' name check without `COLLATE NOCASE` (`presets.rs:129`): the column itself is `COLLATE NOCASE` (`schema.rs:192`).

@@ -784,8 +784,8 @@ msgstr "编辑模式"
 msgid "Duplicate label"
 msgstr "重复的标签"
 
-msgid "'{}' has the same name as '{}'. It was created independently on another device."
-msgstr "“{}”与“{}”同名。它是在另一台设备上独立创建的。"
+msgid "Two labels are named '{}'. One was created independently on another device."
+msgstr "有两个标签都叫“{}”。其中一个是在另一台设备上独立创建的。"
 
 msgid "Merging moves {n} session and deletes the duplicate."
 msgid_plural "Merging moves {n} sessions and deletes the duplicate."

@@ -199,12 +199,12 @@ impl Database {
     /// mutate event drives the row. Update events carry every field
     /// (name, file_path, duration, is_starred, both timestamps) so they
     /// self-suffice on out-of-order delivery.
-    pub(super) fn recompute_guided_file(&self, file_uuid: &str) -> Result<Option<String>> {
+    pub(super) fn recompute_guided_file(&self, file_uuid: &str) -> Result<()> {
         let Some(v) = self.winning_mutate(file_uuid, [EventKind::GuidedFileInsert, EventKind::GuidedFileUpdate], EventKind::GuidedFileDelete)? else {
             self.delete_row("guided_files", file_uuid)?;
-            return Ok(None);
+            return Ok(());
         };
-        let name = v["name"].as_str().unwrap_or_default();
+        let name = super::plain_name(v["name"].as_str().unwrap_or_default(), file_uuid);
         let file_path = v["file_path"].as_str().unwrap_or_default();
         let duration_secs = super::events::peer_u32(&v["duration_secs"]);
         let is_starred = v["is_starred"].as_bool().unwrap_or(false);
@@ -220,11 +220,11 @@ impl Database {
                 is_starred    = excluded.is_starred,
                 created_iso   = excluded.created_iso,
                 updated_iso   = excluded.updated_iso";
-        self.claim_name("guided_files", file_uuid, name, |name| self.conn.execute(upsert_sql, params![
+        self.conn.prepare_cached(upsert_sql)?.execute(params![
             file_uuid, name, file_path, duration_secs,
             i64::from(is_starred), created_iso, updated_iso,
-        ]))
-        .map(Some)
+        ])?;
+        Ok(())
     }
 }
 
@@ -672,24 +672,6 @@ mod tests {
     }
 
     const SMALL: &str = "11111111-0000-4000-8000-000000000001";
-    const LARGE: &str = "99999999-0000-4000-8000-000000000009";
-
-    #[test]
-    fn every_device_suffixes_the_same_guided_file_of_a_same_name_pair() {
-        for (mine, theirs) in [(SMALL, LARGE), (LARGE, SMALL)] {
-            let peer = Database::open_in_memory().unwrap();
-            peer.insert_guided_file_with_uuid(theirs, "Body Scan", "/p/b.ogg", 600, false).unwrap();
-            let events: Vec<Event> = peer.pending_events().unwrap().into_iter()
-                .map(|(_, e)| e).filter(|e| e.target_id == theirs).collect();
-            let db = Database::open_in_memory().unwrap();
-            db.insert_guided_file_with_uuid(mine, "Body Scan", "/p/a.ogg", 600, false).unwrap();
-            db.replay_events(&events).unwrap();
-            let name = |u: &str| list_guided_files_from_db(&db).unwrap().into_iter()
-                .find(|g| g.uuid.as_str() == u).unwrap().name;
-            assert_eq!(name(SMALL), "Body Scan");
-            assert_eq!(name(LARGE), "Body Scan (conflict-99999999)");
-        }
-    }
 
     #[test]
     fn renaming_a_guided_file_to_its_own_name_writes_nothing() {

@@ -11,7 +11,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
 | [x] | P14. GTK structure (five parts, the Timer page, the choosers, vibration, the window with Preferences, and the keychain with the small ones, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook, gtk-window-prefs and gtk-keychain-and-small-ones 2026-12-06) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
-| [ ] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232; part 2a in core-sync-statements 2026-12-06: #219, #232, #494, #503, most of #221 and #223) | #221 (reclaim), #223 (`winning_mutate`, two passes), #227, #238, #299, #303, #487, #502, #504, #289 (three kept items, from P6) | bugs #498, #499 (preset apply), #308, the daily goal cap |
+| [ ] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232; part 2a in core-sync-statements 2026-12-06: #219, #232, #494, #503, most of #221 and #223; part 2b in core-names-as-data 2026-12-06: the rest of #221, #238's reclaim item) | #223 (`winning_mutate`, two passes), #227, #238, #299, #303, #487, #502, #504, #289 (three kept items, from P6) | bugs #498, #499 (preset apply), #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
 
@@ -99,12 +99,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high) on the whole files; every item below re-checked against the code. Ordered by gain.
 
-#### #221 Statements per event on imports and wipes
-- Left (done in core-sync-statements part 2a, 2026-12-06: the device id read once, the clock one `UPDATE ... RETURNING`, `mark_events_synced` one statement, the import one scan, `prepare_cached` in `delete_all_sessions` and the start-up rebuild scan): `reclaim_suffixed_names` (`events.rs`) re-parses four statements on every sync; it goes with the conflict names in part 2b.
-
 #### #223 Smaller ones
-- Left: `winning_mutate` (`events.rs`) takes the kinds every caller derives from one entity. Part 2a tried taking `EntityKind` three ways and kept none (a table derived from `EventKind`'s declaration order, a second hand-kept table with a dead error branch, an unnamed `[insert, update, delete]` a caller could swap); do it with part 2b's generic rebuild, where one place passes them.
-- Left (the rest done in core-sync-statements part 2a, 2026-12-06): the two-pass recompute in `replay_events` looks unnecessary, since `recompute_label` re-links sessions itself; only with a test that shows the order no longer matters, together with #227 (part 2b).
+- Left: `winning_mutate` (`events.rs`) takes the kinds every caller derives from one entity. Part 2a tried taking `EntityKind` three ways and kept none (a table derived from `EventKind`'s declaration order, a second hand-kept table with a dead error branch, an unnamed `[insert, update, delete]` a caller could swap); do it with part 2c's generic rebuild, where one place passes them.
+- Left (the rest done in core-sync-statements part 2a, 2026-12-06): the two-pass recompute in `replay_events` looks unnecessary, since `recompute_label` re-links sessions itself; only with a test that shows the order no longer matters, together with #227 (part 2c).
 
 #### #224 Tests
 - `sessions.rs` tests: 117 `Session { ... }` literals with all fields, next to helpers `sit` (1023), `guided_named` (945), `session_on` (3294); use those with `..base`, so the next field isn't 117 edits.
@@ -136,7 +133,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: the recompute upserts and deletes use `conn.execute` (`bell_sounds.rs:281, 297`, `interval_bells.rs:352, 379`, `vibration_patterns.rs:350, 376`, `guided_files.rs:332, 355`, `box_breath_phases.rs:125, 150`); `mod.rs:314-321` raised the statement cache for exactly these, but only `winning_mutate` uses it. `recompute_box_breath_phase` (125-144) rewrites `winning_mutate`'s query with the kind as a string literal. `recompute_interval_bells_from_events` (`interval_bells.rs:323-338`) upserts every bell on every open, even when the row is already right.
 - Fix: `prepare_cached`; a `latest_mutate` helper that `winning_mutate` and the box-breath recompute share; the startup upsert only when values differ (`ON CONFLICT ... DO UPDATE ... WHERE ... IS NOT excluded...`). The startup upsert is superseded by #226: do #226 instead of that part.
 - Also (/simplify of core-one-write-path, 2026-12-06; maintainer: in P15 part 2): the `recompute_*` of the five `SyncedRow` tables each parse the payload field by field and list every column in their own upsert, so a new column still touches them; a `SyncedRow::from_payload` (the inverse of `payload`, with the peer clamps and old-payload defaults) and one upsert built from `COLUMNS` would leave one.
-- Also (2026-11-10, change writes-keep-peer-edits): `reclaim_suffixed_names` now holds its own copy of `claim_name`'s rule ("the smaller uuid keeps the name") to skip settled pairs (#241). With the no-op upserts above and `claim_name` logging only when it renames, reclaim can recompute every suffixed row with no rule of its own.
 
 #### #240 Tests
 - `bell_sounds.rs:328-355`, `interval_bells.rs:454-518`: five `synth_*` helpers hand-build `Event`; make them wrappers over `test_helpers::synth_event`.

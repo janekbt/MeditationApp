@@ -73,62 +73,6 @@ impl std::error::Error for DbError {}
 
 pub type Result<T> = std::result::Result<T, DbError>;
 
-/// Compose a name that disambiguates a sync-merge collision between
-/// two rows holding the same `name` value. Appends the row's uuid
-/// short-prefix so the suffix is deterministic across replays (the
-/// same event always produces the same name) and unique (UUID
-/// collisions are negligible). English-only marker for now;
-/// translatable when the cache-conflict UI sweep ships.
-pub(super) fn conflict_suffixed_name(name: &str, uuid: &str) -> String {
-    let short = uuid.chars().take(8).collect::<String>();
-    format!("{name} (conflict-{short})")
-}
-
-/// The name without the suffix `conflict_suffixed_name` gives this
-/// `uuid`; `None` when it doesn't carry that suffix (a user-typed
-/// lookalike carries another uuid's).
-pub(super) fn strip_conflict_suffix<'a>(name: &'a str, uuid: &str) -> Option<&'a str> {
-    name.strip_suffix(&conflict_suffixed_name("", uuid))
-}
-
-/// Whether a rusqlite error is the UNIQUE-constraint failure shape
-/// that our cache UPSERTs hit on a sync-merge name collision.
-pub(super) fn is_unique_constraint_error(e: &rusqlite::Error) -> bool {
-    matches!(
-        e,
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
-    )
-}
-
-/// Map a rusqlite error into a `DbError`, calling `on_unique` to
-/// supply the typed duplicate variant when the error is a UNIQUE-
-/// constraint failure. Collapses the recurring match shape
-///
-/// ```text
-/// match res {
-///     Err(rusqlite::Error::SqliteFailure(err, _))
-///         if err.extended_code == SQLITE_CONSTRAINT_UNIQUE =>
-///             Err(DbError::DuplicateLabel(name.to_string())),
-///     Err(e) => Err(DbError::Sqlite(e)),
-/// }
-/// ```
-///
-/// into `Err(map_unique_err(e, || DbError::DuplicateLabel(name.into())))`.
-/// `on_unique` is `FnOnce` so callers don't pay the allocation for
-/// the duplicate variant's `String` body unless the lookup actually
-/// hit.
-pub(super) fn map_unique_err(
-    e: rusqlite::Error,
-    on_unique: impl FnOnce() -> DbError,
-) -> DbError {
-    if is_unique_constraint_error(&e) {
-        on_unique()
-    } else {
-        DbError::Sqlite(e)
-    }
-}
-
 /// Whether `target_id` is safe to use as part of a filesystem path
 /// component for the given event `kind`. The attack this defends
 /// against is a peer-authored `bell_sound_insert` whose target_id is

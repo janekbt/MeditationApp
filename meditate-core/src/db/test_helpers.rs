@@ -25,6 +25,16 @@ pub(crate) fn guided_session() -> super::Session {
     }
 }
 
+/// Each session's start with its label's uuid, sorted.
+pub(crate) fn session_labels(db: &Database) -> Vec<(String, String)> {
+    let labels = super::list_labels_from_db(db).unwrap();
+    let mut v: Vec<_> = super::list_sessions_from_db(db).unwrap().into_iter()
+        .map(|(_, s)| (s.start_iso, labels.iter().find(|l| Some(l.id) == s.label_id).unwrap().uuid.to_string()))
+        .collect();
+    v.sort();
+    v
+}
+
 /// How many events `db` has authored and not yet pushed (pulled events count as on the server).
 pub(crate) fn sent(db: &Database) -> usize {
     db.pending_event_count().unwrap()

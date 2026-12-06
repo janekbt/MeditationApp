@@ -28,6 +28,26 @@ Every created, renamed or imported name SHALL lose its leading and trailing spac
 - **THEN** the write is refused as a taken name
 - **TEST** `meditate-core/src/db/bell_sounds.rs::a_bell_sound_cannot_take_a_used_name`
 
+#### Scenario: A label takes a used name in other case
+- **WHEN** a label "Walking" exists and another label is created or renamed as "walking"
+- **THEN** the write is refused as a taken name and nothing is sent; renaming "Walking" itself to "walking" works
+- **TEST** `meditate-core/src/db/labels.rs::a_label_cannot_take_a_used_name`
+
+#### Scenario: A preset renamed to a name another preset holds
+- **WHEN** a preset is renamed to a name another one holds
+- **THEN** the rename is refused with the duplicate-name message and the name stays
+- **TEST** `meditate-core/src/db/presets.rs::update_preset_name_duplicate_returns_error_and_rolls_back`
+
+#### Scenario: A guided file renamed to a name another file holds
+- **WHEN** a guided file is renamed to another file's name in other letter case
+- **THEN** the rename is refused with the duplicate-name message and nothing is sent
+- **TEST** `meditate-core/src/db/guided_files.rs::renaming_a_guided_file_to_a_taken_name_sends_nothing`
+
+#### Scenario: A pattern renamed to a name another pattern holds
+- **WHEN** a vibration pattern is renamed to another pattern's name in other letter case
+- **THEN** the rename is refused with the duplicate-name message and nothing is sent
+- **TEST** `meditate-core/src/db/vibration_patterns.rs::renaming_a_pattern_to_a_taken_name_sends_nothing`
+
 #### Scenario: Bell sounds that already share a name
 - **WHEN** two bell sounds already have the same name (from an older version or a sync)
 - **THEN** both still load and play, and either can be renamed to a free name; a rename that only changes the case of the shared name is refused, since the other sound holds it

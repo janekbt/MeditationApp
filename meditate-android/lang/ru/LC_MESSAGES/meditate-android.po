@@ -814,8 +814,8 @@ msgstr "Изменить шаблон"
 msgid "Duplicate label"
 msgstr "Дубликат метки"
 
-msgid "'{}' has the same name as '{}'. It was created independently on another device."
-msgstr "'{}' носит то же имя, что и '{}'. Метка была создана независимо на другом устройстве."
+msgid "Two labels are named '{}'. One was created independently on another device."
+msgstr "Две метки называются '{}'. Одна была создана независимо на другом устройстве."
 
 msgid "Merging moves {n} session and deletes the duplicate."
 msgid_plural "Merging moves {n} sessions and deletes the duplicate."

@@ -8,7 +8,7 @@
 //! `Database` is the single owning struct — every public method on
 //! it is part of the contract the shells consume. The `pub(super)`
 //! helpers (read_kv / write_kv / existing_rowid_by_uuid /
-//! map_unique_err / winning_mutate) are crate-internal building
+//! winning_mutate) are crate-internal building
 //! blocks shared across the submodules.
 //!
 //! **Reader / writer convention.** Read-only helpers are free
@@ -84,8 +84,10 @@ pub use local_guided_files::{
 // API surface stays stable across the promotion pass.
 pub use crate::bells::SignalMode;
 pub use local_changes::{LocalChangeWatch, LocalChanges};
+#[cfg(test)]
+pub(crate) use labels::find_label_by_name_from_db;
 pub use labels::{
-    count_labels_from_db, find_label_by_id_from_db, find_label_by_name_from_db, is_label_name_taken_from_db, label_color_places_from_db, LABEL_COLOR_COUNT,
+    count_labels_from_db, find_label_by_id_from_db, is_label_name_taken_from_db, label_color_places_from_db, LABEL_COLOR_COUNT,
     label_names_from_db, label_session_count_from_db, list_labels_from_db, Label,
 };
 pub use presets::{
@@ -115,7 +117,6 @@ pub use vibration_patterns::{
 pub use crate::vibration::ChartKind;
 pub use error::{target_id_is_well_formed_for, DbError, Result};
 pub(crate) use schema::{CACHE_SCHEMA_VERSION, CACHE_SCHEMA_VERSION_KEY, SCHEMA_VERSION};
-use error::{conflict_suffixed_name, is_unique_constraint_error, map_unique_err, strip_conflict_suffix};
 use schema::schema;
 
 /// Whether a library row (preset, guided file) is currently flagged
@@ -235,6 +236,15 @@ impl std::ops::Deref for Tx<'_> {
 /// filename before the DB insert.
 pub fn mint_uuid() -> String {
     uuid::Uuid::new_v4().to_string()
+}
+
+/// `name` without its own row's "(conflict-<first 8 of uuid>)" suffix:
+/// releases up to 26.11.x stored it and sent it in their events. Every
+/// device strips the same, so the row is its plain name everywhere.
+fn plain_name<'a>(name: &'a str, uuid: &str) -> &'a str {
+    uuid.get(..8)
+        .and_then(|short| name.strip_suffix(')')?.strip_suffix(short)?.strip_suffix(" (conflict-"))
+        .unwrap_or(name)
 }
 
 impl Database {
@@ -358,6 +368,8 @@ impl Database {
                 build: SCHEMA_VERSION,
             });
         }
+        // Before the schema, which recreates the rebuilt tables' indexes.
+        schema::drop_unique_names(&conn)?;
         // Explicit PRAGMAs — even when rusqlite enables them by default,
         // the intent is part of the source so it can't be silently
         // dropped by a dependency upgrade. The FK clause on
@@ -965,6 +977,60 @@ mod tests {
         assert!(objects.iter().any(|o| o == "events_target_ts_idx"), "{objects:?}");
         assert!(objects.iter().any(|o| o == "device_single_row"), "{objects:?}");
         assert!(!objects.iter().any(|o| o == "events_target_idx"), "{objects:?}");
+    }
+
+    #[test]
+    fn a_release_database_loses_its_conflict_names_and_keeps_its_sessions() {
+        const SMALL: &str = "11111111-0000-4000-8000-000000000001";
+        const LARGE: &str = "99999999-0000-4000-8000-000000000009";
+        let db = test_helpers::release_v26_11_1_database(&format!("
+            INSERT INTO labels (id, name, uuid) VALUES (1, 'Walking', '{SMALL}'), (2, 'Walking (conflict-99999999)', '{LARGE}');
+            INSERT INTO sessions (start_iso, duration_secs, label_id, mode, uuid)
+                VALUES ('2026-11-01T07:00:00', 600, 1, 'timer', 's1'), ('2026-11-02T07:00:00', 600, 2, 'timer', 's2');
+            INSERT INTO presets (uuid, name, mode, config_json, created_iso, updated_iso)
+                VALUES ('{SMALL}', 'Calm', 'timer', '{{}}', 'x', 'x'), ('{LARGE}', 'Calm (conflict-99999999)', 'timer', '{{}}', 'x', 'x');
+            INSERT INTO sync_state (key, value) VALUES ('label_conflict_dismissed', '{LARGE}');
+            INSERT INTO labels (id, name, uuid) VALUES (5, 'Gone', 'gone');
+            DELETE FROM labels WHERE id = 5;
+            INSERT INTO guided_files (uuid, name, file_path, duration_secs, created_iso, updated_iso)
+                VALUES ('short', 'Body Scan (conflict-short)', 'p', 1, 'x', 'x'),
+                       ('{LARGE}', 'Body Scan (CONFLICT-99999999)', 'p', 1, 'x', 'x');"));
+        // Only what a rebuild would strip: the exact suffix of a full uuid.
+        let files: Vec<String> = db.query_rows("SELECT name FROM guided_files ORDER BY uuid", [], |r| r.get(0)).unwrap();
+        assert_eq!(files, ["Body Scan (CONFLICT-99999999)", "Body Scan (conflict-short)"]);
+        let labels: Vec<(i64, String)> = db.query_rows("SELECT id, name FROM labels ORDER BY id", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(labels, [(1, "Walking".to_string()), (2, "Walking".to_string())]);
+        let presets: Vec<String> = db.query_rows("SELECT name FROM presets ORDER BY uuid", [], |r| r.get(0)).unwrap();
+        assert_eq!(presets, ["Calm", "Calm"]);
+        let on: Vec<(String, Option<i64>)> = db.query_rows("SELECT uuid, label_id FROM sessions ORDER BY uuid", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(on, [("s1".to_string(), Some(1)), ("s2".to_string(), Some(2))]);
+        db.conn.execute("INSERT INTO labels (name, uuid) VALUES ('walking', 'third')", []).unwrap();
+        assert_eq!(db.list_label_conflicts().unwrap().len(), 1, "the kept pair stays kept; only the third asks");
+        // A deleted label's id is not handed out again.
+        assert!(db.insert_label("Next").unwrap().id > 5);
+    }
+
+    #[test]
+    fn a_release_event_with_a_conflict_name_rebuilds_plain() {
+        const LARGE: &str = "99999999-0000-4000-8000-000000000009";
+        // 26.11.1 starred the suffixed preset and sent its stored name.
+        let db = test_helpers::release_v26_11_1_database(&format!(r#"
+            INSERT INTO presets (uuid, name, mode, is_starred, config_json, created_iso, updated_iso)
+                VALUES ('{LARGE}', 'Calm (conflict-99999999)', 'timer', 1, '{{}}', 'x', 'x');
+            INSERT INTO events (event_uuid, lamport_ts, device_id, kind, target_id, payload)
+                VALUES ('e1', 5, 'old', 'preset_update', '{LARGE}',
+                    '{{"uuid":"{LARGE}","name":"Calm (conflict-99999999)","mode":"timer","is_starred":true,"config_json":"{{}}","created_iso":"x","updated_iso":"x"}}');"#));
+        let names: Vec<String> = db.query_rows("SELECT name FROM presets", [], |r| r.get(0)).unwrap();
+        assert_eq!(names, ["Calm"]);
+    }
+
+    #[test]
+    fn the_name_upgrade_runs_once() {
+        let conn = test_helpers::release_v26_11_1_connection("");
+        assert!(schema::drop_unique_names(&conn).unwrap());
+        assert!(!schema::drop_unique_names(&conn).unwrap());
+        let left: i64 = conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%_new'", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

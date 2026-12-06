@@ -221,12 +221,12 @@ impl Database {
     /// presets / bell_sounds: tombstone wins on tie, else the highest-
     /// (lamport, device_id) mutate event drives the row. Update events
     /// carry every field so they self-suffice on out-of-order delivery.
-    pub(super) fn recompute_vibration_pattern(&self, pattern_uuid: &str) -> Result<Option<String>> {
+    pub(super) fn recompute_vibration_pattern(&self, pattern_uuid: &str) -> Result<()> {
         let Some(v) = self.winning_mutate(pattern_uuid, [EventKind::VibrationPatternInsert, EventKind::VibrationPatternUpdate], EventKind::VibrationPatternDelete)? else {
             self.delete_row("vibration_patterns", pattern_uuid)?;
-            return Ok(None);
+            return Ok(());
         };
-        let name = v["name"].as_str().unwrap_or_default();
+        let name = super::plain_name(v["name"].as_str().unwrap_or_default(), pattern_uuid);
         let duration_ms = super::events::peer_u32(&v["duration_ms"]);
         let intensities_json = v["intensities_json"].as_str().unwrap_or("[]");
         let chart_kind = v["chart_kind"].as_str().unwrap_or("line");
@@ -245,11 +245,11 @@ impl Database {
                 is_bundled       = excluded.is_bundled,
                 created_iso      = excluded.created_iso,
                 updated_iso      = excluded.updated_iso";
-        self.claim_name("vibration_patterns", pattern_uuid, name, |name| self.conn.execute(upsert_sql, params![
+        self.conn.prepare_cached(upsert_sql)?.execute(params![
             pattern_uuid, name, duration_ms, intensities_json,
             chart_kind, i64::from(is_bundled), created_iso, updated_iso,
-        ]))
-        .map(Some)
+        ])?;
+        Ok(())
     }
 }
 
@@ -700,26 +700,6 @@ mod tests {
             [],
         );
         assert!(bad.is_err());
-    }
-
-    const SMALL: &str = "11111111-0000-4000-8000-000000000001";
-    const LARGE: &str = "99999999-0000-4000-8000-000000000009";
-
-    #[test]
-    fn every_device_suffixes_the_same_pattern_of_a_same_name_pair() {
-        for (mine, theirs) in [(SMALL, LARGE), (LARGE, SMALL)] {
-            let peer = Database::open_in_memory().unwrap();
-            peer.insert_vibration_pattern_with_uuid(theirs, "Wave", 1000, &[0.0, 1.0], ChartKind::Line, false).unwrap();
-            let events: Vec<Event> = peer.pending_events().unwrap().into_iter()
-                .map(|(_, e)| e).filter(|e| e.target_id == theirs).collect();
-            let db = Database::open_in_memory().unwrap();
-            db.insert_vibration_pattern_with_uuid(mine, "Wave", 1000, &[0.0, 1.0], ChartKind::Line, false).unwrap();
-            db.replay_events(&events).unwrap();
-            let name = |u: &str| list_vibration_patterns_from_db(&db).unwrap().into_iter()
-                .find(|p| p.uuid.as_str() == u).unwrap().name;
-            assert_eq!(name(SMALL), "Wave");
-            assert_eq!(name(LARGE), "Wave (conflict-99999999)");
-        }
     }
 
     /// Undo after a delete put the pattern at the end of the list.

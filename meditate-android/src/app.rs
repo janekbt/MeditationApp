@@ -2483,12 +2483,21 @@ mod tests {
         assert!(lib.contains("db.restore_vibration_pattern(&p)"));
     }
 
+    /// Both labels of a sync pair carry one name: the dialog says it once.
+    #[test]
+    fn the_duplicate_label_dialog_names_the_shared_name() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ui = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        assert!(ui.contains(r#"@tr("Two labels are named '{}'. One was created independently on another device.", name)"#));
+        assert!(ui.contains("Tr.conflict-body(root.conflict-base-name)"));
+    }
+
     #[test]
     fn a_failed_merge_says_so() {
         // It closed the dialog and did nothing, with no word.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        assert!(lib.contains("write_ok(&ui, \"label.merge\", lock_db().map(|db| db.merge_labels(suffixed_id, base_id)))"));
+        assert!(lib.contains("write_ok(&ui, \"label.merge\", lock_db().map(|db| db.merge_labels(duplicate_id, base_id)))"));
     }
 
     #[test]

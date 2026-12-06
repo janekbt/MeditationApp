@@ -489,27 +489,14 @@ impl Database {
         let stored: Vec<(String, (String, u32))> =
             self.query_rows("SELECT uuid, start_iso, duration_secs FROM sessions", [], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
         let (mut ids, mut seen): (std::collections::HashSet<_>, std::collections::HashSet<_>) = stored.into_iter().unzip();
-        let mut label_ids: std::collections::HashMap<usize, i64> = std::collections::HashMap::new();
-        let mut write = Vec::new();
-        for (s, label) in rows {
+        let fresh: Vec<&(Session, Option<usize>)> = rows.iter().filter(|(s, _)| {
             let new_id = s.uuid.is_empty() || ids.insert(s.uuid.to_string());
-            if !(new_id && seen.insert((s.start_iso.clone(), s.duration_secs))) {
-                continue;
-            }
-            let label_id = match *label {
-                Some(i) => Some(match label_ids.get(&i) {
-                    Some(&id) => id,
-                    None => {
-                        let (name, uuid) = &labels[i];
-                        let id = self.label_for_import(name, uuid.as_ref())?;
-                        label_ids.insert(i, id);
-                        id
-                    }
-                }),
-                None => None,
-            };
-            write.push(Session { label_id, ..s.clone() });
-        }
+            new_id && seen.insert((s.start_iso.clone(), s.duration_secs))
+        }).collect();
+        let label_ids = self.import_label_ids(labels, fresh.iter().filter_map(|(_, label)| *label))?;
+        let write: Vec<Session> = fresh.into_iter()
+            .map(|(s, label)| Session { label_id: label.map(|i| label_ids[&i]), ..s.clone() })
+            .collect();
         let n = self.insert_sessions_in(&tx, &write)?.len();
         tx.commit()?;
         Ok(n)

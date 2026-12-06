@@ -2857,10 +2857,9 @@ fn check_label_conflicts(
     let Some(conflicts) = db_read(ui, "label.conflict", |db| db.list_label_conflicts()) else { return; };
     let Some(c) = conflicts.into_iter().next() else { return; };
     *slot.borrow_mut() =
-        Some((c.base_id, c.suffixed_id, c.suffixed_uuid.clone()));
+        Some((c.base_id, c.duplicate_id, c.duplicate_uuid.clone()));
     ui.set_conflict_base_name(c.base_name.into());
-    ui.set_conflict_suffixed_name(c.suffixed_name.into());
-    ui.set_conflict_session_count(c.suffixed_session_count as i32);
+    ui.set_conflict_session_count(c.duplicate_session_count as i32);
     ui.set_modal(Modal::LabelConflict);
 }
 
@@ -3695,8 +3694,8 @@ fn build_ui(startup: Startup) -> MainWindow {
     let guided_import_finalize: Slot<GuidedImportFinalize> =
         Rc::new(RefCell::new(None));
 
-    // Label-conflict dialog slot (LC): the (base_id, suffixed_id,
-    // suffixed_uuid) the open dialog refers to.
+    // Label-conflict dialog slot (LC): the (base_id, duplicate_id,
+    // duplicate_uuid) the open dialog refers to.
     let label_conflict_slot: Slot<(i64, i64, String)> = Rc::default();
 
     // P-4 Save flow: the snapshot captured when "Save Settings"
@@ -6235,7 +6234,7 @@ fn build_ui(startup: Startup) -> MainWindow {
     }
 
     // Label-conflict dialog (LC): Merge re-tags every session of
-    // the suffixed duplicate onto the original and deletes the
+    // the duplicate onto the original and deletes the
     // duplicate — authored events, so peers converge on their
     // next sync. Keep-both records a device-local dismissal.
     // Both re-check afterwards: several conflicts can queue.
@@ -6246,19 +6245,19 @@ fn build_ui(startup: Startup) -> MainWindow {
         ui.on_conflict_merge_tap(move || {
             let Some(ui) = weak.upgrade() else { return; };
             close_modal(&ui, Modal::LabelConflict);
-            let Some((base_id, suffixed_id, _)) =
+            let Some((base_id, duplicate_id, _)) =
                 slot.borrow_mut().take()
             else {
                 return;
             };
-            if !write_ok(&ui, "label.merge", lock_db().map(|db| db.merge_labels(suffixed_id, base_id))) {
+            if !write_ok(&ui, "label.merge", lock_db().map(|db| db.merge_labels(duplicate_id, base_id))) {
                 return;
             }
             let mode = current_mode.get();
             // An Edit page on the merged-away label follows its
             // sessions to the kept one; then Delete's cleanup (a mode
             // default on it moved in core).
-            if i64::from(ui.get_edit_label_id()) == suffixed_id {
+            if i64::from(ui.get_edit_label_id()) == duplicate_id {
                 ui.set_edit_label_id(base_id as i32);
             }
             refresh_after_label_change(&ui, mode);

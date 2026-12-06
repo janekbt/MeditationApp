@@ -248,6 +248,12 @@ The mechanisms in `db/schema.rs`:
   learns a new event kind or changes the columns a kind fills. On
   open, a lower stored value rebuilds every target once. Unknown kinds are
   recorded but not applied until then.
+- **A table rebuilt** (`drop_unique_names`): labels, presets, guided
+  files and vibration patterns lost UNIQUE on `name` (2b, 2026-12). On
+  open, before `schema()`, a table that still has it is rebuilt with
+  foreign keys off (dropping `labels` would otherwise clear every
+  session's label), keeping ids, and each row loses its own
+  "(conflict-…)" suffix. The previous release still opens the file.
 - **Additive schema objects** (an index, a trigger) are
   `IF NOT EXISTS` in `schema()` and run on every open; an index they
   replace goes with `DROP INDEX IF EXISTS` (the previous release
@@ -446,7 +452,7 @@ meditate-core/src/
 │   ├── mod.rs                 Database, open/init, cache-upgrade walk
 │   ├── schema.rs              SCHEMA, SCHEMA_VERSION, CACHE_SCHEMA_VERSION, ADDED_COLUMNS
 │   ├── fixtures/              last release's schema for upgrade tests
-│   ├── error.rs               DbError, name-collision suffix, target_id validator
+│   ├── error.rs               DbError, target_id validator
 │   ├── events.rs              event log, replay_events, start-up rebuild, winning_mutate
 │   ├── device.rs              device_id, Lamport clock, observe_remote
 │   ├── uuids.rs               seven typed entity UUID newtypes

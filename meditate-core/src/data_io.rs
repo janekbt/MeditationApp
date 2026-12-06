@@ -263,12 +263,12 @@ fn field(rec: &csv::StringRecord, n: usize) -> &str {
     rec.get(n).map_or("", str::trim)
 }
 
-/// A file's labels: names matched case-insensitively, so the file
-/// can't split one label in two; the first spelling wins.
+/// A file's labels: by id where the file has one (two labels may share
+/// a name), else by name ignoring case, the first spelling winning.
 #[derive(Default)]
 struct Labels {
     list: Vec<(String, Option<LabelUuid>)>,
-    by_lowercase: std::collections::HashMap<String, usize>,
+    by_key: std::collections::HashMap<String, usize>,
 }
 
 impl Labels {
@@ -278,7 +278,8 @@ impl Labels {
             return None;
         }
         let next = self.list.len();
-        let at = *self.by_lowercase.entry(name.to_lowercase()).or_insert(next);
+        let key = uuid.as_ref().map_or_else(|| name.to_lowercase(), |u| u.to_string());
+        let at = *self.by_key.entry(key).or_insert(next);
         if at == next {
             self.list.push((name.to_string(), uuid));
         }
@@ -628,6 +629,22 @@ mod tests {
         let p = parse_csv(path).unwrap();
         assert_eq!(p.question(), None);
         import_parsed(db, &p).unwrap()
+    }
+
+    #[test]
+    fn a_backup_with_two_same_named_labels_restores_both() {
+        let (a, b) = (fresh_db(), fresh_db());
+        for (db, start) in [(&a, 1_712_000_000), (&b, 1_712_100_000)] {
+            let label = db.insert_label("Walking").unwrap();
+            db.insert_session(&Session::from_unix(start, 600, Some(label.id), None, SessionMode::Timer, None, None)).unwrap();
+        }
+        crate::db::test_helpers::exchange(&a, &b);
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        export_csv(&a, tmp.path()).unwrap();
+        let fresh = fresh_db();
+        assert_eq!(import_file(&fresh, tmp.path()), 2);
+        assert_eq!(crate::db::list_labels_from_db(&fresh).unwrap().len(), 2);
+        assert_eq!(crate::db::test_helpers::session_labels(&fresh), crate::db::test_helpers::session_labels(&a));
     }
 
     #[test]

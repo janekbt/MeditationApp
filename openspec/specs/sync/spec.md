@@ -258,39 +258,6 @@ Every item saved on one device SHALL be stored on another device, after a sync, 
 - **THEN** every row on the fresh device equals the row on the first one
 - **TEST** `meditate-core/src/db/events.rs::every_local_write_is_stored_as_a_peer_stores_it`
 
-### Requirement: A name conflict is settled once
-A "(conflict-...)" name whose holder still holds the name and wins the pair SHALL stay as it is on later syncs, without being written again.
-
-#### Scenario: Two labels named "Work" sync again
-- **WHEN** two devices once created "Work", synced, and the conflict is checked again on the next sync
-- **THEN** the suffixed label is not written again
-- **TEST** `meditate-core/src/db/events.rs::a_permanent_name_conflict_is_not_settled_again`
-
-#### Scenario: The holder is renamed later
-- **WHEN** the label holding "Work" is renamed to "Office" and the devices sync
-- **THEN** the suffixed label becomes "Work"
-- **TEST** `meditate-core/src/db/labels.rs::a_name_freed_in_the_same_pull_goes_to_the_new_row`
-
-#### Scenario: A suffixed preset is starred, then its rival is renamed
-- **WHEN** a preset shows as "Calm (conflict-...)" on this device, is starred here, and then the device holding "Calm" renames its preset to "Quiet" and both sync
-- **THEN** the starred preset is "Calm" on both devices
-- **TEST** `meditate-core/src/db/presets.rs::a_suffixed_preset_starred_here_still_heals`
-
-#### Scenario: A preset renamed to a name another preset holds
-- **WHEN** a preset is renamed to a name another one holds
-- **THEN** the rename is refused with the duplicate-name message and the name stays
-- **TEST** `meditate-core/src/db/presets.rs::update_preset_name_duplicate_returns_error_and_rolls_back`
-
-#### Scenario: A guided file renamed to a name another file holds
-- **WHEN** a guided file is renamed to another file's name in other letter case
-- **THEN** the rename is refused with the duplicate-name message and nothing is sent
-- **TEST** `meditate-core/src/db/guided_files.rs::renaming_a_guided_file_to_a_taken_name_sends_nothing`
-
-#### Scenario: A pattern renamed to a name another pattern holds
-- **WHEN** a vibration pattern is renamed to another pattern's name in other letter case
-- **THEN** the rename is refused with the duplicate-name message and nothing is sent
-- **TEST** `meditate-core/src/db/vibration_patterns.rs::renaming_a_pattern_to_a_taken_name_sends_nothing`
-
 ### Requirement: A peer's lengths are clamped
 A length or bell time from another device that is negative, too large or not a whole number SHALL be stored as the nearest value a local save would store, for sessions, guided files, vibration patterns and interval bells.
 
@@ -873,3 +840,44 @@ A save that changes nothing SHALL finish without waiting for another connection'
 - **WHEN** another connection holds a write and the app opens a database it opened before
 - **THEN** the database opens at once
 - **TEST** `meditate-core/src/db/mod.rs::opening_during_a_sync_write_does_not_wait`
+
+### Requirement: Same names from a sync stay for every kind
+A preset, guided file or vibration pattern from another device whose name is already used here SHALL be stored and shown under its own name, beside the other.
+
+#### Scenario: Two devices create a preset "Calm" before they sync
+- **WHEN** two devices each create a preset "Calm", a guided file "Body Scan" and a pattern "Wave" with different settings, and both sync
+- **THEN** both devices show two of each under that name, each with its own settings, and no item is renamed
+- **TEST** `meditate-core/src/db/events.rs::same_names_from_two_devices_all_stay`
+
+#### Scenario: A device on 26.11 sends a conflict name
+- **WHEN** a device still on 26.11 sends a label, preset, guided file or pattern under its stored "Calm (conflict-...)" name
+- **THEN** it is stored and shown as "Calm"
+- **TEST** `meditate-core/src/db/events.rs::an_old_peers_suffixed_name_is_stored_plain`
+
+#### Scenario: The update finds a conflict name in this device's history
+- **WHEN** the app updates over a 26.11.1 database whose suffixed preset was starred there, so its newest event carries "Calm (conflict-...)"
+- **THEN** the preset shows as "Calm" after the update
+- **TEST** `meditate-core/src/db/mod.rs::a_release_event_with_a_conflict_name_rebuilds_plain`
+
+#### Scenario: A peer renames its item to a name used here
+- **WHEN** a peer renames its preset "Evening" to "Calm" while this device has a preset "Calm"
+- **THEN** both presets show as "Calm" here after the sync
+- **TEST** `meditate-core/src/db/events.rs::a_peers_rename_to_a_used_name_is_stored_as_it_is`
+
+### Requirement: Wipe Local keeps the bundled items whole
+Wipe Local SHALL keep the bundled bell sounds and vibration patterns together with their history, so each kept item is what its history says.
+
+#### Scenario: Rebuilding after Wipe Local
+- **WHEN** a device with an edited bundled pattern and user items wipes local, and then everything is rebuilt from the history
+- **THEN** no item changes
+- **TEST** `meditate-core/src/db/events.rs::after_wipe_local_every_row_is_the_rebuild_of_its_events`
+
+#### Scenario: An edit right after Wipe Local
+- **WHEN** a bundled pattern was renamed before Wipe Local, and is renamed again right after it
+- **THEN** the new name stays on this device and wins on a peer
+- **TEST** `meditate-core/src/db/events.rs::an_edit_after_wipe_local_beats_the_kept_history`
+
+#### Scenario: A peer's pattern with a bundled pattern's name after Wipe Local
+- **WHEN** a device wipes local and then pulls a peer's own pattern named "Pulse"
+- **THEN** both patterns "Pulse" show, and the bundled one is unchanged
+- **TEST** `meditate-core/src/db/events.rs::after_wipe_local_a_peers_same_named_pattern_stays_beside_the_bundled_one`

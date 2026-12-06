@@ -799,8 +799,8 @@ msgstr "Editar padrão"
 msgid "Duplicate label"
 msgstr "Rótulo duplicado"
 
-msgid "'{}' has the same name as '{}'. It was created independently on another device."
-msgstr "'{}' tem o mesmo nome que '{}'. Foi criado de forma independente em outro dispositivo."
+msgid "Two labels are named '{}'. One was created independently on another device."
+msgstr "Dois rótulos se chamam '{}'. Um foi criado de forma independente em outro dispositivo."
 
 msgid "Merging moves {n} session and deletes the duplicate."
 msgid_plural "Merging moves {n} sessions and deletes the duplicate."

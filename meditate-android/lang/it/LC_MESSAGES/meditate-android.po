@@ -799,8 +799,8 @@ msgstr "Modifica schema"
 msgid "Duplicate label"
 msgstr "Etichetta duplicata"
 
-msgid "'{}' has the same name as '{}'. It was created independently on another device."
-msgstr "'{}' ha lo stesso nome di '{}': è stata creata in modo indipendente su un altro dispositivo."
+msgid "Two labels are named '{}'. One was created independently on another device."
+msgstr "Due etichette si chiamano '{}'. Una è stata creata in modo indipendente su un altro dispositivo."
 
 msgid "Merging moves {n} session and deletes the duplicate."
 msgid_plural "Merging moves {n} sessions and deletes the duplicate."

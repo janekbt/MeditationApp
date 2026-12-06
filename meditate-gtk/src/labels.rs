@@ -275,10 +275,9 @@ fn present_delete_label_dialog(
     dialog.present(Some(anchor));
 }
 
-/// After a sync: two devices named a label alike before they synced,
-/// and one copy carries the "(conflict-…)" suffix. Ask, like the phone
-/// does, whether to merge it into the other (its sessions move over)
-/// or keep both. Closing the dialog decides nothing: it asks again
+/// After a sync: two devices named a label alike before they synced.
+/// Ask, like the phone does, whether to merge the duplicate into the
+/// other (its sessions move over) or keep both. Closing the dialog decides nothing: it asks again
 /// after the next sync.
 pub(crate) fn ask_about_label_conflict(app: &MeditateApplication, win: &crate::window::MeditateWindow) {
     if win.visible_dialog().is_some() {
@@ -286,11 +285,10 @@ pub(crate) fn ask_about_label_conflict(app: &MeditateApplication, win: &crate::w
     }
     let Some(Ok(conflicts)) = app.with_db(|db| db.list_label_conflicts()) else { return; };
     let Some(conflict) = conflicts.into_iter().next() else { return; };
-    let n = u32::try_from(conflict.suffixed_session_count).unwrap_or(u32::MAX);
+    let n = u32::try_from(conflict.duplicate_session_count).unwrap_or(u32::MAX);
     let body = format!(
         "{}\n\n{}",
-        gettext("'{duplicate}' has the same name as '{label}'. It was created independently on another device.")
-            .replace("{duplicate}", &conflict.suffixed_name)
+        gettext("Two labels are named '{label}'. One was created independently on another device.")
             .replace("{label}", &conflict.base_name),
         ngettext(
             "Merging moves {n} session and deletes the duplicate.",
@@ -315,8 +313,8 @@ pub(crate) fn ask_about_label_conflict(app: &MeditateApplication, win: &crate::w
     dialog.connect_response(None, move |_, response| {
         let app = &app_for_response;
         let saved = match response {
-            "merge" => app.with_db(|db| db.merge_labels(conflict.suffixed_id, conflict.base_id).map(drop)),
-            "keep" => app.with_db(|db| db.dismiss_label_conflict(&conflict.suffixed_uuid)),
+            "merge" => app.with_db(|db| db.merge_labels(conflict.duplicate_id, conflict.base_id).map(drop)),
+            "keep" => app.with_db(|db| db.dismiss_label_conflict(&conflict.duplicate_uuid)),
             _ => return,
         };
         // A failure is no decision: asked again at the next check, not at once (#426).
@@ -406,16 +404,17 @@ mod tests {
         assert!(read("src/log/imp.rs").contains("label_chooser_row.connect_map("));
     }
 
-    /// Two devices that named a label alike before syncing kept a
-    /// "(conflict)" copy the laptop couldn't merge; the phone asks.
+    /// Two devices that named a label alike before syncing kept two
+    /// labels the laptop couldn't merge; the phone asks.
     #[test]
     fn a_sync_asks_about_a_duplicate_label_like_the_phone() {
         assert!(read("src/application.rs").contains("crate::labels::ask_about_label_conflict(app, &win);"));
         let src = read("src/labels.rs");
         let ask = body(&src, "pub(crate) fn ask_about_label_conflict(");
         assert!(ask.contains("visible_dialog().is_some()"));
-        assert!(ask.contains("db.merge_labels(conflict.suffixed_id, conflict.base_id)"));
-        assert!(ask.contains("db.dismiss_label_conflict(&conflict.suffixed_uuid)"));
+        assert!(ask.contains("db.merge_labels(conflict.duplicate_id, conflict.base_id)"));
+        assert!(ask.contains("db.dismiss_label_conflict(&conflict.duplicate_uuid)"));
+        assert!(ask.contains("gettext(\"Two labels are named '{label}'. One was created independently on another device.\")"), "both labels carry one name");
         assert!(ask.contains("app.data_changed(Refresh::ALL)"), "the merged label leaves Setup, the Log and Stats");
         assert!(ask.contains(".close_response(\"later\")"));
     }
@@ -426,7 +425,7 @@ mod tests {
     fn a_failed_keep_both_says_so() {
         let src = read("src/labels.rs");
         let ask = body(&src, "pub(crate) fn ask_about_label_conflict(");
-        let keep = ask.find("db.dismiss_label_conflict(&conflict.suffixed_uuid)").unwrap();
+        let keep = ask.find("db.dismiss_label_conflict(&conflict.duplicate_uuid)").unwrap();
         let after = &ask[keep..];
         let said = after.find("if !crate::db::write_ok(&win_for_response, \"label.conflict\", saved, crate::db::Failed::Save) {").expect("says so");
         let decided = after.find("decided_for_response.set(true);").unwrap();

@@ -56,7 +56,7 @@ impl Database {
     pub(super) fn insert_row<R: SyncedRow>(&self, row: &R, check_name: bool) -> Result<i64> {
         let tx = self.tx()?;
         let rowid = self.insert_new_in(R::TABLE, row.uuid(), || {
-            // Checked first: the rebuild would suffix a taken name instead.
+            // Checked first: the rebuild stores a taken name as it is.
             if check_name {
                 self.refuse_taken(row)?;
             }

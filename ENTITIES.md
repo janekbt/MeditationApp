@@ -64,10 +64,9 @@ Add `meditate-core/src/db/foos.rs` with:
   from `replay_events` and the start-up rebuild. Pattern: query the
   winning mutate event via `winning_mutate`, then UPSERT the cache
   row by uuid. Clamp peers' numbers with `peer_u32`.
-- If `name` is UNIQUE, do the UPSERT through
-  `self.claim_name("foos", uuid, name, |name| upsert)` and add
-  `(EntityKind::Foo, "foos")` to `reclaim_suffixed_names` in
-  `events.rs`. See "Name collisions" in `EVENTS.md`.
+- A name is never UNIQUE in the table: two devices may sync two of
+  one name. Refuse a taken name when it is typed here (`refuse_taken`
+  through `SyncedRow`). See "Name collisions" in `EVENTS.md`.
 
 Wire it up in `meditate-core/src/db/mod.rs`:
 
@@ -234,8 +233,7 @@ as `target_id`, no tombstone.
 - [ ] `EventKind` variants with `as_db_str`, `from_db_str` and
       `entity()`, a new `EntityKind`, and the round-trip test list
 - [ ] `impl SyncedRow for Foo` (`payload` carries every field)
-- [ ] `recompute_foo` and its `recompute_for` arm; `claim_name` and
-      `reclaim_suffixed_names` if the name is unique
+- [ ] `recompute_foo` and its `recompute_for` arm
 - [ ] `restore_foo` if the delete has an Undo
 - [ ] **wipe_local_event_log DELETE FROM foos** ← easy to miss
 - [ ] Seeds (if bundled)
@@ -248,5 +246,4 @@ as `target_id`, no tombstone.
 
 The compiler forces `as_db_str`, `entity()` and `recompute_for`.
 Nothing forces `from_db_str`, the round-trip test, the wipe,
-`reclaim_suffixed_names`, the cache-version bump or the
-`EVENTS.md` entry. This checklist catches those.
+the cache-version bump or the `EVENTS.md` entry. This checklist catches those.

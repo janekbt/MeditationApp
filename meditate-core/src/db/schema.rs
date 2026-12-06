@@ -67,6 +67,91 @@ pub(super) fn add_missing_columns(conn: &rusqlite::Connection) -> rusqlite::Resu
 /// `sync_state` key holding the device-local cache schema version.
 pub(crate) const CACHE_SCHEMA_VERSION_KEY: &str = "cache_schema_version";
 
+// The named kinds' columns. A name is unique only when typed here
+// (refused as taken); two devices may sync two of one name.
+const LABELS: &str = "
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL COLLATE NOCASE,
+        uuid TEXT NOT NULL UNIQUE";
+const PRESETS: &str = "
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid        TEXT NOT NULL UNIQUE,
+        name        TEXT NOT NULL COLLATE NOCASE,
+        mode        TEXT NOT NULL CHECK (mode IN ('timer', 'box_breath', 'guided')),
+        is_starred  INTEGER NOT NULL DEFAULT 0,
+        config_json TEXT NOT NULL,
+        created_iso TEXT NOT NULL,
+        updated_iso TEXT NOT NULL";
+const GUIDED_FILES: &str = "
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid          TEXT NOT NULL UNIQUE,
+        name          TEXT NOT NULL COLLATE NOCASE,
+        file_path     TEXT NOT NULL,
+        duration_secs INTEGER NOT NULL,
+        is_starred    INTEGER NOT NULL DEFAULT 0,
+        created_iso   TEXT NOT NULL,
+        updated_iso   TEXT NOT NULL";
+const VIBRATION_PATTERNS: &str = "
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid             TEXT NOT NULL UNIQUE,
+        name             TEXT NOT NULL COLLATE NOCASE,
+        duration_ms      INTEGER NOT NULL,
+        intensities_json TEXT NOT NULL,
+        chart_kind       TEXT NOT NULL DEFAULT 'line'
+                         CHECK (chart_kind IN ('line', 'bar')),
+        is_bundled       INTEGER NOT NULL DEFAULT 0,
+        created_iso      TEXT NOT NULL,
+        updated_iso      TEXT NOT NULL";
+
+/// Rebuild the named kinds' tables of an older release without UNIQUE
+/// on `name`, each row keeping its id and losing its own "(conflict-…)"
+/// suffix (the name its events carry); true when it did. Runs before
+/// `schema()`, which then adds the indexes back.
+pub(super) fn drop_unique_names(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    let unique: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%COLLATE NOCASE UNIQUE%'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let old: Vec<(&str, &str)> = [("labels", LABELS), ("presets", PRESETS), ("guided_files", GUIDED_FILES), ("vibration_patterns", VIBRATION_PATTERNS)]
+        .into_iter()
+        .filter(|(table, _)| unique.iter().any(|u| u == table))
+        .collect();
+    if old.is_empty() {
+        return Ok(false);
+    }
+    // Off, or dropping `labels` would clear every session's label.
+    conn.execute_batch("PRAGMA foreign_keys=OFF")?;
+    let rebuilt = (|| {
+        let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        for (table, columns) in old {
+            let names: Vec<String> = tx
+                .prepare("SELECT name FROM pragma_table_info(?1)")?
+                .query_map([table], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let names = names.join(", ");
+            // AUTOINCREMENT's counter goes with the dropped table; a deleted row's id stays used.
+            let seq: Option<i64> = rusqlite::OptionalExtension::optional(tx.query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name = ?1", [table], |row| row.get(0)))?;
+            tx.execute_batch(&format!(
+                "CREATE TABLE {table}_new ({columns});
+                 INSERT INTO {table}_new ({names}) SELECT {names} FROM {table};
+                 DROP TABLE {table};
+                 ALTER TABLE {table}_new RENAME TO {table};
+                 UPDATE {table} SET name = substr(name, 1, length(name) - 20)
+                     WHERE length(uuid) >= 8
+                       AND substr(name, -20) COLLATE BINARY = ' (conflict-' || substr(uuid, 1, 8) || ')';"
+            ))?;
+            if let Some(seq) = seq {
+                tx.execute("DELETE FROM sqlite_sequence WHERE name = ?1", [table])?;
+                tx.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?1, ?2)", rusqlite::params![table, seq])?;
+            }
+        }
+        tx.commit()
+    })();
+    conn.execute_batch("PRAGMA foreign_keys=ON")?;
+    rebuilt.map(|()| true)
+}
+
 /// Build the SQL schema string with the seed UUID constants
 /// substituted in. Called once per `Database::open`. The cost is one
 /// allocation; the gain is a single source of truth for bundled
@@ -74,11 +159,7 @@ pub(crate) const CACHE_SCHEMA_VERSION_KEY: &str = "cache_schema_version";
 /// construction.
 pub(super) fn schema() -> String {
     format!("
-    CREATE TABLE IF NOT EXISTS labels (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-        uuid TEXT NOT NULL UNIQUE
-    );
+    CREATE TABLE IF NOT EXISTS labels ({LABELS});
     -- Audio-file library referenced by every bell-fire site (starting
     -- bell, interval bells, completion sound). is_bundled rows ship
     -- with the app and use a GResource path in file_path; user-
@@ -156,57 +237,26 @@ pub(super) fn schema() -> String {
     -- by the shell on first open) and user-created rows live here
     -- with no `is_bundled` distinction — every preset is fully
     -- editable (rename / restar / delete) per the design spec.
-    CREATE TABLE IF NOT EXISTS presets (
-        id          INTEGER PRIMARY KEY AUTOINCREMENT,
-        uuid        TEXT NOT NULL UNIQUE,
-        name        TEXT NOT NULL COLLATE NOCASE UNIQUE,
-        mode        TEXT NOT NULL CHECK (mode IN ('timer', 'box_breath', 'guided')),
-        is_starred  INTEGER NOT NULL DEFAULT 0,
-        config_json TEXT NOT NULL,
-        created_iso TEXT NOT NULL,
-        updated_iso TEXT NOT NULL
-    );
+    CREATE TABLE IF NOT EXISTS presets ({PRESETS});
     CREATE INDEX IF NOT EXISTS presets_mode_idx ON presets(mode);
     -- Guided-meditation audio library. Each row is a user-imported
     -- track that the app transcoded to OGG and stored under the
     -- per-device data dir. `is_starred` is the per-row pin into the
     -- home-screen list; the chooser shows every row regardless.
-    -- `name` is COLLATE NOCASE UNIQUE so the user can't end up with
-    -- two rows that look the same in the chooser. `duration_secs` is
+    -- `duration_secs` is
     -- denormalised here so the home-screen subtitle and the hero
     -- countdown can render without re-probing the file.
-    CREATE TABLE IF NOT EXISTS guided_files (
-        id            INTEGER PRIMARY KEY AUTOINCREMENT,
-        uuid          TEXT NOT NULL UNIQUE,
-        name          TEXT NOT NULL COLLATE NOCASE UNIQUE,
-        file_path     TEXT NOT NULL,
-        duration_secs INTEGER NOT NULL,
-        is_starred    INTEGER NOT NULL DEFAULT 0,
-        created_iso   TEXT NOT NULL,
-        updated_iso   TEXT NOT NULL
-    );
+    CREATE TABLE IF NOT EXISTS guided_files ({GUIDED_FILES});
     -- User-managed library of vibration patterns. Each row is a full
     -- envelope (duration + N equally-spaced amplitude samples + chart
     -- kind) referenced by per-bell signal config and box-breath phase
     -- rows. Bundled rows ship with the app under stable UUIDs so peer
     -- devices with the bundle don't end up with duplicate rows after a
-    -- sync round-trip. `name` is COLLATE NOCASE UNIQUE so the chooser
-    -- can't show two visually identical entries. `chart_kind` is
+    -- sync round-trip. `chart_kind` is
     -- persisted because Line and Bar describe two different playback
     -- semantics (linear interpolation vs. sample-and-hold step) — same
     -- intensities, different output curve.
-    CREATE TABLE IF NOT EXISTS vibration_patterns (
-        id               INTEGER PRIMARY KEY AUTOINCREMENT,
-        uuid             TEXT NOT NULL UNIQUE,
-        name             TEXT NOT NULL COLLATE NOCASE UNIQUE,
-        duration_ms      INTEGER NOT NULL,
-        intensities_json TEXT NOT NULL,
-        chart_kind       TEXT NOT NULL DEFAULT 'line'
-                         CHECK (chart_kind IN ('line', 'bar')),
-        is_bundled       INTEGER NOT NULL DEFAULT 0,
-        created_iso      TEXT NOT NULL,
-        updated_iso      TEXT NOT NULL
-    );
+    CREATE TABLE IF NOT EXISTS vibration_patterns ({VIBRATION_PATTERNS});
     -- Per-phase cue config for Box Breath. Always exactly four rows
     -- (one per phase id), seeded on first open. Shape mirrors
     -- per-bell signal config: enabled + signal_mode + sound_uuid +

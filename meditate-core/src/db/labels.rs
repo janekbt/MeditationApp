@@ -1,10 +1,10 @@
 //! `labels` table — user-managed tag library. Every CRUD op emits a
 //! sync event so the library round-trips across devices.
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 
 use super::events::EventKind;
-use super::{map_unique_err, Database, DbError, LabelUuid, Result};
+use super::{Database, DbError, LabelUuid, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label {
@@ -15,21 +15,18 @@ pub struct Label {
     pub uuid: LabelUuid,
 }
 
-/// A same-name label collision materialised by sync (see
-/// `claim_name` in events.rs): `suffixed` is the
-/// row that got the `(conflict-<uuid8>)` name, `base` the row that
-/// kept the original. Surfaced to the shells so the user can merge
-/// or deliberately keep both.
+/// Two labels of one name, made on two devices before they synced:
+/// `duplicate` is the one with the larger uuid (the same on every
+/// device), `base` the one it would merge into. Surfaced to the shells
+/// so the user can merge or deliberately keep both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelConflict {
     pub base_id: i64,
     pub base_name: String,
-    pub suffixed_id: i64,
-    pub suffixed_name: String,
-    pub suffixed_uuid: String,
-    /// Sessions currently tagged with the suffixed label — shown in
-    /// the shell's merge prompt.
-    pub suffixed_session_count: i64,
+    pub duplicate_id: i64,
+    pub duplicate_uuid: String,
+    /// Sessions on the duplicate, shown in the merge prompt.
+    pub duplicate_session_count: i64,
 }
 
 /// Sync-state key holding uuids the user chose to keep-both for —
@@ -49,6 +46,14 @@ pub fn is_label_name_taken_from_db(db: &Database, name: &str, except_id: i64) ->
         params![name, except_id],
         |row| row.get(0),
     )?)
+}
+
+/// `DuplicateLabel` when another label than `except_id` holds `name`.
+fn refuse_taken_label(db: &Database, name: &str, except_id: i64) -> Result<()> {
+    if is_label_name_taken_from_db(db, name, except_id)? {
+        return Err(DbError::DuplicateLabel(name.to_string()));
+    }
+    Ok(())
 }
 
 /// How many sessions reference the label with `id`. Returns 0 for
@@ -109,16 +114,10 @@ pub fn find_label_by_id_from_db(db: &Database, id: i64) -> Result<Option<Label>>
     db.query_one("SELECT id, name, uuid FROM labels WHERE id = ?1", [id], label_row)
 }
 
-pub fn find_label_by_name_from_db(db: &Database, name: &str) -> Result<Option<i64>> {
-    let id = db
-        .conn
-        .query_row(
-            "SELECT id FROM labels WHERE name = ?1",
-            [name],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?;
-    Ok(id)
+/// Tests only: imports match names in `label_for_import`.
+#[cfg(test)]
+pub(crate) fn find_label_by_name_from_db(db: &Database, name: &str) -> Result<Option<i64>> {
+    db.query_one("SELECT id FROM labels WHERE name = ?1", [name], |row| row.get(0))
 }
 
 impl Database {
@@ -135,18 +134,15 @@ impl Database {
     /// no-ops AND emit no event. If `name` collides case-insensitively
     /// with another label, returns `DbError::DuplicateLabel` and the
     /// transaction rolls back (so no rename event leaks to peers).
-    /// Renaming a row to its own current name (incl. a case variant
-    /// of itself) succeeds, since SQLite's UNIQUE check excludes the
-    /// row being updated.
+    /// Renaming a row to a case variant of its own name succeeds.
     pub fn update_label(&self, id: i64, name: &str) -> Result<()> {
         let name = crate::naming::clean(name)?;
         // Unchanged (Enter on the prefilled dialog): a fresh event would
         // undo a rename another device made in the meantime.
         let change = || Ok(find_label_by_id_from_db(self, id)?.filter(|label| label.name != name));
         self.write_if(change, |tx, label| {
-            self.conn
-                .execute("UPDATE labels SET name = ?1 WHERE id = ?2", params![name, id])
-                .map_err(|e| map_unique_err(e, || DbError::DuplicateLabel(name.to_string())))?;
+            refuse_taken_label(self, name, id)?;
+            self.conn.execute("UPDATE labels SET name = ?1 WHERE id = ?2", params![name, id])?;
             let payload = serde_json::json!({ "uuid": label.uuid, "name": name }).to_string();
             self.emit_event(tx, EventKind::LabelRename, label.uuid.as_str(), payload)
         })
@@ -155,7 +151,7 @@ impl Database {
 
     /// Insert a new label (trimmed) and return it. Returns
     /// `DbError::DuplicateLabel` if `name` (case-insensitive) already
-    /// exists — the column is `COLLATE NOCASE UNIQUE`.
+    /// exists.
     pub fn insert_label(&self, name: &str) -> Result<Label> {
         let name = crate::naming::clean(name)?;
         let uuid = super::mint_uuid();
@@ -170,16 +166,18 @@ impl Database {
     /// surfaces `DuplicateLabel` so unrelated callers don't silently
     /// shadow each other's rows.
     pub fn insert_label_with_uuid(&self, uuid_str: &str, name: &str) -> Result<i64> {
+        self.insert_label_row(uuid_str, name, true)
+    }
+
+    fn insert_label_row(&self, uuid_str: &str, name: &str, check_name: bool) -> Result<i64> {
         let tx = self.tx()?;
         if let Some(existing) = self.existing_rowid_by_uuid("labels", uuid_str)? {
             return Ok(existing);
         }
-        self.conn
-            .execute(
-                "INSERT INTO labels (name, uuid) VALUES (?1, ?2)",
-                params![name, uuid_str],
-            )
-            .map_err(|e| map_unique_err(e, || DbError::DuplicateLabel(name.to_string())))?;
+        if check_name {
+            refuse_taken_label(self, name, 0)?;
+        }
+        self.conn.execute("INSERT INTO labels (name, uuid) VALUES (?1, ?2)", params![name, uuid_str])?;
         let rowid = self.conn.last_insert_rowid();
         let payload = serde_json::json!({
             "uuid": uuid_str,
@@ -190,59 +188,87 @@ impl Database {
         Ok(rowid)
     }
 
-    /// The label an imported session gets: the file's label if its id
-    /// is here, else one with the same name, else a new one keeping the
-    /// file's id, so a restored backup's labels are the synced ones
-    /// rather than "(conflict)" copies of them.
-    pub(super) fn label_for_import(
+    /// The label here of each file label in `used`, so a restored
+    /// backup's labels are the synced ones rather than copies:
+    /// - by its id when that is here;
+    /// - else the smallest-id of the file's labels of its name joins the
+    ///   smallest-uuid label here of that name that is none of them;
+    /// - else a new label under its own id (unchecked: the file's second
+    ///   label of a name is kept, as a peer's would be).
+    ///
+    /// A file label without an id is the file's own one of that name, if
+    /// it has one.
+    pub(super) fn import_label_ids(
         &self,
-        name: &str,
-        uuid: Option<&super::LabelUuid>,
-    ) -> Result<i64> {
-        if let Some(id) = uuid.map(|u| self.existing_rowid_by_uuid("labels", u.as_str())).transpose()?.flatten() {
-            return Ok(id);
+        labels: &[(String, Option<super::LabelUuid>)],
+        used: impl Iterator<Item = usize>,
+    ) -> Result<std::collections::HashMap<usize, i64>> {
+        // A 26.11.x backup may carry a row's own "(conflict-…)" name.
+        let names: Vec<&str> = labels.iter()
+            .map(|(name, uuid)| uuid.as_ref().map_or(name.as_str(), |u| super::plain_name(name, u.as_str())))
+            .collect();
+        let mut ids = std::collections::HashMap::new();
+        for i in used {
+            if ids.contains_key(&i) {
+                continue;
+            }
+            // The ids of the file's labels of this name, smallest first.
+            let mut twins: Vec<&str> = (0..labels.len())
+                .filter(|&j| names[j].eq_ignore_ascii_case(names[i]))
+                .filter_map(|j| labels[j].1.as_ref().map(|u| u.as_str()))
+                .collect();
+            twins.sort_unstable();
+            let uuid = labels[i].1.as_ref().map(|u| u.as_str()).or(twins.first().copied());
+            let id = match uuid.map(|u| self.existing_rowid_by_uuid("labels", u)).transpose()?.flatten() {
+                Some(id) => id,
+                None => {
+                    let joins = uuid == twins.first().copied();
+                    // Two labels may share a name: every device picks the same one.
+                    let here: Vec<(i64, String)> = if joins {
+                        self.query_rows("SELECT id, uuid FROM labels WHERE name = ?1 ORDER BY uuid", [names[i]], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    } else {
+                        Vec::new()
+                    };
+                    match here.into_iter().find(|(_, other)| !twins.contains(&other.as_str())) {
+                        Some((id, _)) => id,
+                        None => self.insert_label_row(&uuid.map_or_else(super::mint_uuid, str::to_owned), names[i], false)?,
+                    }
+                }
+            };
+            ids.insert(i, id);
         }
-        if let Some(id) = find_label_by_name_from_db(self, name)? {
-            return Ok(id);
-        }
-        let uuid = uuid.map_or_else(super::mint_uuid, ToString::to_string);
-        self.insert_label_with_uuid(&uuid, name)
+        Ok(ids)
     }
 
-    /// Every unresolved label-name conflict: labels whose name
-    /// carries the `(conflict-<their own uuid prefix>)` suffix,
-    /// paired with the label that kept the base name. Requiring
-    /// the suffix to match the row's own uuid prefix keeps a
-    /// user-typed lookalike name from false-positiving. Dismissed
-    /// conflicts (keep-both) are filtered out.
+    /// Every unresolved label-name conflict: each label whose name
+    /// (ignoring case) a label with a smaller uuid has, paired with the
+    /// smallest-uuid one. Dismissed conflicts (keep-both) are left out.
     pub fn list_label_conflicts(&self) -> Result<Vec<LabelConflict>> {
-        let labels = list_labels_from_db(self)?;
+        let mut labels = list_labels_from_db(self)?;
+        labels.sort_by(|a, b| a.uuid.as_str().cmp(b.uuid.as_str()));
         let dismissed = self.get_sync_state(CONFLICT_DISMISSED_KEY, "")?;
         let dismissed: std::collections::HashSet<&str> =
             dismissed.split(',').filter(|s| !s.is_empty()).collect();
+        let mut bases: std::collections::HashMap<String, &Label> = std::collections::HashMap::new();
         let mut out = Vec::new();
         for l in &labels {
-            let uuid = l.uuid.as_str();
-            let Some(base_name) = super::strip_conflict_suffix(&l.name, uuid) else {
-                continue;
+            // ASCII only, as the name check (COLLATE NOCASE) folds.
+            let base = match bases.entry(l.name.to_ascii_lowercase()) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(l);
+                    continue;
+                }
+                std::collections::hash_map::Entry::Occupied(slot) => *slot.get(),
             };
-            if dismissed.contains(uuid) {
+            if dismissed.contains(l.uuid.as_str()) {
                 continue;
             }
-            let Some(base) = labels.iter().find(|b| {
-                b.id != l.id && b.name.eq_ignore_ascii_case(base_name)
-            }) else {
-                continue;
-            };
             out.push(LabelConflict {
                 base_id: base.id,
                 base_name: base.name.clone(),
-                suffixed_id: l.id,
-                suffixed_name: l.name.clone(),
-                suffixed_uuid: uuid.to_string(),
-                suffixed_session_count: label_session_count_from_db(
-                    self, l.id,
-                )?,
+                duplicate_id: l.id,
+                duplicate_uuid: l.uuid.to_string(),
+                duplicate_session_count: label_session_count_from_db(self, l.id)?,
             });
         }
         Ok(out)
@@ -290,17 +316,17 @@ impl Database {
         Ok(n)
     }
 
-    /// Keep-both: never prompt for this suffixed label's uuid again
-    /// on this device.
-    pub fn dismiss_label_conflict(&self, suffixed_uuid: &str) -> Result<()> {
+    /// Keep-both: never prompt for this duplicate's uuid again on this
+    /// device.
+    pub fn dismiss_label_conflict(&self, duplicate_uuid: &str) -> Result<()> {
         let cur = self.get_sync_state(CONFLICT_DISMISSED_KEY, "")?;
-        if cur.split(',').any(|u| u == suffixed_uuid) {
+        if cur.split(',').any(|u| u == duplicate_uuid) {
             return Ok(());
         }
         let next = if cur.is_empty() {
-            suffixed_uuid.to_string()
+            duplicate_uuid.to_string()
         } else {
-            format!("{cur},{suffixed_uuid}")
+            format!("{cur},{duplicate_uuid}")
         };
         self.set_sync_state(CONFLICT_DISMISSED_KEY, &next)
     }
@@ -308,22 +334,19 @@ impl Database {
     /// Recompute the `labels` row for `label_uuid` from the events table.
     /// Same precedence rules as sessions: tombstone wins on tie/precedence,
     /// else the highest-(lamport, device_id) mutate event drives the name.
-    pub(super) fn recompute_label(&self, label_uuid: &str) -> Result<Option<String>> {
+    pub(super) fn recompute_label(&self, label_uuid: &str) -> Result<()> {
         let Some(v) = self.winning_mutate(label_uuid, [EventKind::LabelInsert, EventKind::LabelRename], EventKind::LabelDelete)? else {
             // Tombstoned. `ON DELETE SET NULL` on the FK clears
             // label_id on any cached sessions that referenced this row.
             self.delete_row("labels", label_uuid)?;
-            return Ok(None);
+            return Ok(());
         };
-        let name = v["name"].as_str().unwrap_or_default();
-        // Two peers offline can pick the same name (the column is
-        // UNIQUE COLLATE NOCASE); `claim_name` settles which row
-        // carries the suffix, so the replay never stalls on it.
-        let named = self.claim_name("labels", label_uuid, name, |name| self.conn.execute(
+        let name = super::plain_name(v["name"].as_str().unwrap_or_default(), label_uuid);
+        // Two devices may have picked one name before they synced; both stay.
+        self.conn.prepare_cached(
             "INSERT INTO labels (uuid, name) VALUES (?1, ?2)
              ON CONFLICT(uuid) DO UPDATE SET name = excluded.name",
-            params![label_uuid, name],
-        ))?;
+        )?.execute(params![label_uuid, name])?;
 
         // Re-link any sessions whose LATEST mutate event references
         // this label. Without this, an out-of-order delivery
@@ -352,7 +375,7 @@ impl Database {
              )",
             params![label_uuid],
         )?;
-        Ok(Some(named))
+        Ok(())
     }
 }
 
@@ -483,6 +506,19 @@ mod tests {
         db.insert_label("Morning").unwrap();
         db.insert_label("Evening").unwrap();
         assert_eq!(count_labels_from_db(&db).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_label_cannot_take_a_used_name() {
+        let db = Database::open_in_memory().unwrap();
+        let walking = db.insert_label("Walking").unwrap();
+        let other = db.insert_label("Sitting").unwrap();
+        let before = sent(&db);
+        assert!(matches!(db.insert_label("walking"), Err(DbError::DuplicateLabel(_))));
+        assert!(matches!(db.update_label(other.id, "WALKING"), Err(DbError::DuplicateLabel(_))));
+        assert_eq!(sent(&db), before, "a refused name sends nothing");
+        db.update_label(walking.id, "walking").unwrap();
+        assert_eq!(find_label_by_id_from_db(&db, walking.id).unwrap().unwrap().name, "walking");
     }
 
     #[test]
@@ -1058,84 +1094,6 @@ mod tests {
         assert!(looks_like_uuid_v4(uuid.as_str()),
             "label uuid `{uuid}` doesn't match v4 shape");
     }
-    // ── Name-collision suffix on sync merge ───────────────────────────
-
-    #[test]
-    fn label_name_collision_during_apply_renames_loser_with_uuid_suffix() {
-        // Two peers offline both name a (different-uuid) label
-        // "Morning". On sync merge, the UPSERT-on-uuid for the
-        // second label hits UNIQUE-on-name. Without the retry,
-        // recompute_label returns Err and replay_events rolls back
-        // — sync hard-stuck on the poison event forever.
-        // With the retry, the second row materialises under a
-        // uuid-suffixed name and sync keeps moving.
-        let db = Database::open_in_memory().unwrap();
-        let l1 = "550e8400-e29b-41d4-a716-44665544aaaa";
-        let l2 = "550e8400-e29b-41d4-a716-44665544bbbb";
-        for (uuid, lamport, device) in [
-            (l1, 5_i64, "dev-A"),
-            (l2, 6_i64, "dev-B"),
-        ] {
-            db.apply_event(&Event {
-                event_uuid: uuid::Uuid::new_v4().to_string(),
-                lamport_ts: lamport,
-                device_id: device.to_string(),
-                kind: "label_insert".to_string(),
-                target_id: uuid.to_string(),
-                payload: serde_json::json!({
-                    "uuid": uuid, "name": "Morning",
-                }).to_string(),
-            }).unwrap();
-        }
-        let labels = list_labels_from_db(&db).unwrap();
-        assert_eq!(labels.len(), 2,
-            "both label rows must materialise — neither poisons the apply");
-        let names: Vec<_> = labels.iter().map(|l| l.name.as_str()).collect();
-        // The first-arriving label keeps the bare name; the second
-        // gets the uuid-prefix suffix.
-        assert!(names.contains(&"Morning"),
-            "first label must keep its original name; got {names:?}");
-        assert!(
-            names.iter().any(|n| n.starts_with("Morning (conflict-")),
-            "second label must carry the conflict suffix; got {names:?}"
-        );
-    }
-
-    #[test]
-    fn label_name_collision_is_idempotent_on_replay() {
-        // Re-applying the same collision sequence must land on the
-        // same suffixed name, not invent a different one each time
-        // (the suffix is derived from the uuid prefix, which is
-        // event-deterministic).
-        let db1 = Database::open_in_memory().unwrap();
-        let db2 = Database::open_in_memory().unwrap();
-        let l1 = "550e8400-e29b-41d4-a716-44665544aaaa";
-        let l2 = "550e8400-e29b-41d4-a716-44665544bbbb";
-        let events: Vec<Event> = [(l1, 5_i64, "A"), (l2, 6_i64, "B")]
-            .into_iter()
-            .map(|(uuid, lamport, device)| Event {
-                event_uuid: uuid::Uuid::new_v4().to_string(),
-                lamport_ts: lamport,
-                device_id: device.to_string(),
-                kind: "label_insert".to_string(),
-                target_id: uuid.to_string(),
-                payload: serde_json::json!({
-                    "uuid": uuid, "name": "Morning",
-                }).to_string(),
-            })
-            .collect();
-        for db in [&db1, &db2] {
-            for e in &events { db.apply_event(e).unwrap(); }
-        }
-        let mut names1: Vec<_> = list_labels_from_db(&db1).unwrap()
-            .into_iter().map(|l| l.name).collect();
-        let mut names2: Vec<_> = list_labels_from_db(&db2).unwrap()
-            .into_iter().map(|l| l.name).collect();
-        names1.sort(); names2.sort();
-        assert_eq!(names1, names2,
-            "two devices applying the same events must converge on the same names");
-    }
-
     // ── recompute_label re-links orphaned sessions ────────────────────
 
     #[test]
@@ -1266,9 +1224,9 @@ mod tests {
 
     /// Materialise a real sync-style conflict: local label `name`,
     /// then a peer event inserting a different-uuid label with the
-    /// same name (replay hits the UNIQUE retry → suffixed row).
+    /// same name.
     fn make_conflict(db: &Database, name: &str) -> (i64, i64, String) {
-        // Fixed uuids: the larger one takes the suffix.
+        // Fixed uuids: the larger one is the duplicate.
         let base_id = db.insert_label_with_uuid("00000000-1111-4222-8333-444455556666", name).unwrap();
         let peer_uuid = "aabbccdd-1111-4222-8333-444455556666";
         db.apply_event(&Event {
@@ -1279,47 +1237,170 @@ mod tests {
             target_id: peer_uuid.into(),
             payload: format!(r#"{{"name":"{name}"}}"#),
         }).unwrap();
-        let suffixed = crate::db::labels::list_labels_from_db(db)
+        let duplicate = crate::db::labels::list_labels_from_db(db)
             .unwrap()
             .into_iter()
             .find(|l| l.uuid.as_str() == peer_uuid)
             .expect("peer label materialised");
-        (base_id, suffixed.id, peer_uuid.to_string())
+        (base_id, duplicate.id, peer_uuid.to_string())
     }
 
     #[test]
-    fn conflict_listing_pairs_suffixed_with_base() {
+    fn conflict_listing_pairs_the_duplicate_with_its_base() {
         let db = Database::open_in_memory().unwrap();
-        let (base_id, suffixed_id, uuid) = make_conflict(&db, "Gehmeditation");
+        let (base_id, duplicate_id, uuid) = make_conflict(&db, "Gehmeditation");
         let conflicts = db.list_label_conflicts().unwrap();
         assert_eq!(conflicts.len(), 1);
         let c = &conflicts[0];
         assert_eq!(c.base_id, base_id);
         assert_eq!(c.base_name, "Gehmeditation");
-        assert_eq!(c.suffixed_id, suffixed_id);
-        assert_eq!(c.suffixed_name, "Gehmeditation (conflict-aabbccdd)");
-        assert_eq!(c.suffixed_uuid, uuid);
+        assert_eq!(c.duplicate_id, duplicate_id);
+        assert_eq!(c.duplicate_uuid, uuid);
+    }
+
+    /// One session a day from 2026-07-01, each on the file label given.
+    fn rows_on(labels: &[usize]) -> Vec<(Session, Option<usize>)> {
+        labels.iter().enumerate()
+            .map(|(day, &i)| (Session { start_iso: format!("2026-07-{:02}T08:00:00", day + 1), ..guided_session() }, Some(i)))
+            .collect()
+    }
+
+    /// The expected `session_labels` of `rows_on`, one uuid a day.
+    fn on_days(uuids: &[&str]) -> Vec<(String, String)> {
+        uuids.iter().enumerate().map(|(day, u)| (format!("2026-07-{:02}T08:00:00", day + 1), u.to_string())).collect()
     }
 
     #[test]
-    fn user_typed_conflict_lookalike_is_not_a_conflict() {
-        // The suffix must match the row's OWN uuid prefix — a label
-        // literally named like a conflict marker doesn't pair.
+    fn an_import_keeps_a_files_same_named_labels_apart_in_any_order() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_label("Walk").unwrap();
-        db.insert_label("Walk (conflict-deadbeef)").unwrap();
+        db.insert_label_with_uuid(SMALL, "Walking").unwrap();
+        let labels = [("Walking".to_string(), Some(LabelUuid::new(LARGE))), ("Walking".to_string(), Some(LabelUuid::new(SMALL)))];
+        let rows = rows_on(&[0, 1]);
+        db.insert_imported(&labels, &rows).unwrap();
+        assert_eq!(session_labels(&db), on_days(&[LARGE, SMALL]));
+    }
+
+    #[test]
+    fn a_backups_conflict_name_comes_back_plain() {
+        let db = Database::open_in_memory().unwrap();
+        // A 26.11.x backup of a pair, as that release stored it.
+        let labels = [("Walking".to_string(), Some(LabelUuid::new(SMALL))),
+            ("Walking (conflict-99999999)".to_string(), Some(LabelUuid::new(LARGE)))];
+        let rows = rows_on(&[0, 1]);
+        db.insert_imported(&labels, &rows).unwrap();
+        let names: Vec<String> = list_labels_from_db(&db).unwrap().into_iter().map(|l| l.name).collect();
+        assert_eq!(names, ["Walking", "Walking"]);
+        assert_eq!(session_labels(&db), on_days(&[SMALL, LARGE]));
+        let sent: Vec<serde_json::Value> = db.pending_events().unwrap().into_iter()
+            .filter(|(_, e)| e.kind == "label_insert").map(|(_, e)| event_payload(&e)["name"].clone()).collect();
+        assert_eq!(sent, ["Walking", "Walking"]);
+    }
+
+    #[test]
+    fn an_import_keeps_a_files_pair_apart_beside_a_local_namesake() {
+        const OWN: &str = "55555555-0000-4000-8000-000000000005";
+        let db = Database::open_in_memory().unwrap();
+        db.insert_label_with_uuid(OWN, "Walking").unwrap();
+        let labels = [("Walking".to_string(), Some(LabelUuid::new(LARGE))), ("Walking".to_string(), Some(LabelUuid::new(SMALL)))];
+        let rows = rows_on(&[0, 1]);
+        db.insert_imported(&labels, &rows).unwrap();
+        // The pair's first joins the namesake here, the other keeps its own.
+        assert_eq!(session_labels(&db), on_days(&[LARGE, OWN]));
+    }
+
+    #[test]
+    fn an_import_without_an_id_joins_the_files_namesake() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_label_with_uuid(SMALL, "Walking").unwrap();
+        let labels = [("Walking".to_string(), Some(LabelUuid::new(SMALL))), ("Walking".to_string(), None)];
+        let rows = rows_on(&[0, 1]);
+        db.insert_imported(&labels, &rows).unwrap();
+        assert_eq!(session_labels(&db), on_days(&[SMALL, SMALL]));
+    }
+
+    #[test]
+    fn an_import_without_an_id_first_still_keeps_the_files_id() {
+        let db = Database::open_in_memory().unwrap();
+        let labels = [("walking".to_string(), None), ("Walking".to_string(), Some(LabelUuid::new(SMALL)))];
+        let rows = rows_on(&[0, 1]);
+        db.insert_imported(&labels, &rows).unwrap();
+        assert_eq!(session_labels(&db), on_days(&[SMALL, SMALL]));
+    }
+
+    #[test]
+    fn an_import_joins_a_label_renamed_to_its_name() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_label_with_uuid(SMALL, "Walking").unwrap();
+        // The file still knows SMALL as "Walk"; its "Walking" was deleted here.
+        let labels = [("Walking".to_string(), Some(LabelUuid::new(LARGE))), ("Walk".to_string(), Some(LabelUuid::new(SMALL)))];
+        let rows = rows_on(&[0]);
+        db.insert_imported(&labels, &rows).unwrap();
+        assert_eq!(session_labels(&db), on_days(&[SMALL]));
+    }
+
+    #[test]
+    fn an_import_picks_the_same_of_two_same_named_labels() {
+        let db = Database::open_in_memory().unwrap();
+        db.apply_event(&synth_label_insert(LARGE, 1, "peer", "Walking")).unwrap();
+        db.apply_event(&synth_label_insert(SMALL, 2, "peer", "Walking")).unwrap();
+        let small_id = db.existing_rowid_by_uuid("labels", SMALL).unwrap().unwrap();
+        let labels = [("walking".to_string(), Some(LabelUuid::new("77777777-0000-4000-8000-000000000007")))];
+        assert_eq!(db.import_label_ids(&labels, [0].into_iter()).unwrap()[&0], small_id);
+    }
+
+    #[test]
+    fn the_duplicate_of_a_same_named_pair_is_the_same_on_every_device() {
+        let (a, b) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+        a.insert_label_with_uuid(LARGE, "walking").unwrap();
+        b.insert_label_with_uuid(SMALL, "Walking").unwrap();
+        exchange(&a, &b);
+        for db in [&a, &b] {
+            let conflicts = db.list_label_conflicts().unwrap();
+            assert_eq!(conflicts.len(), 1);
+            let small_id = db.existing_rowid_by_uuid("labels", SMALL).unwrap().unwrap();
+            assert_eq!((conflicts[0].base_id, conflicts[0].base_name.as_str(), conflicts[0].duplicate_uuid.as_str()),
+                (small_id, "Walking", LARGE));
+        }
+    }
+
+    /// The name check folds ASCII only, so "Übung" and "übung" are two
+    /// names one device may hold; no dialog says another device made one.
+    #[test]
+    fn names_that_differ_beyond_ascii_case_are_no_conflict() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_label("Übung").unwrap();
+        db.insert_label("übung").unwrap();
         assert!(db.list_label_conflicts().unwrap().is_empty());
     }
 
     #[test]
-    fn merge_retags_sessions_and_deletes_suffixed_label() {
+    fn three_same_named_labels_give_two_questions() {
+        const MID: &str = "55555555-0000-4000-8000-000000000005";
         let db = Database::open_in_memory().unwrap();
-        let (base_id, suffixed_id, _) = make_conflict(&db, "Gehmeditation");
+        for (i, uuid) in [LARGE, MID, SMALL].into_iter().enumerate() {
+            db.apply_event(&synth_label_insert(uuid, i as i64 + 1, "peer", "Walking")).unwrap();
+        }
+        let small_id = db.existing_rowid_by_uuid("labels", SMALL).unwrap().unwrap();
+        let conflicts = db.list_label_conflicts().unwrap();
+        let mut dups: Vec<&str> = conflicts.iter().map(|c| c.duplicate_uuid.as_str()).collect();
+        dups.sort_unstable();
+        assert_eq!(dups, [MID, LARGE]);
+        assert!(conflicts.iter().all(|c| c.base_id == small_id));
+        db.merge_labels(conflicts[0].duplicate_id, small_id).unwrap();
+        assert_eq!(db.list_label_conflicts().unwrap().len(), 1);
+        db.delete_label(conflicts[1].duplicate_id).unwrap();
+        assert!(db.list_label_conflicts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn merge_retags_sessions_and_deletes_the_duplicate() {
+        let db = Database::open_in_memory().unwrap();
+        let (base_id, duplicate_id, _) = make_conflict(&db, "Gehmeditation");
         for i in 0..3 {
             let sid = db.insert_session(&Session {
                 start_iso: format!("2026-07-0{}T08:00:00", i + 1),
                 duration_secs: 600,
-                label_id: Some(suffixed_id),
+                label_id: Some(duplicate_id),
                 notes: None,
                 mode: SessionMode::Timer,
                 uuid: crate::db::SessionUuid::new(""),
@@ -1328,22 +1409,22 @@ mod tests {
             }).unwrap();
             assert!(sid > 0);
         }
-        let n = db.merge_labels(suffixed_id, base_id).unwrap();
+        let n = db.merge_labels(duplicate_id, base_id).unwrap();
         assert_eq!(n, 3);
         assert_eq!(label_session_count_from_db(&db, base_id).unwrap(), 3);
         assert_eq!(count_labels_from_db(&db).unwrap(), 1,
-            "suffixed label deleted after merge");
+            "the duplicate is deleted after the merge");
         assert!(db.list_label_conflicts().unwrap().is_empty());
     }
 
     #[test]
     fn merge_is_evented_and_a_peer_converges() {
         let db = Database::open_in_memory().unwrap();
-        let (base_id, suffixed_id, _) = make_conflict(&db, "Gehmeditation");
+        let (base_id, duplicate_id, _) = make_conflict(&db, "Gehmeditation");
         let sid = db.insert_session(&Session {
             start_iso: "2026-07-01T08:00:00".into(),
             duration_secs: 600,
-            label_id: Some(suffixed_id),
+            label_id: Some(duplicate_id),
             notes: None,
             mode: SessionMode::Timer,
             uuid: crate::db::SessionUuid::new(""),
@@ -1351,7 +1432,7 @@ mod tests {
             guided_file_name: None,
         }).unwrap();
         assert!(sid > 0);
-        db.merge_labels(suffixed_id, base_id).unwrap();
+        db.merge_labels(duplicate_id, base_id).unwrap();
 
         // Fresh peer replays db's full event log → same end state.
         let peer = Database::open_in_memory().unwrap();
@@ -1387,81 +1468,14 @@ mod tests {
     const SMALL: &str = "11111111-0000-4000-8000-000000000001";
     const LARGE: &str = "99999999-0000-4000-8000-000000000009";
 
-    fn named(db: &Database, prefix: &str) -> Vec<(String, String)> {
-        let mut v: Vec<(String, String)> = list_labels_from_db(db).unwrap().into_iter()
-            .filter(|l| l.name.starts_with(prefix))
-            .map(|l| (l.uuid.as_str().to_string(), l.name))
-            .collect();
-        v.sort();
-        v
-    }
-
-    /// Laptop and phone both created "Walking" before syncing, and each
-    /// suffixed the other's row: a merge on the phone then deleted the
-    /// laptop's label. Now the larger uuid takes the suffix, whichever
-    /// row arrives first.
-    #[test]
-    fn every_device_suffixes_the_same_row_of_a_same_name_pair() {
-        for (mine, theirs) in [(SMALL, LARGE), (LARGE, SMALL)] {
-            let db = Database::open_in_memory().unwrap();
-            db.insert_label_with_uuid(mine, "Walking").unwrap();
-            db.replay_events(&[synth_event("label_insert", theirs, 900, "peer",
-                serde_json::json!({ "uuid": theirs, "name": "Walking" }))]).unwrap();
-            assert_eq!(named(&db, "Walking"), [
-                (SMALL.to_string(), "Walking".to_string()),
-                (LARGE.to_string(), "Walking (conflict-99999999)".to_string()),
-            ]);
-        }
-    }
-
-    /// Inside one pull, a rename freeing "Walking" and a new "Walking"
-    /// left the new row suffixed or not depending on hash order.
-    #[test]
-    fn a_name_freed_in_the_same_pull_goes_to_the_new_row() {
-        for (renamed, new) in [(SMALL, LARGE), (LARGE, SMALL)] {
-            let db = Database::open_in_memory().unwrap();
-            db.insert_label_with_uuid(renamed, "Walking").unwrap();
-            db.replay_events(&[
-                synth_event("label_rename", renamed, 900, "peer",
-                    serde_json::json!({ "uuid": renamed, "name": "Hiking" })),
-                synth_event("label_insert", new, 901, "peer",
-                    serde_json::json!({ "uuid": new, "name": "Walking" })),
-            ]).unwrap();
-            assert_eq!(named(&db, "Walking"), [(new.to_string(), "Walking".to_string())]);
-            assert_eq!(named(&db, "Hiking"), [(renamed.to_string(), "Hiking".to_string())]);
-        }
-    }
-
-    /// Pairs suffixed before the rule differ per device; the next pull
-    /// brings them in line, with no cache rebuild.
-    #[test]
-    fn a_pair_suffixed_the_old_way_heals_on_the_next_pull() {
-        let db = Database::open_in_memory().unwrap();
-        db.insert_label_with_uuid(LARGE, "Walking").unwrap();
-        db.replay_events(&[synth_event("label_insert", SMALL, 900, "peer",
-            serde_json::json!({ "uuid": SMALL, "name": "Walking" }))]).unwrap();
-        // What the old rule left here: the arriving (smaller) row suffixed.
-        db.conn.execute("UPDATE labels SET name = 'x' WHERE uuid = ?1", [SMALL]).unwrap();
-        db.conn.execute("UPDATE labels SET name = 'Walking' WHERE uuid = ?1", [LARGE]).unwrap();
-        db.conn.execute("UPDATE labels SET name = 'Walking (conflict-11111111)' WHERE uuid = ?1", [SMALL]).unwrap();
-
-        let refresh = db.replay_events(&[synth_event("setting_changed", "anything", 901, "peer",
-            serde_json::json!({ "key": "anything", "value": "1" }))]).unwrap();
-        assert!(refresh.labels, "the label lists show the healed names");
-        assert_eq!(named(&db, "Walking"), [
-            (SMALL.to_string(), "Walking".to_string()),
-            (LARGE.to_string(), "Walking (conflict-99999999)".to_string()),
-        ]);
-    }
-
     /// A mode whose default label was merged away showed "(none, pick
     /// one)" and saved new sessions unlabelled.
     #[test]
     fn a_merge_moves_a_modes_default_label_to_the_kept_one() {
         let db = Database::open_in_memory().unwrap();
-        let (base_id, suffixed_id, uuid) = make_conflict(&db, "Walking");
+        let (base_id, duplicate_id, uuid) = make_conflict(&db, "Walking");
         crate::labels::persist_uuid_for_mode(&db, SessionMode::Guided, &uuid).unwrap();
-        db.merge_labels(suffixed_id, base_id).unwrap();
+        db.merge_labels(duplicate_id, base_id).unwrap();
         let base = list_labels_from_db(&db).unwrap().into_iter().find(|l| l.id == base_id).unwrap();
         assert_eq!(
             crate::labels::label_uuid_from_db(&db, SessionMode::Guided).as_deref(),
@@ -1472,12 +1486,12 @@ mod tests {
     #[test]
     fn a_merge_moves_presets_to_the_kept_label() {
         let db = Database::open_in_memory().unwrap();
-        let (base_id, suffixed_id, uuid) = make_conflict(&db, "Walk");
+        let (base_id, duplicate_id, uuid) = make_conflict(&db, "Walk");
         let preset = "a0000000-0000-4000-8000-00000000000a";
         // A field a newer version wrote stays as it is.
         let config = serde_json::json!({ "label": { "enabled": true, "uuid": uuid }, "future": 7 });
         db.insert_preset_with_uuid(preset, "Calm", SessionMode::Timer, true, &config.to_string()).unwrap();
-        db.merge_labels(suffixed_id, base_id).unwrap();
+        db.merge_labels(duplicate_id, base_id).unwrap();
         let base = list_labels_from_db(&db).unwrap().into_iter().find(|l| l.id == base_id).unwrap();
         let peer = Database::open_in_memory().unwrap();
         exchange(&db, &peer);

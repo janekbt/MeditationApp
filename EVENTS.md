@@ -48,8 +48,7 @@ is determined by:
 
 All fields in the winning mutate's payload are written into the
 cache row. There are no per-field-LWW merges; the payload is taken
-whole. Exceptions: a name may be conflict-suffixed (see Name
-collisions); references are resolved to local ids; a missing field
+whole. Exceptions: references are resolved to local ids; a missing field
 takes the entity's default (listed per kind below).
 
 A delete is not final. An Undo re-emits `_insert` for the same uuid
@@ -62,24 +61,24 @@ the latest event wins.
 
 ### Name collisions
 
-Labels, presets, guided files and vibration patterns have a
-case-insensitive UNIQUE `name`. When two rows materialise with the
-same name, the row with the lexically smaller uuid keeps it,
-regardless of arrival order. The other row becomes
-`<name> (conflict-<first 8 chars of its own uuid>)`. If the current
-holder is the one that must yield, it is renamed in the cache
-without emitting an event, because every peer makes the same move
-(`claim_name` in `meditate-core/src/db/events.rs`).
+Labels, presets, guided files, vibration patterns and bell sounds are
+named. A name typed on this device is refused when another item of the
+kind holds it, ignoring case (`Duplicate*` errors). Names from a peer
+are stored as they are: two devices that each created "Walking" before
+they synced both keep two labels "Walking". Nothing is renamed.
 
-After each replay, every row carrying its own uuid's suffix is
-recomputed, so it takes its plain name back once the holder was
-renamed or deleted (`reclaim_suffixed_names`). A row whose name is
-held by a row with a smaller uuid is left alone: that pair is
-settled.
+Labels raise a merge / keep-both prompt for such a pair
+(`list_label_conflicts`, `merge_labels`): the label with the larger
+uuid is the duplicate, merged into the one with the smallest uuid of
+that name, the same on every device. Keep Both is remembered per
+device by the duplicate's uuid.
 
-Only labels raise a merge / keep-both prompt
-(`list_label_conflicts`, `merge_labels`). Locally authored
-duplicates are refused with `Duplicate*` errors and never suffixed.
+Releases up to 26.11.x renamed one row of a pair to
+`<name> (conflict-<first 8 chars of its uuid>)` in their own cache,
+without an event, and later edits of that row sent the suffixed name
+in their payloads. This build drops a row's own suffix whenever it
+rebuilds the row (`plain_name`), when it restores a backup, and once
+in the upgrade for rows with no events.
 
 ## Forward compatibility
 
@@ -321,7 +320,9 @@ no event is sent for it.
 
 - `is_bundled`: bundled sounds ship with the app and are seeded
   at first launch; the UI gates `is_bundled = true` rows from
-  delete to keep them from being removed by mistake.
+  delete to keep them from being removed by mistake. Wipe Local
+  keeps the bundled rows of sounds and patterns together with their
+  events, and the clock at the newest of them.
 - `mime_type`: `"audio/wav"` or `"audio/ogg"` (the importer
   transcodes everything else to OGG on import). Missing means
   `audio/wav`.
@@ -567,8 +568,7 @@ If you're writing a peer shell:
   event and builds its cache row with `recompute_<entity>` in one
   transaction, so the row is what every peer builds from the log. A
   save that changes nothing emits nothing, because it would override
-  a newer peer edit; the name in a payload never carries the row's
-  own "(conflict-...)" suffix. Known limit: a label merge rewrites
+  a newer peer edit. Known limit: a label merge rewrites
   the presets pinned to the merged-away label as full rows, so a
   preset edit made on another device before the merge syncs can be
   lost (one person on one device at a time makes this unlikely).

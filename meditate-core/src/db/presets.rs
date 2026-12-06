@@ -271,12 +271,12 @@ impl Database {
     /// mutate event drives the row. Update events carry every field
     /// plus created_iso so they self-suffice if the corresponding
     /// insert event hasn't arrived yet (out-of-order delivery).
-    pub(super) fn recompute_preset(&self, preset_uuid: &str) -> Result<Option<String>> {
+    pub(super) fn recompute_preset(&self, preset_uuid: &str) -> Result<()> {
         let Some(v) = self.winning_mutate(preset_uuid, [EventKind::PresetInsert, EventKind::PresetUpdate], EventKind::PresetDelete)? else {
             self.delete_row("presets", preset_uuid)?;
-            return Ok(None);
+            return Ok(());
         };
-        let name = v["name"].as_str().unwrap_or_default();
+        let name = super::plain_name(v["name"].as_str().unwrap_or_default(), preset_uuid);
         let mode = v["mode"].as_str().unwrap_or("timer");
         let is_starred = v["is_starred"].as_bool().unwrap_or(false);
         let config_json = v["config_json"].as_str().unwrap_or("{}");
@@ -292,11 +292,11 @@ impl Database {
                 config_json = excluded.config_json,
                 created_iso = excluded.created_iso,
                 updated_iso = excluded.updated_iso";
-        self.claim_name("presets", preset_uuid, name, |name| self.conn.execute(upsert_sql, params![
+        self.conn.prepare_cached(upsert_sql)?.execute(params![
             preset_uuid, name, mode, i64::from(is_starred),
             config_json, created_iso, updated_iso,
-        ]))
-        .map(Some)
+        ])?;
+        Ok(())
     }
 }
 
@@ -306,7 +306,6 @@ mod tests {
     use crate::db::{test_helpers::*, Event};
 
     const P_A: &str = "a0000000-0000-4000-8000-00000000000a";
-    const P_B: &str = "b0000000-0000-4000-8000-00000000000b";
 
     #[test]
     fn an_unchanged_override_keeps_a_peers_rename() {
@@ -333,28 +332,6 @@ mod tests {
         db.update_preset_starred(P_A, crate::db::StarredState::Starred).unwrap();
         db.update_preset_name(P_A, "Calm").unwrap();
         assert_eq!(sent(&db), before);
-    }
-
-    #[test]
-    fn a_suffixed_preset_starred_here_still_heals() {
-        // Both devices create "Calm"; P_B has the larger uuid and is suffixed.
-        let laptop = Database::open_in_memory().unwrap();
-        laptop.insert_preset_with_uuid(P_A, "Calm", SessionMode::Timer, false, "{}").unwrap();
-        let phone = Database::open_in_memory().unwrap();
-        phone.insert_preset_with_uuid(P_B, "Calm", SessionMode::Timer, false, "{}").unwrap();
-        exchange(&laptop, &phone);
-        let suffixed = find_preset_by_uuid_from_db(&phone, P_B).unwrap().unwrap().name;
-        assert_ne!(suffixed, "Calm");
-        phone.update_preset_starred(P_B, crate::db::StarredState::Starred).unwrap();
-        laptop.update_preset_name(P_A, "Quiet").unwrap();
-        exchange(&laptop, &phone);
-        // A new device gets every device's events from the server.
-        let fresh = Database::open_in_memory().unwrap();
-        exchange(&laptop, &fresh);
-        exchange(&phone, &fresh);
-        for db in [&laptop, &phone, &fresh] {
-            assert_eq!(find_preset_by_uuid_from_db(db, P_B).unwrap().unwrap().name, "Calm");
-        }
     }
 
     fn insert_basic_preset(db: &Database, name: &str, mode: SessionMode) -> i64 {
@@ -802,24 +779,6 @@ mod tests {
     }
 
     const SMALL: &str = "11111111-0000-4000-8000-000000000001";
-    const LARGE: &str = "99999999-0000-4000-8000-000000000009";
-
-    /// Same rule as labels: the larger uuid of a same-name pair takes
-    /// the suffix, whichever arrives first.
-    #[test]
-    fn every_device_suffixes_the_same_preset_of_a_same_name_pair() {
-        for (mine, theirs) in [(SMALL, LARGE), (LARGE, SMALL)] {
-            let peer = Database::open_in_memory().unwrap();
-            peer.insert_preset_with_uuid(theirs, "Morning", SessionMode::Timer, false, "{}").unwrap();
-            let events: Vec<Event> = peer.pending_events().unwrap().into_iter()
-                .map(|(_, e)| e).filter(|e| e.target_id == theirs).collect();
-            let db = Database::open_in_memory().unwrap();
-            db.insert_preset_with_uuid(mine, "Morning", SessionMode::Timer, false, "{}").unwrap();
-            db.replay_events(&events).unwrap();
-            assert_eq!(find_preset_by_uuid_from_db(&db, SMALL).unwrap().unwrap().name, "Morning");
-            assert_eq!(find_preset_by_uuid_from_db(&db, LARGE).unwrap().unwrap().name, "Morning (conflict-99999999)");
-        }
-    }
 
     #[test]
     fn renaming_a_preset_to_its_own_name_writes_nothing() {

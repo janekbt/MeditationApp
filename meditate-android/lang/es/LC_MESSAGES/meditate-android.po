@@ -799,8 +799,8 @@ msgstr "Editar patrón"
 msgid "Duplicate label"
 msgstr "Etiqueta duplicada"
 
-msgid "'{}' has the same name as '{}'. It was created independently on another device."
-msgstr "'{}' tiene el mismo nombre que '{}': se creó de forma independiente en otro dispositivo."
+msgid "Two labels are named '{}'. One was created independently on another device."
+msgstr "Dos etiquetas se llaman '{}'. Una se creó de forma independiente en otro dispositivo."
 
 msgid "Merging moves {n} session and deletes the duplicate."
 msgid_plural "Merging moves {n} sessions and deletes the duplicate."

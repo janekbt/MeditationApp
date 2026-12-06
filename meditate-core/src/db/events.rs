@@ -7,7 +7,6 @@
 use rusqlite::{params, OptionalExtension};
 
 use super::{
-    conflict_suffixed_name, is_unique_constraint_error, strip_conflict_suffix,
     target_id_is_well_formed_for, Database, DbError, Result,
     CACHE_SCHEMA_VERSION, CACHE_SCHEMA_VERSION_KEY,
 };
@@ -306,7 +305,6 @@ impl Database {
             .filter_map(|(kind, target_id)| dispatchable(&kind, &target_id).map(|e| (e, target_id)))
             .collect();
         self.recompute_touched(&touched)?;
-        self.reclaim_suffixed_names()?;
         self.set_sync_state(LAST_APPLIED_EVENT_ID_KEY, &last.to_string())?;
         self.set_sync_state(CACHE_SCHEMA_VERSION_KEY, &CACHE_SCHEMA_VERSION.to_string())?;
         tx.commit()?;
@@ -459,7 +457,13 @@ impl Database {
         // pull from remote" recovery, the next launch would auto-
         // finalise it into a phantom session no peer authored.
         tx.execute("DELETE FROM session_in_progress", [])?;
-        tx.execute("DELETE FROM events", [])?;
+        // The bundled rows stay, so their history stays with them.
+        tx.execute(
+            "DELETE FROM events WHERE target_id NOT IN (
+                 SELECT uuid FROM bell_sounds WHERE is_bundled = 1
+                 UNION ALL SELECT uuid FROM vibration_patterns WHERE is_bundled = 1)",
+            [],
+        )?;
         tx.execute("DELETE FROM sessions", [])?;
         tx.execute("DELETE FROM labels", [])?;
         // Bundled sounds and patterns are seeded once per install;
@@ -471,12 +475,10 @@ impl Database {
         tx.execute("DELETE FROM vibration_patterns WHERE is_bundled = 0", [])?;
         tx.execute("DELETE FROM box_breath_phases", [])?;
         self.insert_box_breath_defaults()?;
-        // Reset the Lamport clock. A value of N means "observed N
-        // prior events"; with the log gone, that justification is
-        // gone too. A subsequent pull from a peer advances the clock
-        // past the peer's max via observe_remote_lamport, so the
-        // reset is invisible in the typical recovery flow.
-        tx.execute("UPDATE device SET lamport_clock = 0", [])?;
+        // The clock goes back to the newest kept event: what the log
+        // still justifies, and an edit of a kept row still beats its
+        // history. A pull from a peer advances it past the peer's max.
+        tx.execute("UPDATE device SET lamport_clock = (SELECT COALESCE(MAX(lamport_ts), 0) FROM events)", [])?;
         tx.commit()?;
         Ok(())
     }
@@ -548,19 +550,14 @@ impl Database {
     }
 
     /// Record a local write as `kind` and build its row from the log,
-    /// the way every peer builds it. The name goes out without the
-    /// row's own conflict suffix, which the rebuild puts back while
-    /// the clash lasts.
+    /// the way every peer builds it.
     pub(super) fn emit_and_rebuild_in(
         &self,
         tx: &super::Tx<'_>,
         kind: EventKind,
         target_id: &str,
-        mut payload: serde_json::Value,
+        payload: serde_json::Value,
     ) -> Result<()> {
-        if let Some(name) = payload["name"].as_str().and_then(|n| strip_conflict_suffix(n, target_id)) {
-            payload["name"] = name.to_owned().into();
-        }
         self.emit_event(tx, kind, target_id, payload.to_string())?;
         self.recompute_for(kind.entity(), target_id)?;
         Ok(())
@@ -644,19 +641,17 @@ impl Database {
     /// by `target_id`, so it can run at any point after the events
     /// are recorded — `replay_events` batches them at the end of
     /// the apply loop.
-    /// The name a named row now carries.
-    fn recompute_for(&self, entity: EntityKind, target_id: &str) -> Result<Option<String>> {
-        let unnamed = |done: Result<()>| done.map(|()| None);
+    fn recompute_for(&self, entity: EntityKind, target_id: &str) -> Result<()> {
         match entity {
-            EntityKind::Session => unnamed(self.recompute_session(target_id)),
+            EntityKind::Session => self.recompute_session(target_id),
             EntityKind::Label => self.recompute_label(target_id),
-            EntityKind::IntervalBell => unnamed(self.recompute_interval_bell(target_id)),
-            EntityKind::BellSound => unnamed(self.recompute_bell_sound(target_id)),
+            EntityKind::IntervalBell => self.recompute_interval_bell(target_id),
+            EntityKind::BellSound => self.recompute_bell_sound(target_id),
             EntityKind::Preset => self.recompute_preset(target_id),
             EntityKind::GuidedFile => self.recompute_guided_file(target_id),
             EntityKind::VibrationPattern => self.recompute_vibration_pattern(target_id),
-            EntityKind::BoxBreathPhase => unnamed(self.recompute_box_breath_phase(target_id)),
-            EntityKind::Setting => unnamed(self.recompute_setting(target_id)),
+            EntityKind::BoxBreathPhase => self.recompute_box_breath_phase(target_id),
+            EntityKind::Setting => self.recompute_setting(target_id),
         }
     }
 
@@ -738,13 +733,9 @@ impl Database {
             }
         }
         self.recompute_touched(&touched)?;
-        let mut refresh = self.reclaim_suffixed_names()?;
         self.mark_events_applied()?;
         tx.commit()?;
-        for (entity, target) in &touched {
-            refresh |= Refresh::of(*entity, target);
-        }
-        Ok(refresh)
+        Ok(touched.iter().fold(Refresh::default(), |refresh, (entity, target)| refresh | Refresh::of(*entity, target)))
     }
 
     /// Recompute each touched target once. Two passes:
@@ -766,82 +757,6 @@ impl Database {
             }
         }
         Ok(())
-    }
-
-    /// Write a synced row under `name`, `upsert(name)` doing the write.
-    /// Two rows can carry one name (created on two devices before they
-    /// synced): the smaller uuid keeps it and the other takes the
-    /// "(conflict-…)" suffix, whichever arrives first, so every device
-    /// suffixes the same row. The holder is renamed without an event,
-    /// as every device makes the same move. Returns the name `uuid` got.
-    pub(super) fn claim_name(
-        &self,
-        table: &str,
-        uuid: &str,
-        name: &str,
-        upsert: impl Fn(&str) -> rusqlite::Result<usize>,
-    ) -> Result<String> {
-        match upsert(name) {
-            Ok(_) => return Ok(name.to_owned()),
-            Err(e) if is_unique_constraint_error(&e) => {}
-            Err(e) => return Err(DbError::Sqlite(e)),
-        }
-        let (holder_uuid, holder_name): (String, String) = self.conn.query_row(
-            &format!("SELECT uuid, name FROM {table} WHERE name = ?1 AND uuid != ?2"),
-            params![name, uuid],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        let (suffixed_uuid, resolved) = if uuid > holder_uuid.as_str() {
-            let suffixed = conflict_suffixed_name(name, uuid);
-            upsert(&suffixed)?;
-            (uuid, suffixed)
-        } else {
-            let suffixed = conflict_suffixed_name(&holder_name, &holder_uuid);
-            self.conn.execute(
-                &format!("UPDATE {table} SET name = ?1 WHERE uuid = ?2"),
-                params![suffixed, holder_uuid],
-            )?;
-            upsert(name)?;
-            (holder_uuid.as_str(), suffixed)
-        };
-        crate::diag::log(
-            "sync.name_collision",
-            &format!("{table} uuid={suffixed_uuid} original={name:?} resolved={resolved:?}"),
-        );
-        Ok(if suffixed_uuid == uuid { resolved } else { name.to_owned() })
-    }
-
-    /// Rows that took the "(conflict-…)" suffix try for their own name
-    /// again: its holder may have been renamed or deleted since, or
-    /// (pairs suffixed before `claim_name`) have the larger uuid.
-    /// Returns the screens of every kind whose name it changed.
-    fn reclaim_suffixed_names(&self) -> Result<Refresh> {
-        let mut refresh = Refresh::default();
-        for (entity, table) in [
-            (EntityKind::Label, "labels"),
-            (EntityKind::Preset, "presets"),
-            (EntityKind::GuidedFile, "guided_files"),
-            (EntityKind::VibrationPattern, "vibration_patterns"),
-        ] {
-            let rows: Vec<(String, String)> = self.conn
-                .prepare(&format!("SELECT uuid, name FROM {table}"))?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            for (uuid, name) in &rows {
-                // Only the suffix this row's own uuid gives it, not a
-                // user-typed lookalike.
-                let Some(base) = strip_conflict_suffix(name, uuid) else { continue };
-                // Settled for good while a smaller uuid holds the name.
-                let held_by_smaller = rows.iter().any(|(other, other_name)| {
-                    other.as_str() < uuid.as_str() && other_name.eq_ignore_ascii_case(base)
-                });
-                // Most recomputes keep the name; only a new one is a change.
-                if !held_by_smaller && self.recompute_for(entity, uuid)?.as_deref() != Some(name.as_str()) {
-                    refresh |= Refresh::of(entity, uuid);
-                }
-            }
-        }
-        Ok(refresh)
     }
 }
 
@@ -1258,8 +1173,10 @@ mod tests {
 
         db.wipe_local_event_log().unwrap();
 
-        assert!(db.pending_events().unwrap().is_empty(),
-            "events table must be empty");
+        let kept: Vec<String> = db.query_rows("SELECT DISTINCT target_id FROM events", [], |r| r.get(0)).unwrap();
+        let bundled: Vec<String> = db.query_rows(
+            "SELECT uuid FROM bell_sounds UNION ALL SELECT uuid FROM vibration_patterns", [], |r| r.get(0)).unwrap();
+        assert!(kept.iter().all(|t| bundled.contains(t)), "only the kept rows' events stay: {kept:?}");
         assert!(crate::db::list_labels_from_db(&db).unwrap().is_empty(),
             "labels table must be empty");
         assert!(crate::db::list_sessions_from_db(&db).unwrap().is_empty(),
@@ -1281,6 +1198,68 @@ mod tests {
             "file dedup tracker must be empty");
         assert!(db.known_remote(Known::Sounds).unwrap().is_empty(),
             "sound dedup tracker must be empty");
+    }
+
+    /// Every column of every sound and pattern row, one string a row.
+    fn bundled_snapshot(db: &Database) -> Vec<String> {
+        let mut rows = Vec::new();
+        for table in ["bell_sounds", "vibration_patterns"] {
+            let mut stmt = db.conn.prepare(&format!("SELECT * FROM {table} ORDER BY uuid")).unwrap();
+            let n = stmt.column_count();
+            let mut found = stmt.query([]).unwrap();
+            while let Some(row) = found.next().unwrap() {
+                let cells: Vec<String> = (0..n).map(|i| format!("{:?}", row.get::<_, rusqlite::types::Value>(i).unwrap())).collect();
+                rows.push(cells.join("|"));
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn after_wipe_local_every_row_is_the_rebuild_of_its_events() {
+        let db = Database::open_in_memory().unwrap();
+        db.seed_bundled_bell_sounds(|file| format!("/bundled/{file}")).unwrap();
+        db.seed_bundled_vibration_patterns().unwrap();
+        db.update_vibration_pattern(BUNDLED_PATTERN_PULSE_UUID, "Pulse Slow", 900, &[1.0, 0.0], ChartKind::Line).unwrap();
+        db.insert_vibration_pattern("Mine", 200, &[1.0], ChartKind::Bar, false).unwrap();
+        db.wipe_local_event_log().unwrap();
+        let before = bundled_snapshot(&db);
+        assert!(before.iter().any(|row| row.contains("Pulse Slow")), "{before:?}");
+        let sounds: Vec<String> = db.query_rows("SELECT uuid FROM bell_sounds", [], |r| r.get(0)).unwrap();
+        let patterns: Vec<String> = db.query_rows("SELECT uuid FROM vibration_patterns", [], |r| r.get(0)).unwrap();
+        for uuid in &sounds { db.recompute_for(EntityKind::BellSound, uuid).unwrap(); }
+        for uuid in &patterns { db.recompute_for(EntityKind::VibrationPattern, uuid).unwrap(); }
+        assert_eq!(bundled_snapshot(&db), before);
+    }
+
+    #[test]
+    fn an_edit_after_wipe_local_beats_the_kept_history() {
+        let (db, peer) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+        db.seed_bundled_vibration_patterns().unwrap();
+        for _ in 0..5 { db.bump_lamport_clock().unwrap(); }
+        db.update_vibration_pattern(BUNDLED_PATTERN_PULSE_UUID, "Pulse Slow", 900, &[1.0, 0.0], ChartKind::Line).unwrap();
+        push(&db, &peer);
+        db.wipe_local_event_log().unwrap();
+        db.update_vibration_pattern(BUNDLED_PATTERN_PULSE_UUID, "Pulse Fast", 300, &[1.0, 0.0], ChartKind::Line).unwrap();
+        push(&db, &peer);
+        for d in [&db, &peer] {
+            let name: String = d.conn.query_row("SELECT name FROM vibration_patterns WHERE uuid = ?1", [BUNDLED_PATTERN_PULSE_UUID], |r| r.get(0)).unwrap();
+            assert_eq!(name, "Pulse Fast");
+        }
+    }
+
+    #[test]
+    fn after_wipe_local_a_peers_same_named_pattern_stays_beside_the_bundled_one() {
+        let (db, peer) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+        db.seed_bundled_vibration_patterns().unwrap();
+        db.wipe_local_event_log().unwrap();
+        let before = bundled_snapshot(&db);
+        peer.insert_vibration_pattern("Pulse", 100, &[0.5], ChartKind::Bar, false).unwrap();
+        push(&peer, &db);
+        let pulses: Vec<bool> = db.query_rows("SELECT is_bundled FROM vibration_patterns WHERE name = 'Pulse' ORDER BY is_bundled", [], |r| r.get(0)).unwrap();
+        assert_eq!(pulses, [false, true]);
+        let after: Vec<String> = bundled_snapshot(&db).into_iter().filter(|row| before.contains(row)).collect();
+        assert_eq!(after, before, "the bundled rows are unchanged");
     }
 
     #[test]
@@ -1580,22 +1559,6 @@ mod tests {
         let rows = crate::db::list_sessions_from_db(&db).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].1.uuid, SESSION_X);
-    }
-
-    /// A pair suffixed before names were claimed by uuid is recomputed
-    /// on every replay but keeps its name: that is no label change.
-    #[test]
-    fn a_reclaim_that_changes_no_name_reports_nothing() {
-        let db = Database::open_in_memory().unwrap();
-        let small = "11111111-1111-4111-8111-111111111111";
-        let large = "99999999-9999-4999-8999-999999999999";
-        db.insert_label_with_uuid(large, "Walk").unwrap();
-        let suffixed = crate::db::error::conflict_suffixed_name("Walk", small);
-        db.insert_label_with_uuid(small, &suffixed).unwrap();
-        let refresh = db.replay_events(&[synth_session_insert(SESSION_X, 1, DEVICE_A,
-            "S-X", 100, None, None, SessionMode::Timer)]).unwrap();
-        assert_eq!(crate::db::list_labels_from_db(&db).unwrap().iter().filter(|l| l.name == suffixed).count(), 1, "still suffixed");
-        assert_eq!(refresh, Refresh { log: true, stats: true, ..Refresh::NONE });
     }
 
     #[test]
@@ -1954,25 +1917,81 @@ mod tests {
     }
 
     #[test]
-    fn a_permanent_name_conflict_is_not_settled_again() {
-        // aaaa < bbbb: aaaa keeps "Work", bbbb is suffixed for good.
-        let db = Database::open_in_memory().unwrap();
-        let ev = |uuid: &str, lamport: i64, device: &str| Event {
-            event_uuid: uuid::Uuid::new_v4().to_string(),
-            lamport_ts: lamport,
-            device_id: device.into(),
-            kind: "label_insert".into(),
-            target_id: uuid.into(),
-            payload: serde_json::json!({ "uuid": uuid, "name": "Work" }).to_string(),
-        };
-        db.replay_events(&[
-            ev("550e8400-e29b-41d4-a716-44665544aaaa", 5, "A"),
-            ev("550e8400-e29b-41d4-a716-44665544bbbb", 6, "B"),
-        ]).unwrap();
-        let before = db.conn.total_changes();
-        db.reclaim_suffixed_names().unwrap();
-        assert_eq!(db.conn.total_changes(), before, "a settled pair is not written again");
+    fn same_names_from_two_devices_all_stay() {
+        use crate::db::{list_guided_files_from_db, list_labels_from_db, list_presets_from_db,
+            list_vibration_patterns_from_db};
+        let (a, b) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+        let mut want: Vec<(String, String)> = Vec::new();
+        for (db, n) in [(&a, 1u32), (&b, 2)] {
+            let label = db.insert_label("Walking").unwrap();
+            let start = format!("2026-10-0{n}T07:00:00");
+            want.push((start.clone(), label.uuid.to_string()));
+            db.insert_session(&Session { label_id: Some(label.id), start_iso: start, ..guided_session() }).unwrap();
+            db.insert_preset("Calm", SessionMode::Timer, &format!(r#"{{"n":{n}}}"#)).unwrap();
+            db.insert_guided_file_with_uuid(&crate::db::mint_uuid(), "Body Scan", "/p/b.ogg", n, false).unwrap();
+            db.insert_vibration_pattern("Wave", n, &[1.0], ChartKind::Bar, false).unwrap();
+        }
+        exchange(&a, &b);
+        for db in [&a, &b] {
+            let labels = list_labels_from_db(db).unwrap();
+            assert_eq!(labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Walking", "Walking"]);
+            // Each session stays on the label of its own device.
+            assert_eq!(session_labels(db), want);
+            let mut presets: Vec<_> = list_presets_from_db(db).unwrap().into_iter()
+                .filter(|p| p.name == "Calm").map(|p| p.config_json).collect();
+            presets.sort();
+            assert_eq!(presets, [r#"{"n":1}"#, r#"{"n":2}"#]);
+            let mut files: Vec<_> = list_guided_files_from_db(db).unwrap().into_iter()
+                .map(|f| (f.name, f.duration_secs)).collect();
+            files.sort();
+            assert_eq!(files, [("Body Scan".to_string(), 1), ("Body Scan".to_string(), 2)]);
+            let mut patterns: Vec<_> = list_vibration_patterns_from_db(db).unwrap().into_iter()
+                .filter(|p| !p.is_bundled).map(|p| (p.name, p.duration_ms)).collect();
+            patterns.sort();
+            assert_eq!(patterns, [("Wave".to_string(), 1), ("Wave".to_string(), 2)]);
+        }
     }
+
+    #[test]
+    fn an_old_peers_suffixed_name_is_stored_plain() {
+        use crate::db::{list_guided_files_from_db, list_labels_from_db, list_presets_from_db, list_vibration_patterns_from_db};
+        let (a, b) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+        a.insert_label("Walking").unwrap();
+        a.insert_preset("Calm", SessionMode::Timer, "{}").unwrap();
+        a.insert_guided_file_with_uuid(&crate::db::mint_uuid(), "Body Scan", "/p/b.ogg", 1, false).unwrap();
+        a.insert_vibration_pattern("Wave", 1, &[1.0], ChartKind::Bar, false).unwrap();
+        // 26.11.x sent a row's stored "(conflict-…)" name in its payloads.
+        let events: Vec<Event> = a.pending_events().unwrap().into_iter().map(|(_, mut e)| {
+            let mut payload: serde_json::Value = serde_json::from_str(&e.payload).unwrap();
+            if let Some(name) = payload["name"].as_str() {
+                payload["name"] = format!("{name} (conflict-{})", &e.target_id[..8]).into();
+            }
+            e.payload = payload.to_string();
+            e
+        }).collect();
+        b.replay_events(&events).unwrap();
+        assert_eq!(list_labels_from_db(&b).unwrap().into_iter().map(|l| l.name).collect::<Vec<_>>(), ["Walking"]);
+        assert_eq!(list_presets_from_db(&b).unwrap().into_iter().map(|p| p.name).collect::<Vec<_>>(), ["Calm"]);
+        assert_eq!(list_guided_files_from_db(&b).unwrap().into_iter().map(|f| f.name).collect::<Vec<_>>(), ["Body Scan"]);
+        assert_eq!(list_vibration_patterns_from_db(&b).unwrap().into_iter().filter(|p| !p.is_bundled).map(|p| p.name).collect::<Vec<_>>(), ["Wave"]);
+    }
+
+    #[test]
+    fn a_peers_rename_to_a_used_name_is_stored_as_it_is() {
+        let (a, b) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+        a.insert_preset("Calm", SessionMode::Timer, "{}").unwrap();
+        b.insert_preset("Evening", SessionMode::Timer, "{}").unwrap();
+        exchange(&a, &b);
+        let evening = crate::db::list_presets_from_db(&b).unwrap().into_iter().find(|p| p.name == "Evening").unwrap();
+        b.update_preset_name(evening.uuid.as_str(), "Calm").unwrap_err();
+        // A peer on another device renames: forge its event.
+        a.replay_events(&[synth_event("preset_update", evening.uuid.as_str(), 1_000, "peer",
+            serde_json::json!({ "uuid": evening.uuid.as_str(), "name": "Calm", "mode": "timer",
+                "is_starred": false, "config_json": "{}", "created_iso": evening.created_iso, "updated_iso": evening.updated_iso }))]).unwrap();
+        let names: Vec<_> = crate::db::list_presets_from_db(&a).unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(names.iter().filter(|n| *n == "Calm").count(), 2, "{names:?}");
+    }
+
     #[test]
     fn every_local_write_is_stored_as_a_peer_stores_it() {
         use crate::db::{list_guided_files_from_db, list_labels_from_db, list_presets_from_db,
