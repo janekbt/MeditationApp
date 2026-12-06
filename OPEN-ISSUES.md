@@ -29,7 +29,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | KK. Android screen recreate and widget | #553 (done: #406 in android-tick-loop) | rotation, recreate and widget taps |
 | [ ] | T. Text that doesn't fit | #159, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows, #434 in android-tick-loop) | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #476, #511, #147 (done: #517, #477 in editors; #363 in gtk-window-prefs) | controls some users can't reach |
-| [ ] | MM. Linux small ones | #350 (waits for libadwaita 1.8), #393, #529 (done: #348, #492 in gtk-window-prefs) | stale screens, leaks, warnings |
+| [ ] | MM. Linux small ones | #350 (waits for libadwaita 1.8) (done: #348, #492 in gtk-window-prefs; #393, #529 in gtk-keychain-and-small-ones) | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
 | [ ] | X. Release pipeline (ask first) | #168, #169, #201, #209 | builds that aren't what F-Droid or users get |
 | [ ] | Y2. Slint text fields (upstream) | #196, #198, #210 | a long press that selects nothing, a key that does nothing |
@@ -107,7 +107,7 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 - Scenario: the toast fades, the switch shows On while the database says Off, and the next session silently doesn't ring that bell. Fix: revert under a guard, or rebuild the row.
 
 ### #489 On Linux, a preset that can't be read does nothing when tapped
-- `timer/imp.rs:3955-3963` returns on a failed read or a `PresetConfig::from_json` error (a preset from a newer version); Android's `apply_preset_json` says it failed. Same class: #382.
+- `timer/imp.rs:3955-3963` returns on a failed read or a `PresetConfig::from_json` error (a preset from a newer version); Android's `apply_preset_json` says it failed.
 
 ### #251 Plausible: a corrupt vibration pattern plays nothing, silently
 - (Same class as #291.) `vibration_patterns.rs:60` turns unparseable `intensities_json` into an empty envelope (`unwrap_or_default`), while renaming the same row fails with `Decode`. Only a damaged row or a newer peer's format gets there; the user hears no cue and sees no message.
@@ -133,23 +133,6 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 ## Bugs that wait for a refactor
 
 Each is fixed in the REFACTORING package that rewrites its code, not before (2026-11-11). Under each package, the refactor item that covers it.
-
-### P14. GTK structure
-
-With #302:
-
-#### #307 One damaged line in the diagnostics log stops its trimming for good, or drops the newest lines
-- Where: `diag.rs:169` reads with `map_while(Result::ok)`, which stops at the first line that isn't UTF-8.
-- Scenario: a kill mid-write leaves a cut multi-byte character. With fewer than 2000 lines before it, the trim returns early at every start and the log grows without limit; with more, the rewrite keeps only lines from before the bad byte and drops everything newer, the part needed for triage.
-- Fix: #302 (read bytes, split on newlines).
-
-With #379:
-
-#### #382 Recovery failures only reach the log
-- Same class: #489.
-- Where: `recovery_dialog.rs:66-83` (Push My Data) and `117-140` (Wipe Local) log a failed prepare or a missing DB.
-- Scenario: remote data lost, the user taps Push My Data while the write fails: no toast, no sync, the warning stays and the user thinks recovery ran.
-- Fix: `write_ok` (log and toast) in one `run_recovery` (#379).
 
 ### P15. Core speed and smaller ones
 
@@ -299,15 +282,8 @@ Z (#147, small touch targets) is part of this package.
 
 
 
-### #529 A bell file without an extension is stored as WAV on Linux
-- Where: `sounds.rs::do_import_io` defaults a missing extension to `wav`, so the file is copied unchanged as `<uuid>.wav` with `audio/wav`, whatever it holds; the phone (`app.rs::import_dest`) converts it to `.ogg`. Found by /code-review of library-files (2026-11-28).
-- Fix: default to an empty extension, so it is converted as on the phone.
-
 ### #350 `#[allow(deprecated)]` on the shortcuts window
-- `window/imp.rs` (`setup_help_overlay`): `GtkShortcutsWindow` and `set_help_overlay` are deprecated since GTK 4.18; their replacement, `AdwShortcutsDialog`, needs libadwaita 1.8, and Debian trixie has 1.7. Waits for the libadwaita floor to reach 1.8 (Janek, 2026-12-06); then switch and drop the allow. Same class: #393.
-
-### #393 `#[allow(dead_code)]` on `PKGDATADIR`
-- `config.rs:6`, against the no-suppression rule; the constant has no user. Delete it (#379). Same class as #350.
+- `window/imp.rs` (`setup_help_overlay`): `GtkShortcutsWindow` and `set_help_overlay` are deprecated since GTK 4.18; their replacement, `AdwShortcutsDialog`, needs libadwaita 1.8, and Debian trixie has 1.7. Waits for the libadwaita floor to reach 1.8 (Janek, 2026-12-06); then switch and drop the allow.
 
 ## V. Randomised sync test
 

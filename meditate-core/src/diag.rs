@@ -27,7 +27,7 @@
 //! the only legitimate deleter is `init` itself, so this is fine.
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -103,11 +103,11 @@ pub fn log(scope: &str, msg: &str) {
     let Ok(mut state) = mutex.lock() else { return; };
     let ts = timestamp();
     let now_boot = crate::time::boot_time_now();
-    if let Some(marker) = suspend_marker_text(now_boot, state.last_boot) {
-        let _ = writeln!(state.file, "{ts} [diag] {marker}");
-    }
+    let marker = suspend_marker_text(now_boot, state.last_boot)
+        .map_or_else(String::new, |marker| format!("{ts} [diag] {marker}\n"));
     state.last_boot = Some(now_boot);
-    let _ = writeln!(state.file, "{ts} [{scope}] {msg}");
+    // One write call per line (with its marker).
+    let _ = state.file.write_all(format!("{marker}{ts} [{scope}] {msg}\n").as_bytes());
 }
 
 /// Decision-only half of the suspend-marker logic: `None` for "no
@@ -130,8 +130,13 @@ fn suspend_marker_text(now_boot: Duration, prev_boot: Option<Duration>) -> Optio
 /// log isn't initialised / the file can't be read. Used to feed
 /// `AdwAboutDialog::set_debug_info`.
 pub fn read_all() -> String {
-    let Some(path) = LOG_PATH.get() else { return String::new(); };
-    std::fs::read_to_string(path).unwrap_or_default()
+    LOG_PATH.get().map(|path| read_log(path)).unwrap_or_default()
+}
+
+/// Lossy: a line a kill cut mid-character must not blank the rest.
+fn read_log(path: &Path) -> String {
+    let bytes = std::fs::read(path).unwrap_or_default();
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
 /// The part of `full` the diagnostics page shows when the log is
@@ -161,25 +166,29 @@ fn timestamp() -> String {
     chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-/// Rewrite `path` to contain only its last `max_lines` lines. No-op if
-/// the file doesn't exist yet or is already small enough. Writes via a
-/// `.tmp` sibling + rename so a kill mid-trim doesn't corrupt the log,
-/// keeping the log's 0600.
+/// Rewrite `path` to hold only its last `max_lines` lines (0 keeps
+/// all), ending in a newline. No-op if the file doesn't exist yet, or
+/// is short enough and ends in a newline. Writes via a `.tmp` sibling
+/// and a rename, so a kill mid-trim doesn't corrupt the log, keeping
+/// the log's 0600.
 fn trim_to_tail(path: &Path, max_lines: usize) {
-    let Ok(file) = File::open(path) else { return; };
-    let lines: Vec<String> = BufReader::new(file)
-        .lines()
-        .map_while(Result::ok)
-        .collect();
-    if lines.len() <= max_lines {
+    // Bytes, not text: a line cut mid-character must not stop the trim.
+    let Ok(bytes) = std::fs::read(path) else { return; };
+    let body = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+    // Where the last `max_lines` lines start: after the max_lines-th newline from the end.
+    let mut starts = body.iter().enumerate().rev().filter_map(|(i, &b)| (b == b'\n').then_some(i + 1));
+    let cut = max_lines.checked_sub(1).and_then(|n| starts.nth(n)).unwrap_or(0);
+    // Short enough, and no last line a kill cut short: nothing to do.
+    if cut == 0 && (bytes.is_empty() || bytes.ends_with(b"\n")) {
         return;
     }
-    let keep_from = lines.len() - max_lines;
     let _ = crate::data_io::write_atomically(path, ".tmp", |out| {
         // Before any line: a log an older trim left at 0644 gets private again.
         #[cfg(unix)]
         let _ = out.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
-        lines[keep_from..].iter().try_for_each(|line| writeln!(out, "{line}"))
+        out.write_all(&bytes[cut..])?;
+        // A last line a kill cut short: the next line starts on its own.
+        if bytes.ends_with(b"\n") { Ok(()) } else { out.write_all(b"\n") }
     });
 }
 
@@ -252,6 +261,58 @@ mod tests {
         assert_eq!(kept_lines.len(), 10);
         assert_eq!(kept_lines[0], "line 40");
         assert_eq!(kept_lines[9], "line 49");
+    }
+
+    #[test]
+    fn a_damaged_line_neither_stops_the_trim_nor_drops_newer_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.log");
+        // Line 3 ends in half of "ü", as a kill mid-write leaves it.
+        let mut body = b"line 0\nline 1\nline 2 \xc3\n".to_vec();
+        for i in 3..2005 {
+            body.extend_from_slice(format!("line {i}\n").as_bytes());
+        }
+        std::fs::write(&path, &body).unwrap();
+        trim_to_tail(&path, 2000);
+        let kept = std::fs::read(&path).unwrap();
+        assert_eq!(kept, body[body.len() - kept.len()..], "a tail of the file, byte for byte");
+        assert!(kept.starts_with(b"line 5\n") && kept.ends_with(b"line 2004\n"));
+
+        // Exactly as many lines as kept: untouched.
+        std::fs::write(&path, &body).unwrap();
+        trim_to_tail(&path, 2005);
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+
+        // A last line cut short keeps its bytes and gets its newline.
+        std::fs::write(&path, &body[..body.len() - 1]).unwrap();
+        trim_to_tail(&path, 2000);
+        let kept = std::fs::read(&path).unwrap();
+        assert!(kept.starts_with(b"line 5\n") && kept.ends_with(b"line 2004\n"));
+
+        // With the damaged line among the kept ones.
+        std::fs::write(&path, &body).unwrap();
+        trim_to_tail(&path, 2003);
+        assert!(std::fs::read(&path).unwrap().starts_with(b"line 2 \xc3\nline 3\n"));
+    }
+
+    /// A line cut mid-character blanked the whole Troubleshooting page.
+    #[test]
+    fn a_damaged_line_still_shows_the_rest_of_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.log");
+        std::fs::write(&path, b"before\ncut \xc3\nafter\n").unwrap();
+        assert_eq!(read_log(&path), "before\ncut \u{fffd}\nafter\n");
+    }
+
+    /// The next start's first line must not be glued onto a cut one,
+    /// also when the log is short enough to keep whole.
+    #[test]
+    fn a_short_log_cut_mid_line_gets_its_newline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.log");
+        std::fs::write(&path, b"a\nb\ncut sh").unwrap();
+        trim_to_tail(&path, 100);
+        assert_eq!(std::fs::read(&path).unwrap(), b"a\nb\ncut sh\n");
     }
 
     #[cfg(unix)]

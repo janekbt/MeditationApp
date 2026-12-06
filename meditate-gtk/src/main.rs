@@ -35,12 +35,16 @@ use gtk::prelude::*;
 
 pub(crate) use rebuilder::Rebuilder;
 
+/// The app's own data folder: database, log, audio files, key file.
+pub fn data_dir() -> std::path::PathBuf {
+    glib::user_data_dir().join("meditate")
+}
+
 fn main() -> glib::ExitCode {
     // Diag comes up first so a panic anywhere below still lands in the log.
     // `glib::user_data_dir()` is a pure XDG lookup and does not require
     // gtk::init, so this is safe before the renderer/gettext setup.
-    let data_dir = glib::user_data_dir().join("meditate");
-    meditate_core::diag::init(&data_dir);
+    meditate_core::diag::init(&data_dir());
     meditate_core::log("startup", &format!("meditate {}", config::VERSION));
 
     // Renderer must be selected before gtk::init runs, otherwise GTK has
@@ -86,16 +90,14 @@ fn setup_gettext() {
     use gettextrs::{bind_textdomain_codeset, bindtextdomain, setlocale, textdomain, LocaleCategory};
 
     setlocale(LocaleCategory::LcAll, "");
-    let locale_dir = config::locale_dir();
-    if let Err(e) = bindtextdomain(config::GETTEXT_DOMAIN, locale_dir.as_str()) {
-        let msg = format!("bindtextdomain failed ({e}); strings will stay in source language.");
-        eprintln!("note: {msg}");
-        meditate_core::log("gettext", &msg);
-        return;
-    }
-    let _ = bind_textdomain_codeset(config::GETTEXT_DOMAIN, "UTF-8");
-    if let Err(e) = textdomain(config::GETTEXT_DOMAIN) {
-        let msg = format!("textdomain failed ({e}); strings will stay in source language.");
+    let bound = bindtextdomain(config::GETTEXT_DOMAIN, config::locale_dir())
+        .map_err(|e| ("bindtextdomain", e))
+        .and_then(|_| {
+            let _ = bind_textdomain_codeset(config::GETTEXT_DOMAIN, "UTF-8");
+            textdomain(config::GETTEXT_DOMAIN).map_err(|e| ("textdomain", e))
+        });
+    if let Err((step, e)) = bound {
+        let msg = format!("{step} failed ({e}); strings will stay in source language.");
         eprintln!("note: {msg}");
         meditate_core::log("gettext", &msg);
     }

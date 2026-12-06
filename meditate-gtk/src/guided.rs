@@ -3,7 +3,7 @@
 //! Owns the three flows the Setup view's Guided mode needs:
 //!
 //! 1. **Open File** — `pick_file_for_open()` shows a `gtk::FileDialog`
-//!    and returns a transient `GuidedPick` (path + duration +
+//!    and hands a transient `OpenFile` (path + duration +
 //!    display name). The Setup view's Selected row reflects this until
 //!    the user starts the session, picks a starred file from the list,
 //!    or imports it via Import File.
@@ -21,10 +21,6 @@
 //!    the on_picked callback for "play this starred file" UX). A
 //!    synthetic "Create new guided file…" entry sits at the top to
 //!    re-trigger the file picker → import pipeline.
-//!
-//! Phase 3 added `probe_duration_secs` (still here at the bottom).
-//! Phases 5 + 6 build the timer Setup-view UI + playback engine on
-//! top of these primitives.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -768,9 +764,7 @@ pub use meditate_core::format::format_duration_brief;
 #[derive(Debug)]
 pub struct GuidedPlayback {
     pipeline: gstreamer::Pipeline,
-    /// Holds the bus watch alive — drops on the same teardown path.
-    /// Stored in an Option so we never need to read it back; named
-    /// underscore-prefix to silence the unused-field warning.
+    /// Holds the bus watch alive; dropping it removes the watch.
     _watch: gstreamer::bus::BusWatchGuard,
 }
 
@@ -797,22 +791,15 @@ impl GuidedPlayback {
             .map_err(|e| format!("canonicalize {}: {e}", path.display()))?;
         let uri = gtk::glib::filename_to_uri(&abs, None).map_err(|e| e.to_string())?;
 
-        // playbin handles full audio decode + render through the
-        // platform's autoaudiosink. Same element used in the duration
-        // probe — same compatibility envelope.
-        let playbin = gst::ElementFactory::make("playbin")
+        // playbin is itself a pipeline: full audio decode + render
+        // through the platform's autoaudiosink. Same element used in
+        // the duration probe — same compatibility envelope.
+        let pipeline = gst::ElementFactory::make("playbin")
             .property("uri", &uri)
             .build()
-            .map_err(|e| format!("create playbin: {e}"))?;
-
-        // Wrap in a Pipeline so the bus is reachable and start/stop
-        // semantics are explicit. playbin IS already a pipeline-like
-        // bin internally, but exposing it through gst::Pipeline gives
-        // a cleaner state-management surface.
-        let pipeline = gst::Pipeline::new();
-        pipeline
-            .add(&playbin)
-            .map_err(|e| format!("add playbin to pipeline: {e}"))?;
+            .map_err(|e| format!("create playbin: {e}"))?
+            .downcast::<gst::Pipeline>()
+            .map_err(|_| "playbin is not a pipeline".to_string())?;
 
         // `add_watch_local` (vs `add_watch` / `connect_message`) takes
         // a !Send closure and dispatches on the thread-local main
@@ -882,7 +869,7 @@ impl Drop for GuidedPlayback {
     }
 }
 
-// ── Duration probe (phase 3) ─────────────────────────────────────────
+// ── Duration probe ─────────────────────────────────────────
 
 /// Probe the duration of an audio file in seconds, using a paused
 /// gstreamer `playbin` pipeline. Synchronous — for typical guided-

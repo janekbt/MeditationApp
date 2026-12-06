@@ -51,7 +51,9 @@ pub fn show(app: &MeditateApplication) {
 
     dialog.connect_response(Some("push"), clone!(
         #[weak] app,
-        move |_, _| run_push_local_recovery(&app),
+        move |_, _| {
+            run_recovery(&app, "recovery.push_local", meditate_core::sync::settings::prepare_push_local_recovery, || app.trigger_sync());
+        },
     ));
     dialog.connect_response(Some("wipe"), clone!(
         #[weak] app,
@@ -62,21 +64,18 @@ pub fn show(app: &MeditateApplication) {
     dialog.present(parent.as_ref());
 }
 
-/// Execute the "Push My Data" action. Pure data manipulation +
-/// sync trigger; the underlying `prepare_push_local_recovery`
-/// primitive is unit-tested in `meditate_core::sync::settings`.
-fn run_push_local_recovery(app: &MeditateApplication) {
-    let prep = app.with_db(meditate_core::sync::settings::prepare_push_local_recovery);
-    match prep {
-        Some(Ok(())) => {
-            meditate_core::log("recovery.push_local", "prepared, triggering sync");
-            app.trigger_sync();
-        }
-        // Nothing changed (one write), so it can be tried again.
-        failed => {
-            meditate_core::log("recovery.push_local", &format!("prepare failed: {failed:?}"));
-            crate::db::show_in_view(gettext("Save failed"));
-        }
+/// A recovery's one write (`prepare`, unit-tested in core's
+/// `sync::settings`), then `then` (its refresh and sync). A failure
+/// changed nothing, so it can be tried again; it says so.
+fn run_recovery<E: std::fmt::Debug + 'static>(
+    app: &MeditateApplication,
+    tag: &str,
+    prepare: impl FnOnce(&meditate_core::Database) -> Result<(), E>,
+    then: impl FnOnce(),
+) {
+    if crate::db::write_ok_in_view(tag, &app.with_db(prepare), crate::db::Failed::Save) {
+        meditate_core::log(tag, "prepared, syncing");
+        then();
     }
 }
 
@@ -102,28 +101,36 @@ fn confirm_wipe_local(app: &MeditateApplication) {
 
     dialog.connect_response(Some("wipe"), clone!(
         #[weak] app,
-        move |_, _| run_wipe_local_recovery(&app),
+        move |_, _| {
+            run_recovery(&app, "recovery.wipe_local", meditate_core::sync::settings::prepare_wipe_local_recovery, || {
+                // Every authored row is gone: every view re-reads.
+                app.data_changed(meditate_core::db::Refresh::ALL);
+                app.trigger_sync();
+            });
+        },
     ));
 
     let parent = app.active_window();
     dialog.present(parent.as_ref());
 }
 
-/// Execute the "Wipe Local" action: erase every authored row, re-read
-/// every view, and sync to pull everything back.
-/// `prepare_wipe_local_recovery` is unit-tested separately.
-fn run_wipe_local_recovery(app: &MeditateApplication) {
-    let prep = app.with_db(meditate_core::sync::settings::prepare_wipe_local_recovery);
-    match prep {
-        Some(Ok(())) => {
-            meditate_core::log("recovery.wipe_local", "purged, syncing");
-            app.data_changed(meditate_core::db::Refresh::ALL);
-            app.trigger_sync();
-        }
-        // Nothing changed (one write), so it can be tried again.
-        failed => {
-            meditate_core::log("recovery.wipe_local", &format!("prepare failed: {failed:?}"));
-            crate::db::show_in_view(gettext("Save failed"));
-        }
+#[cfg(test)]
+mod tests {
+    /// A recovery whose write failed used to look as if it ran.
+    #[test]
+    fn a_recovery_that_cant_prepare_starts_no_sync() {
+        crate::gtk_test::run(|| {
+            use std::cell::Cell;
+            let synced = Cell::new(0);
+            let prepare = |_: &meditate_core::Database| Err::<(), _>("disk full");
+            let app = crate::application::MeditateApplication::new();
+            super::run_recovery(&app, "recovery.test", prepare, || synced.set(synced.get() + 1));
+            assert_eq!(synced.get(), 0, "no database");
+            let (app, _window, _nav) = crate::gtk_test::chooser_host();
+            super::run_recovery(&app, "recovery.test", prepare, || synced.set(synced.get() + 1));
+            assert_eq!(synced.get(), 0, "a failed write");
+            super::run_recovery(&app, "recovery.test", |_| Ok::<(), ()>(()), || synced.set(synced.get() + 1));
+            assert_eq!(synced.get(), 1, "a write that landed syncs");
+        });
     }
 }

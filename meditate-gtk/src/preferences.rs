@@ -267,56 +267,49 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     // the save action sits closer to the input fields and Test reads
     // as a secondary verification step.
 
-    test_btn.connect_clicked(clone!(
-        #[weak] dialog,
-        #[weak] url_row,
-        #[weak] username_row,
-        #[weak] password_row,
-        #[weak] test_btn,
-        move |_| {
-            use meditate_core::sync::credentials::prepare_test;
-            let raw_url = url_row.text().to_string();
-            let raw_username = username_row.text().to_string();
-            let typed_pw = password_row.text().to_string();
-            let creds = match prepare_test(&raw_url, &raw_username, &typed_pw, || stored_password(&raw_url, &raw_username)) {
-                Ok(c) => c,
-                Err(e) => return crate::db::show_toast(&dialog, settings_error_text(e)),
-            };
-            let url = creds.url;
-            let username = creds.username;
-            let password = creds.password;
-
-            // Disable the button while the HTTP call is in flight.
-            test_btn.set_sensitive(false);
-
-            // Run the synchronous HTTP call on the GIO blocking pool
-            // so it doesn't stall the GLib main loop, then await the
-            // result on the main thread to update UI directly.
-            // `spawn_local` keeps !Send GTK widgets in scope; only
-            // `String`s and the result (pure data) cross into the
-            // worker, both Send. Core logs the detail.
-            glib::MainContext::default().spawn_local(clone!(
-                #[weak] dialog,
-                #[weak] test_btn,
-                async move {
-                    let result = gtk::gio::spawn_blocking(move || {
-                        meditate_core::sync::credentials::test_connection(
-                            &url, &username, &password)
-                    }).await;
-                    test_btn.set_sensitive(true);
-                    let toast = match result {
-                        Ok(Ok(())) => gettext("Connection OK"),
-                        Ok(Err(reason)) => crate::window::failure_reason_text(reason),
-                        Err(_) => {
-                            meditate_core::log("test_connection", "worker thread panicked");
-                            gettext("Test failed")
-                        }
-                    };
-                    crate::db::show_toast(&dialog, toast);
-                }
-            ));
+    // The form's text, read as a job starts.
+    let form = {
+        let (url, username, password) = (url_row.downgrade(), username_row.downgrade(), password_row.downgrade());
+        std::rc::Rc::new(move || Some((url.upgrade()?.text().to_string(), username.upgrade()?.text().to_string(), password.upgrade()?.text().to_string())))
+    };
+    // Test and Save are data jobs: the keyring may ask to be unlocked,
+    // so they wait off the main thread, the window drawn but taking no
+    // clicks (and, for Save, refusing to close) until they end.
+    on_click(&test_btn, &app, &dialog, {
+        let (form, test_btn) = (form.clone(), test_btn.downgrade());
+        move |app, dialog| {
+            let (fields, test_btn) = (form(), test_btn.clone());
+            async move {
+                use meditate_core::sync::credentials::{prepare_test, test_connection};
+                let Some((url, username, typed)) = fields else { return };
+                let failed = gettext("Test failed");
+                let checked = while_busy(&app, dialog.upcast_ref(), false, off_main("keychain", failed.clone(), move || {
+                    prepare_test(&url, &username, &typed, || stored_password(&url, &username)).map_err(settings_error_text)
+                }))
+                .await;
+                // The network check (up to the connect timeout): only Test
+                // waits, the window stays usable. Core logs the detail.
+                let toast = match checked {
+                    Ok(c) => {
+                        let sensitive = |on: bool| {
+                            if let Some(b) = test_btn.upgrade() {
+                                b.set_sensitive(on);
+                            }
+                        };
+                        sensitive(false);
+                        let result = off_main("test_connection", failed, move || {
+                            test_connection(&c.url, &c.username, &c.password).map_err(crate::window::failure_reason_text)
+                        })
+                        .await;
+                        sensitive(true);
+                        result.map_or_else(|text| text, |()| gettext("Connection OK"))
+                    }
+                    Err(text) => text,
+                };
+                crate::db::show_toast(&dialog, toast);
+            }
         }
-    ));
+    });
 
     // Save button as a row suffix — clicking it commits the form.
     let save_row = adw::ActionRow::builder()
@@ -335,80 +328,27 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     sync_group.add(&save_row);
     sync_group.add(&test_row);
 
-    save_btn.connect_clicked(clone!(
-        #[strong] app,
-        #[weak] dialog,
-        #[weak] url_row,
-        #[weak] username_row,
-        #[weak] password_row,
-        move |_| {
-            use meditate_core::sync::credentials::{prepare_save, PasswordAction};
-            let url = url_row.text().to_string();
-            let username = username_row.text().to_string();
-            let password = password_row.text().to_string();
-
-            // Trim leading/trailing whitespace on URL and username only.
-            // Password is taken verbatim — Nextcloud app-passwords are
-            // hex blobs that don't need trimming. An empty field keeps
-            // the stored password, so there must be one for this account.
-            let plan = match prepare_save(&url, &username, &password, || stored_password(&url, &username)) {
-                Ok(p) => p,
-                Err(e) => return crate::db::show_toast(&dialog, settings_error_text(e)),
-            };
-            let url_trimmed: &str = &plan.url;
-            let username_trimmed: &str = &plan.username;
-
-            // Order matters: store the password FIRST, then save the
-            // account, then fire the sync trigger explicitly. The
-            // alternative (account → sync → password) races the worker thread against the keychain
-            // write — the worker reads the keychain before the
-            // password lands, sees PasswordMissing, bails. First
-            // sync never happens until the user authors something
-            // else, so the Meditate folder isn't created on Nextcloud.
-            //
-            // Empty password = "keep what's in the keychain" — don't
-            // clobber the saved one with "".
-            if let PasswordAction::Store(new_password) = &plan.password {
-                match crate::keychain::store_password(url_trimmed, username_trimmed, new_password) {
-                    Ok(()) => password_row.set_text(""),
-                    Err(e) => {
-                        // Log the full error to diagnostics — toast text
-                        // gets cut off in narrow viewports (Librem 5,
-                        // GNOME Shell), but the diagnostics file is
-                        // uncapped and visible via About → Troubleshooting.
-                        meditate_core::log("keychain", &format!("store failed: {e:?}"));
-                        crate::db::show_toast(&dialog, gettext("Keyring write failed"));
-                        return;
+    on_click(&save_btn, &app, &dialog, {
+        let password_row = password_row.downgrade();
+        move |app, dialog| {
+            let (fields, password_row) = (form(), password_row.clone());
+            async move {
+                let Some((url, username, typed)) = fields else { return };
+                let toast = match while_busy(&app, dialog.upcast_ref(), true, save_sync_settings(&app, url, username, typed)).await {
+                    Ok(stored) => {
+                        if let (true, Some(row)) = (stored, password_row.upgrade()) {
+                            row.set_text("");
+                        }
+                        // Password and account are in: the first sync can start.
+                        app.trigger_sync();
+                        gettext("Sync settings saved")
                     }
-                }
+                    Err(text) => text,
+                };
+                crate::db::show_toast(&dialog, toast);
             }
-
-            // Now save the account. It records no event, so no sync
-            // starts before the explicit trigger below.
-            let account_result = app.with_db(|db| {
-                meditate_core::sync::settings::set_nextcloud_account(db, url_trimmed, username_trimmed)
-            });
-            match account_result {
-                Some(Ok(())) => {}
-                Some(Err(e)) => {
-                    meditate_core::log(
-                        "sync.settings",
-                        &format!("save failed: {e:?}"),
-                    );
-                    crate::db::show_toast(&dialog, gettext("Save failed"));
-                    return;
-                }
-                None => {
-                    crate::db::show_toast(&dialog, gettext("Database unavailable"));
-                    return;
-                }
-            }
-
-            crate::db::show_toast(&dialog, gettext("Sync settings saved"));
-            // Now both pieces are persisted — kick off the first sync.
-            app.trigger_sync();
         }
-    ));
+    });
 
     page.add(&sync_group);
 
@@ -478,6 +418,47 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
         });
     }
     dialog
+}
+
+/// `work` on the blocking pool; a panic there is logged under `scope`
+/// and reads as `failed`.
+async fn off_main<T: Send + 'static>(
+    scope: &str,
+    failed: String,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    gio::spawn_blocking(work).await.unwrap_or_else(|_| {
+        meditate_core::log(scope, "worker thread panicked");
+        Err(failed)
+    })
+}
+
+/// Save's work, in the order a sync needs: the typed password into the
+/// keyring (an empty field keeps the stored one, which must exist), then
+/// the account, which records no event and so starts no sync. Whether
+/// a password was stored, or the notice of what failed.
+async fn save_sync_settings(app: &MeditateApplication, url: String, username: String, typed: String) -> Result<bool, String> {
+    use meditate_core::sync::credentials::{prepare_save, PasswordAction};
+    let plan = off_main("keychain", gettext("Save failed"), move || {
+        let plan = prepare_save(&url, &username, &typed, || stored_password(&url, &username)).map_err(settings_error_text)?;
+        if let PasswordAction::Store(password) = &plan.password {
+            crate::keychain::store_password(&plan.url, &plan.username, password).map_err(|e| {
+                meditate_core::log("keychain", &format!("store failed: {e:?}"));
+                gettext("Keyring write failed")
+            })?;
+        }
+        Ok(plan)
+    })
+    .await?;
+    let stored = matches!(plan.password, PasswordAction::Store(_));
+    match app.with_db_blocking(move |db| meditate_core::sync::settings::set_nextcloud_account(db, &plan.url, &plan.username)).await {
+        Some(Ok(())) => Ok(stored),
+        Some(Err(e)) => {
+            meditate_core::log("sync.settings", &format!("save failed: {e:?}"));
+            Err(gettext("Save failed"))
+        }
+        None => Err(gettext("Database unavailable")),
+    }
 }
 
 /// The stored password for the trimmed fields; a failed read is logged.

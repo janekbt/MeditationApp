@@ -17,7 +17,7 @@ pub const MAX_CUSTOM_GUIDED_BYTES: u64 = 100 * 1024 * 1024;
 /// level. Pinned across shells so the gtk file dialog and an
 /// eventual Android SAF MIME filter agree on the same allow-list,
 /// and what an import keeps as it is follows from the same list
-/// (`target_extension_and_mime`). Lowercase, no leading dot.
+/// (`import_target`). Lowercase, no leading dot.
 pub const IMPORTABLE_EXTENSIONS: &[&str] = &[
     "wav", "ogg", "mp3", "opus", "flac", "m4a", "aac", "mp4",
 ];
@@ -136,7 +136,7 @@ pub fn is_within_size_limit(bytes: u64) -> bool {
 /// unchanged because `gtk::MediaFile` plays both natively on every
 /// runtime we ship to; everything else converts to `ogg/vorbis` on
 /// import.
-pub fn target_extension_and_mime(source_ext: &str) -> (&'static str, &'static str) {
+fn target_extension_and_mime(source_ext: &str) -> (&'static str, &'static str) {
     if source_ext.eq_ignore_ascii_case("wav") {
         ("wav", "audio/wav")
     } else {
@@ -148,6 +148,12 @@ pub fn target_extension_and_mime(source_ext: &str) -> (&'static str, &'static st
 /// means converted.
 pub fn import_target(path: &std::path::Path) -> (&'static str, &'static str) {
     target_extension_and_mime(path.extension().and_then(|e| e.to_str()).unwrap_or(""))
+}
+
+/// Whether an import keeps the file as it is (already WAV or OGG,
+/// in any case) rather than converting it.
+pub fn import_passes_through(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case(import_target(path).0))
 }
 
 /// The name an imported file starts with: its file stem, or empty
@@ -197,6 +203,14 @@ pub fn safe_copy_no_follow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_wav_or_ogg_passes_through_an_import() {
+        for (name, copied) in [("bowl.wav", true), ("Bowl.OGG", true), ("gong.mp3", false), ("bowl", false), ("wav", false)] {
+            assert_eq!(import_passes_through(std::path::Path::new(name)), copied, "{name}");
+        }
+    }
+
 
     /// True when `mime` matches `pattern`, where `pattern` is a concrete
     /// type (`video/mp4`) or a wildcard-subtype one (`audio/*`, `*/*`).

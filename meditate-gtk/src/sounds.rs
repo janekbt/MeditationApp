@@ -465,7 +465,7 @@ fn present_import_confirm_dialog(
         let (store, btn) = (store.clone(), btn.clone());
         glib::MainContext::default().spawn_local(async move {
             let import_result = gtk::gio::spawn_blocking(move || {
-                do_import_io(&source)
+                do_import_io(&source, &crate::sync_runner::local_sounds_dir())
             }).await;
 
             match import_result.unwrap_or_else(|_| Err(AudioFileError::Other("import worker died".into()))) {
@@ -482,30 +482,25 @@ fn present_import_confirm_dialog(
 }
 
 /// Worker-thread half of the custom-sound import. Copies or
-/// transcodes the source into $XDG_DATA_HOME/meditate/sounds/
-/// <uuid>.<ext> and returns the generated UUID, dest path, and
+/// transcodes the source into `dest_dir` (the sounds folder) as
+/// `<uuid>.<ext>` and returns the generated UUID, dest path, and
 /// mime type so the caller can insert the bell_sounds row on the
 /// main thread (Database is !Send). Anything that isn't already
 /// WAV or OGG gets transcoded to OGG/Vorbis to dodge the gst 1.26.x
 /// decodebin3 assertion-fail (see `transcode_to_ogg`).
 fn do_import_io(
     source: &std::path::Path,
+    dest_dir: &std::path::Path,
 ) -> std::result::Result<(String, std::path::PathBuf, &'static str), AudioFileError> {
-    let source_ext = source
-        .extension()
-        .and_then(|s| s.to_str()).map_or_else(|| "wav".to_string(), str::to_ascii_lowercase);
-
-    // wav and ogg pass through; everything else transcodes to
-    // OGG/Vorbis on import. Mapping lives in core so the Android
-    // shell's importer shares it.
-    let (dest_ext, mime) = meditate_core::sound::target_extension_and_mime(&source_ext);
+    // wav and ogg pass through; everything else (no extension too)
+    // transcodes to OGG/Vorbis on import. Core decides, for both apps.
+    let (dest_ext, mime) = meditate_core::sound::import_target(source);
 
     let new_uuid = crate::db::mint_uuid();
-    let dest_dir = crate::sync_runner::local_sounds_dir();
-    std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let dest_path = meditate_core::audio_files::custom_sound_path(&dest_dir, &new_uuid, dest_ext);
+    std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let dest_path = meditate_core::audio_files::custom_sound_path(dest_dir, &new_uuid, dest_ext);
 
-    if dest_ext == source_ext.as_str() {
+    if meditate_core::sound::import_passes_through(source) {
         // Don't use std::fs::copy — it follows symlinks at the
         // destination, which would let a pre-planted link at
         // dest_path silently overwrite an arbitrary file. The core
@@ -825,6 +820,17 @@ mod tests {
         let dest = dir.path().join("out.ogg");
         transcode_to_ogg(&src, &dest, None)?;
         crate::guided::probe_duration_secs(&dest)
+    }
+
+    #[test]
+    fn a_bell_file_without_an_extension_is_converted() {
+        let dir = tempfile::tempdir().unwrap();
+        let bowl = dir.path().join("bowl");
+        std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio_only.m4a"), &bowl).unwrap();
+        let sounds = dir.path().join("sounds");
+        let (uuid, dest, mime) = do_import_io(&bowl, &sounds).unwrap();
+        assert_eq!((dest, mime), (sounds.join(format!("{uuid}.ogg")), "audio/ogg"));
+        assert_eq!(crate::guided::probe_duration_secs(&sounds.join(format!("{uuid}.ogg"))), Ok(1), "a real OGG");
     }
 
     #[test]

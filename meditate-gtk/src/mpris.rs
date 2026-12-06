@@ -3,7 +3,7 @@
 //! the play/pause keys reach it. Core decides the line and the bar;
 //! this module words it and speaks D-Bus through gio.
 
-use gettextrs::gettext;
+use crate::i18n::gettext;
 use gtk::{gio, glib, prelude::*};
 use meditate_core::session::{MediaBar, MediaLine, MediaStatus, Session, ToggleAction};
 use std::cell::RefCell;
@@ -100,13 +100,14 @@ pub fn shown(session: &Session, now: Duration, guided_name: Option<&str>) -> Opt
 
 fn line_text(status: MediaStatus) -> String {
     let t = |secs: u64| meditate_core::format::format_time(Duration::from_secs(secs));
+    let at = |text: String, secs: u64| text.replace("{time}", &t(secs));
     match status.line {
-        MediaLine::Left(s) if status.standing => gettext("Paused, {time} left").replace("{time}", &t(s)),
-        MediaLine::Left(s) => gettext("{time} left").replace("{time}", &t(s)),
-        MediaLine::SoFar(s) if status.standing => gettext("Paused, {time}").replace("{time}", &t(s)),
+        MediaLine::Left(s) if status.standing => at(gettext("Paused, {time} left"), s),
+        MediaLine::Left(s) => at(gettext("{time} left"), s),
+        MediaLine::SoFar(s) if status.standing => at(gettext("Paused, {time}"), s),
         MediaLine::SoFar(s) => t(s),
-        MediaLine::Preparing(s) => gettext("Preparation, {time} left").replace("{time}", &t(s)),
-        MediaLine::Overtime(s) => gettext("Overtime +{time}").replace("{time}", &t(s)),
+        MediaLine::Preparing(s) => at(gettext("Preparation, {time} left"), s),
+        MediaLine::Overtime(s) => at(gettext("Overtime +{time}"), s),
     }
 }
 

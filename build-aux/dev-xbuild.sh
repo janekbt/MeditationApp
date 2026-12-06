@@ -33,7 +33,6 @@ export PKG_CONFIG_ALLOW_CROSS_aarch64_unknown_linux_gnu=1
 # APP_VERSION is deliberately not set: build.rs falls back to the crate
 # version, which bump-version.sh keeps current.
 export APP_ID="io.github.janekbt.Meditate"
-export PKGDATADIR="/app/share/meditate"
 export LOCALEDIR="/app/share/locale"
 
 # Cross-toolchain config is scoped to this script via env vars rather than

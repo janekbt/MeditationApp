@@ -153,14 +153,19 @@ mod tests {
         i
     }
 
-    fn potfiles() -> BTreeSet<String> {
-        std::fs::read_to_string(crate_dir().join("po/POTFILES.in"))
+    /// The entries of a list file under `po/` (POTFILES.in, LINGUAS).
+    fn listed(name: &str) -> Vec<String> {
+        std::fs::read_to_string(crate_dir().join("po").join(name))
             .unwrap()
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .map(String::from)
             .collect()
+    }
+
+    fn potfiles() -> BTreeSet<String> {
+        listed("POTFILES.in").into_iter().collect()
     }
 
     /// Every msgid and msgid_plural in the template, unescaped.
@@ -360,22 +365,20 @@ mod tests {
     }
 
     fn languages() -> Vec<String> {
-        std::fs::read_to_string(crate_dir().join("po/LINGUAS"))
-            .unwrap()
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .map(String::from)
-            .collect()
+        listed("LINGUAS")
+    }
+
+    /// The value of `key` in one po entry.
+    fn field(fields: &[(String, String)], key: &str) -> Option<String> {
+        fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
     }
 
     /// Every plural translation of a po file: (msgid, msgid_plural, msgstr[i]).
     fn plural_translations(po: &str) -> Vec<(String, String, Vec<String>)> {
         let mut out = Vec::new();
         for fields in po_entries(po) {
-            let get = |k: &str| fields.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-            if let (Some(id), Some(plural)) = (get("msgid"), get("msgid_plural")) {
-                let forms = (0..).map_while(|i| get(&format!("msgstr[{i}]"))).collect();
+            if let (Some(id), Some(plural)) = (field(&fields, "msgid"), field(&fields, "msgid_plural")) {
+                let forms = (0..).map_while(|i| field(&fields, &format!("msgstr[{i}]"))).collect();
                 out.push((id, plural, forms));
             }
         }
@@ -419,13 +422,10 @@ mod tests {
             let po = std::fs::read_to_string(crate_dir().join(format!("po/{lang}.po"))).unwrap();
             let entries = po_entries(&po);
             for id in PATTERNS {
-                let get = |fields: &Vec<(String, String)>, k: &str| {
-                    fields.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone())
-                };
                 let msgstr = entries
                     .iter()
-                    .find(|f| get(f, "msgid").as_deref() == Some(id))
-                    .and_then(|f| get(f, "msgstr"))
+                    .find(|f| field(f, "msgid").as_deref() == Some(id))
+                    .and_then(|f| field(f, "msgstr"))
                     .unwrap_or_default();
                 let at = |specs: &[&str]| specs.iter().filter_map(|c| msgstr.find(c)).min();
                 let specs: Vec<&str> = msgstr

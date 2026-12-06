@@ -46,9 +46,6 @@ fn main() {
     if std::env::var("APP_ID").is_err() {
         println!("cargo:rustc-env=APP_ID=io.github.janekbt.Meditate");
     }
-    if std::env::var("PKGDATADIR").is_err() {
-        println!("cargo:rustc-env=PKGDATADIR=./data");
-    }
     // APP_VERSION is the user-visible version string (e.g. "26.8.5").
     // Meson and Flatpak builds override this via the APP_VERSION env var;
     // plain cargo builds (and dev-xbuild.sh) fall back to the crate

@@ -3,8 +3,6 @@ pub const APP_ID: &str = env!("APP_ID");
 /// User-visible version string (e.g. "26.4.1").
 /// Set by build.rs; Meson/Flatpak builds override via the APP_VERSION env var.
 pub const VERSION: &str = env!("APP_VERSION");
-#[allow(dead_code)]
-pub const PKGDATADIR: &str = env!("PKGDATADIR");
 /// Install path where gettext finds compiled .mo translation catalogs.
 pub const LOCALEDIR: &str = env!("LOCALEDIR");
 /// Where the catalogs are at runtime: the LOCALEDIR env-var override

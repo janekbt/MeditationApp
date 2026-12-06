@@ -22,25 +22,25 @@
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="title" translatable="yes">Preferences</property>
-                <property name="accelerator">&lt;primary&gt;comma</property>
+                <property name="action-name">app.preferences</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="title" translatable="yes">Keyboard Shortcuts</property>
-                <property name="accelerator">&lt;primary&gt;question</property>
+                <property name="action-name">win.show-help-overlay</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="title" translatable="yes">Close Window</property>
-                <property name="accelerator">&lt;primary&gt;w</property>
+                <property name="action-name">win.close</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="title" translatable="yes">Quit</property>
-                <property name="accelerator">&lt;primary&gt;q</property>
+                <property name="action-name">app.quit</property>
               </object>
             </child>
           </object>

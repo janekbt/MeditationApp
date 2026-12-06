@@ -10,7 +10,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
-| [ ] | P14. GTK structure (parts 1 to 4, the Timer page, the choosers, vibration and the window with Preferences, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook and gtk-window-prefs 2026-12-06; part 5 left) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
+| [x] | P14. GTK structure (five parts, the Timer page, the choosers, vibration, the window with Preferences, and the keychain with the small ones, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook, gtk-window-prefs and gtk-keychain-and-small-ones 2026-12-06) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
@@ -41,6 +41,9 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - gtk-window-prefs (2026-12-06): Librem 5, a Box Breath session: pause it for a minute; `top` shows Meditate near 0 % CPU, and Resume moves the dot on from where it stopped.
 - gtk-window-prefs (2026-12-06): GNOME desktop, a session ending while another window has the focus: "Meditation Complete" shows; click into Meditate: it leaves the notification list.
 - gtk-window-prefs (2026-12-06): Librem 5, Preferences, Import a CSV of several thousand sessions: the window stays drawn (grey, never "not responding") until "Imported N sessions" shows; pressing close meanwhile does nothing, the next press after the toast closes.
+- gtk-keychain-and-small-ones (2026-12-06): GNOME desktop with a locked keyring, Preferences, Sync settings, type a password, Save: the unlock prompt shows, Meditate stays drawn but grey, closing it or Ctrl+Q does nothing; unlock: "Sync settings saved", a sync starts. Dismiss the prompt instead: "Keyring write failed", no second prompt.
+- gtk-keychain-and-small-ones (2026-12-06): GNOME desktop, after a sync: `systemctl --user restart gnome-keyring-daemon`, then Sync Now: the sync succeeds (no keyring error, no prompt when the keyring unlocks at login).
+- gtk-keychain-and-small-ones (2026-12-06): Librem 5 (Flatpak), Sync settings: Test with the field empty (the stored password) says "Connection OK"; change the password, Save, then Sync Now: the sync uses the new one.
 - vibration-one-rulebook (2026-12-06): Librem 5, pattern editor: drag a point up and down (it follows the finger, lands on 10 % steps), Preview, Save; play a long pattern (Ripple or a 10 s one) from the chooser: it buzzes through without a jump; a bell with a vibration during a session: the buzz starts with the bell's sound; then Stop: the buzz stops.
 - vibration-one-rulebook (2026-12-06): phone, pattern editor: Duration stops at 0.5 s and 10 s; Preview and Save as before; a copy of Pulse keeps 0.4 s; a pattern with more points than its length allows opens with them and Save keeps them (#497).
 - android-tick-loop (2026-12-06): phone, home-screen widget: pick a guided file, a bell sound and a CSV, export a backup, tap a widget preset with the app open and with it swiped away: each lands as before. A widget preset deleted on the laptop and synced: "This preset no longer exists", a dialog that was open stays.
@@ -216,10 +219,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - Where: `labels.rs:24-27` (`label_active_from_db` is `read_bool(db, key, mode == Guided)` by hand); `goal.rs:35-40` (also never clamps to `DAILY_GOAL_MAX`); `format.rs:633-646` (`prep_plan_from_db`/`parse_prep_secs`, repeated by gtk `timer/imp.rs:3249-3254` and android `ui.rs`, which also writes `preparation_time_active`/`_secs` and reads and writes `android_accent` by literal key); `settings_keys.rs:19-131`, ten per-mode key functions with the same three-arm match, and seven distinctness tests (391-570) where one test over all keys would also catch cross-family collisions; `set_last_mode` (302-307) and `guided::remember_guided` (47-54) share "write `sync_state` only if changed".
 - Fix: the existing readers everywhere; a `prep_secs_from_db`; one key table per suffix; `Database::set_sync_state` skips equal values itself. Related: #281 (key constants for the bell family).
 
-#### #302 The diagnostics log
-- Where: `diag.rs:168-187` reads the whole log into one `String` per line on every start, even when no trim is needed, and writes 2000 lines unbuffered when it trims; `log` (100-109) makes five or six write calls per line.
-- Fix: `read_to_string`, find the start of the last 2000 lines, one `write_all` (fixes #307); `format!` the line and one `write_all`.
-
 #### #303 Smaller ones
 - Related: #487 (lead-in noise built per bell on Android).
 - Chart period as a day count: the 90 and 365 thresholds twice (`date_math.rs:279/294` vs 324-332, "keep in lockstep"), `x_label_kind` matches 7 and 28 (149): take `ChartPeriod` and match on its unit. `aggregate_for_chart_period` and `ChartYAxisTicks` have no outside caller; the "smoke" loop at 364-372 asserts nothing.
@@ -265,29 +264,10 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Files: `vibrations.rs`, `vibration_editor.rs`, `vibration.rs`, `guided.rs`, `labels.rs`, `keychain.rs`, `local_folder.rs`, `announcement.rs`, `config.rs`, `data_io.rs`, `format.rs`, `i18n.rs`, `main.rs`, `mpris.rs`, `recovery_dialog.rs`, `sound.rs`, `sync_runner.rs`, `time.rs`, `data/ui/shortcuts.ui`. Paths are under `meditate-gtk/src/` unless named. Ordered by gain.
 
-#### #376 keychain.rs
-- `store`, `read` and `delete` repeat "open the chosen backend, mark it, on `WeakKey` log and retry on the file backend" (105-156): one `async fn with_backend(may_fall_back, op)`, and a `BackendChoice` enum for the three `u8` constants; the store-only fallback rule is then a signature instead of a source-grep test (413-425).
-- Every call opens a new backend (a D-Bus connection and Secret Service session, or a re-read of the master key and the keyring file), and `read_password` runs on every sync attempt (`sync_runner.rs:14`): cache the opened backend. `preferences.rs:294, 412` call this blocking API on the main thread.
-- `KeychainError` is a one-variant enum; stale docs (271 `with_keyring`, 404 `bin/keychain_smoke`); the test at 593-608 has the same body as 532-542.
-- Related: #387 (the fallback itself).
-
-#### #379 Smaller ones
-- `config.rs:6-7`: dead `PKGDATADIR` under `#[allow(dead_code)]` (#393), with plumbing in `build.rs:49-50` and `src/meson.build:14`: delete all three.
-- `glib::user_data_dir().join("meditate")` six times (`main.rs:50`, `keychain.rs:355`, `sync_runner.rs:22, 29`, `application.rs:284`, `sounds.rs:704`): one `data_dir()`; `sounds.rs:704` should call `local_sounds_dir()`.
-- `recovery_dialog.rs`: the push and wipe runners differ only in the prepare call and tag (66-83, 117-140): one `run_recovery(app, tag, prepare)`, which also fixes #382.
-- `mpris.rs`: `gettextrs::gettext` where every other module uses `crate::i18n::gettext` (6); `.replace("{time}", &t(s))` five times (101-111); `update` builds each changed property twice to compare (238-243): compare the `Shown` fields.
-- `i18n.rs`: `potfiles()` and `languages()` share a body (155-163, 310-318), `get(fields, key)` twice. For slice 18: Android checks named msgids one test at a time (android `app.rs:1806-3583`); one checker over both catalog folders would cover it.
-- `main.rs:59-75`: the two `setup_gettext` failure branches format and log the same way.
-- `time.rs:22-28`: a hand-written `YYYY-MM-DD` parser where chrono is a dependency.
-- `shortcuts.ui:25-43` repeats the accelerators of `application.rs:434-439`; `GtkShortcutsShortcut` with `action-name` shows the bound one.
-- `guided.rs`: `DuplicateGuidedFile(name)` taken apart and rebuilt for `write_ok` (1176-1191); `insert_err` mutated inside a closure (327-347); the playbin wrapped in a new Pipeline (1338-1345); stale docs (24-27, `_watch`).
-- `vibrations.rs`: stale module doc ("lands in the next phasing step", 9-13); `rebuilder` cloned twice (363, 369); rename reads the row for Undo and core reads it again (575-579).
-- `local_folder.rs:73-82` `save` drops the error without logging it; `write_ok` logs and toasts.
-
 #### #380 Tests
 - Related: #432 (Android's source-text tests).
 - Copies of core's tests: `vibration_editor.rs:742-841` (`max_points_for_duration_s`, `resample_envelope`, core `vibration.rs:723-760`). Move what core lacks (single sample, resample to 0) there and delete the rest.
-- Source-grep tests: `keychain.rs:413-425`, `data_io.rs:157-190` (checks `preferences.rs`), `sync_runner.rs:49-79` (checks other files, counts `gettext`), `labels.rs:503-558`, `sound.rs:543-580` (about 34 `contains`), `guided.rs:1652-1679`. They pin code shape and break on the refactors above; replace each with a test of a function, in core where the logic moves there.
+- Source-grep tests: `data_io.rs:157-190` (checks `preferences.rs`), `sync_runner.rs:49-79` (checks other files, counts `gettext`), `labels.rs:503-558`, `sound.rs:543-580` (about 34 `contains`), `guided.rs:1652-1679`. They pin code shape and break on the refactors above; replace each with a test of a function, in core where the logic moves there.
 - Seven copies of the "read a source file" helpers and three directory walkers (`i18n.rs:47-62`, two in `sound.rs:656-684, 728-747`), the i18n tests re-walk the tree six times: one `#[cfg(test)] mod test_src` with a cached walk, while such tests remain.
 - Related: #322, #339, #361.
 
@@ -336,12 +316,11 @@ Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base su
 
 ### #58 Dead and duplicated code (core and Android)
 - Related: #438 (`service.rs::call` and every other JNI bridge).
-- gtk `keychain::delete_password` (141-156) with `Backend::delete` (313-325) has no caller (edit the source-text test at `keychain.rs:422`); core `settings::clear_nextcloud_account` (`sync/settings.rs:91-95`) has none either; then fix the comment at android `keychain.rs:63-67`.
+- core `settings::clear_nextcloud_account` (`sync/settings.rs:104`) has no caller (gtk `keychain::delete_password` went in gtk-keychain-and-small-ones).
 - `service.rs::call` (105-152) repeats `jni_call::load_class` (112-125).
 
 ### #61 GTK dead code
 - Dead: in `bells.rs` the `populating` guards at 760 and 872 can only fire on re-entry (it is set at 770/773 for the guard at 788). `chart_h` (`stats/imp.rs:443, 474`); `area` (`stats/imp.rs:669, 679`, caller 101); `let _ = BellSoundCategory::General` (`db/mod.rs:431`; check the import). Half-deleted "Throwaway" comments at `timer/imp.rs:1175-1180` and 153 (`setup_vibration_proto` no longer exists).
-- `PKGDATADIR` (`config.rs:6-7`, `#[allow(dead_code)]`) has no reader; it is also set in `build.rs:49-50`, `src/meson.build:14` and the Flatpak manifest (37).
 
 ### #85 Dead code, duplicates and a test that cannot fail
 - Core: `tick_running` rings `ring_due_bells` for Box Breath too, though core never gives Box Breath bells (test `box_breath_session_fires_interval_bells` 1541 injects them). `Stopwatch` serde derives (`timer.rs:5-12`) and the restart test (86-113) are unused and assert a false claim (`Stopwatch` is `Copy` since one-session-end). `list_box_breath_phases` (`box_breath_phases.rs:17-48`) repeats `get_box_breath_phase` (52-76; the readers of all four use the list since one-breath-rule); seed uuids hard-coded at 142, 144 (use `seeds::BUNDLED_BOWL_UUID`, `BUNDLED_PATTERN_PULSE_UUID`). `list_bell_sounds_for_category` (`bell_sounds.rs:240-264`) copies `list_bell_sounds` (206-233) except the WHERE. `count_labels_from_db` (`labels.rs:65`, export `db/mod.rs:80`) is test-only.

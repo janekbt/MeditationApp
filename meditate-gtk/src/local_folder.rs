@@ -77,13 +77,12 @@ fn lengths_changed(done: bool) {
 
 /// A Local Folder write. These write no event, so they start no sync;
 /// a failure says so.
-pub fn save<T, E>(app: &MeditateApplication, f: impl FnOnce(&meditate_core::Database) -> Result<T, E>) -> Option<T> {
-    let done = app.with_db(f).and_then(Result::ok);
-    if done.is_none() {
+pub fn save<T, E: std::fmt::Debug + 'static>(app: &MeditateApplication, f: impl FnOnce(&meditate_core::Database) -> Result<T, E>) -> Option<T> {
+    let result = app.with_db(f);
+    if !crate::db::write_ok_in_view("local_folder.save", &result, crate::db::Failed::Save) {
         JOB.with(|j| j.borrow_mut().write_failed());
-        crate::db::show_in_view(gettext("Save failed"));
     }
-    done
+    result.and_then(Result::ok)
 }
 
 /// Once when the app starts: a refresh that didn't end is walked

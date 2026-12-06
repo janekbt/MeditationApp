@@ -4,7 +4,7 @@
 //! schema/attribute shape the production `keychain.rs` uses so this
 //! exercises the same code path without a [lib] target restructure.
 //!
-//! Run with: `cargo run --bin keychain_smoke`
+//! Run with: `cargo run -p meditate --example keychain_smoke`
 //! Won't survive without a keyring daemon — needs gnome-keyring-daemon
 //! or equivalent reachable via D-Bus.
 

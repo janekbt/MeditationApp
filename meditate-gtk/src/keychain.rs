@@ -32,10 +32,10 @@
 //! relative to the "proper" portal path.
 
 use std::collections::HashMap;
-use std::error::Error;
 use std::fmt;
+use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 const SCHEMA: &str = "io.github.janekbt.Meditate.NextcloudSync";
 const ATTR_URL: &str = "url";
@@ -48,34 +48,29 @@ const SELF_KEYED_KEYRING_FILENAME: &str = "nextcloud-sync.keyring";
 /// the HKDF input for AES-CBC + HMAC.
 const SELF_KEYED_MASTER_FILENAME: &str = "nextcloud-sync.master";
 
+/// An oo7 / Secret Service / file-backend failure. The text is opaque:
+/// callers put it in the diagnostics log, they don't act on it.
 #[derive(Debug)]
-pub enum KeychainError {
-    /// Underlying oo7 / Secret Service / file-backend failure. The
-    /// string is opaque — callers should surface it verbatim in the
-    /// diagnostics log rather than try to act on it.
-    Backend(String),
-}
+pub struct KeychainError(String);
 
 impl fmt::Display for KeychainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Backend(s) => write!(f, "keychain: {s}"),
-        }
+        write!(f, "keychain: {}", self.0)
     }
 }
 
-impl Error for KeychainError {}
+impl std::error::Error for KeychainError {}
 
 impl From<oo7::Error> for KeychainError {
-    fn from(e: oo7::Error) -> Self { Self::Backend(e.to_string()) }
+    fn from(e: oo7::Error) -> Self { Self(e.to_string()) }
 }
 
 impl From<oo7::file::Error> for KeychainError {
-    fn from(e: oo7::file::Error) -> Self { Self::Backend(e.to_string()) }
+    fn from(e: oo7::file::Error) -> Self { Self(e.to_string()) }
 }
 
 impl From<std::io::Error> for KeychainError {
-    fn from(e: std::io::Error) -> Self { Self::Backend(format!("io: {e}")) }
+    fn from(e: std::io::Error) -> Self { Self(format!("io: {e}")) }
 }
 
 pub type Result<T> = std::result::Result<T, KeychainError>;
@@ -100,63 +95,38 @@ fn attributes<'a>(url: &'a str, username: &'a str) -> HashMap<&'a str, &'a str> 
     attrs
 }
 
-// ── Public sync API (blocking on the global runtime) ────────────────────────
+// ── Public API: blocking, so call it off the main thread ────────────────────
 
 pub fn store_password(url: &str, username: &str, password: &str) -> Result<()> {
-    rt().block_on(async {
-        let label = format!("Meditate sync — {username} on {url}");
-        let attrs = attributes(url, username);
-        let bytes = password.as_bytes();
-        let backend = open_chosen_backend(true).await?;
-        match backend.create_item(&label, &attrs, bytes, true).await {
-            Ok(()) => { mark_backend_ok(&backend); Ok(()) }
-            Err(e) if oo7_error_is_weak_key(&e) => {
-                fall_back_log(&e);
-                let fb = open_self_keyed_backend().await?;
-                fb.create_item(&label, &attrs, bytes, true).await?;
-                Ok(())
-            }
-            Err(e) => Err(e.into()),
-        }
-    })
+    let label = format!("Meditate sync — {username} on {url}");
+    with_backend(true, &Op::Store { label: &label, secret: password.as_bytes() }, &attributes(url, username)).map(drop)
 }
 
 pub fn read_password(url: &str, username: &str) -> Result<Option<String>> {
-    rt().block_on(async {
-        let attrs = attributes(url, username);
-        let backend = open_chosen_backend(false).await?;
-        let result = read_one_secret(&backend, &attrs).await;
-        match result {
-            Ok(opt) => { mark_backend_ok(&backend); Ok(opt) }
-            Err(e) if oo7_error_is_weak_key(&e) => {
-                fall_back_log(&e);
-                let fb = open_self_keyed_backend().await?;
-                Ok(read_one_secret(&fb, &attrs).await?)
-            }
-            Err(e) => Err(e.into()),
-        }
-    })
+    with_backend(false, &Op::Read, &attributes(url, username))
 }
 
-pub fn delete_password(url: &str, username: &str) -> Result<()> {
-    rt().block_on(async {
-        let attrs = attributes(url, username);
-        let backend = open_chosen_backend(false).await?;
-        match backend.delete(&attrs).await {
-            Ok(()) => { mark_backend_ok(&backend); Ok(()) }
-            Err(e) if oo7_error_is_weak_key(&e) => {
-                fall_back_log(&e);
-                let fb = open_self_keyed_backend().await?;
-                fb.delete(&attrs).await?;
-                Ok(())
-            }
-            Err(e) => Err(e.into()),
-        }
-    })
+/// What a call does with the item of `attrs`.
+enum Op<'a> {
+    Store { label: &'a str, secret: &'a [u8] },
+    Read,
 }
 
-/// Search + secret-read against a single backend instance. Extracted
-/// so the read_password retry path can call it with either backend.
+/// One keyring call at a time, on the process's one `Keychain`. The
+/// lock is held for the whole call: one connection, never two copies of
+/// a file keyring (each keeps its items in memory, so a second would
+/// read stale), and a call waits for an open unlock prompt rather than
+/// raising a second one. Every caller is off the main thread.
+fn with_backend(may_fall_back: bool, op: &Op, attrs: &HashMap<&str, &str>) -> Result<Option<String>> {
+    static KEYCHAIN: OnceLock<Mutex<Keychain>> = OnceLock::new();
+    let mut keychain = KEYCHAIN
+        .get_or_init(|| Mutex::new(Keychain::new(crate::data_dir())))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    rt().block_on(keychain.run(may_fall_back, open_portal, op, attrs))
+}
+
+/// Search + secret-read against one backend.
 async fn read_one_secret(
     backend: &Backend,
     attrs: &HashMap<&str, &str>,
@@ -165,9 +135,8 @@ async fn read_one_secret(
     let Some(item) = items.into_iter().next() else { return Ok(None); };
     let secret = item.secret().await?;
     let utf8 = String::from_utf8(secret.to_vec()).map_err(|_| {
-        // Wrap a "not valid UTF-8" failure as a synthetic file IO error
-        // — it's the closest oo7 variant; the alternative is adding a
-        // KeychainError variant just for this very-unlikely path.
+        // "Not valid UTF-8" as a synthetic file IO error, the closest
+        // oo7 variant, rather than a variant for a very unlikely path.
         oo7::Error::File(oo7::file::Error::Io(
             std::io::Error::new(std::io::ErrorKind::InvalidData,
                                 "stored password is not valid UTF-8")))
@@ -175,89 +144,129 @@ async fn read_one_secret(
     Ok(Some(utf8))
 }
 
-// ── Backend dispatch with deferred fallback ─────────────────────────────────
+// ── Backend choice with deferred fallback ───────────────────────────────────
 //
 // `oo7::Keyring::new()` succeeds with a 0-byte portal key on Phosh —
 // the WeakKey/PasswordTooShort signal only surfaces when we actually
-// try to encrypt/decrypt via create_item. So the fallback decision
-// can't happen at Keyring::new() time; it has to happen on the first
-// keyring operation that actually touches the master key. We cache
-// the chosen backend across calls so subsequent operations skip the
-// portal probe.
+// try to encrypt/decrypt. So the fallback decision can't happen at
+// open time; it happens on the first operation that touches the
+// master key.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BackendChoice {
+    Undecided,
+    Portal,
+    SelfKeyed,
+}
 
-const BACKEND_UNDECIDED: u8 = 0;
-const BACKEND_PORTAL: u8 = 1;
-const BACKEND_SELF_KEYED: u8 = 2;
-static BACKEND_CHOICE: AtomicU8 = AtomicU8::new(BACKEND_UNDECIDED);
+/// The keyring as this process uses it. Keeps only the opened
+/// backend (a D-Bus connection, or the loaded file keyring), never a
+/// password; any failed call drops it, so the next opens a fresh one.
+struct Keychain {
+    dir: PathBuf,
+    choice: BackendChoice,
+    open: Option<Backend>,
+}
 
-/// Open whichever backend the previous call decided on; if undecided,
-/// open the portal/D-Bus path first and let the caller catch the
-/// WeakKey error to trigger the fallback.
-///
-/// Across process restarts, `BACKEND_CHOICE` resets to undecided —
-/// but if the self-keyed master file already exists on disk, that's
-/// strong evidence a previous run committed to self-keyed. Use it to
-/// seed the choice so we don't re-probe the portal AND, more
-/// importantly, don't query the (empty) portal store on `read_password`
-/// while the actual password sits in the self-keyed store. Without
-/// this, `read_password` returns `Ok(None)` (item not found in portal
-/// store), the runner sees PasswordMissing, and sync dies until the
-/// user re-enters credentials.
-///
-/// `may_fall_back`: only a store may move to the self-keyed file when
-/// the portal/D-Bus won't open. A read that did (one cancelled unlock
-/// prompt is enough) created the master file, and every later launch
-/// then read that empty store instead of the keyring holding the
-/// password.
-async fn open_chosen_backend(may_fall_back: bool) -> Result<Backend> {
-    let cached = BACKEND_CHOICE.load(Ordering::Acquire);
-    if cached == BACKEND_SELF_KEYED {
-        return open_self_keyed_backend().await;
+impl Keychain {
+    fn new(dir: PathBuf) -> Self {
+        Self { dir, choice: BackendChoice::Undecided, open: None }
     }
-    if cached == BACKEND_UNDECIDED && self_keyed_master_path().exists() {
-        // Previous-run signal: master file present → self-keyed.
-        BACKEND_CHOICE.store(BACKEND_SELF_KEYED, Ordering::Release);
-        return open_self_keyed_backend().await;
-    }
-    match open_portal().await {
-        Ok(kr) => Ok(kr),
-        Err(e) if !may_fall_back => Err(e),
-        Err(e) => {
-            // Even opening the portal/D-Bus failed (e.g. neither
-            // is available). Fall back unconditionally and remember.
+
+    fn master_path(&self) -> PathBuf { self.dir.join(SELF_KEYED_MASTER_FILENAME) }
+
+    async fn run<F: Future<Output = Result<Backend>>>(
+        &mut self,
+        may_fall_back: bool,
+        portal: impl Fn() -> F,
+        op: &Op<'_>,
+        attrs: &HashMap<&str, &str>,
+    ) -> Result<Option<String>> {
+        let kept = self.open.take();
+        let was_kept = kept.is_some();
+        let backend = match kept {
+            Some(b) => b,
+            None => self.open_chosen(may_fall_back, portal()).await?,
+        };
+        let err = match backend.run(op, attrs).await {
+            Ok(v) => {
+                self.keep(backend);
+                return Ok(v);
+            }
+            Err(e) => e,
+        };
+        drop(backend);
+        let second = if oo7_error_is_weak_key(&err) {
+            // The portal opened but its key is unusable (Phosh): every
+            // call, a read too, moves to the own key file for good.
             meditate_core::log(
                 "keychain",
-                &format!(
-                    "portal/D-Bus open failed ({e}); using self-keyed file backend"
-                ),
+                &format!("portal returned unusable master key ({err}); falling back to self-keyed file backend"),
             );
-            BACKEND_CHOICE.store(BACKEND_SELF_KEYED, Ordering::Release);
-            open_self_keyed_backend().await
+            self.choice = BackendChoice::SelfKeyed;
+            self.open_self_keyed().await?
+        } else if was_kept && retry_on_fresh(&err) {
+            // A kept connection may be stale (the keyring daemon
+            // restarted): once more on a fresh one. Never onto the own
+            // key file: a daemon still starting must not move us there.
+            meditate_core::log("keychain", &format!("kept connection failed ({err}); opening a fresh one"));
+            self.open_chosen(false, portal()).await?
+        } else {
+            return Err(err.into());
+        };
+        let v = second.run(op, attrs).await?;
+        self.keep(second);
+        Ok(v)
+    }
+
+    fn keep(&mut self, backend: Backend) {
+        self.choice = match backend {
+            Backend::Portal(_) => BackendChoice::Portal,
+            Backend::SelfKeyed(_) => BackendChoice::SelfKeyed,
+        };
+        self.open = Some(backend);
+    }
+
+    /// The backend chosen before; undecided, the portal/D-Bus path.
+    ///
+    /// The master file on disk is the choice of an earlier run: with
+    /// it, the password sits in the self-keyed store, and the (empty)
+    /// portal store would answer "no password".
+    ///
+    /// `may_fall_back`: only a store may move to the self-keyed file
+    /// when the portal/D-Bus won't open, and only before it worked in
+    /// this run. A read that did (one cancelled unlock prompt is enough)
+    /// created the master file, and every later launch then read that
+    /// empty store instead of the keyring holding the password.
+    async fn open_chosen(
+        &mut self,
+        may_fall_back: bool,
+        portal: impl Future<Output = Result<Backend>>,
+    ) -> Result<Backend> {
+        if self.choice == BackendChoice::SelfKeyed
+            || (self.choice == BackendChoice::Undecided && self.master_path().exists())
+        {
+            self.choice = BackendChoice::SelfKeyed;
+            return self.open_self_keyed().await;
+        }
+        match portal.await {
+            Ok(b) => Ok(b),
+            // Once the keyring worked in this run, a failed open is a
+            // passing hitch (a daemon restarting), not a reason to move.
+            Err(e) if !may_fall_back || self.choice == BackendChoice::Portal => Err(e),
+            Err(e) => {
+                meditate_core::log("keychain", &format!("portal/D-Bus open failed ({e}); using self-keyed file backend"));
+                self.choice = BackendChoice::SelfKeyed;
+                self.open_self_keyed().await
+            }
         }
     }
-}
 
-/// Record the backend we just succeeded with so the next call skips
-/// the probe. Self-keyed wins implicitly via `mark_backend_fallback`.
-fn mark_backend_ok(backend: &Backend) {
-    let v = match backend {
-        Backend::Portal(_) => BACKEND_PORTAL,
-        Backend::SelfKeyed(_) => BACKEND_SELF_KEYED,
-    };
-    BACKEND_CHOICE.store(v, Ordering::Release);
-}
-
-fn fall_back_log(err: &oo7::Error) {
-    meditate_core::log(
-        "keychain",
-        &format!(
-            "portal returned unusable master key ({err}); \
-             falling back to self-keyed file backend"
-        ),
-    );
-    BACKEND_CHOICE.store(BACKEND_SELF_KEYED, Ordering::Release);
+    async fn open_self_keyed(&self) -> Result<Backend> {
+        let secret = load_or_create_master_key(&self.master_path())?;
+        let keyring = self.dir.join(SELF_KEYED_KEYRING_FILENAME);
+        Ok(Backend::SelfKeyed(oo7::file::Keyring::load(&keyring, secret).await?))
+    }
 }
 
 /// Typed classifier — runs against the original `oo7::Error` BEFORE
@@ -267,26 +276,46 @@ fn oo7_error_is_weak_key(err: &oo7::Error) -> bool {
     matches!(err, oo7::Error::File(oo7::file::Error::WeakKey(_)))
 }
 
-/// Unified backend wrapper. Both arms expose the same surface so the
-/// `with_keyring` operation closure doesn't need to switch on type.
+/// Whether a failed call on a kept connection is tried once more on a
+/// fresh one: a D-Bus failure (a restarted daemon answers the old
+/// session with `NoSession`), but not the user's answer to the unlock
+/// prompt, which must not be asked again; and a kept file keyring
+/// whose file changed on disk (a restored backup), which a fresh copy
+/// reads. Any other file keyring error comes back the same.
+fn retry_on_fresh(err: &oo7::Error) -> bool {
+    use oo7::dbus::{Error, ServiceError};
+    match err {
+        oo7::Error::DBus(e) => !matches!(e, Error::Dismissed | Error::Service(ServiceError::IsLocked(_))),
+        oo7::Error::File(e) => matches!(e, oo7::file::Error::TargetFileChanged(_)),
+    }
+}
+
+/// Both backends behind the same surface.
 enum Backend {
     Portal(oo7::Keyring),
     SelfKeyed(oo7::file::Keyring),
 }
 
 impl Backend {
-    async fn create_item(&self, label: &str, attrs: &HashMap<&str, &str>,
-                         secret: &[u8], replace: bool)
+    /// `op` on the item of `attrs`: a read's password; `None` after a store.
+    async fn run(&self, op: &Op<'_>, attrs: &HashMap<&str, &str>) -> std::result::Result<Option<String>, oo7::Error> {
+        match *op {
+            Op::Store { label, secret } => self.create_item(label, attrs, secret).await.map(|()| None),
+            Op::Read => read_one_secret(self, attrs).await,
+        }
+    }
+
+    /// Store `secret`, replacing an item with the same attributes.
+    async fn create_item(&self, label: &str, attrs: &HashMap<&str, &str>, secret: &[u8])
         -> std::result::Result<(), oo7::Error>
     {
         match self {
             Backend::Portal(kr) => {
                 kr.unlock().await?;
-                kr.create_item(label, attrs, secret, replace).await?;
-                Ok(())
+                kr.create_item(label, attrs, secret, true).await
             }
             Backend::SelfKeyed(kr) => {
-                kr.create_item(label, attrs, secret, replace).await
+                kr.create_item(label, attrs, secret, true).await
                     .map(|_item| ())
                     .map_err(oo7::Error::File)
             }
@@ -306,21 +335,6 @@ impl Backend {
                 Ok(kr.search_items(attrs).await
                     .map_err(oo7::Error::File)?
                     .into_iter().map(BackendItem::SelfKeyed).collect())
-            }
-        }
-    }
-
-    async fn delete(&self, attrs: &HashMap<&str, &str>)
-        -> std::result::Result<(), oo7::Error>
-    {
-        match self {
-            Backend::Portal(kr) => {
-                kr.unlock().await?;
-                kr.delete(attrs).await?;
-                Ok(())
-            }
-            Backend::SelfKeyed(kr) => {
-                kr.delete(attrs).await.map_err(oo7::Error::File)
             }
         }
     }
@@ -344,23 +358,6 @@ async fn open_portal() -> Result<Backend> {
     Ok(Backend::Portal(oo7::Keyring::new().await?))
 }
 
-async fn open_self_keyed_backend() -> Result<Backend> {
-    let key_path = self_keyed_master_path();
-    let kr_path = self_keyed_keyring_path();
-    let secret = load_or_create_master_key(&key_path)?;
-    Ok(Backend::SelfKeyed(oo7::file::Keyring::load(&kr_path, secret).await?))
-}
-
-fn self_keyed_data_dir() -> PathBuf {
-    glib::user_data_dir().join("meditate")
-}
-fn self_keyed_master_path() -> PathBuf {
-    self_keyed_data_dir().join(SELF_KEYED_MASTER_FILENAME)
-}
-fn self_keyed_keyring_path() -> PathBuf {
-    self_keyed_data_dir().join(SELF_KEYED_KEYRING_FILENAME)
-}
-
 /// Load the master-key file at `path`, or create it (32 random bytes,
 /// mode 0600, parent directory created if missing) on first call.
 /// Subsequent calls read the same bytes — that's how the file keyring
@@ -374,7 +371,7 @@ fn load_or_create_master_key(path: &Path) -> Result<oo7::Secret> {
         std::fs::create_dir_all(parent)?;
     }
     let secret = oo7::Secret::random()
-        .map_err(|e| KeychainError::Backend(format!("getrandom: {e}")))?;
+        .map_err(|e| KeychainError(format!("getrandom: {e}")))?;
     write_secret_file(path, secret.as_bytes())?;
     Ok(secret)
 }
@@ -397,11 +394,9 @@ fn write_secret_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    //! Pure-Rust tests cover the bits that don't need a running
-    //! Secret Service or D-Bus session: error classification, master-
-    //! key file management, schema/attribute constants. The actual
-    //! store/read/delete round-trips need infrastructure and live in
-    //! `bin/keychain_smoke`.
+    //! Tests for what runs without a Secret Service or D-Bus session:
+    //! the backend choice, error classification and the key file. The
+    //! round-trips through a real keyring: `examples/keychain_smoke.rs`.
 
     use super::*;
     use oo7::file::{Error as FileError, WeakKeyError};
@@ -411,15 +406,48 @@ mod tests {
     /// launch read that empty file instead of the keyring.
     #[test]
     fn only_a_store_may_fall_back_to_the_own_key_file() {
-        let src = include_str!("keychain.rs");
-        let code = &src[..src.find("#[cfg(test)]").unwrap()];
-        let body = |name: &str| {
-            let start = code.find(&format!("pub fn {name}(")).unwrap();
-            &code[start..start + code[start..].find("\n}\n").unwrap()]
-        };
-        assert!(body("store_password").contains("open_chosen_backend(true)"));
-        assert!(body("read_password").contains("open_chosen_backend(false)"));
-        assert!(body("delete_password").contains("open_chosen_backend(false)"));
+        let dir = tempfile::tempdir().unwrap();
+        let refused = || async { Err(KeychainError("no portal".into())) };
+        let attrs = attributes("https://nc.example/", "janek");
+        let mut keychain = Keychain::new(dir.path().to_path_buf());
+        assert!(rt().block_on(keychain.run(false, refused, &Op::Read, &attrs)).is_err(), "a read fails");
+        assert!(!keychain.master_path().exists(), "no key file of our own");
+
+        let store = Op::Store { label: "test", secret: b"app-password" };
+        rt().block_on(keychain.run(true, refused, &store, &attrs)).unwrap();
+        assert!(keychain.master_path().exists(), "a store moves to the own key file");
+        assert!(matches!(keychain.open, Some(Backend::SelfKeyed(_))), "and keeps it open");
+
+        // A keyring that worked in this run: a store doesn't move away.
+        let mut worked = Keychain::new(dir.path().join("worked"));
+        worked.choice = BackendChoice::Portal;
+        assert!(rt().block_on(worked.run(true, refused, &store, &attrs)).is_err());
+        assert!(!worked.master_path().exists(), "a store after the keyring worked stays with it");
+
+        // The next launch reads the own key file without asking the portal.
+        let mut next = Keychain::new(dir.path().to_path_buf());
+        let read = rt().block_on(next.run(false, refused, &Op::Read, &attrs)).unwrap();
+        assert_eq!((read.as_deref(), next.choice), (Some("app-password"), BackendChoice::SelfKeyed));
+    }
+
+    /// A failed call on a kept connection is tried once more on a fresh
+    /// one (a restarted keyring daemon answers the old session with
+    /// `NoSession`), except when the user answered the unlock prompt:
+    /// a dismissed or still locked keyring must not ask a second time.
+    #[test]
+    fn a_kept_connection_is_retried_unless_the_user_answered() {
+        use oo7::dbus::{Error as DBusError, ServiceError};
+        for retried in [
+            DBusError::Service(ServiceError::NoSession("old".into())),
+            DBusError::Service(ServiceError::NoSuchObject("old".into())),
+            DBusError::ZBus(oo7::zbus::Error::Failure("gone".into())),
+        ] {
+            assert!(retry_on_fresh(&oo7::Error::DBus(retried)));
+        }
+        assert!(retry_on_fresh(&oo7::Error::File(FileError::TargetFileChanged("restored".into()))));
+        assert!(!retry_on_fresh(&oo7::Error::DBus(DBusError::Dismissed)));
+        assert!(!retry_on_fresh(&oo7::Error::DBus(DBusError::Service(ServiceError::IsLocked("login".into())))));
+        assert!(!retry_on_fresh(&oo7::Error::File(FileError::IncorrectSecret)), "a fresh copy fails the same");
     }
 
     // ── Schema / attributes ─────────────────────────────────────────────────
@@ -451,7 +479,7 @@ mod tests {
 
     #[test]
     fn keychain_error_display_is_descriptive() {
-        let err = KeychainError::Backend("D-Bus connection refused".to_string());
+        let err = KeychainError("D-Bus connection refused".to_string());
         assert_eq!(err.to_string(), "keychain: D-Bus connection refused");
     }
 
@@ -573,37 +601,10 @@ mod tests {
 
     #[test]
     fn master_path_existence_is_the_persistence_signal_for_self_keyed_choice() {
-        // The cross-process-restart trick: BACKEND_CHOICE is an
-        // in-process atomic and resets to undecided on every launch,
-        // but `self_keyed_master_path().exists()` is a filesystem
-        // signal that survives across runs. open_chosen_backend uses
-        // it to skip the portal probe on subsequent launches once
-        // we've previously committed to self-keyed.
-        //
-        // Pinning the SHAPE of the path here so a refactor that moves
-        // the master file elsewhere doesn't silently break the
-        // cross-restart persistence. (The function isn't called from
-        // tests — the path uses glib::user_data_dir() — but the
-        // filename component is the relevant signal.)
+        // The master file's existence carries the self-keyed choice
+        // across launches, and both files hold the user's password:
+        // renaming either orphans it.
         assert_eq!(SELF_KEYED_MASTER_FILENAME, "nextcloud-sync.master");
         assert_eq!(SELF_KEYED_KEYRING_FILENAME, "nextcloud-sync.keyring");
-    }
-
-    #[test]
-    fn load_or_create_master_key_two_calls_in_a_row_dont_corrupt() {
-        // Edge case: if two threads / two processes hit the missing-
-        // file path concurrently, only one should write. The other
-        // should either see the file already exists and read it, OR
-        // get a clean error. Our implementation uses `create_new` for
-        // the write, so the second call to write_secret_file would
-        // EEXIST — but the outer load_or_create checks `path.exists()`
-        // first, so the realistic path is: A creates, B sees A's file
-        // and reads it. Verify by running the call twice and
-        // asserting the keys still match.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("master");
-        let a = load_or_create_master_key(&path).unwrap();
-        let b = load_or_create_master_key(&path).unwrap();
-        assert_eq!(a.as_bytes(), b.as_bytes());
     }
 }

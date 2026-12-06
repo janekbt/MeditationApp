@@ -26,18 +26,35 @@ pub fn write_ok<T, E: std::fmt::Debug + 'static>(
     result: Option<std::result::Result<T, E>>,
     failed: Failed,
 ) -> bool {
+    write_failure(tag, &result, failed).map(|text| show_toast(anchor, text)).is_none()
+}
+
+/// `write_ok` for a write with no page at hand: the notice shows in
+/// the window's view.
+pub fn write_ok_in_view<T, E: std::fmt::Debug + 'static>(
+    tag: &str,
+    result: &Option<std::result::Result<T, E>>,
+    failed: Failed,
+) -> bool {
+    write_failure(tag, result, failed).map(show_in_view).is_none()
+}
+
+/// `None` when the write landed; otherwise logs it and gives its notice.
+fn write_failure<T, E: std::fmt::Debug + 'static>(
+    tag: &str,
+    result: &Option<std::result::Result<T, E>>,
+    failed: Failed,
+) -> Option<String> {
     let err = match result {
-        Some(Ok(_)) => return true,
+        Some(Ok(_)) => return None,
         Some(Err(e)) => e,
         None => {
             meditate_core::log(tag, "failed: no database");
-            show_write_failure(anchor, None, failed);
-            return false;
+            return Some(failed_text(failed));
         }
     };
     meditate_core::log(tag, &format!("failed: {err:?}"));
-    show_write_failure(anchor, clash_text(&err), failed);
-    false
+    Some(clash_text(err).unwrap_or_else(|| failed_text(failed)))
 }
 
 /// "«X» is already taken" when the write failed on a name clash.
@@ -46,12 +63,11 @@ fn clash_text(err: &dyn std::any::Any) -> Option<String> {
     Some(gettext("«{name}» is already taken").replace("{name}", name))
 }
 
-fn show_write_failure(anchor: &impl gtk::glib::object::IsA<gtk::Widget>, text: Option<String>, failed: Failed) {
-    let text = text.unwrap_or_else(|| match failed {
+fn failed_text(failed: Failed) -> String {
+    match failed {
         Failed::Save => gettext("Save failed"),
         Failed::Delete => gettext("Delete failed"),
-    });
-    show_toast(anchor, text);
+    }
 }
 
 /// A toast on `anchor`'s page (see `post_toast`). Only the same

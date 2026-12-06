@@ -160,9 +160,7 @@ mod imp {
             crate::format::read_clock_format();
 
             // Open (or create) the SQLite database in the user data directory.
-            let db_path = glib::user_data_dir()
-                .join("meditate")
-                .join("meditate.db");
+            let db_path = crate::data_dir().join("meditate.db");
             match meditate_core::startup::open_for_app(&db_path, crate::db::resource_path, true, &crate::sync_runner::local_sounds_dir(), &crate::sync_runner::local_guided_dir()) {
                 Ok(opened) => {
                     // Activate shows these once the window exists.
@@ -252,8 +250,7 @@ mod imp {
             .label(gettext("Open Data Folder"))
             .build();
         open_folder.connect_clicked(|_| {
-            let dir = glib::user_data_dir().join("meditate");
-            let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+            let _ = std::process::Command::new("xdg-open").arg(crate::data_dir()).spawn();
         });
 
         let quit_btn = gtk::Button::builder()
@@ -432,7 +429,7 @@ mod imp {
             });
         }
 
-        fn setup_accels(&self) {
+        pub(super) fn setup_accels(&self) {
             let app = self.obj();
             app.set_accels_for_action("app.preferences", &["<Control>comma"]);
             app.set_accels_for_action("win.show-help-overlay", &["<Control>question"]);
@@ -696,6 +693,30 @@ impl MeditateApplication {
 
 #[cfg(test)]
 mod tests {
+    /// The shortcuts window names each accelerator once: through the
+    /// action it triggers, so a row can't show a key the app doesn't bind.
+    #[test]
+    fn every_shortcut_row_shows_a_bound_key() {
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let _ = gtk::gio::resources_register_include!("compiled.gresource");
+            let app = super::MeditateApplication::new();
+            app.imp().setup_accels();
+            let ui = gtk::Builder::from_resource("/io/github/janekbt/Meditate/ui/shortcuts.ui");
+            let rows: Vec<_> = ui.objects().into_iter().filter(|o| o.type_().name() == "GtkShortcutsShortcut").collect();
+            assert_eq!(rows.len(), 5);
+            for row in rows {
+                let action: Option<String> = row.property("action-name");
+                let key: Option<String> = row.property("accelerator");
+                match action {
+                    Some(action) => assert!(!app.accels_for_action(&action).is_empty(), "{action} has no key"),
+                    None => assert!(key.is_some(), "a row with neither"),
+                }
+            }
+        });
+    }
+
     /// The status poll reads without waiting while a CSV job holds the
     /// database (#359), and reads as usual otherwise.
     #[test]
@@ -796,7 +817,7 @@ mod tests {
         let prefs = std::fs::read_to_string(root.join("src/preferences.rs")).unwrap();
         assert!(prefs.contains("gettext(\"Connection OK\")"));
         // A failure reads as the sync status names it.
-        assert!(prefs.contains("Ok(Err(reason)) => crate::window::failure_reason_text(reason),"));
+        assert!(prefs.contains(".map_err(crate::window::failure_reason_text)"));
         let status = std::fs::read_to_string(root.join("src/window/imp.rs")).unwrap();
         let ids = ["Connection OK", "Authentication failed", "Not a WebDAV folder", "Network error", "Server error"];
         for id in &ids[1..] {

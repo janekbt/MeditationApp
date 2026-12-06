@@ -260,7 +260,6 @@ fn add_edit_button(
     let pattern = pattern.clone();
     edit_btn.connect_clicked(move |btn| {
         let Some(toast_overlay) = crate::db::page_overlay(btn) else { return };
-        let rebuilder = rebuilder.clone();
         // Snapshot the pre-edit state — passed into the editor as
         // `initial`, recovered here for the Undo toast.
         let before = pattern.clone();

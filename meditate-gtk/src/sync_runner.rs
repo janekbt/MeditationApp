@@ -25,14 +25,14 @@ pub fn run_sync_attempt(
 /// files. Used by both the import flow (B.5) and the orchestrator's
 /// sync push/pull paths.
 pub fn local_sounds_dir() -> std::path::PathBuf {
-    gtk::glib::user_data_dir().join("meditate").join("sounds")
+    crate::data_dir().join("sounds")
 }
 
 /// Canonical local directory for imported guided-meditation OGG
 /// files. Used by the guided import flow and the orchestrator's
 /// sync push/pull paths.
 pub fn local_guided_dir() -> std::path::PathBuf {
-    gtk::glib::user_data_dir().join("meditate").join("guided")
+    crate::data_dir().join("guided")
 }
 
 #[cfg(test)]
@@ -74,6 +74,6 @@ mod tests {
         for text in ["URL must start with https://", "Enter a password", "Keyring read failed"] {
             assert_eq!(src.matches(&format!("gettext(\"{text}\")")).count(), 1, "{text}");
         }
-        assert_eq!(src.matches("crate::db::show_toast(&dialog, settings_error_text(e))").count(), 2);
+        assert_eq!(src.matches(".map_err(settings_error_text)").count(), 2, "Test and Save");
     }
 }
