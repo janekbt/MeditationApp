@@ -4,7 +4,7 @@
 //! Gtk.GestureDrag handles), Duration / Points spin rows, Line / Bar
 //! toggle, and Save → DB insert/update path.
 //!
-//! Drag is the only intensity input — handles snap to 5% increments
+//! Drag is the only intensity input — handles snap to 10% steps
 //! and the Points spin row resamples the curve linearly when the
 //! point count changes. Save returns the saved pattern's UUID via
 //! the caller's `on_saved` callback so the chooser can re-select.
@@ -19,23 +19,16 @@ use crate::db::{ChartKind, VibrationPattern};
 use crate::i18n::gettext;
 
 // ── Tunables ──────────────────────────────────────────────────────────────
-// Editor invariants live in `meditate_core::vibration` so the Android
-// shell's editor inherits the same caps + snapping behaviour. These
-// thin aliases keep call-site readability identical to the pre-
-// migration code.
+// The editor's rules (limits, pick, snap, resample) live in core, shared
+// with the Android editor.
 use meditate_core::vibration::{
-    max_points_for_duration_s,
-    EDITOR_DEFAULT_DURATION_S as DEFAULT_DURATION_S,
-    EDITOR_DEFAULT_POINTS as DEFAULT_POINTS,
-    EDITOR_INTENSITY_STEP as INTENSITY_STEP,
-    EDITOR_POINTS_MIN as POINTS_MIN,
+    duration_ms, editor_start, editor_start_new, nearest_point, point_x_fraction,
+    points_limits, resample_envelope, select_xlabel_indices, snap_intensity, EditorStart, Shape, XLabelLayout,
+    EDITOR_DURATION_MAX_MS, EDITOR_DURATION_MIN_MS, EDITOR_HIT_RADIUS_PX,
 };
-const DURATION_MIN_S: f64         = 0.5;
-const DURATION_MAX_S: f64         = 10.0;
 
 const HANDLE_R: f64               = 6.0;
 const HANDLE_R_SELECTED: f64      = 8.0;
-const HIT_RADIUS_PX: f64          = 28.0;
 
 const CHART_HEIGHT: i32           = 220;
 const Y_LABEL_W: f64              = 38.0;
@@ -52,64 +45,65 @@ const EDITOR_SLOT: &str           = "editor";
 /// overlap a neighbouring anchor.
 const X_LABEL_MIN_GAP: f64        = 6.0;
 
-// Resampling helper lives in `meditate_core::vibration` (the
-// Android shell's editor uses it too). Re-exported so the call
-// sites in this file stay unprefixed.
-pub(crate) use meditate_core::vibration::resample_envelope as resample;
-
 // ── State ────────────────────────────────────────────────────────────────
 
 struct Editor {
     /// `None` = create-new (Save inserts), `Some(uuid)` = edit-existing
     /// (Save updates that uuid in place).
-    edit_uuid: RefCell<Option<String>>,
-    name: RefCell<String>,
-    duration_s: Cell<f64>,
+    edit_uuid: Option<String>,
+    /// The length as stored, on the 0.1 s step.
+    duration_ms: Cell<u32>,
     intensities: RefCell<Vec<f32>>,
     selected: Cell<Option<usize>>,
     chart_kind: Cell<ChartKind>,
+    /// The x-axis texts, one per point: redone when Duration or
+    /// Points change, not on every drag motion.
+    x_labels: RefCell<Vec<String>>,
 }
 
 impl Editor {
-    fn new(initial: Option<VibrationPattern>) -> Rc<Self> {
-        let (edit_uuid, name, duration_s, intensities, chart_kind) = match initial {
+    /// The editor, the name its field starts with, and core's start
+    /// (its fields' limits; the points moved into the editor).
+    fn new(initial: Option<VibrationPattern>) -> (Rc<Self>, String, EditorStart) {
+        // A stored pattern opens as core's `editor_start` gives it.
+        let open = |p: &VibrationPattern| editor_start(p.duration_ms, &p.intensities);
+        let (edit_uuid, name, mut start, chart_kind) = match initial {
             // A bundled pattern is changed through a copy: a new
             // pattern with its shape.
-            Some(p) if p.is_bundled => (
-                None,
-                gettext("{name} copy").replace("{name}", &p.name),
-                f64::from(p.duration_ms) / 1000.0,
-                p.intensities,
-                p.chart_kind,
-            ),
-            Some(p) => (
-                Some(p.uuid.0),
-                p.name,
-                f64::from(p.duration_ms) / 1000.0,
-                p.intensities,
-                p.chart_kind,
-            ),
-            None => (
-                None,
-                String::new(),
-                DEFAULT_DURATION_S,
-                vec![0.5; DEFAULT_POINTS],
-                ChartKind::Bar,
-            ),
+            Some(p) if p.is_bundled => (None, gettext("{name} copy").replace("{name}", &p.name), open(&p), p.chart_kind),
+            Some(p) => (Some(p.uuid.0.clone()), p.name.clone(), open(&p), p.chart_kind),
+            None => (None, String::new(), editor_start_new(), ChartKind::Bar),
         };
-        Rc::new(Self {
-            edit_uuid: RefCell::new(edit_uuid),
-            name: RefCell::new(name),
-            duration_s: Cell::new(duration_s),
-            intensities: RefCell::new(intensities),
+        let editor = Rc::new(Self {
+            edit_uuid,
+            duration_ms: Cell::new(start.duration_ms),
+            intensities: RefCell::new(std::mem::take(&mut start.intensities)),
             selected: Cell::new(None),
             chart_kind: Cell::new(chart_kind),
-        })
+            x_labels: RefCell::default(),
+        });
+        editor.relabel();
+        (editor, name, start)
     }
 
     fn resample_to(&self, new_n: usize) {
-        let old = self.intensities.borrow().clone();
-        *self.intensities.borrow_mut() = resample(&old, new_n);
+        let next = resample_envelope(&self.intensities.borrow(), new_n);
+        *self.intensities.borrow_mut() = next;
+        self.relabel();
+    }
+
+    /// The seconds at each point, for the x axis.
+    fn relabel(&self) {
+        let n = self.intensities.borrow().len();
+        let d = f64::from(self.duration_ms.get()) / 1000.0;
+        *self.x_labels.borrow_mut() = (0..n).map(|i| format_seconds(d * point_x_fraction(i, n))).collect();
+    }
+
+    /// Run `f` with the pattern as it stands (its length as stored).
+    fn with_shape<R>(&self, f: impl FnOnce(Shape) -> R) -> R {
+        // A copy: no borrow is held through Save's database write.
+        let points = self.intensities.borrow().clone();
+        f(Shape { duration_ms: self.duration_ms.get(), intensities: &points, chart_kind: self.chart_kind.get() })
     }
 }
 
@@ -127,7 +121,7 @@ pub fn push_pattern_editor(
     initial: Option<VibrationPattern>,
     on_saved: impl Fn(String, bool) + 'static,
 ) {
-    let editor = Editor::new(initial);
+    let (editor, name, start) = Editor::new(initial);
 
     // ── Header ────────────────────────────────────────────────────────
     let header = adw::HeaderBar::builder()
@@ -155,14 +149,10 @@ pub fn push_pattern_editor(
         .build();
 
     // Name field — pre-populated for edit, empty for create.
-    let name_clamp = adw::Clamp::builder()
-        .maximum_size(360)
-        .tightening_threshold(300)
-        .build();
     let name_group = adw::PreferencesGroup::new();
     let name_row = adw::EntryRow::builder()
         .title(gettext("Name"))
-        .text(&*editor.name.borrow())
+        .text(&name)
         .build();
     name_group.add(&name_row);
     // Why Save is off: the name is another pattern's.
@@ -176,14 +166,9 @@ pub fn push_pattern_editor(
     let name_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     name_box.append(&name_group);
     name_box.append(&name_hint);
-    name_clamp.set_child(Some(&name_box));
-    body.append(&name_clamp);
+    body.append(&clamp(360, &name_box));
 
     // Shape group: Duration + Points.
-    let shape_clamp = adw::Clamp::builder()
-        .maximum_size(360)
-        .tightening_threshold(300)
-        .build();
     let shape_group = adw::PreferencesGroup::builder()
         .title(gettext("Shape"))
         .build();
@@ -192,11 +177,13 @@ pub fn push_pattern_editor(
         .title(gettext("Duration"))
         .subtitle(gettext("Seconds"))
         .digits(1)
+        // A typed length lands on the 0.1 s step it shows and Save keeps.
+        .snap_to_ticks(true)
         .build();
     duration_row.set_adjustment(Some(&gtk::Adjustment::new(
-        editor.duration_s.get(),
-        DURATION_MIN_S,
-        DURATION_MAX_S,
+        f64::from(start.duration_ms) / 1000.0,
+        f64::from(start.min_ms) / 1000.0,
+        f64::from(start.max_ms) / 1000.0,
         0.1,
         0.5,
         0.0,
@@ -205,29 +192,24 @@ pub fn push_pattern_editor(
     let points_row = adw::SpinRow::builder()
         .title(gettext("Points"))
         .build();
-    let initial_max_points = max_points_for_duration_s(editor.duration_s.get());
     points_row.set_adjustment(Some(&gtk::Adjustment::new(
         editor.intensities.borrow().len() as f64,
-        f64::from(POINTS_MIN),
-        f64::from(initial_max_points),
+        f64::from(start.points_min),
+        f64::from(start.points_max),
         1.0,
         1.0,
         0.0,
     )));
     // Subtitle communicates the dynamic cap. Adjustment refuses
     // values past it, but the user needs to see *why*.
-    points_row.set_subtitle(&points_subtitle(initial_max_points));
+    // The length's cap (an opened pattern may hold more points, #497).
+    points_row.set_subtitle(&points_subtitle(points_limits(start.duration_ms).1));
 
     shape_group.add(&duration_row);
     shape_group.add(&points_row);
-    shape_clamp.set_child(Some(&shape_group));
-    body.append(&shape_clamp);
+    body.append(&clamp(360, &shape_group));
 
     // Chart card with a Line/Bar toggle pill at the top-right.
-    let chart_clamp = adw::Clamp::builder()
-        .maximum_size(420)
-        .tightening_threshold(360)
-        .build();
     let chart_card = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["card"])
@@ -294,16 +276,11 @@ pub fn push_pattern_editor(
         .margin_bottom(8)
         .build();
     chart_card.append(&drawing_area);
-    chart_clamp.set_child(Some(&chart_card));
-    body.append(&chart_clamp);
+    body.append(&clamp(420, &chart_card));
 
     // No-haptic banner — only shown when the device can't actually
     // play the pattern (laptop authoring path).
     if !app.has_haptic() {
-        let banner_clamp = adw::Clamp::builder()
-            .maximum_size(360)
-            .tightening_threshold(300)
-            .build();
         let banner = gtk::Label::builder()
             .label(gettext(
                 "This device doesn't support vibration. Patterns sync to phones.",
@@ -313,8 +290,7 @@ pub fn push_pattern_editor(
             .justify(gtk::Justification::Center)
             .halign(gtk::Align::Center)
             .build();
-        banner_clamp.set_child(Some(&banner));
-        body.append(&banner_clamp);
+        body.append(&clamp(360, &banner));
     }
 
     // ── Page chrome ───────────────────────────────────────────────────
@@ -332,7 +308,7 @@ pub fn push_pattern_editor(
 
     let page = adw::NavigationPage::builder()
         .tag("vibration-pattern-editor")
-        .title(if editor.edit_uuid.borrow().is_some() {
+        .title(if editor.edit_uuid.is_some() {
             gettext("Edit pattern")
         } else {
             gettext("New pattern")
@@ -352,63 +328,46 @@ pub fn push_pattern_editor(
 
     let drag_start_intensity = Rc::new(Cell::new(0.0_f32));
 
+    // The page's widgets are held weakly from their own handlers, so a
+    // closed editor is freed; a handler only fires while they live.
+    let area = drawing_area.downgrade();
+
     let editor_for_begin = editor.clone();
-    let area_for_begin = drawing_area.clone();
+    let area_for_begin = area.clone();
     let dsi_begin = drag_start_intensity.clone();
-    let drag_for_begin = drag.clone();
-    drag.connect_drag_begin(move |_, x, y| {
+    drag.connect_drag_begin(move |drag, x, y| {
+        let Some(area_for_begin) = area_for_begin.upgrade() else { return };
         let (cx, cy, cw, ch) = chart_rect(
             f64::from(area_for_begin.width()),
             f64::from(area_for_begin.height()),
         );
         let intensities = editor_for_begin.intensities.borrow();
-        let n = intensities.len();
-        if n == 0 {
-            return;
-        }
-        // Closest control-point index by 2-D distance to the handle.
-        let denom = (n - 1).max(1) as f64;
-        let mut best_i = 0usize;
-        let mut best_dist = f64::MAX;
-        for i in 0..n {
-            let px = cx + (i as f64 / denom) * cw;
-            let py = cy + (1.0 - f64::from(intensities[i])) * ch;
-            let dist = ((px - x).powi(2) + (py - y).powi(2)).sqrt();
-            if dist < best_dist {
-                best_dist = dist;
-                best_i = i;
-            }
-        }
-        if best_dist < HIT_RADIUS_PX {
-            editor_for_begin.selected.set(Some(best_i));
-            dsi_begin.set(intensities[best_i]);
+        if let Some(i) = nearest_point(&intensities, x - cx, y - cy, cw, ch, EDITOR_HIT_RADIUS_PX) {
+            editor_for_begin.selected.set(Some(i));
+            dsi_begin.set(intensities[i]);
             area_for_begin.queue_draw();
             // Claim the touch sequence so the surrounding ScrolledWindow
             // doesn't steal the vertical drag once it crosses ITS scroll
             // threshold. Without this, dragging a handle up by ~1 step
             // hands the pointer to the scrolled view and the editor
             // never sees subsequent motion events.
-            drag_for_begin.set_state(gtk::EventSequenceState::Claimed);
+            drag.set_state(gtk::EventSequenceState::Claimed);
         }
     });
 
     let editor_for_update = editor.clone();
-    let area_for_update = drawing_area.clone();
+    let area_for_update = area.clone();
     let dsi_update = drag_start_intensity.clone();
     drag.connect_drag_update(move |_drag, _ox, oy| {
-        let Some(i) = editor_for_update.selected.get() else {
+        let (Some(i), Some(area_for_update)) = (editor_for_update.selected.get(), area_for_update.upgrade()) else {
             return;
         };
         let (_cx, _cy, _cw, ch) = chart_rect(
             f64::from(area_for_update.width()),
             f64::from(area_for_update.height()),
         );
-        // Negative oy = drag up = higher intensity. Map drag distance
-        // to an intensity delta proportional to chart height, snap to
-        // 5%, clamp to [0, 1].
-        let raw = dsi_update.get() + (-oy / ch) as f32;
-        let snapped = (raw / INTENSITY_STEP).round() * INTENSITY_STEP;
-        let clamped = snapped.clamp(0.0, 1.0);
+        // Negative oy = drag up = higher intensity, in chart heights.
+        let clamped = snap_intensity(dsi_update.get() + (-oy / ch) as f32);
         let mut intensities = editor_for_update.intensities.borrow_mut();
         if let Some(slot) = intensities.get_mut(i) {
             if (*slot - clamped).abs() > 1e-6 {
@@ -420,32 +379,56 @@ pub fn push_pattern_editor(
 
     // ── Spin row wiring ───────────────────────────────────────────────
     let editor_for_dur = editor.clone();
-    let area_for_dur = drawing_area.clone();
+    let area_for_dur = area.clone();
     let points_row_for_dur = points_row.clone();
     duration_row.connect_notify_local(Some("value"), move |row, _| {
-        let d = row.value();
-        editor_for_dur.duration_s.set(d);
+        let Some(area_for_dur) = area_for_dur.upgrade() else { return };
+        // A change: the editor's own limits again (an opened pattern's
+        // field reached its stored length); a clamp comes round again.
+        let (lo, hi) = (f64::from(EDITOR_DURATION_MIN_MS) / 1000.0, f64::from(EDITOR_DURATION_MAX_MS) / 1000.0);
+        let adj = row.adjustment();
+        adj.set_lower(lo);
+        adj.set_upper(hi);
+        if !(lo..=hi).contains(&row.value()) {
+            row.set_value(row.value().clamp(lo, hi));
+            return;
+        }
+        // The length as stored: the tenth the field shows, without a
+        // +/- step's float residue (1.4 - 0.1 = 1.2999…).
+        let d = duration_ms(row.value());
+        editor_for_dur.duration_ms.set(d);
 
-        // Update the Points cap. If the new cap is below the
-        // current point count, clamp + resample so the chart stays
-        // consistent. Otherwise just bump the upper bound.
-        let new_max = max_points_for_duration_s(d);
+        // A change: Points back within the editor's limits for the
+        // new length; a clamp resamples through the Points handler.
+        let (min, new_max) = points_limits(d);
         let adj = points_row_for_dur.adjustment();
+        adj.set_lower(f64::from(min));
         adj.set_upper(f64::from(new_max));
-        if adj.value() > f64::from(new_max) {
-            adj.set_value(f64::from(new_max));
+        let clamped = adj.value().clamp(f64::from(min), f64::from(new_max));
+        if adj.value() != clamped {
+            adj.set_value(clamped);
         }
         points_row_for_dur.set_subtitle(&points_subtitle(new_max));
+        editor_for_dur.relabel();
         area_for_dur.queue_draw();
     });
 
     let editor_for_pts = editor.clone();
-    let area_for_pts = drawing_area.clone();
+    let area_for_pts = area.clone();
     points_row.connect_notify_local(Some("value"), move |row, _| {
-        let max_for_dur = max_points_for_duration_s(editor_for_pts.duration_s.get());
-        let new_n = row.value()
-            .round()
-            .clamp(f64::from(POINTS_MIN), f64::from(max_for_dur)) as usize;
+        let Some(area_for_pts) = area_for_pts.upgrade() else { return };
+        // A change: the editor's own limits for the length (an opened
+        // pattern's field reached its stored points, #497).
+        let (min, cap) = points_limits(editor_for_pts.duration_ms.get());
+        let adj = row.adjustment();
+        adj.set_lower(f64::from(min));
+        adj.set_upper(f64::from(cap));
+        let new_n = row.value().round().clamp(f64::from(min), f64::from(cap));
+        if row.value() != new_n {
+            row.set_value(new_n); // comes round again
+            return;
+        }
+        let new_n = new_n as usize;
         editor_for_pts.resample_to(new_n);
         // Selected index may now be out of range — clear it.
         if let Some(idx) = editor_for_pts.selected.get() {
@@ -458,8 +441,9 @@ pub fn push_pattern_editor(
 
     // Line / Bar toggle.
     let editor_for_kind = editor.clone();
-    let area_for_kind = drawing_area.clone();
+    let area_for_kind = area.clone();
     chart_kind_toggle.connect_active_name_notify(move |tg| {
+        let Some(area_for_kind) = area_for_kind.upgrade() else { return };
         let kind = match tg.active_name().as_deref() {
             Some("bar") => ChartKind::Bar,
             _ => ChartKind::Line,
@@ -470,27 +454,21 @@ pub fn push_pattern_editor(
 
     // Live name validation: Save gates on core's name rule (no other
     // row holds the name, case-insensitive), the hint says why.
-    let revalidate: Rc<dyn Fn()> = {
+    let revalidate = {
         let app = app.clone();
-        let editor = editor.clone();
+        let except = editor.edit_uuid.clone().unwrap_or_default();
         let save_btn = save_btn.clone();
         let name_hint = name_hint.clone();
-        Rc::new(move || {
-            let except = editor.edit_uuid.borrow().clone().unwrap_or_default();
+        move |name: &str| {
+            let except = except.clone();
             let taken = crate::name_dialog::taken_in(&app, move |db, name| {
                 meditate_core::db::is_vibration_pattern_name_taken_from_db(db, name, &except)
             });
-            gate_name(&save_btn, &name_hint, &editor.name.borrow(), taken);
-        })
+            gate_name(&save_btn, &name_hint, name, taken);
+        }
     };
-
-    let editor_for_name = editor.clone();
-    let revalidate_for_name = revalidate.clone();
-    name_row.connect_changed(move |row| {
-        *editor_for_name.name.borrow_mut() = row.text().to_string();
-        revalidate_for_name();
-    });
-    revalidate();
+    revalidate(&name);
+    name_row.connect_changed(move |row| revalidate(&row.text()));
 
     // ── Cancel / Save / Preview wiring ────────────────────────────────
     let nav_for_cancel = nav_view.clone();
@@ -503,31 +481,16 @@ pub fn push_pattern_editor(
     let editor_for_save = editor.clone();
     let on_saved = Rc::new(on_saved);
     let on_saved_for_save = on_saved.clone();
-    let save_btn_for_toast = save_btn.clone();
     let name_hint_for_save = name_hint.clone();
-    save_btn.connect_clicked(move |_| {
-        let name = editor_for_save.name.borrow().trim().to_string();
+    let name_row = name_row.downgrade();
+    save_btn.connect_clicked(move |save_btn| {
+        let Some(name_row) = name_row.upgrade() else { return };
+        let name = name_row.text().trim().to_string();
         if name.is_empty() {
             return;
         }
-        let duration_ms = (editor_for_save.duration_s.get() * 1000.0).round() as u32;
-        let intensities = editor_for_save.intensities.borrow().clone();
-        let chart_kind = editor_for_save.chart_kind.get();
-
-        let result: Option<meditate_core::db::Result<(String, bool)>> = match editor_for_save.edit_uuid.borrow().clone() {
-            None => app_for_save
-                .with_db(|db| {
-                    db.insert_vibration_pattern(
-                        &name, duration_ms, &intensities, chart_kind, false,
-                    ).map(|uuid| (uuid, true))
-                }),
-            Some(uuid) => app_for_save
-                .with_db(|db| {
-                    db.update_vibration_pattern(
-                        &uuid, &name, duration_ms, &intensities, chart_kind,
-                    ).map(|changed| (uuid.clone(), changed))
-                }),
-        };
+        let e = &editor_for_save;
+        let result = e.with_shape(|shape| app_for_save.with_db(|db| db.save_vibration_pattern(e.edit_uuid.as_deref(), &name, shape)));
         match result {
             Some(Ok((uuid, changed))) => {
                 on_saved_for_save(uuid, changed);
@@ -536,10 +499,10 @@ pub fn push_pattern_editor(
             // Taken meanwhile (a sync): said under the field.
             Some(Err(e)) if e.is_name_taken() => {
                 meditate_core::log("pattern.save", &format!("failed: {e:?}"));
-                gate_name(&save_btn_for_toast, &name_hint_for_save, &name, |_| true);
+                gate_name(save_btn, &name_hint_for_save, &name, |_| true);
             }
             failed => {
-                crate::db::write_ok(&save_btn_for_toast, "pattern.save", failed, crate::db::Failed::Save);
+                crate::db::write_ok(save_btn, "pattern.save", failed, crate::db::Failed::Save);
             }
         }
     });
@@ -558,19 +521,9 @@ pub fn push_pattern_editor(
     let editor_for_preview = editor.clone();
     let app_for_preview = app.clone();
     crate::preview_button::preview_button_for(&preview_btn, EDITOR_SLOT, gettext("Preview"), &preview, move || {
-        let duration_ms = (editor_for_preview.duration_s.get() * 1000.0) as u32;
-        let pattern = crate::db::VibrationPattern {
-            id: 0,
-            uuid: meditate_core::db::VibrationPatternUuid::new(""),
-            name: String::new(),
-            duration_ms,
-            intensities: editor_for_preview.intensities.borrow().clone(),
-            chart_kind: editor_for_preview.chart_kind.get(),
-            is_bundled: false,
-            created_iso: String::new(),
-            updated_iso: String::new(),
-        };
-        let handle = crate::vibration::PatternPlayback::play(&app_for_preview, &pattern);
+        let (handle, duration_ms) = editor_for_preview.with_shape(|shape| {
+            (crate::vibration::PatternPlayback::play(&app_for_preview, shape), shape.duration_ms)
+        });
         crate::vibration::replace_playback(&mut preview_slot.borrow_mut(), Some(handle));
         crate::preview_button::RevertWhen::After(std::time::Duration::from_millis(u64::from(duration_ms)))
     });
@@ -579,12 +532,6 @@ pub fn push_pattern_editor(
 }
 
 // ── Drawing helpers ──────────────────────────────────────────────────────
-
-/// One X-axis label's measured layout — used by `draw_chart`'s
-/// label-thinning pass before any text is drawn. Kept at file scope
-/// so the lint about items-after-statements stays happy; it's
-/// otherwise local to `draw_chart`'s lifetime.
-struct LabelLayout { lx: f64, lw: f64, text: String }
 
 fn chart_rect(w: f64, h: f64) -> (f64, f64, f64, f64) {
     let cx = Y_LABEL_W;
@@ -615,7 +562,6 @@ fn draw_chart(
     if n == 0 {
         return;
     }
-    let denom = (n - 1).max(1) as f64;
 
     // ── Y axis labels + gridlines (0% / 50% / 100%) ──────────────────
     cr.set_font_size(10.0);
@@ -636,7 +582,7 @@ fn draw_chart(
     }
 
     // ── Geometry ──────────────────────────────────────────────────────
-    let xs: Vec<f64> = (0..n).map(|i| cx + (i as f64 / denom) * cw).collect();
+    let xs: Vec<f64> = (0..n).map(|i| cx + point_x_fraction(i, n) * cw).collect();
     let ys: Vec<f64> = intensities.iter().map(|&v| cy + (1.0 - f64::from(v)) * ch).collect();
 
     // ── Curve ─────────────────────────────────────────────────────────
@@ -708,33 +654,20 @@ fn draw_chart(
     cr.set_source_rgba(0.55, 0.55, 0.55, 1.0);
     cr.set_font_size(10.0);
     let label_y = cy + ch + X_LABEL_H - 4.0;
-    let duration_s = editor.duration_s.get();
-
-    let layouts: Vec<LabelLayout> = (0..n).map(|i| {
-        let t = duration_s * (i as f64) / denom;
-        let text = format_seconds(t);
-        let extents = cr.text_extents(&text).ok();
-        let lw = extents.map_or(0.0, |e| e.width());
-        let lx = (xs[i] - lw / 2.0).clamp(cx, cx + cw - lw);
-        LabelLayout { lx, lw, text }
+    let texts = editor.x_labels.borrow();
+    let layouts: Vec<XLabelLayout> = texts.iter().zip(&xs).map(|(text, &x)| {
+        let lw = cr.text_extents(text).map_or(0.0, |e| e.width());
+        XLabelLayout { lx: (x - lw / 2.0).clamp(cx, cx + cw - lw), lw }
     }).collect();
-
-    let draw_label = |cr: &gtk::cairo::Context, l: &LabelLayout| {
-        cr.move_to(l.lx, label_y);
-        let _ = cr.show_text(&l.text);
-    };
-
-    // Greedy "minimum gap" interior-label selection lives in core
-    // so the Android shell's editor inherits the same overlap
-    // behaviour. Map our local layouts to the portable struct, pick
-    // the indices, dispatch cairo for those.
-    let core_layouts: Vec<meditate_core::vibration::XLabelLayout> = layouts
-        .iter()
-        .map(|l| meditate_core::vibration::XLabelLayout { lx: l.lx, lw: l.lw })
-        .collect();
-    for i in meditate_core::vibration::select_xlabel_indices(&core_layouts, X_LABEL_MIN_GAP) {
-        draw_label(cr, &layouts[i]);
+    for i in select_xlabel_indices(&layouts, X_LABEL_MIN_GAP) {
+        cr.move_to(layouts[i].lx, label_y);
+        let _ = cr.show_text(&texts[i]);
     }
+}
+
+/// A clamp of `max` px around `child`, tightening 60 px below it.
+fn clamp(max: i32, child: &impl IsA<gtk::Widget>) -> adw::Clamp {
+    adw::Clamp::builder().maximum_size(max).tightening_threshold(max - 60).child(child).build()
 }
 
 fn format_seconds(secs: f64) -> String {
@@ -758,6 +691,7 @@ fn gate_name(save_btn: &gtk::Button, hint: &gtk::Label, name: &str, is_taken: im
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meditate_core::vibration::max_points_for_duration_s;
 
     /// A bundled pattern opens as a new pattern with its shape.
     #[test]
@@ -773,14 +707,122 @@ mod tests {
             created_iso: String::new(),
             updated_iso: String::new(),
         };
-        let copy = Editor::new(Some(pulse.clone()));
-        assert_eq!(*copy.edit_uuid.borrow(), None, "Save inserts");
-        assert_eq!(*copy.name.borrow(), "Pulse copy");
+        let (copy, name, _) = Editor::new(Some(pulse.clone()));
+        assert_eq!(copy.edit_uuid, None, "Save inserts");
+        assert_eq!(name, "Pulse copy");
         assert_eq!(*copy.intensities.borrow(), [0.2, 0.9, 0.2]);
-        assert!((copy.duration_s.get() - 1.5).abs() < 1e-9);
+        assert_eq!(copy.duration_ms.get(), 1500);
         assert_eq!(copy.chart_kind.get(), ChartKind::Line);
-        let own = Editor::new(Some(VibrationPattern { is_bundled: false, ..pulse }));
-        assert_eq!(own.edit_uuid.borrow().as_deref(), Some("pulse"), "your own is edited in place");
+        let (own, _, _) = Editor::new(Some(VibrationPattern { is_bundled: false, ..pulse }));
+        assert_eq!(own.edit_uuid.as_deref(), Some("pulse"), "your own is edited in place");
+    }
+
+    /// Duration shows the length Save stores: an opened pattern as
+    /// core's `editor_start` gives it (the field reaching a stored
+    /// length outside its limits), a typed one on the field's 0.1 s
+    /// step, so the field, the axis and the Points cap agree (#369).
+    #[test]
+    fn the_duration_field_shows_the_stored_length() {
+        let pattern = |ms, points: usize| VibrationPattern {
+            id: 1, uuid: "p".into(), name: "P".into(), duration_ms: ms, intensities: vec![0.5; points],
+            chart_kind: ChartKind::Bar, is_bundled: false, created_iso: String::new(), updated_iso: String::new(),
+        };
+        assert_eq!(Editor::new(Some(pattern(1550, 3))).0.duration_ms.get(), 1600);
+        crate::gtk_test::run(move || {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            push_pattern_editor(&nav, &app, Some(pattern(400, 3)), |_, _| {});
+            let page = nav.visible_page().unwrap();
+            let duration = crate::gtk_test::row_in(&page, "Duration").downcast::<adw::SpinRow>().unwrap();
+            assert!((duration.value() - 0.4).abs() < 1e-9, "Pulse's 0.4 s shows: {}", duration.value());
+            // A change brings the editor's own limits back.
+            let d_adj = duration.adjustment();
+            d_adj.set_value(d_adj.value() + d_adj.step_increment());
+            assert_eq!(d_adj.lower(), 0.5, "back to the shortest after a change");
+            d_adj.set_value(0.4);
+            assert!((duration.value() - 0.5).abs() < 1e-9);
+            // Typed and confirmed, as with Enter.
+            duration.set_text("1.45");
+            duration.update();
+            let shown = duration.value();
+            assert!(((shown * 10.0).round() - shown * 10.0).abs() < 1e-9, "on the step: {shown}");
+            assert_eq!(format!("{shown:.1}"), duration.text().replace(',', "."), "the field says what it holds");
+            let points = crate::gtk_test::row_in(&page, "Points").downcast::<adw::SpinRow>().unwrap();
+            assert_eq!(points.adjustment().upper(), f64::from(max_points_for_duration_s(shown)), "the editor took it too");
+        });
+        // A tap on - from 1.4 s lands on 1.2999…, shown as 1.3: the cap
+        // is 1.3 s's, as on the phone.
+        crate::gtk_test::run(move || {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            let uuid = app.with_db(|db| db.insert_vibration_pattern("Mine", 1400, &[0.5; 14], ChartKind::Bar, false)).unwrap().unwrap();
+            push_pattern_editor(&nav, &app, app.with_db(|db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(db, &uuid)).unwrap().unwrap(), |_, _| {});
+            let page = nav.visible_page().unwrap();
+            let duration = crate::gtk_test::row_in(&page, "Duration").downcast::<adw::SpinRow>().unwrap();
+            let adj = duration.adjustment();
+            adj.set_value(adj.value() - adj.step_increment());
+            let points = crate::gtk_test::row_in(&page, "Points").downcast::<adw::SpinRow>().unwrap();
+            assert_eq!(points.adjustment().upper(), 13.0);
+            assert_eq!(points.value(), 13.0);
+            // Save keeps what the fields show.
+            crate::gtk_test::widgets_in(&page).into_iter()
+                .find_map(|w| w.downcast::<gtk::Button>().ok().filter(|b| b.label().as_deref() == Some("Save")))
+                .expect("Save").emit_clicked();
+            let stored = app.with_db(|db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(db, &uuid)).unwrap().unwrap().unwrap();
+            assert_eq!((stored.duration_ms, stored.intensities.len()), (1300, 13));
+        });
+    }
+
+    /// A stored pattern opens with its points, the field showing them
+    /// (#497); the length's cap applies once the user changes Points.
+    #[test]
+    fn opening_a_pattern_keeps_its_points() {
+        crate::gtk_test::run(|| {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            let uuid = app.with_db(|db| db.insert_vibration_pattern("Dots", 1000, &[0.5; 24], ChartKind::Bar, false)).unwrap().unwrap();
+            let stored = |app: &MeditateApplication| app.with_db(|db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(db, &uuid)).unwrap().unwrap().unwrap();
+            let save = |page: &adw::NavigationPage| crate::gtk_test::widgets_in(page).into_iter()
+                .find_map(|w| w.downcast::<gtk::Button>().ok().filter(|b| b.label().as_deref() == Some("Save")))
+                .expect("Save").emit_clicked();
+            push_pattern_editor(&nav, &app, Some(stored(&app)), |_, _| {});
+            let page = nav.visible_page().unwrap();
+            let points = crate::gtk_test::row_in(&page, "Points").downcast::<adw::SpinRow>().unwrap();
+            assert_eq!(points.value(), 24.0, "the stored points show");
+            save(&page);
+            assert_eq!(stored(&app).intensities.len(), 24, "Save untouched keeps them");
+            push_pattern_editor(&nav, &app, Some(stored(&app)), |_, _| {});
+            let page = nav.visible_page().unwrap();
+            let points = crate::gtk_test::row_in(&page, "Points").downcast::<adw::SpinRow>().unwrap();
+            assert_eq!(points.subtitle().as_deref(), Some(points_subtitle(10).as_str()), "the length's cap, not the stored count");
+            let adj = points.adjustment();
+            adj.set_value(adj.value() - adj.step_increment());
+            assert_eq!((points.value(), adj.upper()), (10.0, 10.0), "a change: the cap for 1.0 s");
+            save(&page);
+            assert_eq!(stored(&app).intensities.len(), 10);
+            // An imported 15 s pattern: one - step on Duration brings the
+            // editor's own limits back, 10.0 s, and Save keeps it.
+            let long = app.with_db(|db| db.insert_vibration_pattern("Long", 15_000, &[0.5; 5], ChartKind::Bar, false)).unwrap().unwrap();
+            let long_pattern = app.with_db(|db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(db, &long)).unwrap().unwrap().unwrap();
+            push_pattern_editor(&nav, &app, Some(long_pattern), |_, _| {});
+            let page = nav.visible_page().unwrap();
+            let duration = crate::gtk_test::row_in(&page, "Duration").downcast::<adw::SpinRow>().unwrap();
+            assert_eq!(duration.value(), 15.0, "the stored 15 s shows");
+            let adj = duration.adjustment();
+            adj.set_value(adj.value() - adj.step_increment());
+            assert_eq!((duration.value(), adj.upper()), (10.0, 10.0));
+            let points = crate::gtk_test::row_in(&page, "Points").downcast::<adw::SpinRow>().unwrap();
+            assert_eq!(points.subtitle().as_deref(), Some(points_subtitle(24).as_str()), "the cap for 10 s");
+            save(&page);
+            let saved = app.with_db(|db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(db, &long)).unwrap().unwrap().unwrap();
+            assert_eq!(saved.duration_ms, 10_000);
+        });
+    }
+
+    /// Leaving the editor frees it and every widget in it.
+    #[test]
+    fn a_closed_pattern_editor_is_freed() {
+        crate::gtk_test::run(|| {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            crate::gtk_test::assert_freed_when_popped(&nav, || push_pattern_editor(&nav, &app, None, |_, _| {}));
+        });
     }
 
     #[test]
@@ -823,14 +865,14 @@ mod tests {
     fn max_points_never_drops_below_min() {
         // Floor of 0.5 × 10 = 5, which is above POINTS_MIN=3 — but
         // the math could underflow on shorter durations. Guard.
-        assert!(max_points_for_duration_s(0.5) >= POINTS_MIN);
-        assert!(max_points_for_duration_s(0.0) >= POINTS_MIN);
+        assert!(max_points_for_duration_s(0.5) >= meditate_core::vibration::EDITOR_POINTS_MIN);
+        assert!(max_points_for_duration_s(0.0) >= meditate_core::vibration::EDITOR_POINTS_MIN);
     }
 
     #[test]
     fn resample_passes_through_when_n_unchanged() {
         let v = vec![0.0, 0.5, 1.0, 0.5, 0.0];
-        assert_eq!(resample(&v, 5), v);
+        assert_eq!(resample_envelope(&v, 5), v);
     }
 
     #[test]
@@ -838,7 +880,7 @@ mod tests {
         // Linear interpolation must preserve the first and last
         // sample exactly, regardless of the new N.
         let v = vec![0.0, 1.0];
-        let up = resample(&v, 7);
+        let up = resample_envelope(&v, 7);
         assert_eq!(up.len(), 7);
         assert!((up[0] - 0.0).abs() < 1e-6);
         assert!((up[6] - 1.0).abs() < 1e-6);
@@ -851,7 +893,7 @@ mod tests {
         // Source has 5 samples 0, 0.25, 0.5, 0.75, 1.0; downsample to 3.
         // Grid points land at indices 0, 2, 4 in the original.
         let v = vec![0.0, 0.25, 0.5, 0.75, 1.0];
-        let down = resample(&v, 3);
+        let down = resample_envelope(&v, 3);
         assert_eq!(down.len(), 3);
         for (got, want) in down.iter().zip([0.0, 0.5, 1.0].iter()) {
             assert!((got - want).abs() < 1e-6, "got {got}, want {want}");
@@ -862,7 +904,7 @@ mod tests {
     fn resample_handles_single_sample_input() {
         // Pathological input — fill out to N with the same value.
         let v = vec![0.7];
-        let up = resample(&v, 4);
+        let up = resample_envelope(&v, 4);
         assert_eq!(up, vec![0.7, 0.7, 0.7, 0.7]);
     }
 
@@ -870,13 +912,13 @@ mod tests {
     fn resample_handles_empty_input() {
         // Pathological — return a default-filled vec, never panic.
         let v: Vec<f32> = vec![];
-        let up = resample(&v, 3);
+        let up = resample_envelope(&v, 3);
         assert_eq!(up, vec![0.5, 0.5, 0.5]);
     }
 
     #[test]
     fn resample_to_zero_returns_empty() {
         let v = vec![0.0, 1.0];
-        assert!(resample(&v, 0).is_empty());
+        assert!(resample_envelope(&v, 0).is_empty());
     }
 }

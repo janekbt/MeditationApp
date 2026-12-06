@@ -33,6 +33,12 @@ pub struct VibrationPattern {
     pub updated_iso: String,
 }
 
+impl VibrationPattern {
+    pub fn shape(&self) -> crate::vibration::Shape<'_> {
+        crate::vibration::Shape { duration_ms: self.duration_ms, intensities: &self.intensities, chart_kind: self.chart_kind }
+    }
+}
+
 
 const COLUMNS: &str =
     "id, uuid, name, duration_ms, intensities_json, chart_kind, is_bundled, created_iso, updated_iso";
@@ -201,6 +207,23 @@ impl Database {
             p.intensities = intensities.to_vec();
             p.chart_kind = chart_kind;
         })
+    }
+
+    /// The editors' Save: a new pattern when `edit_uuid` is `None`,
+    /// else `update_vibration_pattern` on it. Returns the uuid and
+    /// whether anything was written.
+    pub fn save_vibration_pattern(
+        &self,
+        edit_uuid: Option<&str>,
+        name: &str,
+        crate::vibration::Shape { duration_ms, intensities, chart_kind }: crate::vibration::Shape,
+    ) -> Result<(String, bool)> {
+        match edit_uuid {
+            None => self.insert_vibration_pattern(name, duration_ms, intensities, chart_kind, false).map(|uuid| (uuid, true)),
+            Some(uuid) => self
+                .update_vibration_pattern(uuid, name, duration_ms, intensities, chart_kind)
+                .map(|changed| (uuid.to_string(), changed)),
+        }
     }
 
     /// Apply `edit` to the stored pattern and write it, unless that
@@ -432,6 +455,33 @@ mod tests {
     fn find_vibration_pattern_by_uuid_returns_none_for_unknown_uuid() {
         let db = Database::open_in_memory().unwrap();
         assert!(find_vibration_pattern_by_uuid_from_db(&db, "nope").unwrap().is_none());
+    }
+
+    #[test]
+    fn save_inserts_a_new_pattern_and_edits_an_old_one() {
+        use crate::vibration::Shape;
+        let db = Database::open_in_memory().unwrap();
+        let (uuid, changed) = db.save_vibration_pattern(None, "Wave", Shape { duration_ms: 2000, intensities: &[0.0, 1.0, 0.0], chart_kind: ChartKind::Line }).unwrap();
+        assert!(changed, "a new pattern is a change");
+        let row = find_vibration_pattern_by_uuid_from_db(&db, &uuid).unwrap().expect("stored");
+        assert_eq!((row.name.as_str(), row.duration_ms), ("Wave", 2000));
+        assert_eq!(
+            db.save_vibration_pattern(Some(&uuid), "Wave", Shape { duration_ms: 2000, intensities: &[0.0, 1.0, 0.0], chart_kind: ChartKind::Line }).unwrap(),
+            (uuid.clone(), false),
+            "unchanged: nothing written",
+        );
+        assert_eq!(
+            db.save_vibration_pattern(Some(&uuid), "Wave", Shape { duration_ms: 1500, intensities: &[0.0, 1.0, 0.0], chart_kind: ChartKind::Bar }).unwrap(),
+            (uuid.clone(), true),
+        );
+        let row = find_vibration_pattern_by_uuid_from_db(&db, &uuid).unwrap().unwrap();
+        assert_eq!((row.duration_ms, row.chart_kind), (1500, ChartKind::Bar));
+        assert_eq!(
+            db.save_vibration_pattern(Some("gone"), "Gone", Shape { duration_ms: 1000, intensities: &[0.5], chart_kind: ChartKind::Bar }).unwrap(),
+            ("gone".to_string(), false),
+            "deleted meanwhile: nothing written",
+        );
+        assert!(find_vibration_pattern_by_uuid_from_db(&db, "gone").unwrap().is_none());
     }
 
     #[test]

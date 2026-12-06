@@ -421,7 +421,7 @@ fn dispatch_effects(effects: &[meditate_core::session::Effect]) {
                     let generation = SIGNAL_GEN.get();
                     slint::Timer::single_shot(Duration::from_millis(wait as u64), move || {
                         if SIGNAL_GEN.get() == generation {
-                            vibrate_pattern(app, &p);
+                            vibrate_pattern(app, p.shape());
                         }
                     });
                 }
@@ -3640,7 +3640,6 @@ fn build_ui(startup: Startup) -> MainWindow {
     ui.set_prep_max_secs(meditate_core::format::PREP_SECS_MAX as i32);
     ui.set_lead_in_min_hundredths((meditate_core::lead_in::MIN_MS / 10) as i32);
     ui.set_lead_in_max_hundredths((meditate_core::lead_in::MAX_MS / 10) as i32);
-    ui.set_ve_points_min(meditate_core::vibration::EDITOR_POINTS_MIN as i32);
     edit_bb_phases(&ui, |_, _| {});
     ui.set_goal_max_mins(meditate_core::goal::DAILY_GOAL_MAX as i32);
 
@@ -5511,13 +5510,22 @@ fn build_ui(startup: Startup) -> MainWindow {
         let next = meditate_core::vibration::resample_envelope(&old, n.max(1) as usize);
         model.set_vec(if round { ve_maybe_binarize(ui, next) } else { next });
     }
-    // Points down to the cap, resampled (Slint hears no echo of the write).
-    fn ve_clamp_points(ui: &MainWindow, model: &slint::VecModel<f32>, round: bool) {
-        let max = ui.get_ve_points_max();
-        if ui.get_ve_points() > max {
-            ui.set_ve_points(max);
-            ve_resample(ui, model, max, round);
+    // A change of Duration or Points: the editor's own Points limits
+    // for the length (an opened pattern's field reached its stored
+    // points, #497), Points clamped into them and resampled (Slint hears
+    // no echo of the write). True when it clamped.
+    fn ve_points_limits(ui: &MainWindow, model: &slint::VecModel<f32>, round: bool) -> bool {
+        let tenths = ui.get_ve_duration_tenths().max(0) as u32;
+        let (min, max) = meditate_core::vibration::points_limits(tenths * 100);
+        ui.set_ve_points_min(min as i32);
+        ui.set_ve_points_max(max as i32);
+        let clamped = ui.get_ve_points().clamp(min as i32, max as i32);
+        if clamped == ui.get_ve_points() {
+            return false;
         }
+        ui.set_ve_points(clamped);
+        ve_resample(ui, model, clamped, round);
+        true
     }
     fn ve_device_binary() -> bool {
         android_app()
@@ -5596,10 +5604,9 @@ fn build_ui(startup: Startup) -> MainWindow {
         }
         let iw = ve_inner(size).0;
         let dur_s = f64::from(ui.get_ve_duration_tenths().max(0)) / 10.0;
-        let denom = (n.max(2) - 1) as f64;
         let texts: Vec<String> = (0..n)
             .map(|i| {
-                let secs = format!("{:.1}", dur_s * i as f64 / denom);
+                let secs = format!("{:.1}", dur_s * meditate_core::vibration::point_x_fraction(i, n));
                 ui.global::<Tr>().invoke_secs(secs.into()).to_string()
             })
             .collect();
@@ -5647,27 +5654,16 @@ fn build_ui(startup: Startup) -> MainWindow {
         ui.on_pattern_create_tap(move || {
             let Some(ui) = weak.upgrade() else { return; };
             ve_edit_uuid.borrow_mut().take();
-            let pts = meditate_core::vibration::EDITOR_DEFAULT_POINTS;
             ui.set_ve_title(ui.global::<Tr>().invoke_ve_new_pattern());
             ui.set_ve_name("".into());
             ve_recompute_save(&ui, ""); // empty → disabled
-            ui.set_ve_points_max(
-                meditate_core::vibration::max_points_for_duration_s(
-                    meditate_core::vibration::EDITOR_DEFAULT_DURATION_S
-                ) as i32,
-            );
-            ui.set_ve_duration_tenths(
-                (meditate_core::vibration::EDITOR_DEFAULT_DURATION_S
-                    * 10.0) as i32,
-            );
+            let start = meditate_core::vibration::editor_start_new();
+            ve_open(&ui, &start);
             let binary = ve_device_binary();
             ui.set_ve_binary(binary);
-            ui.set_ve_points(pts as i32);
             // Bar-only when the device can't grade amplitude.
             ui.set_ve_chart_kind(ve_kind_index(if binary { meditate_core::db::ChartKind::Bar } else { meditate_core::db::ChartKind::Line }));
-            let seed =
-                meditate_core::vibration::resample_envelope(&[], pts);
-            ve_model.set_vec(ve_maybe_binarize(&ui, seed));
+            ve_model.set_vec(ve_maybe_binarize(&ui, start.intensities));
             ve_rebuild(&ui, &ve_model, ve_plot_size.get());
             open_page(&ui, Page::VibrationEditor);
         });
@@ -5721,21 +5717,14 @@ fn build_ui(startup: Startup) -> MainWindow {
             let Some(ui) = weak.upgrade() else { return; };
             let found = db_read(&ui, "vibration.edit", |db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(db, uuid.as_str()));
             let Some(p) = found.flatten() else { return; };
-            // The length shown and saved, in tenths as Duration takes it.
-            let tenths = p.duration_ms / 100;
-            ui.set_ve_points_max(
-                meditate_core::vibration::max_points_for_duration_s(f64::from(tenths) / 10.0) as i32,
-            );
+            let start = meditate_core::vibration::editor_start(p.duration_ms, &p.intensities);
+            ve_open(&ui, &start);
             let binary = ve_device_binary();
             ui.set_ve_binary(binary);
-            ui.set_ve_duration_tenths(tenths as i32);
-            ui.set_ve_points(p.intensities.len() as i32);
             // Stored points and kind load unrounded (#139): only a
             // point the user drags rounds on a binary phone.
             ui.set_ve_chart_kind(ve_kind_index(p.chart_kind));
-            ve_model.set_vec(p.intensities.clone());
-            // More points than its length allows (a sync, an import).
-            ve_clamp_points(&ui, &ve_model, false);
+            ve_model.set_vec(start.intensities);
             ve_rebuild(&ui, &ve_model, ve_plot_size.get());
             let except = if p.is_bundled {
                 // Bundled is immutable in core — open a copy
@@ -5788,13 +5777,15 @@ fn build_ui(startup: Startup) -> MainWindow {
         let ve_plot_size = ve_plot_size.clone();
         ui.on_ve_duration_changed(move |tenths| {
             if let Some(ui) = weak.upgrade() {
-                let secs = f64::from(tenths) / 10.0;
-                let max =
-                    meditate_core::vibration::max_points_for_duration_s(
-                        secs,
-                    ) as i32;
-                ui.set_ve_points_max(max);
-                ve_clamp_points(&ui, &ve_model, true);
+                // A change: Duration's own limits again (an opened
+                // pattern's field reached its stored length).
+                ui.set_ve_duration_min((meditate_core::vibration::EDITOR_DURATION_MIN_MS / 100) as i32);
+                ui.set_ve_duration_max((meditate_core::vibration::EDITOR_DURATION_MAX_MS / 100) as i32);
+                let clamped = tenths.clamp(ui.get_ve_duration_min(), ui.get_ve_duration_max());
+                if clamped != tenths {
+                    ui.set_ve_duration_tenths(clamped);
+                }
+                ve_points_limits(&ui, &ve_model, true);
                 ve_rebuild(&ui, &ve_model, ve_plot_size.get());
             }
         });
@@ -5807,7 +5798,9 @@ fn build_ui(startup: Startup) -> MainWindow {
         let ve_plot_size = ve_plot_size.clone();
         ui.on_ve_points_changed(move |n| {
             if let Some(ui) = weak.upgrade() {
-                ve_resample(&ui, &ve_model, n, true);
+                if !ve_points_limits(&ui, &ve_model, true) {
+                    ve_resample(&ui, &ve_model, n, true);
+                }
                 ve_rebuild(&ui, &ve_model, ve_plot_size.get());
             }
         });
@@ -5895,15 +5888,12 @@ fn build_ui(startup: Startup) -> MainWindow {
         let ve_edit_uuid = ve_edit_uuid.clone();
         ui.on_vibration_editor_save(move || {
             if let Some(ui) = weak.upgrade() {
-                let p = ve_transient_pattern(&ui);
-                if p.name.is_empty() {
+                let name = ui.get_ve_name().trim().to_string();
+                if name.is_empty() {
                     return; // gate should already prevent this
                 }
                 let edit = ve_edit_uuid.borrow().clone();
-                let saved = lock_db().map(|db| match &edit {
-                    Some(uuid) => db.update_vibration_pattern(uuid, &p.name, p.duration_ms, &p.intensities, p.chart_kind).map(|_| uuid.clone()),
-                    None => db.insert_vibration_pattern(&p.name, p.duration_ms, &p.intensities, p.chart_kind, false),
-                });
+                let saved = ve_with_shape(&ui, |shape| lock_db().map(|db| db.save_vibration_pattern(edit.as_deref(), &name, shape)));
                 match saved {
                     Some(Ok(_)) => {
                         stop_preview(&ui, PreviewKind::Editor, None);
@@ -5916,7 +5906,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     // field; any other failure is reported. Kept open
                     // for a retry.
                     Some(Err(e)) if e.is_name_taken() => {
-                        let mut field = meditate_core::naming::NameField::new(&p.name, |_| false);
+                        let mut field = meditate_core::naming::NameField::new(&name, |_| false);
                         field.confirm("vibration.editor", Some(Err(e)));
                         ve_show_name(&ui, &field);
                     }
@@ -7815,8 +7805,8 @@ impl PreviewKind {
             Self::Volume(_, volume) => sound(volume),
             Self::Pattern => lock_db()
                 .and_then(|db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(&db, id).ok().flatten())
-                .map_or(0, |p| vibrate_pattern(app, &p).into()),
-            Self::Editor => vibrate_pattern(app, &ve_transient_pattern(ui)).into(),
+                .map_or(0, |p| vibrate_pattern(app, p.shape()).into()),
+            Self::Editor => ve_with_shape(ui, |shape| vibrate_pattern(app, shape)).into(),
         }
     }
 
@@ -7884,15 +7874,28 @@ fn stop_preview(ui: &MainWindow, kind: PreviewKind, only: Option<&str>) {
     }
 }
 
-/// Buzz `p` from its start, cutting off any buzz before it; its length
-/// in ms, 0 when it has nothing to buzz.
-fn vibrate_pattern(app: &slint::android::AndroidApp, p: &meditate_core::db::VibrationPattern) -> u32 {
+/// Buzz a pattern's shape from its start, cutting off any buzz before
+/// it; its length in ms, 0 when it has nothing to buzz.
+fn vibrate_pattern(app: &slint::android::AndroidApp, shape: meditate_core::vibration::Shape) -> u32 {
     haptics::cancel(app);
     // Nothing to buzz (no points), or the phone didn't (no vibrator).
-    if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(p)) {
+    if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(shape)) {
         return 0;
     }
-    p.duration_ms
+    shape.duration_ms
+}
+
+/// The vibration editor's Duration and Points as core opens a pattern:
+/// the length in tenths as Duration takes it, both fields reaching the
+/// stored length and points.
+fn ve_open(ui: &MainWindow, start: &meditate_core::vibration::EditorStart) {
+    let tenths = start.duration_ms / 100;
+    ui.set_ve_duration_min((start.min_ms / 100) as i32);
+    ui.set_ve_duration_max((start.max_ms / 100) as i32);
+    ui.set_ve_points_min(start.points_min as i32);
+    ui.set_ve_points_max(start.points_max as i32);
+    ui.set_ve_duration_tenths(tenths as i32);
+    ui.set_ve_points(start.intensities.len() as i32);
 }
 
 /// The vibration editor's chip index (0 Bar, 1 Line, GTK's order) to
@@ -7907,20 +7910,13 @@ fn ve_kind(ui: &MainWindow) -> meditate_core::db::ChartKind {
     if ui.get_ve_chart_kind() == 0 { meditate_core::db::ChartKind::Bar } else { meditate_core::db::ChartKind::Line }
 }
 
-/// The vibration editor's pattern as it stands, for Preview and Save.
-fn ve_transient_pattern(ui: &MainWindow) -> meditate_core::db::VibrationPattern {
+/// Run `f` with the vibration editor's pattern as it stands, for
+/// Preview and Save.
+fn ve_with_shape<R>(ui: &MainWindow, f: impl FnOnce(meditate_core::vibration::Shape) -> R) -> R {
     use slint::Model;
-    meditate_core::db::VibrationPattern {
-        id: 0,
-        uuid: meditate_core::db::VibrationPatternUuid::new(""),
-        name: ui.get_ve_name().trim().to_string(),
-        duration_ms: (ui.get_ve_duration_tenths().max(0) as u32) * 100,
-        intensities: ui.get_ve_intensities().iter().collect(),
-        chart_kind: ve_kind(ui),
-        is_bundled: false,
-        created_iso: String::new(),
-        updated_iso: String::new(),
-    }
+    let points: Vec<f32> = ui.get_ve_intensities().iter().collect();
+    let duration_ms = ui.get_ve_duration_tenths().max(0) as u32 * 100;
+    f(meditate_core::vibration::Shape { duration_ms, intensities: &points, chart_kind: ve_kind(ui) })
 }
 
 /// Stop the Manage Files preview, if one plays; its row shows Play.

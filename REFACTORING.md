@@ -10,7 +10,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
-| [ ] | P14. GTK structure (parts 1 and 2, the Timer page and the choosers, done in gtk-timer-page and gtk-choosers-free 2026-12-06; parts 3-5 left) | #337, #338, #359, #369, #376, #377, #379, #287, #333, #302 | MM, II; bugs #307, #382 |
+| [ ] | P14. GTK structure (parts 1 to 3, the Timer page, the choosers and vibration, done in gtk-timer-page, gtk-choosers-free and vibration-one-rulebook 2026-12-06; parts 4-5 left) | #337, #338, #359, #376, #379, #333, #302 | MM, II; bugs #307, #382 |
 | [ ] | P15. Core speed and smaller ones | #219, #221, #223, #227, #229, #232, #238, #239, #299, #303, #487, #494, #495, #501, #502, #503, #504, #289 (three kept items, from P6) | bugs #498, #499, #308, the daily goal cap |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
@@ -38,6 +38,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - android-previews-editor (2026-12-05): phone, pattern chooser: preview a long pattern, tap it again: the buzz stops; preview another: only the second buzzes. Open the editor on top and tap its Preview while a chooser row buzzes: only the editor's buzzes, and after Back the chooser row shows Play. In the editor, Preview, then Save: the buzz stops.
 - android-previews-editor (2026-12-05): phone, a session with a vibration cue and the lead-in on: the buzz comes with the sound, and Stop before it drops the buzz.
 - android-tick-loop (2026-12-06): FP5, a Log card with a note of five lines: two lines show, the second ends in "…", not a box.
+- vibration-one-rulebook (2026-12-06): Librem 5, pattern editor: drag a point up and down (it follows the finger, lands on 10 % steps), Preview, Save; play a long pattern (Ripple or a 10 s one) from the chooser: it buzzes through without a jump; a bell with a vibration during a session: the buzz starts with the bell's sound; then Stop: the buzz stops.
+- vibration-one-rulebook (2026-12-06): phone, pattern editor: Duration stops at 0.5 s and 10 s; Preview and Save as before; a copy of Pulse keeps 0.4 s; a pattern with more points than its length allows opens with them and Save keeps them (#497).
 - android-tick-loop (2026-12-06): phone, home-screen widget: pick a guided file, a bell sound and a CSV, export a backup, tap a widget preset with the app open and with it swiped away: each lands as before. A widget preset deleted on the laptop and synced: "This preset no longer exists", a dialog that was open stays.
 - android-tick-loop (2026-12-06): phone, a session running: the notification's minutes, Pause/Resume and the Add button's seconds in overtime follow the session as before.
 - gtk-choosers-free (2026-12-06): Librem 5, preview a 10 s vibration pattern in the pattern chooser and delete it: the vibration stops at once.
@@ -193,11 +195,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
 
-#### #287 Vibration editor math in core and again in GTK
-- Related: #369 (duration limits, the throwaway pattern row, one save helper).
-- Where: `vibration.rs:339-415` (`EDITOR_HIT_RADIUS_PX`, `nearest_point`, `snap_intensity`) is used only by Android; gtk `vibration_editor.rs:38, 350-363, 391` keeps its own radius, hit test and snap. Two snaps to the 10 % grid: `quantise_amplitude` (78, with a `+1e-6` bias) and `snap_intensity` (390, without), which can differ at a half step; the lerp exists twice (`sample_line_at` 196, `resample_envelope` 271-279, which also repeats `point_x_fraction` 343). `chunk_start_offset_ms` (184) recomputes the stride `split_into_chunks` (159) uses; its only caller (gtk `vibration.rs:221`) calls both.
-- Fix: GTK uses the core helpers; one snap; one `lerp_at`; `split_into_chunks` returns `(offset_ms, chunk)` pairs.
-
 #### #289 Smaller ones
 - Done in one-bell-address (2026-11-13) except three, kept on purpose there (a reason each); moved to P15 when P6 closed (2026-11-27):
   - `ModeSetupVisibility` (`preset_config.rs`) has eight fields from three booleans; each names one Setup row's decision, three booleans would move the row rules into both apps.
@@ -291,22 +288,11 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Files: `vibrations.rs`, `vibration_editor.rs`, `vibration.rs`, `guided.rs`, `labels.rs`, `keychain.rs`, `local_folder.rs`, `announcement.rs`, `config.rs`, `data_io.rs`, `format.rs`, `i18n.rs`, `main.rs`, `mpris.rs`, `recovery_dialog.rs`, `sound.rs`, `sync_runner.rs`, `time.rs`, `data/ui/shortcuts.ui`. Paths are under `meditate-gtk/src/` unless named. Ordered by gain.
 
-#### #369 Vibration editor rules and the throwaway pattern row (both apps)
-- Android's #420 is done (android-previews-editor, 2026-12-05): one throwaway row there, `ve_transient_pattern`, for Preview and Save.
-- Where: pick, snap and point spacing are #287. On top: the 0.5-10 s limits (`vibration_editor.rs:33-34`) are written again in Android (`main.slint`, 5..100 tenths); Save rounds the duration (`.round()`, 499), Preview truncates (`as u32`, 581), Android multiplies tenths; both editors build a `VibrationPattern` with blank id, uuid, name and times only to call `build_master_envelope` (`vibration_editor.rs:531-570`, `vibration.rs:170-182`, android `ve_transient_pattern`), and both write the same insert-or-update branch (`vibration_editor.rs:492-511`, android `on_vibration_editor_save`). The aliases `EDITOR_* as …` and `resample_envelope as resample` exist for readability of pre-migration code (26-31, 56).
-- Fix: `EDITOR_DURATION_MIN_MS`/`MAX_MS` and one `duration_ms(seconds)` in core; `build_master_envelope(duration_ms, &[f32], ChartKind)` and `PatternPlayback::play` taking the same; a core `save_vibration_pattern(db, edit_uuid, ..) -> uuid`. Related: #287.
-
 #### #376 keychain.rs
 - `store`, `read` and `delete` repeat "open the chosen backend, mark it, on `WeakKey` log and retry on the file backend" (105-156): one `async fn with_backend(may_fall_back, op)`, and a `BackendChoice` enum for the three `u8` constants; the store-only fallback rule is then a signature instead of a source-grep test (413-425).
 - Every call opens a new backend (a D-Bus connection and Secret Service session, or a re-read of the master key and the keyring file), and `read_password` runs on every sync attempt (`sync_runner.rs:14`): cache the opened backend. `preferences.rs:294, 412` call this blocking API on the main thread.
 - `KeychainError` is a one-variant enum; stale docs (271 `with_keyring`, 404 `bin/keychain_smoke`); the test at 593-608 has the same body as 532-542.
 - Related: #387 (the fallback itself).
-
-#### #377 vibration.rs
-- The feedbackd `Vibrate` call (bus name, path, interface, flags) is written three times (94-105, 203-214, 253-264), and `build_vibrate_args` builds `a(du)` by hand where `(APP_ID, segments.to_vec()).to_variant()` does it: one `vibrate(conn, &[(f64, u32)])`.
-- `probe_haptic` is a `call_sync` with a 500 ms timeout on the startup path (`application.rs:226`), though `has_haptic()` is first read when the editor opens: `call_future` in `spawn_local`.
-- The early-return handles keep `cancel_on_drop: true` (176, 180), so dropping one on the laptop still calls D-Bus, against the doc; `cancel_on_drop: false`.
-- `probe_haptic`'s doc sits on `mod tests` (14-31); a history note (108-113); `chunks.iter()` + `clone()` copies each chunk (190-191).
 
 #### #379 Smaller ones
 - `config.rs:6-7`: dead `PKGDATADIR` under `#[allow(dead_code)]` (#393), with plumbing in `build.rs:49-50` and `src/meson.build:14`: delete all three.
@@ -317,7 +303,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - `main.rs:59-75`: the two `setup_gettext` failure branches format and log the same way.
 - `time.rs:22-28`: a hand-written `YYYY-MM-DD` parser where chrono is a dependency.
 - `shortcuts.ui:25-43` repeats the accelerators of `application.rs:434-439`; `GtkShortcutsShortcut` with `action-name` shows the bound one.
-- `vibration_editor.rs`: `edit_uuid` is never changed after construction (no `RefCell`); `name` mirrors `name_row.text()` on every change; the name, shape and banner clamps built three times; `draw_chart` allocates and formats every label on each drag motion (659-660, 725-747); the module doc says "snap to 5%", the step is 10 %.
 - `guided.rs`: `DuplicateGuidedFile(name)` taken apart and rebuilt for `write_ok` (1176-1191); `insert_err` mutated inside a closure (327-347); the playbin wrapped in a new Pipeline (1338-1345); stale docs (24-27, `_watch`).
 - `vibrations.rs`: stale module doc ("lands in the next phasing step", 9-13); `rebuilder` cloned twice (363, 369); rename reads the row for Undo and core reads it again (575-579).
 - `local_folder.rs:73-82` `save` drops the error without logging it; `write_ok` logs and toasts.

@@ -15,9 +15,9 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 
 | Done | Batch | Items | Why this place |
 |:---:|---|---|---|
-| [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #497 | what the user typed or saved goes missing |
+| [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #557, #558 (done: #497 in vibration-one-rulebook) | what the user typed or saved goes missing |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
-| [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365 | the user thinks it worked |
+| [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365, #556 | the user thinks it worked |
 | [x] | FF. Failures nobody sees: Android | #409, #551, #552 (done in android-tick-loop) | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
@@ -55,6 +55,11 @@ Answer these once; each batch waits only for its own.
 
 Data the user typed or saved goes missing, moves, or exists twice.
 
+### #557 A pattern edit saved after a sync deleted the pattern is lost without a word
+- Where: core `save_vibration_pattern` (`db/vibration_patterns.rs`): an unknown uuid writes nothing and returns "no change"; both editors close the page.
+- Scenario: the pattern is open in the laptop's editor, the phone deletes it, a sync runs; Save on the laptop closes the page, the edit is gone, nothing is said.
+- Fix: a typed "gone" outcome from core and a message in both apps (or save it as a new pattern: the maintainer decides). From the reviews of vibration-one-rulebook (2026-12-06).
+
 ### #488 Editing a Log entry on Android can move its start to now
 - The edit page seeds date and time with `Local.timestamp_opt(..).single().unwrap_or_else(Local::now)` (`android ui.rs:8718-8721`); for a start in the hour that repeats when clocks go back, `single()` is None, the fields show now, and Save rebuilds the start from the fields (8818-8830), so changing only the note moves the session to today and syncs it. GTK seeds with `glib::DateTime::from_unix_local`. Fix: keep the stored start unless date or time was changed; seed with `earliest()`.
 
@@ -66,11 +71,7 @@ Data the user typed or saved goes missing, moves, or exists twice.
 - Scenario: the Secret Service starts slowly after login and the user saves sync settings in that moment: the app password is stored in a file that anyone with the user's files can decrypt, from then on, with no notice. Against the "never a password in a plain file" rule.
 - Fix (maintainer decision): drop the fallback and tell the user the keyring isn't reachable (retry later), or at least ask before using it and move back to the keyring once it opens.
 
-### #497 Opening a pattern on Android cuts its points to the length's limit
-- Where: android `ui.rs` `on_pattern_edit` (about 7378-7386) sets `ve-points-max` from `max_points_for_duration_s` (one point per 100 ms, `vibration.rs:249`) before `ve-points`; the points control clamps a stored count above it and `on_ve_points_changed` resamples. Linux keeps the stored points (`vibration_editor.rs:188`).
-- Scenario (seen 2026-11-10, device test of one-path-per-table): "Tiny-Dots", 19 points at 0.5 s (3.0 s with 19 points since May; on 2026-10-08 the phone saved 0.5 s, the Duration field's minimum in tenths, keeping the 19 points, likely a typed value below 5 during a device test; a typed length then didn't cut the points, it does now), opened on the phone and saved unchanged: stored with 5 points, synced to every device.
-- Fix (maintainer, 2026-11-10: like Linux, own change): opening keeps the stored points; the limit applies only when the user changes the length or the points.
-
+### #558 Plausible: the crash snapshot can come back after Save, and the session is recovered twice
 - Plausible, narrow window (sweep, slice 8): after Save commits (which deletes the snapshot), the 60 s heartbeat (gtk `timer/imp.rs:2912`) or closing the window (`save_snapshot_now`) can write the snapshot again before the continuation runs `reset_mode` and cancels the heartbeat; the next start then recovers the same session a second time. Fix: cancel the heartbeat and skip snapshot writes while `saving` is set.
 
 ## K3. Presets and multi-step writes all or nothing
@@ -80,6 +81,11 @@ Done 2026-11-10 (change writes-all-or-nothing). Moved on: the session-start half
 ## EE. Failures nobody sees: core and Linux
 
 AGENTS.md: every failure tells the user. One reporting path per app is the class fix; Linux has it since P3 step 1 (`db::show_toast`, `show_in_view`, `write_ok`).
+
+### #556 A Linux pattern preview that plays nothing shows Stop for its length
+- Where: gtk `vibrations.rs` (row preview) and `vibration_editor.rs` (Preview) revert after the pattern's `duration_ms` whatever `PatternPlayback::play` sent; the phone's `vibrate_pattern` returns 0 and says it can't play (#552).
+- Scenario: a synced pattern with no points, previewed on the Librem 5: the button shows Stop for its length, nothing buzzes, no message.
+- Fix: `play` returns the length it plays (0 when nothing), the preview says it can't play as on the phone. From /code-review of vibration-one-rulebook (2026-12-06).
 
 ### #347 Closing the window right after a delete hides a failed delete
 - Where: `close_request` (`window/imp.rs:140-144`) commits pending deletes; a failure toast goes to the window being destroyed.

@@ -1587,7 +1587,7 @@ mod tests {
         let at = lib.find("ui.on_pattern_edit(move |uuid| {").unwrap();
         let edit = &lib[at..at + lib[at..].find("\n        });").unwrap()];
         assert!(edit.contains("ui.set_ve_chart_kind(ve_kind_index(p.chart_kind));"));
-        assert!(edit.contains("ve_model.set_vec(p.intensities.clone());"));
+        assert!(edit.contains("ve_model.set_vec(start.intensities);"), "core's points, unrounded");
         assert!(!edit.contains("ve_maybe_binarize"), "stored points load unrounded");
     }
 
@@ -3764,6 +3764,7 @@ mod tests {
         let at = lib.find("ui.on_vibration_editor_save(").unwrap();
         let save = &lib[at..at + lib[at..].find("\n        });").unwrap()];
         assert!(save.contains("bell_names_changed(&ui);"));
+        assert!(save.contains("ve_with_shape(&ui, |shape| lock_db().map(|db| db.save_vibration_pattern(edit.as_deref(), &name, shape)))"), "one save with GTK (#369)");
         assert!(!save.contains("populate_pattern_chooser(&ui, &uuid);"));
         let names = ui_fn(&lib, "fn bell_names_changed(");
         assert!(names.contains("populate_pattern_chooser(ui, &ticked_uuid(ui.get_pattern_chooser_items()));"), "keeps the tick");
@@ -6038,7 +6039,29 @@ mod tests {
         assert!(slint.contains("edited => { root.ve-points-changed(root.ve-points); }"));
         let code = ui_code();
         assert!(!handler(&code, "ve_points_changed").contains("row_count() != n"));
-        assert!(ui_code().contains("fn ve_clamp_points(") && code.contains("ve_resample(ui, model, max, round);"), "a clamp resamples");
+        assert!(ui_code().contains("fn ve_points_limits(") && code.contains("ve_resample(ui, model, clamped, round);"), "a clamp resamples");
+    }
+
+    /// The Duration stepper's limits are core's, as GTK's (#369).
+    #[test]
+    fn the_duration_limits_come_from_core() {
+        let slint = slint_code();
+        let at = slint.find("ve-duration-stepper := StepperRow {").unwrap();
+        let stepper = &slint[at..at + slint[at..].find("\n                }").unwrap()];
+        assert!(stepper.contains("min-value: root.ve-duration-min;") && stepper.contains("max-value: root.ve-duration-max;"), "{stepper}");
+        let code = ui_code();
+        // A new pattern and a stored one open as core gives them: a
+        // stored length never cut (1550 ms: 1.6 s), the field reaching it
+        // (Pulse keeps 0.4 s through Save's commit, which clamps to the
+        // limits), all set in one place.
+        let create = handler(&code, "pattern_create_tap");
+        assert!(create.contains("let start = meditate_core::vibration::editor_start_new();\n            ve_open(&ui, &start);"), "{create}");
+        let edit = handler(&code, "pattern_edit");
+        assert!(edit.contains("let start = meditate_core::vibration::editor_start(p.duration_ms, &p.intensities);\n            ve_open(&ui, &start);"), "{edit}");
+        let open = ui_fn(&code, "fn ve_open(");
+        assert!(open.contains("ui.set_ve_duration_min((start.min_ms / 100) as i32);"), "{open}");
+        assert!(open.contains("ui.set_ve_duration_max((start.max_ms / 100) as i32);"));
+        assert!(open.contains("let tenths = start.duration_ms / 100;"));
     }
 
     /// A tap on - or + with a typed number pending is one change: the
@@ -6062,21 +6085,28 @@ mod tests {
         assert!(unit.contains("root.take-text();") && unit.matches("root.edited();").count() == 1, "{unit}");
     }
 
-    /// A pattern stored with more points than its length allows (a
-    /// sync, an import) opens clamped to the cap, as a Duration change does.
+    /// A pattern stored with more or fewer points than its length
+    /// allows (a sync, an import) opens with them, the field reaching
+    /// them; a change of Duration or Points brings the editor's own
+    /// limits back and clamps, as on Linux (#497).
     #[test]
-    fn an_opened_pattern_keeps_the_points_cap() {
+    fn an_opened_pattern_keeps_its_points() {
         let code = ui_code();
         // Stored points load unrounded on a binary phone (#139); a
-        // Duration the user changes rounds like a drag.
+        // change the user makes rounds like a drag.
         let edit = handler(&code, "pattern_edit");
-        assert!(edit.contains("ve_clamp_points(&ui, &ve_model, false);"));
-        // The cap of the length shown (and saved), in tenths as Duration.
-        assert!(edit.contains("max_points_for_duration_s(f64::from(tenths) / 10.0)"), "{edit}");
-        assert!(handler(&code, "ve_duration_changed").contains("ve_clamp_points(&ui, &ve_model, true);"));
-        let at = code.find("fn ve_clamp_points(").unwrap();
-        let clamp = &code[at..at + code[at..].find("\n    }\n").unwrap()];
-        assert!(clamp.contains("ve_resample(ui, model, max, round);"), "{clamp}");
+        assert!(edit.contains("ve_model.set_vec(start.intensities);"), "{edit}");
+        let open = ui_fn(&code, "fn ve_open(");
+        assert!(open.contains("ui.set_ve_points(start.intensities.len() as i32);"), "{open}");
+        assert!(open.contains("ui.set_ve_points_min(start.points_min as i32);") && open.contains("ui.set_ve_points_max(start.points_max as i32);"), "{open}");
+        let duration = handler(&code, "ve_duration_changed");
+        assert!(duration.contains("ve_points_limits(&ui, &ve_model, true);"));
+        // Duration's own limits come back on a change too.
+        assert!(duration.contains("ui.set_ve_duration_min((meditate_core::vibration::EDITOR_DURATION_MIN_MS / 100) as i32);"), "{duration}");
+        assert!(handler(&code, "ve_points_changed").contains("if !ve_points_limits(&ui, &ve_model, true) {"));
+        let limits = &code[code.find("fn ve_points_limits(").unwrap()..];
+        let limits = &limits[..limits.find("\n    }\n").unwrap()];
+        assert!(limits.contains("meditate_core::vibration::points_limits(") && limits.contains("ve_resample(ui, model, clamped, round);"), "{limits}");
         assert!(code.contains("model.set_vec(if round { ve_maybe_binarize(ui, next) } else { next });"));
     }
 
@@ -6143,7 +6173,6 @@ mod tests {
             "ui.set_prep_max_secs(meditate_core::format::PREP_SECS_MAX as i32);",
             "ui.set_lead_in_min_hundredths((meditate_core::lead_in::MIN_MS / 10) as i32);",
             "ui.set_lead_in_max_hundredths((meditate_core::lead_in::MAX_MS / 10) as i32);",
-            "ui.set_ve_points_min(meditate_core::vibration::EDITOR_POINTS_MIN as i32);",
         ] {
             assert!(code.contains(seed), "{seed}");
         }
@@ -6752,7 +6781,7 @@ mod tests {
         assert!(lib.contains("audio::play_bell(app, app::bell_channel_slot(*channel), &path, &bell_levels(cue.volume), &lead_in())"));
         assert!(lib.contains("slint::Timer::single_shot(Duration::from_millis(wait as u64), move || {"));
         // A Stop meanwhile drops the waiting buzz.
-        assert!(lib.contains("if SIGNAL_GEN.get() == generation {\n                            vibrate_pattern(app, &p);"));
+        assert!(lib.contains("if SIGNAL_GEN.get() == generation {\n                            vibrate_pattern(app, p.shape());"));
         assert!(lib.contains("if matches!(effect, Effect::StopActiveSignals) {\n            SIGNAL_GEN.set(SIGNAL_GEN.get().wrapping_add(1));"));
         assert_eq!(lib.matches("audio::play(app, ").count(), lib.matches(", &lead_in())").count() - 1, "every preview passes the lead-in");
         let lead = &lib[lib.find("fn lead_in() -> Vec<i16> {").unwrap()..];
@@ -6830,10 +6859,12 @@ mod tests {
         assert!(failed.contains("stop_preview(ui, kind, None);"));
         assert!(failed.contains("invoke_playback_failed()") && failed.contains("return;"));
         // A pattern gone (deleted by a sync) plays nothing.
-        assert!(code.contains(".map_or(0, |p| vibrate_pattern(app, &p).into()),"));
+        assert!(code.contains(".map_or(0, |p| vibrate_pattern(app, p.shape()).into()),"));
+        // The editor plays its shape as it stands, no throwaway pattern (#369).
+        assert!(code.contains("Self::Editor => ve_with_shape(ui, |shape| vibrate_pattern(app, shape)).into(),"));
         // So does one with nothing to buzz (no points, from a sync or an
         // import), and a phone that didn't buzz (no vibrator, #552).
-        assert!(ui_fn(&code, "fn vibrate_pattern(").contains("if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(p)) {\n        return 0;\n    }"));
+        assert!(ui_fn(&code, "fn vibrate_pattern(").contains("if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(shape)) {\n        return 0;\n    }"));
         let haptics = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/haptics.rs")).unwrap();
         assert!(haptics.contains("if segments.is_empty() {\n        return false;\n    }") && haptics.contains(".unwrap_or(false)"));
         let kt = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kotlin/MeditateHaptics.kt")).unwrap();

@@ -3098,10 +3098,12 @@ export component MainWindow inherits Window {
     in property <bool> ve-save-enabled: false;
     // The typed name is another pattern's: said under the field.
     in property <bool> ve-name-taken: false;
-    // Duration in tenths of a second (5..=100 ⇒ 0.5..=10.0 s,
-    // matching GTK's 0.1-step SpinRow) so it rides the integer
-    // StepperRow. Rust converts to ms / seconds.
+    // Duration in tenths of a second (GTK's 0.1-step SpinRow) so it
+    // rides the integer StepperRow; its limits are core's, set from
+    // Rust. Rust converts to ms / seconds.
     in-out property <int> ve-duration-tenths: 20;
+    in property <int> ve-duration-min;
+    in property <int> ve-duration-max;
     in-out property <int> ve-points: 7;
     // Dynamic cap = max_points_for_duration_s(duration); Rust
     // recomputes it on every duration change.
@@ -6151,13 +6153,13 @@ export component MainWindow inherits Window {
                 }
 
                 HorizontalDivider {}
-                // Duration in tenths of a second (0.5 to 10.0 s); Rust
-                // recomputes the Points cap when it changes.
+                // Duration in tenths of a second; Rust recomputes the
+                // Points cap when it changes.
                 ve-duration-stepper := StepperRow {
                     label: @tr("Duration (0.1 s)");
                     value <=> root.ve-duration-tenths;
-                    min-value: 5;
-                    max-value: 100;
+                    min-value: root.ve-duration-min;
+                    max-value: root.ve-duration-max;
                     // Duration recomputes the Points cap; Points resamples.
                     edited => { root.ve-duration-changed(root.ve-duration-tenths); }
                 }

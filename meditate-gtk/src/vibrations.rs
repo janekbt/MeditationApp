@@ -210,7 +210,7 @@ fn build_pattern_row(
         gettext("Preview pattern"),
         &selection.preview,
         move || {
-            let handle = crate::vibration::PatternPlayback::play(&app_for_play, &playing);
+            let handle = crate::vibration::PatternPlayback::play(&app_for_play, playing.shape());
             crate::vibration::replace_playback(&mut play_slot.borrow_mut(), Some(handle));
             RevertWhen::After(std::time::Duration::from_millis(u64::from(playing.duration_ms)))
         },

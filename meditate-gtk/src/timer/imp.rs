@@ -2652,12 +2652,12 @@ impl TimerView {
                     if this.imp().signal_gen.get() != generation {
                         return;
                     }
-                    let handle = crate::vibration::PatternPlayback::play(&app, &pattern);
+                    let handle = crate::vibration::PatternPlayback::play(&app, pattern.shape());
                     crate::vibration::replace_playback(&mut this.imp().current_vibration.borrow_mut(), Some(handle));
                 });
             }
             pattern => {
-                let handle = pattern.map(|pattern| crate::vibration::PatternPlayback::play(app, &pattern));
+                let handle = pattern.map(|pattern| crate::vibration::PatternPlayback::play(app, pattern.shape()));
                 crate::vibration::replace_playback(&mut self.current_vibration.borrow_mut(), handle);
             }
         }
