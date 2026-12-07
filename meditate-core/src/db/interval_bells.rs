@@ -4,10 +4,9 @@
 //! so the library round-trips across devices.
 
 use crate::bell_volume::BellVolume;
-use rusqlite::params;
 
 use super::events::EventKind;
-use super::synced_row::SyncedRow;
+use super::synced_row::{known, SyncedRow};
 use super::{Database, Result};
 use crate::bells::{legacy_jitter_pct, legacy_minutes, resolve_bell_times, BellTime, SignalMode, TimeUnit};
 use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
@@ -170,79 +169,6 @@ impl Database {
     pub fn find_interval_bell(&self, uuid: &str) -> Result<Option<IntervalBell>> {
         self.find(uuid)
     }
-
-    /// Recompute the `interval_bells` row for `bell_uuid` from the
-    /// events table. Same precedence rules as labels: tombstone wins
-    /// on tie/precedence, else the highest-(lamport, device_id) mutate
-    /// event drives the row's values. Update events carry every
-    /// mutable field plus created_iso so they're self-sufficient if
-    /// the corresponding insert event hasn't arrived yet.
-    pub(super) fn recompute_interval_bell(&self, bell_uuid: &str) -> Result<()> {
-        let Some(v) = self.winning_mutate(bell_uuid, [EventKind::IntervalBellInsert, EventKind::IntervalBellUpdate], EventKind::IntervalBellDelete)? else {
-            self.delete_row("interval_bells", bell_uuid)?;
-            return Ok(());
-        };
-        let kind = v["kind"].as_str().unwrap_or("interval");
-        let minutes = super::events::peer_u32(&v["minutes"]);
-        let jitter_pct = super::events::peer_u32(&v["jitter_pct"]);
-        // Events from builds before seconds carry only minutes and percent.
-        let stored = all_three(
-            TIME_KEYS.map(|(secs, unit)| stored_time(
-                v[secs].is_number().then(|| super::events::peer_u32(&v[secs])), v[unit].as_str())));
-        let (time, jitter, step) = resolve_bell_times(minutes, jitter_pct, stored);
-        let sound_uuid = v["sound_uuid"].as_str().unwrap_or(BUNDLED_BOWL_UUID);
-        let vibration_pattern_uuid = v["vibration_pattern_uuid"]
-            .as_str()
-            .unwrap_or(BUNDLED_PATTERN_PULSE_UUID);
-        let signal_mode = v["signal_mode"].as_str().unwrap_or("sound");
-        let enabled = v["enabled"].as_bool().unwrap_or(true);
-        let created_iso = v["created_iso"].as_str().unwrap_or_default();
-        // Events from builds before per-bell volumes carry none.
-        let volume = v["volume"].as_f64().map_or_else(BellVolume::default, BellVolume::from_percent);
-        self.conn.execute(
-            "INSERT INTO interval_bells
-                (uuid, kind, minutes, jitter_pct, sound_uuid,
-                 vibration_pattern_uuid, signal_mode, enabled, created_iso,
-                 volume_pct, secs, secs_unit, jitter_secs, jitter_unit,
-                 step_secs, step_unit)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
-             ON CONFLICT(uuid) DO UPDATE SET
-                kind                   = excluded.kind,
-                minutes                = excluded.minutes,
-                jitter_pct             = excluded.jitter_pct,
-                sound_uuid             = excluded.sound_uuid,
-                vibration_pattern_uuid = excluded.vibration_pattern_uuid,
-                signal_mode            = excluded.signal_mode,
-                enabled                = excluded.enabled,
-                created_iso            = excluded.created_iso,
-                volume_pct             = excluded.volume_pct,
-                secs                   = excluded.secs,
-                secs_unit              = excluded.secs_unit,
-                jitter_secs            = excluded.jitter_secs,
-                jitter_unit            = excluded.jitter_unit,
-                step_secs              = excluded.step_secs,
-                step_unit              = excluded.step_unit",
-            params![
-                bell_uuid,
-                kind,
-                minutes,
-                jitter_pct,
-                sound_uuid,
-                vibration_pattern_uuid,
-                signal_mode,
-                i64::from(enabled),
-                created_iso,
-                volume.percent(),
-                time.secs,
-                time.unit.as_db_str(),
-                jitter.secs,
-                jitter.unit.as_db_str(),
-                step.secs,
-                step.unit.as_db_str(),
-            ],
-        )?;
-        Ok(())
-    }
 }
 
 /// The event keys of a bell's time, jitter and step, each with its unit.
@@ -289,6 +215,32 @@ impl SyncedRow for IntervalBell {
             created_iso: row.get(9)?,
             volume: BellVolume::from_percent(row.get::<_, i64>(10)? as f64),
         })
+    }
+    fn from_payload(uuid: &str, v: &serde_json::Value) -> Result<Self> {
+        let peer = |key: &str| super::events::peer_u32(&v[key]);
+        // Events from builds before seconds carry only minutes and percent.
+        let stored = all_three(TIME_KEYS.map(|(secs, unit)| stored_time(v[secs].is_number().then(|| peer(secs)), v[unit].as_str())));
+        let (time, jitter, step) = resolve_bell_times(peer("minutes"), peer("jitter_pct"), stored);
+        Ok(IntervalBell {
+            id: 0,
+            uuid: uuid.into(),
+            kind: known(v, "kind", IntervalBellKind::Interval, IntervalBellKind::from_db_str)?,
+            time,
+            jitter,
+            step,
+            sound_uuid: v["sound_uuid"].as_str().unwrap_or(BUNDLED_BOWL_UUID).into(),
+            vibration_pattern_uuid: v["vibration_pattern_uuid"].as_str().unwrap_or(BUNDLED_PATTERN_PULSE_UUID).into(),
+            signal_mode: known(v, "signal_mode", SignalMode::Sound, SignalMode::from_db_str)?,
+            enabled: v["enabled"].as_bool().unwrap_or(true),
+            created_iso: v["created_iso"].as_str().unwrap_or_default().to_owned(),
+            // Events from builds before per-bell volumes carry none.
+            volume: v["volume"].as_f64().map_or_else(BellVolume::default, BellVolume::from_percent),
+        })
+    }
+    fn columns(&self) -> serde_json::Value {
+        let mut columns = self.payload();
+        columns["volume_pct"] = columns["volume"].take();
+        columns
     }
     fn uuid(&self) -> &str {
         self.uuid.as_str()
@@ -940,7 +892,7 @@ mod tests {
             .execute(
                 "INSERT INTO events (event_uuid, lamport_ts, device_id, kind, target_id, payload)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![event.event_uuid, event.lamport_ts, event.device_id, event.kind, event.target_id, event.payload],
+                rusqlite::params![event.event_uuid, event.lamport_ts, event.device_id, event.kind, event.target_id, event.payload],
             )
             .unwrap();
         let b = only_bell(&db);

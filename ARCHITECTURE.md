@@ -64,8 +64,8 @@ row to the `events` table:
 The cache tables (`sessions`, `labels`, `presets`, `bell_sounds`,
 `interval_bells`, `vibration_patterns`, `guided_files`,
 `box_breath_phases`, `settings`) are a **pure function of the event
-log**. The `recompute_*` family rebuilds a row from all events with
-its `target_id`: the newest event by `(lamport_ts, device_id)` wins,
+log**. Each row is rebuilt from all events with its `target_id`
+(`rebuild::<R>` for the uuid-keyed rows, `recompute_*` for the rest): the newest event by `(lamport_ts, device_id)` wins,
 and a delete wins a tie with a mutate, so insert and delete arriving
 out of order still end deleted. A peer can drop the cache and
 rebuild it from the log at any time.
@@ -254,8 +254,9 @@ The mechanisms in `db/schema.rs`:
   foreign keys off (dropping `labels` would otherwise clear every
   session's label), keeping ids, and each row loses its own
   "(conflict-…)" suffix. The previous release still opens the file.
-- **Additive schema objects** (an index, a trigger) are
-  `IF NOT EXISTS` in `schema()` and run on every open; an index they
+- **Additive schema objects** (an index, a trigger such as
+  `labels_link_sessions`, which links sessions to a label row when it
+  is made) are `IF NOT EXISTS` in `schema()` and run on every open; an index they
   replace goes with `DROP INDEX IF EXISTS` (the previous release
   creates its own again when it opens the file).
 - **Upgrade tests** start from a frozen schema of an earlier release
@@ -448,7 +449,7 @@ subtrees that hold the architecture:
 
 ```
 meditate-core/src/
-├── db/              SQLite, event log, recompute_* dispatch
+├── db/              SQLite, event log, row rebuilds
 │   ├── mod.rs                 Database, open/init, cache-upgrade walk
 │   ├── schema.rs              SCHEMA, SCHEMA_VERSION, CACHE_SCHEMA_VERSION, ADDED_COLUMNS
 │   ├── fixtures/              last release's schema for upgrade tests
@@ -459,10 +460,12 @@ meditate-core/src/
 │   ├── local_changes.rs       local-change counter + LocalChangeWatch
 │   ├── session_in_progress.rs crash-safe running-session snapshot
 │   ├── sessions.rs            sessions CRUD, stats queries, recompute
-│   ├── labels.rs              labels CRUD, sync edge cases, recompute
-│   ├── presets.rs             presets, recompute
+│   ├── synced_row.rs          the shared find, insert, edit, delete and rebuild of the uuid-keyed rows
+│   ├── labels.rs              labels CRUD, sync edge cases
+│   ├── presets.rs             presets, from_payload
 │   ├── bell_sounds.rs, interval_bells.rs, vibration_patterns.rs,
-│   ├── guided_files.rs, box_breath_phases.rs   per-entity CRUD + recompute
+│   ├── guided_files.rs        per-entity CRUD + from_payload
+│   ├── box_breath_phases.rs   Box Breath phases, recompute
 │   ├── settings.rs            key/value settings, recompute
 │   ├── sync_state.rs          device-local sync KV
 │   ├── known_remote.rs        batch files, sounds, guided files seen on the remote

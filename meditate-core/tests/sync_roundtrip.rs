@@ -135,9 +135,8 @@ fn session_arriving_before_its_label_in_a_batch_links_after_recompute() {
     // a healthy pull replays label-then-session. The defence here:
     // even when something REVERSES the order (a corrupt batch, a
     // pending_events query bug, a test-only manipulation), the
-    // recompute_label pass triggered when the label finally lands
-    // must re-link sessions whose latest mutate event references
-    // its UUID.
+    // labels_link_sessions trigger must re-link, when the label
+    // finally lands, the sessions whose latest mutate event names it.
     let tempdir = tempfile::tempdir().expect("tempdir");
 
     // Device A authors the events through the normal CRUD path so
@@ -181,8 +180,8 @@ fn session_arriving_before_its_label_in_a_batch_links_after_recompute() {
     assert!(events[1].kind.contains("label"));
 
     // Replay reversed onto device B. After the label finally lands,
-    // recompute_label re-runs the per-session FK link via the
-    // event log.
+    // the labels_link_sessions trigger re-runs the per-session FK
+    // link via the event log.
     let b = open_test_db(&tempdir, "device_b");
     b.replay_events(&events).expect("replay reversed batch");
 
@@ -503,7 +502,7 @@ fn last_writer_wins_when_two_devices_rename_the_same_label() {
     // Both devices have label X (after an initial sync). A renames
     // first and pushes. B pulls — its lamport clock now observes
     // A's rename ts. B then renames at a strictly higher ts and
-    // pushes. A pulls. The recompute_label query picks the
+    // pushes. A pulls. The label's rebuild picks the
     // MAX(lamport_ts, device_id) event, so B's rename must win on
     // both devices' final state.
     //

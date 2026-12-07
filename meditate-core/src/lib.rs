@@ -10,8 +10,8 @@
 //!
 //! State is event-sourced into a single SQLite DB (`db/`). Every
 //! mutation appends a row to `events` carrying a Lamport timestamp
-//! and the authoring device's UUID; `recompute_*` family materialises
-//! the cache tables from the log. The sync layer (`sync/`) bulk-PUTs
+//! and the authoring device's UUID; each cache row is rebuilt from its
+//! newest event. The sync layer (`sync/`) bulk-PUTs
 //! pending events to a WebDAV remote and pulls peer batches back,
 //! with deduplication keyed by `event_uuid`. The cache tables are a
 //! pure function of the event log, so a peer can drop them and

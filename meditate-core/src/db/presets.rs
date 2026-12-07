@@ -5,7 +5,7 @@
 use rusqlite::params;
 
 use super::events::EventKind;
-use super::synced_row::SyncedRow;
+use super::synced_row::{known, plain_name_of, SyncedRow};
 use super::{
     mint_uuid,
     Database, DbError, Result, SessionMode,
@@ -55,6 +55,18 @@ impl SyncedRow for Preset {
             config_json: row.get(5)?,
             created_iso: row.get(6)?,
             updated_iso: row.get(7)?,
+        })
+    }
+    fn from_payload(uuid: &str, v: &serde_json::Value) -> Result<Self> {
+        Ok(Preset {
+            id: 0,
+            uuid: uuid.into(),
+            name: plain_name_of(v, uuid),
+            mode: known(v, "mode", SessionMode::Timer, SessionMode::from_db_str)?,
+            is_starred: v["is_starred"].as_bool().unwrap_or(false),
+            config_json: v["config_json"].as_str().unwrap_or("{}").to_owned(),
+            created_iso: v["created_iso"].as_str().unwrap_or_default().to_owned(),
+            updated_iso: v["updated_iso"].as_str().unwrap_or_default().to_owned(),
         })
     }
     fn uuid(&self) -> &str {
@@ -263,40 +275,6 @@ impl Database {
     /// See `delete_synced_row`.
     pub fn delete_preset(&self, uuid_str: &str) -> Result<()> {
         self.delete::<Preset>(uuid_str)
-    }
-
-    /// Recompute the `presets` row for `preset_uuid` from the events
-    /// table. Same precedence rules as labels / interval_bells:
-    /// tombstone wins on tie, else the highest-(lamport, device_id)
-    /// mutate event drives the row. Update events carry every field
-    /// plus created_iso so they self-suffice if the corresponding
-    /// insert event hasn't arrived yet (out-of-order delivery).
-    pub(super) fn recompute_preset(&self, preset_uuid: &str) -> Result<()> {
-        let Some(v) = self.winning_mutate(preset_uuid, [EventKind::PresetInsert, EventKind::PresetUpdate], EventKind::PresetDelete)? else {
-            self.delete_row("presets", preset_uuid)?;
-            return Ok(());
-        };
-        let name = super::plain_name(v["name"].as_str().unwrap_or_default(), preset_uuid);
-        let mode = v["mode"].as_str().unwrap_or("timer");
-        let is_starred = v["is_starred"].as_bool().unwrap_or(false);
-        let config_json = v["config_json"].as_str().unwrap_or("{}");
-        let created_iso = v["created_iso"].as_str().unwrap_or_default();
-        let updated_iso = v["updated_iso"].as_str().unwrap_or_default();
-        let upsert_sql = "INSERT INTO presets
-                (uuid, name, mode, is_starred, config_json, created_iso, updated_iso)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(uuid) DO UPDATE SET
-                name        = excluded.name,
-                mode        = excluded.mode,
-                is_starred  = excluded.is_starred,
-                config_json = excluded.config_json,
-                created_iso = excluded.created_iso,
-                updated_iso = excluded.updated_iso";
-        self.conn.prepare_cached(upsert_sql)?.execute(params![
-            preset_uuid, name, mode, i64::from(is_starred),
-            config_json, created_iso, updated_iso,
-        ])?;
-        Ok(())
     }
 }
 

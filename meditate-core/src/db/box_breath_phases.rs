@@ -4,10 +4,10 @@
 //! insert/delete entry points — only the `box_breath_phase_update`
 //! event mutates fields.
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 
 use super::events::EventKind;
-use super::{Database, DbError, Result};
+use super::{Database, Result};
 use crate::bell_volume::BellVolume;
 use crate::bells::SignalMode;
 use crate::breath::{BoxBreathPhase, Phase};
@@ -95,20 +95,7 @@ impl Database {
     /// no insert / delete. Highest-(lamport, device_id) update wins.
     /// If no event exists, the row stays at its seeded defaults.
     pub(super) fn recompute_box_breath_phase(&self, phase_id_str: &str) -> Result<()> {
-        let mutate: Option<String> = self.conn.query_row(
-            "SELECT payload FROM events
-             WHERE target_id = ?1 AND kind = 'box_breath_phase_update'
-             ORDER BY lamport_ts DESC, device_id DESC
-             LIMIT 1",
-            params![phase_id_str],
-            |row| row.get::<_, String>(0),
-        ).optional()?;
-
-        let Some(payload) = mutate else { return Ok(()); };
-
-        let v: serde_json::Value = serde_json::from_str(&payload)
-            .map_err(|e| DbError::Decode(
-                format!("box_breath_phase event payload not valid JSON: {e}")))?;
+        let Some(v) = self.winning_mutate(phase_id_str, [EventKind::BoxBreathPhaseUpdate; 2], None)? else { return Ok(()) };
         let enabled = v["enabled"].as_bool().unwrap_or(false);
         let signal_mode = v["signal_mode"].as_str().unwrap_or("sound");
         let sound_uuid = v["sound_uuid"].as_str()
@@ -118,9 +105,8 @@ impl Database {
         // Events from builds before per-bell volumes carry none.
         let volume = v["volume"].as_f64().map_or_else(BellVolume::default, BellVolume::from_percent);
 
-        // INSERT OR REPLACE so peers replaying an event for a row
-        // they haven't seeded yet still materialise it.
-        self.conn.execute(
+        // An upsert, so a peer's event for a row not seeded yet still lands.
+        self.conn.prepare_cached(
             "INSERT INTO box_breath_phases
                 (phase, enabled, signal_mode, sound_uuid, pattern_uuid, volume_pct)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -130,15 +116,7 @@ impl Database {
                 sound_uuid   = excluded.sound_uuid,
                 pattern_uuid = excluded.pattern_uuid,
                 volume_pct   = excluded.volume_pct",
-            params![
-                phase_id_str,
-                i64::from(enabled),
-                signal_mode,
-                sound_uuid,
-                pattern_uuid,
-                volume.percent(),
-            ],
-        )?;
+        )?.execute(params![phase_id_str, i64::from(enabled), signal_mode, sound_uuid, pattern_uuid, volume.percent()])?;
         Ok(())
     }
 }

@@ -34,7 +34,8 @@ Every event, serialised to JSON, has the same outer shape:
 
 ## Conflict resolution
 
-For each `target_id`, the cache row materialised by `recompute_<entity>`
+For each `target_id`, the cache row rebuilt from the log (`rebuild::<R>`
+or `recompute_<entity>`)
 is determined by:
 
 1. **Tombstone wins on tie or precedence.** If a `<entity>_delete`
@@ -162,7 +163,8 @@ field with the new value. There is no "patch" semantics.
   local `label_id` at apply time via the `labels` cache; if the
   label hasn't arrived yet the session materialises with
   `label_id = NULL` and gets re-linked when its `label_insert`
-  later arrives (see `recompute_label` re-link logic). A writer
+  later arrives (the `labels_link_sessions` trigger links them when the
+  label row is made). A writer
   whose label is gone locally saves the session with `null`
   instead of failing (`session_label`).
 - `notes`: string or `null`. Writers send `null` for an empty or
@@ -196,7 +198,7 @@ Tombstone. Payload carries the uuid for replay correctness:
 
 ## Labels
 
-Recompute: `recompute_label`. `target_id` is the label uuid.
+Recompute: `rebuild::<Label>` (`Label::from_payload`); a row that is made, also back after a delete, links the sessions whose newest event names it (the `labels_link_sessions` trigger in `schema.rs`). `target_id` is the label uuid.
 
 ### `label_insert`
 
@@ -237,7 +239,7 @@ the merged label, and then `label_delete`, all in one transaction.
 
 ## Presets
 
-Recompute: `recompute_preset`. `target_id` is the preset uuid.
+Recompute: `rebuild::<Preset>` (`Preset::from_payload`). `target_id` is the preset uuid.
 
 ### `preset_insert` / `preset_update`
 
@@ -295,7 +297,7 @@ Recompute: `recompute_preset`. `target_id` is the preset uuid.
 
 ## Bell sounds
 
-Recompute: `recompute_bell_sound`. `target_id` is the sound uuid.
+Recompute: `rebuild::<BellSound>` (`BellSound::from_payload`). `target_id` is the sound uuid.
 
 ### `bell_sound_insert` / `bell_sound_update`
 
@@ -345,7 +347,7 @@ no event is sent for it.
 
 ## Interval bells
 
-Recompute: `recompute_interval_bell`. `target_id` is the bell uuid.
+Recompute: `rebuild::<IntervalBell>` (`IntervalBell::from_payload`). `target_id` is the bell uuid.
 
 ### `interval_bell_insert` / `interval_bell_update`
 
@@ -413,8 +415,9 @@ Recompute: `recompute_interval_bell`. `target_id` is the bell uuid.
 
 ## Vibration patterns
 
-Recompute: `recompute_vibration_pattern`. `target_id` is the
-pattern uuid.
+Recompute: `rebuild::<VibrationPattern>`
+(`VibrationPattern::from_payload`; each point is clamped to 0..1).
+`target_id` is the pattern uuid.
 
 ### `vibration_pattern_insert` / `vibration_pattern_update`
 
@@ -449,7 +452,7 @@ pattern uuid.
 
 ## Guided files
 
-Recompute: `recompute_guided_file`. `target_id` is the file uuid.
+Recompute: `rebuild::<GuidedFile>` (`GuidedFile::from_payload`). `target_id` is the file uuid.
 
 Files in a Guided Local Folder are not guided files and write no
 event: their stars, lengths and play counts stay on the device. A
@@ -565,7 +568,7 @@ emits nothing. The one-shot seed flags (`default_labels_seeded`,
 If you're writing a peer shell:
 
 - **Cache as pure function of events.** A local change appends its
-  event and builds its cache row with `recompute_<entity>` in one
+  event and builds its cache row with the same rebuild in one
   transaction, so the row is what every peer builds from the log. A
   save that changes nothing emits nothing, because it would override
   a newer peer edit. Known limit: a label merge rewrites
@@ -589,17 +592,17 @@ If you're writing a peer shell:
 
 Reference Rust implementation lives in
 `meditate-core/src/db/events.rs` (`replay_events`,
-`rebuild_events_from_older_builds`) and the per-entity `recompute_*` functions in
-each `meditate-core/src/db/<entities>.rs` file (e.g. `sessions.rs`,
-`settings.rs`).
+`rebuild_events_from_older_builds`), `rebuild` in `synced_row.rs` with each
+row type's `from_payload`, and the other `recompute_*` functions
+(`sessions.rs`, `box_breath_phases.rs`, `settings.rs`).
 
 ## Version skew
 
 Events are applied with last-write-wins semantics and unknown
 *fields* in a payload are ignored, but an event whose enum-like
-value (mode, category, kind, signal_mode, chart_kind)
-violates an older build's SQLite CHECK constraints fails to apply
-on that device: sync surfaces an error and stops ingesting until
+value (mode, category, kind, signal_mode, chart_kind) is one
+this build doesn't know (refused by `from_payload`, or by the
+table's CHECK constraint) fails to apply on that device: sync surfaces an error and stops ingesting until
 the app updates. A payload that isn't valid JSON fails the batch
 the same way. This is the intended failure mode: fail loudly
 rather than materialise rows the old build can't interpret.

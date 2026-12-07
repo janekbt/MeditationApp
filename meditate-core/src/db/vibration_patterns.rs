@@ -3,10 +3,8 @@
 //! a chart_kind (Line / Bar interpolation). Bundled rows ship with
 //! the app under stable UUIDs.
 
-use rusqlite::params;
-
 use super::events::EventKind;
-use super::synced_row::SyncedRow;
+use super::synced_row::{known, plain_name_of, SyncedRow};
 use super::{Database, DbError, Result};
 use crate::vibration::ChartKind;
 
@@ -58,12 +56,26 @@ impl SyncedRow for VibrationPattern {
             uuid: row.get(1)?,
             name: row.get(2)?,
             duration_ms: row.get::<_, i64>(3)? as u32,
-            intensities: serde_json::from_str(&intensities_json).unwrap_or_default(),
+            intensities: points(&intensities_json),
             chart_kind: ChartKind::from_db_str(&chart_kind)
                 .expect("vibration_patterns.chart_kind violates CHECK constraint"),
             is_bundled: row.get::<_, i64>(6)? != 0,
             created_iso: row.get(7)?,
             updated_iso: row.get(8)?,
+        })
+    }
+    fn from_payload(uuid: &str, v: &serde_json::Value) -> Result<Self> {
+        let created_iso = v["created_iso"].as_str().unwrap_or_default();
+        Ok(VibrationPattern {
+            id: 0,
+            uuid: uuid.into(),
+            name: plain_name_of(v, uuid),
+            duration_ms: super::events::peer_u32(&v["duration_ms"]),
+            intensities: points(v["intensities_json"].as_str().unwrap_or("[]")),
+            chart_kind: known(v, "chart_kind", ChartKind::Line, ChartKind::from_db_str)?,
+            is_bundled: v["is_bundled"].as_bool().unwrap_or(false),
+            created_iso: created_iso.to_owned(),
+            updated_iso: v["updated_iso"].as_str().unwrap_or(created_iso).to_owned(),
         })
     }
     fn uuid(&self) -> &str {
@@ -91,6 +103,13 @@ impl SyncedRow for VibrationPattern {
     fn touch(&mut self) {
         self.updated_iso = chrono::Utc::now().to_rfc3339();
     }
+}
+
+/// A pattern's stored or sent points, each between off and full; none
+/// when the text isn't a list of numbers.
+fn points(json: &str) -> Vec<f32> {
+    let points: Vec<f32> = serde_json::from_str(json).unwrap_or_default();
+    points.into_iter().map(|p| p.clamp(0.0, 1.0)).collect()
 }
 
 /// Custom rows first, then the bundled set, as `list_bell_sounds`
@@ -215,42 +234,6 @@ impl Database {
     pub fn delete_vibration_pattern(&self, uuid_str: &str) -> Result<()> {
         self.delete::<VibrationPattern>(uuid_str)
     }
-
-    /// Recompute the `vibration_patterns` row for `pattern_uuid` from
-    /// the events table. Same precedence rules as guided_files /
-    /// presets / bell_sounds: tombstone wins on tie, else the highest-
-    /// (lamport, device_id) mutate event drives the row. Update events
-    /// carry every field so they self-suffice on out-of-order delivery.
-    pub(super) fn recompute_vibration_pattern(&self, pattern_uuid: &str) -> Result<()> {
-        let Some(v) = self.winning_mutate(pattern_uuid, [EventKind::VibrationPatternInsert, EventKind::VibrationPatternUpdate], EventKind::VibrationPatternDelete)? else {
-            self.delete_row("vibration_patterns", pattern_uuid)?;
-            return Ok(());
-        };
-        let name = super::plain_name(v["name"].as_str().unwrap_or_default(), pattern_uuid);
-        let duration_ms = super::events::peer_u32(&v["duration_ms"]);
-        let intensities_json = v["intensities_json"].as_str().unwrap_or("[]");
-        let chart_kind = v["chart_kind"].as_str().unwrap_or("line");
-        let is_bundled = v["is_bundled"].as_bool().unwrap_or(false);
-        let created_iso = v["created_iso"].as_str().unwrap_or_default();
-        let updated_iso = v["updated_iso"].as_str().unwrap_or(created_iso);
-        let upsert_sql = "INSERT INTO vibration_patterns
-                (uuid, name, duration_ms, intensities_json, chart_kind,
-                 is_bundled, created_iso, updated_iso)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(uuid) DO UPDATE SET
-                name             = excluded.name,
-                duration_ms      = excluded.duration_ms,
-                intensities_json = excluded.intensities_json,
-                chart_kind       = excluded.chart_kind,
-                is_bundled       = excluded.is_bundled,
-                created_iso      = excluded.created_iso,
-                updated_iso      = excluded.updated_iso";
-        self.conn.prepare_cached(upsert_sql)?.execute(params![
-            pattern_uuid, name, duration_ms, intensities_json,
-            chart_kind, i64::from(is_bundled), created_iso, updated_iso,
-        ])?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -286,6 +269,22 @@ mod tests {
             "chart_kind": "line", "is_bundled": false, "created_iso": "2026-10-01T00:00:00Z",
         }))).unwrap();
         assert_eq!(find_vibration_pattern_by_uuid_from_db(&db, PAT).unwrap().unwrap().duration_ms, 1200);
+    }
+
+    #[test]
+    fn a_peers_points_out_of_range_are_clamped() {
+        let db = Database::open_in_memory().unwrap();
+        db.apply_event(&synth_event("vibration_pattern_insert", PAT, 1, DEVICE_A, serde_json::json!({
+            "uuid": PAT, "name": "Wave", "duration_ms": 1200, "intensities_json": "[-0.5,0.4,1e300]",
+            "chart_kind": "line", "is_bundled": false, "created_iso": "2026-10-01T00:00:00Z",
+        }))).unwrap();
+        let stored = find_vibration_pattern_by_uuid_from_db(&db, PAT).unwrap().unwrap();
+        assert_eq!(stored.intensities, [0.0, 0.4, 1.0]);
+        drain_events(&db);
+        // The editor saves the points it read back.
+        db.update_vibration_pattern(PAT, "Tide", 1200, &stored.intensities, ChartKind::Line).unwrap();
+        let events: Vec<Event> = db.pending_events().unwrap().into_iter().map(|(_, e)| e).collect();
+        assert_eq!(event_payload(&events[0])["intensities_json"], "[0.0,0.4,1.0]");
     }
 
     #[test]

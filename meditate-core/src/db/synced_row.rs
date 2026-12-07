@@ -1,6 +1,6 @@
-//! The row types of the synced tables keyed by uuid (guided files,
-//! presets, interval bells, vibration patterns, bell sounds), and the
-//! one find, insert, edit and delete they share.
+//! The row types of the synced tables keyed by uuid (labels, guided
+//! files, presets, interval bells, vibration patterns, bell sounds), and the
+//! one find, insert, edit, delete and rebuild they share.
 
 use rusqlite::params;
 
@@ -28,6 +28,37 @@ pub(super) trait SyncedRow: Clone + PartialEq {
     }
     /// Mark an edit (its `updated_iso`).
     fn touch(&mut self) {}
+    /// The row a peer's payload describes, the inverse of `payload`: a
+    /// field an older build didn't send takes its default, a damaged
+    /// length is clamped.
+    fn from_payload(uuid: &str, v: &serde_json::Value) -> Result<Self>;
+    /// The row keyed by column name (`id` left out).
+    fn columns(&self) -> serde_json::Value {
+        self.payload()
+    }
+}
+
+/// A payload's `key` from a fixed set (what the column's CHECK allows):
+/// `default` when it isn't text, refused when this build doesn't know it.
+pub(super) fn known<T>(v: &serde_json::Value, key: &str, default: T, parse: impl Fn(&str) -> Option<T>) -> Result<T> {
+    v[key].as_str().map_or(Ok(default), |text| parse(text).ok_or_else(|| DbError::Decode(format!("unknown {key} {text:?}"))))
+}
+
+/// A payload's name, without the conflict suffix a 26.11.x peer gave
+/// the row (`plain_name`).
+pub(super) fn plain_name_of(v: &serde_json::Value, uuid: &str) -> String {
+    super::plain_name(v["name"].as_str().unwrap_or_default(), uuid).to_owned()
+}
+
+/// A payload value as SQLite stores it: a bool as 0 or 1.
+fn sql_value(v: &serde_json::Value) -> rusqlite::types::Value {
+    use rusqlite::types::Value;
+    match v {
+        serde_json::Value::Bool(b) => Value::Integer(i64::from(*b)),
+        serde_json::Value::Number(n) => n.as_i64().map_or_else(|| Value::Real(n.as_f64().unwrap_or_default()), Value::Integer),
+        serde_json::Value::String(s) => Value::Text(s.clone()),
+        _ => Value::Null,
+    }
 }
 
 /// True iff a row of `table` other than `except_uuid` holds `name`
@@ -64,6 +95,28 @@ impl Database {
         })?;
         tx.commit()?;
         Ok(rowid)
+    }
+
+    /// Build the row of `uuid` from its newest event, as every peer
+    /// builds it; gone when a delete is as new or newer.
+    pub(super) fn rebuild<R: SyncedRow>(&self, uuid: &str) -> Result<()> {
+        let Some(v) = self.winning_mutate(uuid, [R::INSERT, R::UPDATE], Some(R::DELETE))? else {
+            return self.delete_row(R::TABLE, uuid);
+        };
+        let row = R::from_payload(uuid, &v)?.columns();
+        let names: Vec<&str> = R::COLUMNS.split(',').map(str::trim).filter(|c| *c != "id").collect();
+        let sql = format!(
+            "INSERT INTO {} ({}) VALUES ({}) ON CONFLICT(uuid) DO UPDATE SET {}",
+            R::TABLE,
+            names.join(", "),
+            vec!["?"; names.len()].join(", "),
+            names.iter().filter(|c| **c != "uuid").map(|c| format!("{c} = excluded.{c}")).collect::<Vec<_>>().join(", "),
+        );
+        let values = names.iter()
+            .map(|c| row.get(*c).map(sql_value).ok_or_else(|| DbError::Decode(format!("{}: no {c} in the row", R::TABLE))))
+            .collect::<Result<Vec<_>>>()?;
+        self.conn.prepare_cached(&sql)?.execute(rusqlite::params_from_iter(values))?;
+        Ok(())
     }
 
     /// See `delete_synced_row`.

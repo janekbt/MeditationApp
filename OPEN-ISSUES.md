@@ -192,7 +192,7 @@ Decided 2026-11-03: each skipped item stays visible in the sync status that the 
 - Fix: decide first whether version skew should keep blocking on purpose. Then: an unparseable batch is logged and recorded as known; a value outside the CHECK set skips that event's recompute (the event stays recorded, as unknown kinds are) so a later build's cache walk applies it. One test per case.
 
 ### #172 A long Line vibration pattern overflows u32
-- Where: `meditate-core/src/vibration.rs:145`; replay `recompute_vibration_pattern` (clamps to `u32` through `peer_u32` since 2026-11-10, not to the editor's range); editor cap `meditate-gtk/src/vibration_editor.rs:34` (10 s).
+- Where: `meditate-core/src/vibration.rs:145`; replay `VibrationPattern::from_payload` (clamps to `u32` through `peer_u32` since 2026-11-10, not to the editor's range); editor cap `meditate-gtk/src/vibration_editor.rs:34` (10 s).
 - Problem: above about 463 s, `(2*i+1)*duration_ms` overflows: a panic in debug, a wrong envelope in release. Only a corrupt or hostile synced pattern gets there, because the editors cap the length.
 - Fix: compute in u64 and clamp `duration_ms` to the editor's range on replay. One test. Core has no duration bound at all (sweep, slice 6).
 

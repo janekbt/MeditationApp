@@ -6,7 +6,7 @@
 use rusqlite::params;
 
 use super::events::EventKind;
-use super::synced_row::SyncedRow;
+use super::synced_row::{plain_name_of, SyncedRow};
 use super::{Database, DbError, Result};
 
 /// One entry in the user's guided-meditation file library — an audio
@@ -49,6 +49,19 @@ impl SyncedRow for GuidedFile {
             is_starred: row.get::<_, i64>(5)? != 0,
             created_iso: row.get(6)?,
             updated_iso: row.get(7)?,
+        })
+    }
+    fn from_payload(uuid: &str, v: &serde_json::Value) -> Result<Self> {
+        let created_iso = v["created_iso"].as_str().unwrap_or_default();
+        Ok(GuidedFile {
+            id: 0,
+            uuid: uuid.into(),
+            name: plain_name_of(v, uuid),
+            file_path: v["file_path"].as_str().unwrap_or_default().to_owned(),
+            duration_secs: super::events::peer_u32(&v["duration_secs"]),
+            is_starred: v["is_starred"].as_bool().unwrap_or(false),
+            created_iso: created_iso.to_owned(),
+            updated_iso: v["updated_iso"].as_str().unwrap_or(created_iso).to_owned(),
         })
     }
     fn uuid(&self) -> &str {
@@ -191,40 +204,6 @@ impl Database {
     /// See `delete_synced_row`.
     pub fn delete_guided_file(&self, uuid_str: &str) -> Result<()> {
         self.delete::<GuidedFile>(uuid_str)
-    }
-
-    /// Recompute the `guided_files` row for `file_uuid` from the events
-    /// table. Same precedence rules as labels / interval_bells / presets:
-    /// tombstone wins on tie, else the highest-(lamport, device_id)
-    /// mutate event drives the row. Update events carry every field
-    /// (name, file_path, duration, is_starred, both timestamps) so they
-    /// self-suffice on out-of-order delivery.
-    pub(super) fn recompute_guided_file(&self, file_uuid: &str) -> Result<()> {
-        let Some(v) = self.winning_mutate(file_uuid, [EventKind::GuidedFileInsert, EventKind::GuidedFileUpdate], EventKind::GuidedFileDelete)? else {
-            self.delete_row("guided_files", file_uuid)?;
-            return Ok(());
-        };
-        let name = super::plain_name(v["name"].as_str().unwrap_or_default(), file_uuid);
-        let file_path = v["file_path"].as_str().unwrap_or_default();
-        let duration_secs = super::events::peer_u32(&v["duration_secs"]);
-        let is_starred = v["is_starred"].as_bool().unwrap_or(false);
-        let created_iso = v["created_iso"].as_str().unwrap_or_default();
-        let updated_iso = v["updated_iso"].as_str().unwrap_or(created_iso);
-        let upsert_sql = "INSERT INTO guided_files
-                (uuid, name, file_path, duration_secs, is_starred, created_iso, updated_iso)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(uuid) DO UPDATE SET
-                name          = excluded.name,
-                file_path     = excluded.file_path,
-                duration_secs = excluded.duration_secs,
-                is_starred    = excluded.is_starred,
-                created_iso   = excluded.created_iso,
-                updated_iso   = excluded.updated_iso";
-        self.conn.prepare_cached(upsert_sql)?.execute(params![
-            file_uuid, name, file_path, duration_secs,
-            i64::from(is_starred), created_iso, updated_iso,
-        ])?;
-        Ok(())
     }
 }
 

@@ -59,11 +59,10 @@ Add `meditate-core/src/db/foos.rs` with:
   as methods on `Database`.
 - Readers `list_foos_from_db`, `find_foo_by_uuid_from_db` (free
   functions, re-exported from `db/mod.rs`).
-- `pub(super) fn recompute_foo(&self, foo_uuid: &str) -> Result<()>`:
-  pure function of the events table, reached through `recompute_for`
-  from `replay_events` and the start-up rebuild. Pattern: query the
-  winning mutate event via `winning_mutate`, then UPSERT the cache
-  row by uuid. Clamp peers' numbers with `peer_u32`.
+- `SyncedRow::from_payload`: the row a peer's event describes, a
+  pure function of the payload, reached through `rebuild::<Foo>` from
+  `replay_events` and the start-up rebuild (section 6). Clamp peers'
+  numbers with `peer_u32`.
 - A name is never UNIQUE in the table: two devices may sync two of
   one name. Refuse a taken name when it is typed here (`refuse_taken`
   through `SyncedRow`). See "Name collisions" in `EVENTS.md`.
@@ -134,13 +133,18 @@ without needing the insert event to have arrived first).
 
 `apply_event_record_only` records the event and validates
 `target_id` via `target_id_is_well_formed_for`. Then `recompute_for`
-dispatches to the right `recompute_*`. Add the arm
-`EntityKind::Foo => self.recompute_foo(target_id)` to
-`recompute_for` (an exhaustive match, so the compiler asks for it).
+dispatches it. For a `SyncedRow`, write `from_payload` (the inverse of
+`payload`: defaults for fields an older build didn't send, clamps for
+damaged lengths, `known` for a column with a CHECK) and add the arm
+`EntityKind::Foo => self.rebuild::<Foo>(target_id)` to `recompute_for`
+(an exhaustive match, so the compiler asks for it). `rebuild` builds
+the upsert from `COLUMNS`, reading each column from `columns()`
+(`payload` by default; override it where a column's name differs from
+its payload key).
 
-If Foo stores another entity's local id, its recompute has to run
-after that entity's, like the Session-after-Label pass in
-`replay_events`.
+Targets are rebuilt in any order. If Foo stores another entity's local
+id, a row of the other entity that is made has to link Foo's rows, like
+the `labels_link_sessions` trigger (`schema.rs`) does for sessions.
 
 `target_id_is_well_formed_for` is the path-traversal validator.
 It rejects `../etc` etc. before the recompute runs. Unless your
@@ -233,7 +237,7 @@ as `target_id`, no tombstone.
 - [ ] `EventKind` variants with `as_db_str`, `from_db_str` and
       `entity()`, a new `EntityKind`, and the round-trip test list
 - [ ] `impl SyncedRow for Foo` (`payload` carries every field)
-- [ ] `recompute_foo` and its `recompute_for` arm
+- [ ] `from_payload` and the `rebuild::<Foo>` arm in `recompute_for`
 - [ ] `restore_foo` if the delete has an Undo
 - [ ] **wipe_local_event_log DELETE FROM foos** ← easy to miss
 - [ ] Seeds (if bundled)

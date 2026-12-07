@@ -11,8 +11,8 @@ on both.
 
 State is event-sourced into a single SQLite DB (`db/`). Every
 mutation appends a row to `events` carrying a Lamport timestamp and
-the authoring device's UUID; the `recompute_*` family materialises
-the cache tables from the log. The sync layer (`sync/`) pushes and
+the authoring device's UUID; each row is rebuilt from its newest
+event (`rebuild` and the other `recompute_*`). The sync layer (`sync/`) pushes and
 pulls event batches through a WebDAV server, deduplicated by
 `event_uuid`. The details (sync order, compaction, migrations, the
 session engine) are in [`ARCHITECTURE.md`](../ARCHITECTURE.md).
@@ -56,7 +56,7 @@ cargo run -p meditate-core --example sync_pipeline_smoke  # not run in CI
 
 | Module | Role |
 | --- | --- |
-| `db` | SQLite cache, event log, apply/replay, `recompute_*` dispatch, migrations, the crash-safe running-session snapshot, the local-change watch. Owns `Database`. |
+| `db` | SQLite cache, event log, apply/replay, row rebuilds, migrations, the crash-safe running-session snapshot, the local-change watch. Owns `Database`. |
 | `sync/` | WebDAV push/pull and compaction (`orchestrator`), the one sync pass both apps run (`runner`), account settings, credential checks, the sync-status indicator, the in-flight coordinator. |
 | `session` | Session state machine (`Session`, `SessionSettings`, `Effect`). |
 | `bells` | Interval / starting / end bell scheduling, signal-mode AND rule. |

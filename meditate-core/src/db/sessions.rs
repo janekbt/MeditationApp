@@ -621,7 +621,7 @@ impl Database {
     /// so they self-suffice if the corresponding insert event hasn't
     /// arrived yet.
     pub(super) fn recompute_session(&self, session_uuid: &str) -> Result<()> {
-        let Some(v) = self.winning_mutate(session_uuid, [EventKind::SessionInsert, EventKind::SessionUpdate], EventKind::SessionDelete)? else {
+        let Some(v) = self.winning_mutate(session_uuid, [EventKind::SessionInsert, EventKind::SessionUpdate], Some(EventKind::SessionDelete))? else {
             // Tombstoned (or no mutate event yet) → ensure absent.
             self.delete_row("sessions", session_uuid)?;
             return Ok(());

@@ -4,6 +4,7 @@
 use rusqlite::params;
 
 use super::events::EventKind;
+use super::synced_row::{plain_name_of, SyncedRow};
 use super::{Database, DbError, LabelUuid, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,30 @@ pub struct Label {
     /// Stable cross-device identity, assigned by the DB at insert time.
     /// Same semantics as `Session::uuid` — populated on read.
     pub uuid: LabelUuid,
+}
+
+impl SyncedRow for Label {
+    const TABLE: &'static str = "labels";
+    const COLUMNS: &'static str = "id, name, uuid";
+    const INSERT: EventKind = EventKind::LabelInsert;
+    const UPDATE: EventKind = EventKind::LabelRename;
+    const DELETE: EventKind = EventKind::LabelDelete;
+    const DUPLICATE: Option<fn(String) -> DbError> = Some(DbError::DuplicateLabel);
+    fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Self> {
+        label_row(row)
+    }
+    fn from_payload(uuid: &str, v: &serde_json::Value) -> Result<Self> {
+        Ok(Label { id: 0, name: plain_name_of(v, uuid), uuid: uuid.into() })
+    }
+    fn uuid(&self) -> &str {
+        self.uuid.as_str()
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn payload(&self) -> serde_json::Value {
+        serde_json::json!({ "uuid": self.uuid, "name": self.name })
+    }
 }
 
 /// Two labels of one name, made on two devices before they synced:
@@ -46,14 +71,6 @@ pub fn is_label_name_taken_from_db(db: &Database, name: &str, except_id: i64) ->
         params![name, except_id],
         |row| row.get(0),
     )?)
-}
-
-/// `DuplicateLabel` when another label than `except_id` holds `name`.
-fn refuse_taken_label(db: &Database, name: &str, except_id: i64) -> Result<()> {
-    if is_label_name_taken_from_db(db, name, except_id)? {
-        return Err(DbError::DuplicateLabel(name.to_string()));
-    }
-    Ok(())
 }
 
 /// How many sessions reference the label with `id`. Returns 0 for
@@ -127,7 +144,7 @@ impl Database {
     /// receive a tombstone for a label they never knew existed.
     pub fn delete_label(&self, id: i64) -> Result<()> {
         let Some(uuid) = self.uuid_by_id("labels", id)? else { return Ok(()); };
-        self.delete_synced_row("labels", &uuid, EventKind::LabelDelete).map(drop)
+        self.delete::<Label>(&uuid)
     }
 
     /// Rename the label with `id` to `name`. Unknown ids are silently
@@ -137,16 +154,8 @@ impl Database {
     /// Renaming a row to a case variant of its own name succeeds.
     pub fn update_label(&self, id: i64, name: &str) -> Result<()> {
         let name = crate::naming::clean(name)?;
-        // Unchanged (Enter on the prefilled dialog): a fresh event would
-        // undo a rename another device made in the meantime.
-        let change = || Ok(find_label_by_id_from_db(self, id)?.filter(|label| label.name != name));
-        self.write_if(change, |tx, label| {
-            refuse_taken_label(self, name, id)?;
-            self.conn.execute("UPDATE labels SET name = ?1 WHERE id = ?2", params![name, id])?;
-            let payload = serde_json::json!({ "uuid": label.uuid, "name": name }).to_string();
-            self.emit_event(tx, EventKind::LabelRename, label.uuid.as_str(), payload)
-        })
-        .map(drop)
+        let Some(uuid) = self.uuid_by_id("labels", id)? else { return Ok(()) };
+        self.edit_row::<Label>(&uuid, |label| label.name = name.to_owned()).map(drop)
     }
 
     /// Insert a new label (trimmed) and return it. Returns
@@ -166,26 +175,7 @@ impl Database {
     /// surfaces `DuplicateLabel` so unrelated callers don't silently
     /// shadow each other's rows.
     pub fn insert_label_with_uuid(&self, uuid_str: &str, name: &str) -> Result<i64> {
-        self.insert_label_row(uuid_str, name, true)
-    }
-
-    fn insert_label_row(&self, uuid_str: &str, name: &str, check_name: bool) -> Result<i64> {
-        let tx = self.tx()?;
-        if let Some(existing) = self.existing_rowid_by_uuid("labels", uuid_str)? {
-            return Ok(existing);
-        }
-        if check_name {
-            refuse_taken_label(self, name, 0)?;
-        }
-        self.conn.execute("INSERT INTO labels (name, uuid) VALUES (?1, ?2)", params![name, uuid_str])?;
-        let rowid = self.conn.last_insert_rowid();
-        let payload = serde_json::json!({
-            "uuid": uuid_str,
-            "name": name,
-        }).to_string();
-        self.emit_event(&tx, EventKind::LabelInsert, uuid_str, payload)?;
-        tx.commit()?;
-        Ok(rowid)
+        self.insert_row(&Label { id: 0, name: name.to_owned(), uuid: uuid_str.into() }, true)
     }
 
     /// The label here of each file label in `used`, so a restored
@@ -231,7 +221,10 @@ impl Database {
                     };
                     match here.into_iter().find(|(_, other)| !twins.contains(&other.as_str())) {
                         Some((id, _)) => id,
-                        None => self.insert_label_row(&uuid.map_or_else(super::mint_uuid, str::to_owned), names[i], false)?,
+                        None => {
+                            let uuid = uuid.map_or_else(super::mint_uuid, str::to_owned);
+                            self.insert_row(&Label { id: 0, name: names[i].to_owned(), uuid: uuid.into() }, false)?
+                        }
                     }
                 }
             };
@@ -329,53 +322,6 @@ impl Database {
             format!("{cur},{duplicate_uuid}")
         };
         self.set_sync_state(CONFLICT_DISMISSED_KEY, &next)
-    }
-
-    /// Recompute the `labels` row for `label_uuid` from the events table.
-    /// Same precedence rules as sessions: tombstone wins on tie/precedence,
-    /// else the highest-(lamport, device_id) mutate event drives the name.
-    pub(super) fn recompute_label(&self, label_uuid: &str) -> Result<()> {
-        let Some(v) = self.winning_mutate(label_uuid, [EventKind::LabelInsert, EventKind::LabelRename], EventKind::LabelDelete)? else {
-            // Tombstoned. `ON DELETE SET NULL` on the FK clears
-            // label_id on any cached sessions that referenced this row.
-            self.delete_row("labels", label_uuid)?;
-            return Ok(());
-        };
-        let name = super::plain_name(v["name"].as_str().unwrap_or_default(), label_uuid);
-        // Two devices may have picked one name before they synced; both stay.
-        self.conn.prepare_cached(
-            "INSERT INTO labels (uuid, name) VALUES (?1, ?2)
-             ON CONFLICT(uuid) DO UPDATE SET name = excluded.name",
-        )?.execute(params![label_uuid, name])?;
-
-        // Re-link any sessions whose LATEST mutate event references
-        // this label. Without this, an out-of-order delivery
-        // (session_insert arrives in batch 1, label_insert in
-        // batch 2) leaves the session permanently orphaned —
-        // recompute_session ran before the label existed and set
-        // label_id = None, but nothing recomputes the session when
-        // the label finally arrives. Only "latest mutate references
-        // this label" matches: a session that was inserted with L1
-        // and later updated to L2 must NOT be re-stolen by L1.
-        self.conn.execute(
-            "UPDATE sessions
-             SET label_id = (SELECT id FROM labels WHERE uuid = ?1)
-             WHERE uuid IN (
-                 SELECT e1.target_id FROM events e1
-                 WHERE e1.kind IN ('session_insert', 'session_update')
-                   AND json_extract(e1.payload, '$.label_uuid') = ?1
-                   AND NOT EXISTS (
-                       SELECT 1 FROM events e2
-                       WHERE e2.target_id = e1.target_id
-                         AND e2.kind IN ('session_insert', 'session_update')
-                         AND (e2.lamport_ts > e1.lamport_ts
-                              OR (e2.lamport_ts = e1.lamport_ts
-                                  AND e2.device_id > e1.device_id))
-                   )
-             )",
-            params![label_uuid],
-        )?;
-        Ok(())
     }
 }
 
@@ -1094,130 +1040,58 @@ mod tests {
         assert!(looks_like_uuid_v4(uuid.as_str()),
             "label uuid `{uuid}` doesn't match v4 shape");
     }
-    // ── recompute_label re-links orphaned sessions ────────────────────
-
     #[test]
-    fn session_arriving_before_label_gets_relinked_when_label_arrives() {
-        // Out-of-order event delivery: a peer pushes label_insert and
-        // session_insert in separate batches. Pull processes the
-        // session batch first; recompute_session looks up the label
-        // uuid and finds nothing (label_id = None — orphan). Later
-        // the label batch arrives; recompute_label must re-link the
-        // orphan sessions or they stay label-less forever even after
-        // the label exists locally.
+    fn a_label_a_peers_rename_brings_back_gets_its_sessions_back() {
         let db = Database::open_in_memory().unwrap();
-        let label_uuid = "550e8400-e29b-41d4-a716-446655440001";
-        let session_uuid = "550e8400-e29b-41d4-a716-446655440002";
-
-        // Step 1: session_insert arrives, label doesn't exist yet.
-        let session_payload = serde_json::json!({
-            "uuid": session_uuid,
-            "start_iso": "2026-05-01T10:00:00",
-            "duration_secs": 600,
-            "label_uuid": label_uuid,
-            "notes": null,
-            "mode": "timer",
-            "guided_file_uuid": null,
-        }).to_string();
-        db.apply_event(&Event {
-            event_uuid: uuid::Uuid::new_v4().to_string(),
-            lamport_ts: 5,
-            device_id: "peer".to_string(),
-            kind: "session_insert".to_string(),
-            target_id: session_uuid.to_string(),
-            payload: session_payload,
-        }).unwrap();
-
-        // Session exists but label_id is None — the orphan state.
-        let sessions = crate::db::list_sessions_from_db(&db).unwrap();
-        assert_eq!(sessions.len(), 1);
-        assert!(
-            sessions[0].1.label_id.is_none(),
-            "session must be orphaned before label arrives"
-        );
-
-        // Step 2: label_insert arrives. Re-link must happen inside
-        // recompute_label so the orphan resolves.
-        let label_payload = serde_json::json!({
-            "uuid": label_uuid,
-            "name": "Focus",
-        }).to_string();
-        db.apply_event(&Event {
-            event_uuid: uuid::Uuid::new_v4().to_string(),
-            lamport_ts: 6,
-            device_id: "peer".to_string(),
-            kind: "label_insert".to_string(),
-            target_id: label_uuid.to_string(),
-            payload: label_payload,
-        }).unwrap();
-
-        let sessions = crate::db::list_sessions_from_db(&db).unwrap();
-        let s = &sessions[0].1;
-        assert!(s.label_id.is_some(), "session must be re-linked after label arrives");
+        let s2 = "33333333-3333-4333-8333-333333333332";
+        db.replay_events(&[
+            synth_label_insert(LABEL_X, 1, DEVICE_B, "Walk"),
+            synth_session_insert(SESSION_X, 2, DEVICE_B, "2026-05-01T10:00:00", 600, Some(LABEL_X), None, SessionMode::Timer),
+            synth_session_insert(s2, 3, DEVICE_B, "2026-05-02T10:00:00", 600, Some(LABEL_X), None, SessionMode::Timer),
+        ]).unwrap();
+        db.delete_label(find_label_by_name_from_db(&db, "Walk").unwrap().unwrap()).unwrap();
+        assert!(crate::db::list_sessions_from_db(&db).unwrap().iter().all(|(_, s)| s.label_id.is_none()));
+        // The peer renamed it later than this delete.
+        db.replay_events(&[synth_label_rename(LABEL_X, 100, DEVICE_B, "Stroll")]).unwrap();
         let labels = list_labels_from_db(&db).unwrap();
-        let focus_id = labels.iter().find(|l| l.name == "Focus").unwrap().id;
-        assert_eq!(s.label_id, Some(focus_id));
+        assert_eq!(labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Stroll"]);
+        assert_eq!(session_labels(&db), [
+            ("2026-05-01T10:00:00".to_string(), LABEL_X.to_string()),
+            ("2026-05-02T10:00:00".to_string(), LABEL_X.to_string()),
+        ]);
     }
+
+    /// A backup restored here brings back a label deleted here.
+    #[test]
+    fn a_label_restored_here_gets_its_sessions_back() {
+        let db = Database::open_in_memory().unwrap();
+        db.replay_events(&[
+            synth_label_insert(LABEL_X, 1, DEVICE_B, "Walk"),
+            synth_session_insert(SESSION_X, 2, DEVICE_B, "2026-05-01T10:00:00", 600, Some(LABEL_X), None, SessionMode::Timer),
+        ]).unwrap();
+        db.delete_label(find_label_by_name_from_db(&db, "Walk").unwrap().unwrap()).unwrap();
+        db.insert_label_with_uuid(LABEL_X, "Walk").unwrap();
+        assert_eq!(session_labels(&db), [("2026-05-01T10:00:00".to_string(), LABEL_X.to_string())]);
+    }
+
+    // ── a made label row re-links orphaned sessions (schema trigger) ─────
 
     #[test]
     fn label_relink_only_targets_sessions_whose_latest_event_references_this_label() {
-        // A session that was inserted with label_uuid=L1 and later
-        // updated to label_uuid=L2 must stay linked to L2 when L1
-        // arrives — the re-link query must check the LATEST event's
-        // label_uuid, not just any event in history.
+        // A session inserted on L1 and later moved to L2 stays on L2 when
+        // L1 arrives: the trigger looks at the newest session event only.
         let db = Database::open_in_memory().unwrap();
         let l1 = "550e8400-e29b-41d4-a716-44665544aaaa";
-        let l2 = "550e8400-e29b-41d4-a716-44665544bbbb";
-        let s = "550e8400-e29b-41d4-a716-44665544cccc";
-
-        // session_insert references L1 at lamport 5
-        db.apply_event(&Event {
-            event_uuid: uuid::Uuid::new_v4().to_string(),
-            lamport_ts: 5, device_id: "peer".to_string(),
-            kind: "session_insert".to_string(),
-            target_id: s.to_string(),
-            payload: serde_json::json!({
-                "uuid": s, "start_iso": "2026-05-01T10:00:00",
-                "duration_secs": 600, "label_uuid": l1,
-                "notes": null, "mode": "timer", "guided_file_uuid": null,
-            }).to_string(),
-        }).unwrap();
-        // session_update points to L2 at lamport 7 (the latest)
-        db.apply_event(&Event {
-            event_uuid: uuid::Uuid::new_v4().to_string(),
-            lamport_ts: 7, device_id: "peer".to_string(),
-            kind: "session_update".to_string(),
-            target_id: s.to_string(),
-            payload: serde_json::json!({
-                "uuid": s, "start_iso": "2026-05-01T10:00:00",
-                "duration_secs": 600, "label_uuid": l2,
-                "notes": null, "mode": "timer", "guided_file_uuid": null,
-            }).to_string(),
-        }).unwrap();
-        // Now L2 arrives — should link the session.
-        db.apply_event(&Event {
-            event_uuid: uuid::Uuid::new_v4().to_string(),
-            lamport_ts: 8, device_id: "peer".to_string(),
-            kind: "label_insert".to_string(),
-            target_id: l2.to_string(),
-            payload: serde_json::json!({"uuid": l2, "name": "L2"}).to_string(),
-        }).unwrap();
-        let labels = list_labels_from_db(&db).unwrap();
-        let l2_id = labels.iter().find(|l| l.name == "L2").unwrap().id;
-        let session_label = crate::db::list_sessions_from_db(&db).unwrap()[0].1.label_id;
-        assert_eq!(session_label, Some(l2_id), "linked to L2 (latest)");
-
-        // L1 arrives — must NOT re-steal the session away from L2.
-        db.apply_event(&Event {
-            event_uuid: uuid::Uuid::new_v4().to_string(),
-            lamport_ts: 9, device_id: "peer".to_string(),
-            kind: "label_insert".to_string(),
-            target_id: l1.to_string(),
-            payload: serde_json::json!({"uuid": l1, "name": "L1"}).to_string(),
-        }).unwrap();
-        let session_label = crate::db::list_sessions_from_db(&db).unwrap()[0].1.label_id;
-        assert_eq!(session_label, Some(l2_id),
-            "session must remain on L2, not re-linked to L1 by the stale event");
+        let at = "2026-05-01T10:00:00";
+        for event in [
+            synth_session_insert(SESSION_X, 5, DEVICE_B, at, 600, Some(l1), None, SessionMode::Timer),
+            synth_session_update(SESSION_X, 7, DEVICE_B, at, 600, Some(LABEL_X), None, SessionMode::Timer),
+            synth_label_insert(LABEL_X, 8, DEVICE_B, "L2"),
+            synth_label_insert(l1, 9, DEVICE_B, "L1"),
+        ] {
+            db.apply_event(&event).unwrap();
+        }
+        assert_eq!(session_labels(&db), [(at.to_string(), LABEL_X.to_string())]);
     }
 
     // ── Label conflicts + merge (conflict dialog feature) ────────────────

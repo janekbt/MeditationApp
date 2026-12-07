@@ -76,10 +76,8 @@ impl EventKind {
     }
 
     /// Which materialised cache table this event kind mutates. Used by
-    /// `replay_events` to dedup recomputes — a session edited five
-    /// times in the same batch recomputes once — and to order Session
-    /// recomputes after Label recomputes (Session's dereferences
-    /// labels.uuid → labels.id during materialise).
+    /// `replay_events` to dedup recomputes: a session edited five
+    /// times in the same batch recomputes once.
     pub(crate) fn entity(self) -> EntityKind {
         match self {
             EventKind::SessionInsert
@@ -266,7 +264,8 @@ fn dispatchable(kind: &str, target_id: &str) -> Option<EntityKind> {
 
 /// The payload of a target's newest mutate event (`?2`, `?3`), unless a
 /// delete (`?4`) is as new or newer: a tie goes to the delete
-/// (`winning_mutate`). The delete is checked once, for the newest only.
+/// (`winning_mutate`). The delete is checked once, for the newest only;
+/// a NULL `?4` (a kind without deletes) matches no event.
 const LATEST_MUTATE: &str = "SELECT payload FROM (
          SELECT payload, lamport_ts FROM events WHERE target_id = ?1 AND kind IN (?2, ?3)
          ORDER BY lamport_ts DESC, device_id DESC LIMIT 1
@@ -644,12 +643,12 @@ impl Database {
     fn recompute_for(&self, entity: EntityKind, target_id: &str) -> Result<()> {
         match entity {
             EntityKind::Session => self.recompute_session(target_id),
-            EntityKind::Label => self.recompute_label(target_id),
-            EntityKind::IntervalBell => self.recompute_interval_bell(target_id),
-            EntityKind::BellSound => self.recompute_bell_sound(target_id),
-            EntityKind::Preset => self.recompute_preset(target_id),
-            EntityKind::GuidedFile => self.recompute_guided_file(target_id),
-            EntityKind::VibrationPattern => self.recompute_vibration_pattern(target_id),
+            EntityKind::Label => self.rebuild::<super::Label>(target_id),
+            EntityKind::IntervalBell => self.rebuild::<super::IntervalBell>(target_id),
+            EntityKind::BellSound => self.rebuild::<super::BellSound>(target_id),
+            EntityKind::Preset => self.rebuild::<super::Preset>(target_id),
+            EntityKind::GuidedFile => self.rebuild::<super::GuidedFile>(target_id),
+            EntityKind::VibrationPattern => self.rebuild::<super::VibrationPattern>(target_id),
             EntityKind::BoxBreathPhase => self.recompute_box_breath_phase(target_id),
             EntityKind::Setting => self.recompute_setting(target_id),
         }
@@ -687,12 +686,12 @@ impl Database {
         &self,
         target_id: &str,
         [insert, update]: [EventKind; 2],
-        delete: EventKind,
+        delete: Option<EventKind>,
     ) -> Result<Option<serde_json::Value>> {
         // Cached: replay runs this once per event (~30k on a wipe-and-pull).
         let payload: Option<String> = self.conn
             .prepare_cached(LATEST_MUTATE)?
-            .query_row(params![target_id, insert.as_db_str(), update.as_db_str(), delete.as_db_str()], |row| row.get(0))
+            .query_row(params![target_id, insert.as_db_str(), update.as_db_str(), delete.map(EventKind::as_db_str)], |row| row.get(0))
             .optional()?;
         payload
             .map(|p| serde_json::from_str(&p).map_err(|e| DbError::Decode(format!("event payload not valid JSON: {e}"))))
@@ -738,25 +737,10 @@ impl Database {
         Ok(touched.iter().fold(Refresh::default(), |refresh, (entity, target)| refresh | Refresh::of(*entity, target)))
     }
 
-    /// Recompute each touched target once. Two passes:
-    /// `recompute_session` dereferences labels.uuid → labels.id during
-    /// materialise, so labels must be present in the cache by the time
-    /// it runs. Every other `recompute_X` reads only from `events` and
-    /// is order-free. Splitting into "non-Session first, Session
-    /// second" honours the one cross-entity dependency without paying
-    /// for a topological sort.
+    /// Recompute each touched target once, in any order: a session
+    /// rebuilt before its label is linked when the label's row is made.
     fn recompute_touched(&self, touched: &std::collections::HashSet<(EntityKind, String)>) -> Result<()> {
-        for (entity, target_id) in touched {
-            if *entity != EntityKind::Session {
-                self.recompute_for(*entity, target_id)?;
-            }
-        }
-        for (entity, target_id) in touched {
-            if *entity == EntityKind::Session {
-                self.recompute_for(*entity, target_id)?;
-            }
-        }
-        Ok(())
+        touched.iter().try_for_each(|(entity, target_id)| self.recompute_for(*entity, target_id))
     }
 }
 
@@ -768,6 +752,44 @@ mod tests {
         IntervalBellKind, Known, Session, SessionMode, SignalMode,
     };
     use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
+
+    /// A value this version doesn't know is refused whole, as an older
+    /// build's CHECK constraint refused it: the pull stops, nothing lands.
+    #[test]
+    fn a_peers_unknown_value_stops_the_pull_and_stores_nothing() {
+        let id = "d0000000-0000-4000-8000-00000000000d";
+        let created = "2026-10-01T00:00:00Z";
+        let unknown = [
+            ("bell_sound_insert", "bell_sounds", serde_json::json!({ "name": "Chime", "file_path": "c.wav", "category": "chime", "created_iso": created })),
+            ("preset_insert", "presets", serde_json::json!({ "name": "Calm", "mode": "breathwork", "created_iso": created })),
+            ("interval_bell_insert", "interval_bells", serde_json::json!({ "kind": "every_breath", "minutes": 5, "created_iso": created })),
+            ("interval_bell_insert", "interval_bells", serde_json::json!({ "kind": "interval", "signal_mode": "light", "minutes": 5, "created_iso": created })),
+            ("vibration_pattern_insert", "vibration_patterns", serde_json::json!({ "name": "Wave", "chart_kind": "curve", "intensities_json": "[0.5]", "created_iso": created })),
+        ];
+        for (kind, table, mut payload) in unknown {
+            let db = Database::open_in_memory().unwrap();
+            payload["uuid"] = id.into();
+            let item = synth_event(kind, id, 1, DEVICE_B, payload);
+            assert!(db.replay_events(&[synth_label_insert(LABEL_X, 1, DEVICE_B, "Walk"), item]).is_err(), "{kind}");
+            assert!(db.existing_rowid_by_uuid(table, id).unwrap().is_none(), "{kind}");
+            assert!(crate::db::list_labels_from_db(&db).unwrap().is_empty(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_session_and_its_label_link_in_either_order() {
+        let db = Database::open_in_memory().unwrap();
+        let label = synth_label_insert(LABEL_X, 1, DEVICE_B, "Walk");
+        let session = synth_session_insert(SESSION_X, 2, DEVICE_B, "2026-05-01T10:00:00", 600, Some(LABEL_X), None, SessionMode::Timer);
+        let tx = db.tx().unwrap();
+        for event in [&label, &session] {
+            db.apply_event_record_only(event).unwrap();
+        }
+        db.recompute_for(EntityKind::Session, SESSION_X).unwrap();
+        db.recompute_for(EntityKind::Label, LABEL_X).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(session_labels(&db), [("2026-05-01T10:00:00".to_string(), LABEL_X.to_string())]);
+    }
 
     // ── What a committed local write touches ─────────────────────────────────
 
@@ -1870,36 +1892,6 @@ mod tests {
         assert_eq!(db.get_setting("daily_goal", "x").unwrap(), "20");
     }
 
-    #[test]
-    fn replay_events_session_resolves_label_id_from_same_batch() {
-        // Regression test for the recompute-dedup two-pass ordering:
-        // a session_insert + a label_insert (same batch, no delete)
-        // must end up with the session row's label_id pointing at
-        // the label's local rowid. Because `recompute_session`
-        // dereferences labels.uuid → labels.id during materialise,
-        // labels must be materialised before sessions — the dedup
-        // pass explicitly runs non-Session recomputes before Session
-        // recomputes so this holds regardless of event order.
-        let db = Database::open_in_memory().unwrap();
-        let events = vec![
-            // Session at higher lamport (causal-after-label), but
-            // listed FIRST in the input so the sorter has work to do.
-            synth_session_insert(
-                SESSION_X, 10, DEVICE_A,
-                "2026-05-13T10:00:00", 600,
-                Some(LABEL_X), None, SessionMode::Timer,
-            ),
-            synth_label_insert(LABEL_X, 5, DEVICE_A, "Morning"),
-        ];
-        db.replay_events(&events).unwrap();
-
-        let labels = crate::db::list_labels_from_db(&db).unwrap();
-        assert_eq!(labels.len(), 1);
-        let label = &labels[0];
-        let s = &crate::db::list_sessions_from_db(&db).unwrap()[0].1;
-        assert_eq!(s.label_id, Some(label.id),
-            "session.label_id must resolve to the freshly-inserted label's rowid");
-    }
     #[test]
     fn all_events_returns_synced_and_pending_in_replay_order() {
         let db = Database::open_in_memory().unwrap();

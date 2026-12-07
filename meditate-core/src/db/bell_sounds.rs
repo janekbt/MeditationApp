@@ -5,7 +5,7 @@
 use rusqlite::params;
 
 use super::events::EventKind;
-use super::synced_row::SyncedRow;
+use super::synced_row::{known, SyncedRow};
 use super::{Database, DbError, Result};
 
 /// Bundled and user-imported audio files for cue playback. Categories
@@ -86,6 +86,19 @@ impl SyncedRow for BellSound {
             category: BellSoundCategory::from_db_str(&category)
                 .expect("bell_sounds.category violates CHECK constraint"),
             created_iso: row.get(7)?,
+        })
+    }
+    fn from_payload(uuid: &str, v: &serde_json::Value) -> Result<Self> {
+        Ok(BellSound {
+            id: 0,
+            uuid: uuid.into(),
+            name: bundled_name(uuid, v["name"].as_str().unwrap_or_default()).to_owned(),
+            file_path: v["file_path"].as_str().unwrap_or_default().to_owned(),
+            is_bundled: v["is_bundled"].as_bool().unwrap_or(false),
+            mime_type: v["mime_type"].as_str().unwrap_or("audio/wav").to_owned(),
+            // Payloads from before categories carry none.
+            category: known(v, "category", BellSoundCategory::General, BellSoundCategory::from_db_str)?,
+            created_iso: v["created_iso"].as_str().unwrap_or_default().to_owned(),
         })
     }
     fn uuid(&self) -> &str {
@@ -259,50 +272,6 @@ impl Database {
     /// The bell sound with `uuid`, by its key: playing a bell reads one row.
     pub fn find_bell_sound(&self, uuid: &str) -> Result<Option<BellSound>> {
         self.find(uuid)
-    }
-
-    /// Recompute the `bell_sounds` row for `sound_uuid` from the events
-    /// table. Same precedence rules as labels / interval_bells:
-    /// tombstone wins on tie, else the highest-(lamport, device_id)
-    /// mutate event drives the row's values. Update events carry every
-    /// field plus created_iso so they self-suffice if the corresponding
-    /// insert event hasn't arrived yet.
-    pub(super) fn recompute_bell_sound(&self, sound_uuid: &str) -> Result<()> {
-        let Some(v) = self.winning_mutate(sound_uuid, [EventKind::BellSoundInsert, EventKind::BellSoundUpdate], EventKind::BellSoundDelete)? else {
-            self.delete_row("bell_sounds", sound_uuid)?;
-            return Ok(());
-        };
-        let name = bundled_name(sound_uuid, v["name"].as_str().unwrap_or_default());
-        let file_path = v["file_path"].as_str().unwrap_or_default();
-        let is_bundled = v["is_bundled"].as_bool().unwrap_or(false);
-        let mime_type = v["mime_type"].as_str().unwrap_or("audio/wav");
-        // Old payloads (pre-categories) won't carry this field;
-        // default to 'general' so peer rows materialise into the
-        // bell context they came from.
-        let category = v["category"].as_str().unwrap_or("general");
-        let created_iso = v["created_iso"].as_str().unwrap_or_default();
-        self.conn.execute(
-            "INSERT INTO bell_sounds
-                (uuid, name, file_path, is_bundled, mime_type, category, created_iso)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(uuid) DO UPDATE SET
-                name        = excluded.name,
-                file_path   = excluded.file_path,
-                is_bundled  = excluded.is_bundled,
-                mime_type   = excluded.mime_type,
-                category    = excluded.category,
-                created_iso = excluded.created_iso",
-            params![
-                sound_uuid,
-                name,
-                file_path,
-                i64::from(is_bundled),
-                mime_type,
-                category,
-                created_iso,
-            ],
-        )?;
-        Ok(())
     }
 }
 

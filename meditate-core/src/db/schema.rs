@@ -291,6 +291,21 @@ pub(super) fn schema() -> String {
     CREATE TRIGGER IF NOT EXISTS device_single_row BEFORE INSERT ON device
         WHEN EXISTS (SELECT 1 FROM device)
         BEGIN SELECT RAISE(ABORT, 'one device row'); END;
+    -- A label row that is made (also back after a delete; an upsert's
+    -- update side doesn't fire this) takes the sessions whose newest
+    -- event names it, also those that arrived before it.
+    CREATE TRIGGER IF NOT EXISTS labels_link_sessions AFTER INSERT ON labels
+        BEGIN UPDATE sessions SET label_id = NEW.id WHERE uuid IN (
+            SELECT e1.target_id FROM events e1
+            WHERE e1.kind IN ('session_insert', 'session_update')
+              AND json_extract(e1.payload, '$.label_uuid') = NEW.uuid
+              AND NOT EXISTS (
+                  SELECT 1 FROM events e2
+                  WHERE e2.target_id = e1.target_id
+                    AND e2.kind IN ('session_insert', 'session_update')
+                    AND (e2.lamport_ts > e1.lamport_ts
+                         OR (e2.lamport_ts = e1.lamport_ts AND e2.device_id > e1.device_id))));
+        END;
     -- Append-only event log for Nextcloud sync. Every row is a
     -- self-contained description of a state-changing operation. Reads
     -- (replay, push) sort by `lamport_ts` for causal ordering;

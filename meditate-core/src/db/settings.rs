@@ -2,10 +2,8 @@
 //! write emits a `setting_changed` event so peers converge via the
 //! same Lamport-ts precedence rules as the entity rows.
 
-use rusqlite::{params, OptionalExtension};
-
 use super::events::EventKind;
-use super::{Database, DbError, Result};
+use super::{Database, Result};
 
 impl Database {
     /// Read the value of a settings key. Returns `default` (without
@@ -55,21 +53,8 @@ impl Database {
     /// alone (the local cache may have a value from a pre-event-log
     /// build, which we treat as already-converged).
     pub(super) fn recompute_setting(&self, key: &str) -> Result<()> {
-        let mutate: Option<String> = self.conn.query_row(
-            "SELECT payload FROM events
-             WHERE target_id = ?1 AND kind = 'setting_changed'
-             ORDER BY lamport_ts DESC, device_id DESC
-             LIMIT 1",
-            params![key],
-            |row| row.get::<_, String>(0),
-        ).optional()?;
-
-        if let Some(payload) = mutate {
-            let v: serde_json::Value = serde_json::from_str(&payload)
-                .map_err(|e| DbError::Decode(
-                    format!("setting_changed payload not valid JSON: {e}")))?;
-            let value = v["value"].as_str().unwrap_or_default();
-            self.write_kv("settings", key, value)?;
+        if let Some(v) = self.winning_mutate(key, [EventKind::SettingChanged; 2], None)? {
+            self.write_kv("settings", key, v["value"].as_str().unwrap_or_default())?;
         }
         Ok(())
     }

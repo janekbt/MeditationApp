@@ -533,10 +533,10 @@ impl Database {
     }
 
     /// Delete row `uuid` from `table`; the caller decides on the event.
-    /// True when a row was there.
-    pub(super) fn delete_row(&self, table: &'static str, uuid: &str) -> Result<bool> {
+    pub(super) fn delete_row(&self, table: &'static str, uuid: &str) -> Result<()> {
         let sql = format!("DELETE FROM {table} WHERE uuid = ?1");
-        Ok(self.conn.prepare_cached(&sql)?.execute(rusqlite::params![uuid])? > 0)
+        self.conn.prepare_cached(&sql)?.execute(rusqlite::params![uuid])?;
+        Ok(())
     }
 
     pub(super) fn emit_tombstone(&self, tx: &Tx<'_>, kind: EventKind, uuid: &str) -> Result<()> {
@@ -977,6 +977,16 @@ mod tests {
         assert!(objects.iter().any(|o| o == "events_target_ts_idx"), "{objects:?}");
         assert!(objects.iter().any(|o| o == "device_single_row"), "{objects:?}");
         assert!(!objects.iter().any(|o| o == "events_target_idx"), "{objects:?}");
+    }
+
+    /// An upgraded database links a late label too: the link lives in the schema.
+    #[test]
+    fn a_release_database_links_a_session_to_its_late_label() {
+        use test_helpers::*;
+        let db = release_v26_11_1_database("");
+        db.replay_events(&[synth_session_insert(SESSION_X, 5, DEVICE_B, "2026-05-01T10:00:00", 600, Some(LABEL_X), None, SessionMode::Timer)]).unwrap();
+        db.replay_events(&[synth_label_insert(LABEL_X, 6, DEVICE_B, "Focus")]).unwrap();
+        assert_eq!(session_labels(&db), [("2026-05-01T10:00:00".to_string(), LABEL_X.to_string())]);
     }
 
     #[test]
