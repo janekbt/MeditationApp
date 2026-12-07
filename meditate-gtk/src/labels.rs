@@ -348,7 +348,6 @@ pub(crate) fn ask_about_label_conflict(app: &MeditateApplication, win: &crate::w
 
 #[cfg(test)]
 mod tests {
-    use crate::test_src::{fn_body, source};
     /// Leaving the page frees it and every widget in it (#352).
     /// The chooser holds nothing of the view it is open in, so a view
     /// that goes away with it (a dialog closed over the chooser) is
@@ -395,42 +394,134 @@ mod tests {
         });
     }
 
-    /// A label deleted in the chooser kept its name on Setup and in
-    /// the Log edit; the rows re-read it when they show again.
+    /// A label deleted (or renamed) in the chooser kept its name on
+    /// Setup and in the Log edit; the rows re-read it when they show again.
     #[test]
     fn label_rows_reread_their_label_when_shown_again() {
-        let timer = source("src/timer/imp.rs");
-        assert!(timer.contains("self.setup_label_chooser_row.connect_map("));
-        assert!(source("src/log/imp.rs").contains("label_chooser_row.connect_map("));
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            use meditate_core::db::SessionMode;
+            let (app, window) = crate::gtk_test::log_host();
+            let log = window.log_view();
+            let dawn = app.with_db(|db| {
+                let dawn = db.insert_label("Dawn").unwrap();
+                meditate_core::labels::set_active_for_mode(db, SessionMode::Timer, true).unwrap();
+                meditate_core::labels::persist_uuid_for_mode(db, SessionMode::Timer, dawn.uuid.as_str()).unwrap();
+                dawn
+            }).unwrap();
+            let id = crate::gtk_test::add_session(&app, "2025-06-01T08:00:00", 600, None, Some(dawn.id));
+            log.refresh();
+            log.imp().show_edit_dialog(id);
+            let dialog = window.visible_dialog().expect("the editor");
+            let edit_row = crate::gtk_test::row_in(&dialog, "Selected").downcast::<adw::ActionRow>().unwrap();
+            let setup_row = window.timer_view().imp().setup_label_chooser_row.get();
+            app.with_db(|db| db.update_label(dawn.id, "Daybreak")).unwrap().unwrap();
+            // Shown again: GTK maps only a realized widget.
+            WidgetExt::realize(&window);
+            let shown_again = |name: &str| for row in [&edit_row, &setup_row] {
+                row.realize();
+                row.emit_by_name::<()>("map", &[]);
+                assert_eq!(row.subtitle().as_deref(), Some(name));
+            };
+            shown_again("Daybreak");
+            app.with_db(|db| db.delete_label(dawn.id)).unwrap().unwrap();
+            shown_again("(none, pick one)");
+            dialog.close();
+            window.destroy();
+        });
+    }
+
+    /// "Dawn" twice, as two devices that each made it leave it after a
+    /// sync; the base's id and the duplicate's.
+    fn label_conflict(app: &crate::application::MeditateApplication) -> (i64, i64) {
+        app.with_db(|db| {
+            let base = db.insert_label_with_uuid("00000000-1111-4222-8333-444455556666", "Dawn").unwrap();
+            let peer = "aabbccdd-1111-4222-8333-444455556666";
+            db.replay_events(&[meditate_core::db::Event {
+                event_uuid: "e0000000-1111-4222-8333-444455556666".into(),
+                lamport_ts: 900,
+                device_id: "peer".into(),
+                kind: "label_insert".into(),
+                target_id: peer.into(),
+                payload: format!(r#"{{"uuid":"{peer}","name":"Dawn"}}"#),
+            }]).unwrap();
+            let duplicate = meditate_core::db::list_labels_from_db(db).unwrap().into_iter().find(|l| l.uuid.as_str() == peer).unwrap();
+            (base, duplicate.id)
+        }).unwrap()
+    }
+
+    /// The question about a duplicate label in view.
+    fn label_question(window: &crate::window::MeditateWindow) -> adw::AlertDialog {
+        use adw::prelude::*;
+        window.visible_dialog().and_downcast::<adw::AlertDialog>().expect("the question")
     }
 
     /// Two devices that named a label alike before syncing kept two
     /// labels the laptop couldn't merge; the phone asks.
     #[test]
     fn a_sync_asks_about_a_duplicate_label_like_the_phone() {
-        assert!(source("src/application.rs").contains("crate::labels::ask_about_label_conflict(app, &win);"));
-        let src = source("src/labels.rs");
-        let ask = fn_body(&src, "pub(crate) fn ask_about_label_conflict(");
-        assert!(ask.contains("visible_dialog().is_some()"));
-        assert!(ask.contains("db.merge_labels(conflict.duplicate_id, conflict.base_id)"));
-        assert!(ask.contains("db.dismiss_label_conflict(&conflict.duplicate_uuid)"));
-        assert!(ask.contains("gettext(\"Two labels are named '{label}'. One was created independently on another device.\")"), "both labels carry one name");
-        assert!(ask.contains("app.data_changed(Refresh::ALL)"), "the merged label leaves Setup, the Log and Stats");
-        assert!(ask.contains(".close_response(\"later\")"));
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window) = crate::gtk_test::log_host();
+            let (base, duplicate) = label_conflict(&app);
+            let id = crate::gtk_test::add_session(&app, "2025-06-01T08:00:00", 600, None, Some(duplicate));
+
+            // Another dialog open: nothing on top of it.
+            let other = adw::AlertDialog::new(Some("Other"), None);
+            other.present(Some(&window));
+            super::ask_about_label_conflict(&app, &window);
+            assert_eq!(label_question(&window), other);
+            other.close();
+            crate::gtk_test::settle();
+
+            super::ask_about_label_conflict(&app, &window);
+            let question = label_question(&window);
+            assert_eq!(question.heading().as_deref(), Some("Duplicate Label"));
+            assert_eq!(["merge", "keep"].map(|r| question.response_label(r).to_string()), ["Merge", "Keep Both"]);
+            let body = question.body();
+            assert!(body.contains("Two labels are named 'Dawn'. One was created independently on another device.") && body.contains("Merging moves 1 session"), "{body}");
+            // Later decides nothing.
+            question.close();
+            crate::gtk_test::settle();
+            assert!(window.visible_dialog().is_none());
+            assert_eq!(app.with_db(|db| db.list_label_conflicts().unwrap().len()).unwrap(), 1);
+
+            let log = window.log_view();
+            log.refresh();
+            let cards = || crate::gtk_test::widgets_in(&*log.imp().feed_box).into_iter().filter(|w| w.has_css_class("log-card")).collect::<Vec<_>>();
+            let painted = cards();
+            assert_eq!(painted.len(), 1);
+            super::ask_about_label_conflict(&app, &window);
+            crate::gtk_test::answer(&label_question(&window), "merge");
+            let labels = app.with_db(|db| meditate_core::db::list_labels_from_db(db).unwrap()).unwrap();
+            assert_eq!(labels.iter().filter(|l| l.name == "Dawn").count(), 1, "merged");
+            assert_eq!(crate::gtk_test::stored(&app, id).label_id, Some(base), "its sessions moved");
+            // The page in view re-reads (`data_changed`).
+            assert!(painted.iter().all(|c| !cards().contains(c)), "the Log in view read again");
+            // The call after a sync needs a real sync.
+            assert!(crate::test_src::production("src/application.rs").contains("crate::labels::ask_about_label_conflict(app, &win);"));
+            window.destroy();
+        });
     }
 
     /// #426 on the laptop: a "Keep Both" that failed only logged, and
     /// the same dialog came straight back.
     #[test]
     fn a_failed_keep_both_says_so() {
-        let src = source("src/labels.rs");
-        let ask = fn_body(&src, "pub(crate) fn ask_about_label_conflict(");
-        let keep = ask.find("db.dismiss_label_conflict(&conflict.duplicate_uuid)").unwrap();
-        let after = &ask[keep..];
-        let said = after.find("if !crate::db::write_ok(&win_for_response, \"label.conflict\", saved, crate::db::Failed::Save) {").expect("says so");
-        let decided = after.find("decided_for_response.set(true);").unwrap();
-        assert!(said < decided && after[said..decided].contains("return;"), "a failure is no decision: the dialog doesn't come back at once");
-        assert!(!ask.contains("dismiss failed"), "not only logged");
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, window) = crate::gtk_test::log_host();
+            label_conflict(&app);
+            super::ask_about_label_conflict(&app, &window);
+            let question = label_question(&window);
+            crate::gtk_test::without_db(&app, || crate::gtk_test::answer(&question, "keep"));
+            assert!(window.visible_dialog().is_none(), "a failure is no decision: not asked again at once");
+            assert!(crate::db::shows_toast(&window.overlay_in_view(), "Save failed"), "said");
+            assert_eq!(app.with_db(|db| db.list_label_conflicts().unwrap().len()).unwrap(), 1);
+            window.destroy();
+        });
     }
 
     #[test]
@@ -464,8 +555,41 @@ mod tests {
     /// Undo after a delete put the item at the end of its list.
     #[test]
     fn undo_puts_a_deleted_item_back_in_its_place() {
-        assert!(source("src/presets.rs").contains("db.restore_preset(&preset_undo)"));
-        assert!(source("src/guided.rs").contains("meditate_core::guided::undo_delete(db, &file)"));
-        assert!(source("src/vibrations.rs").contains("db.restore_vibration_pattern(&snapshot)"));
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use crate::gtk_test::{button_in, respond, row_button, settle, widgets_in, DELETE};
+            use meditate_core::db::{ChartKind, SessionMode};
+            let (app, window, nav) = crate::gtk_test::chooser_host();
+            app.with_db(|db| {
+                db.insert_vibration_pattern("Mine C", 1000, &[0.5], ChartKind::Line, false).unwrap();
+                db.insert_guided_file_with_uuid("guided-c", "Calm", "/nonexistent/c.ogg", 600, true).unwrap();
+                for name in ["Preset A", "Preset B", "Preset C"] {
+                    db.insert_preset(name, SessionMode::Timer, &meditate_core::preset_config::PresetConfig::default().to_json()).unwrap();
+                }
+            }).unwrap();
+            let titles = || -> Vec<String> {
+                widgets_in(&nav.visible_page().unwrap()).into_iter()
+                    .filter_map(|w| w.downcast::<adw::ActionRow>().ok()).map(|r| r.title().to_string()).collect()
+            };
+            let lists: [(&str, &dyn Fn()); 3] = [
+                ("Preset B", &|| crate::presets::push_presets_chooser(&nav, &app, SessionMode::Timer, crate::presets::ChooserMode::Manage)),
+                ("Breath", &|| crate::guided::push_guided_files_chooser(&nav, &app, || {})),
+                ("Mine B", &|| crate::vibrations::push_vibrations_chooser(&nav, &app, None, |_| {})),
+            ];
+            for (name, push) in lists {
+                push();
+                let before = titles();
+                let at = before.iter().position(|t| t == name).unwrap_or_else(|| panic!("{name} not in {before:?}"));
+                assert!(at > 0 && at + 1 < before.len(), "{name} has rows on both sides: {before:?}");
+                row_button(&nav, name, DELETE).emit_clicked();
+                respond(&window, "delete");
+                assert!(!titles().contains(&name.to_string()), "{name} deleted");
+                button_in(&nav.visible_page().unwrap(), "Undo").emit_clicked();
+                settle();
+                assert_eq!(titles(), before, "{name} back in its place");
+                nav.pop();
+                settle();
+            }
+        });
     }
 }

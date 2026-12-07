@@ -199,6 +199,9 @@ static CLOCK: std::sync::OnceLock<meditate_core::format::ClockFormat> = std::syn
 // ponytail: a change of the setting shows after a restart; listen to
 // the portal's SettingChanged if that matters.
 pub fn read_clock_format() {
+    if CLOCK.get().is_some() {
+        return;
+    }
     glib::MainContext::default().spawn_local(async {
         let setting = read_portal_setting("org.gnome.desktop.interface", "clock-format").await;
         let clock = clock_format_from(setting.as_deref(), &langinfo(libc::AM_STR), &langinfo(libc::PM_STR), &langinfo(libc::T_FMT_AMPM));
@@ -209,6 +212,12 @@ pub fn read_clock_format() {
             app.data_changed(meditate_core::db::Refresh::LOG);
         }
     });
+}
+
+/// Tests read times in 24 hours, whatever the desktop says.
+#[cfg(test)]
+pub(crate) fn use_24_hours() {
+    let _ = CLOCK.set(meditate_core::format::ClockFormat::H24);
 }
 
 /// The desktop's clock convention; 24 hours until it has been read.

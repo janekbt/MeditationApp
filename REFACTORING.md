@@ -12,7 +12,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 |:---:|---|---|---|
 | [x] | P14. GTK structure (five parts, the Timer page, the choosers, vibration, the window with Preferences, and the keychain with the small ones, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook, gtk-window-prefs and gtk-keychain-and-small-ones 2026-12-06) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
 | [x] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232; part 2a in core-sync-statements 2026-12-06: #219, #232, #494, #503, most of #221 and #223; part 2b in core-names-as-data 2026-12-06: the rest of #221, #238's reclaim item; part 2c in core-one-rebuild 2026-12-07: #223, #227, #238; part 3a in core-settings-readers 2026-12-07: #299, #502, #522, bug #308, the daily goal cap; part 3b in core-preset-labels 2026-12-07: #504, bugs #498, #499; part 3c in core-kept-items 2026-12-07: #303, #487, #289, bug #309) | #303, #487, #289 (three kept items, from P6) |  |
-| [ ] | P16. Tests (part a, core, done in core-tests 2026-12-07: #224, #233, #240, #262, #276, #290, #304; part b1, GTK helpers, deletes and function tests, done in gtk-tests-functions 2026-12-07; b2 Log, Stats, window, labels, preferences and b3 timer, bells, sound, guided turn the remaining greps into widget tests) | #322, #339, #361, #380, #432 | with each package that touches them |
+| [ ] | P16. Tests (part a, core, done in core-tests 2026-12-07: #224, #233, #240, #262, #276, #290, #304; part b1, GTK helpers, deletes and function tests, done in gtk-tests-functions 2026-12-07; part b2, widget tests for Log, Stats, labels, Preferences and a test host that starts its app, done in gtk-tests-widgets 2026-12-07; b3 timer, bells, sound, guided turns the remaining greps into widget tests) | #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
 
 ## Hardware tests after the refactoring
@@ -109,14 +109,14 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are under `meditate-gtk/` unless named. Ordered by gain.
 
 #### #339 Tests
-- About ten inline `read_to_string` in `application.rs` tests; most `application.rs` tests pin other files. Related: #322.
+- `application.rs` tests that still read other files: the timer and bell ones (`the_active_preset_is_marked`, `guided_track_stops_on_cores_signal`, `overtime_hero_reads_core`, `a_deleted_bell_takes_its_file`, part b3) and `startup_clears_orphaned_audio_before_the_first_sync`. Related: #322.
 
 ### Slice 10: gtk preferences, presets, bells, sounds (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are under `meditate-gtk/src/` unless named. Ordered by gain.
 
 #### #361 Tests
-- `volume_row.rs:305-383`, `preferences.rs:818-838`, `bells.rs:1005-1026` assert exact source substrings and their order, so #353 to #358 each need test rewrites without a behaviour change. The volume decision is a unit-tested `Slider` now; its controller and play-step wiring are still greps. Related: #322, #339.
+- `volume_row.rs` and `bells.rs` tests assert exact source substrings and their order, so #353 to #358 each need test rewrites without a behaviour change. The volume decision is a unit-tested `Slider` now; its controller and play-step wiring are still greps. Related: #322, #339.
 
 ### Slice 11: gtk vibrations, vibration editor, guided, labels, keychain, local folder, the rest (swept 2026-11-10 at 9c72061)
 
@@ -124,7 +124,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 #### #380 Tests
 - Related: #432 (Android's source-text tests).
-- Source-grep tests: `data_io.rs` (checks `preferences.rs`), `sync_runner.rs` (the Sync Now wiring and the `settings_error_text` call counts), `labels.rs`, `sound.rs` (the lead-in wiring), `guided.rs`. They pin code shape and break on the refactors above; replace each with a test of a function, in core where the logic moves there.
+- Source-grep tests: `sync_runner.rs` (the Sync Now wiring: core keeps the refused list `pub(crate)`), `sound.rs` (the lead-in wiring), `guided.rs`. They pin code shape and break on the refactors above; replace each with a test of a function, in core where the logic moves there.
 - Related: #322, #339, #361.
 
 ### Slice 12: android `ui.rs` lines 1-5627 (swept 2026-11-10 at 9c72061)

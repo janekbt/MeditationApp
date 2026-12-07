@@ -507,11 +507,7 @@ fn file_row(group: &adw::PreferencesGroup, title: &str, subtitle: &str, icon: &s
 /// The CSV export, from its file dialog to the toast on `anchor`; the
 /// writing runs off the main thread.
 pub async fn export_session_log(app: &MeditateApplication, anchor: &gtk::Widget) {
-    let file_dialog = gtk::FileDialog::builder()
-        .title(gettext("Export Session Log"))
-        .initial_name(meditate_core::data_io::export_file_name(meditate_core::time::now_local_naive()))
-        .default_filter(&csv_filter())
-        .build();
+    let file_dialog = export_dialog(meditate_core::time::now_local_naive());
     let parent = app.active_window();
     let Ok(file) = file_dialog.save_future(parent.as_ref()).await else { return; };
     let Some(path) = file.path() else { return; };
@@ -524,6 +520,15 @@ pub async fn export_session_log(app: &MeditateApplication, anchor: &gtk::Widget)
         Err(e) => crate::db::show_toast(anchor, gettext("Export failed: {error}")
             .replace("{error}", &e.to_string())),
     }
+}
+
+/// The export's file dialog, suggesting core's name for `now`.
+fn export_dialog(now: chrono::NaiveDateTime) -> gtk::FileDialog {
+    gtk::FileDialog::builder()
+        .title(gettext("Export Session Log"))
+        .initial_name(meditate_core::data_io::export_file_name(now))
+        .default_filter(&csv_filter())
+        .build()
 }
 
 fn csv_filter() -> gtk::FileFilter {
@@ -645,8 +650,7 @@ async fn delete_all(app: &MeditateApplication, dialog: &adw::PreferencesDialog) 
     }
 }
 
-/// Pick a file, read it off the main thread, ask before importing
-/// part of it, then write it off the main thread.
+/// Pick a file and import it (`import_path`).
 async fn import_file(
     app: &MeditateApplication,
     dialog: &adw::PreferencesDialog,
@@ -657,6 +661,17 @@ async fn import_file(
     let parent = app.active_window();
     let Ok(file) = file_dialog.open_future(parent.as_ref()).await else { return; };
     let Some(path) = file.path() else { return; };
+    import_path(app, dialog, path, format).await;
+}
+
+/// Read `path` off the main thread, ask before importing part of it,
+/// then write it off the main thread.
+async fn import_path(
+    app: &MeditateApplication,
+    dialog: &adw::PreferencesDialog,
+    path: std::path::PathBuf,
+    format: meditate_core::data_io::CsvFormat,
+) {
     let parsed = match while_busy(app, dialog.upcast_ref(), false, gio::spawn_blocking(move || format.read(&path).map_err(crate::data_io::DataIoError::from))).await {
         Ok(Ok(parsed)) => parsed,
         Ok(Err(e)) => {
@@ -732,11 +747,30 @@ fn unreadable_row(row: &impl IsA<gtk::Widget>) {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_src::{production, source};
+    use adw::prelude::*;
+
     /// The suggested export name is core's, as on Android.
     #[test]
     fn the_export_takes_its_name_from_core() {
-        assert!(source("src/preferences.rs").contains(".initial_name(meditate_core::data_io::export_file_name(meditate_core::time::now_local_naive()))"));
+        crate::gtk_test::run(|| {
+            let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap().and_hms_opt(9, 5, 3).unwrap();
+            assert_eq!(super::export_dialog(now).initial_name().as_deref(), Some("meditate-backup-2026-12-07_090503.csv"));
+        });
+    }
+
+    /// Preferences over a main window that is never shown.
+    fn preferences() -> (crate::application::MeditateApplication, crate::window::MeditateWindow, adw::PreferencesDialog) {
+        let (app, window) = crate::gtk_test::log_host();
+        let dialog = super::preferences_dialog(&app, None);
+        dialog.present(Some(&window));
+        (app, window, dialog)
+    }
+
+    /// The Bluetooth Test's button.
+    fn test_button(dialog: &adw::PreferencesDialog) -> gtk::Button {
+        crate::gtk_test::widgets_in(&crate::gtk_test::row_in(dialog, "Test")).into_iter()
+            .find_map(|w| w.downcast::<gtk::Button>().ok())
+            .unwrap()
     }
 
     /// A stored value that can't be read is never stepped from its
@@ -820,20 +854,8 @@ mod tests {
     fn the_data_buttons_wait_for_a_running_job() {
         crate::gtk_test::run(|| {
             use adw::prelude::*;
-            let (app, _host, _nav) = crate::gtk_test::chooser_host();
-            let window = crate::window::MeditateWindow::new(&app);
-            app.with_db(|db| {
-                db.insert_session(&meditate_core::db::Session {
-                    start_iso: "2026-12-01T08:00:00+01:00".into(),
-                    duration_secs: 600,
-                    label_id: None,
-                    notes: None,
-                    mode: meditate_core::db::SessionMode::Timer,
-                    uuid: meditate_core::db::SessionUuid::new(""),
-                    guided_file_uuid: None,
-                    guided_file_name: None,
-                }).unwrap();
-            }).unwrap();
+            let (app, window) = crate::gtk_test::log_host();
+            crate::gtk_test::add_session(&app, "2026-12-01T08:00:00", 600, None, None);
             let dialog = super::preferences_dialog(&app, None);
             dialog.present(Some(&window));
             let button = |row: &str| crate::gtk_test::widgets_in(&crate::gtk_test::row_in(&dialog, row)).into_iter()
@@ -846,14 +868,14 @@ mod tests {
             let alert = window.visible_dialog().and_downcast::<adw::AlertDialog>().expect("the question");
             // The job waits for the database while the test holds it.
             let held = gtk::glib::subclass::prelude::ObjectSubclassIsExt::imp(&app).db.lock().unwrap();
-            alert.emit_by_name::<()>("response", &[&"delete"]);
+            crate::gtk_test::answer(&alert, "delete");
             crate::gtk_test::pump_until(super::data_job_writing);
             let grey = !window.is_sensitive() && buttons.iter().all(|b| !b.is_sensitive());
             drop(held);
             assert!(grey, "the window waits while it runs");
             crate::gtk_test::pump_until(|| window.is_sensitive());
             assert!(buttons.iter().all(gtk::prelude::WidgetExt::is_sensitive), "back once it ended");
-            assert_eq!(app.with_db(|db| meditate_core::db::list_sessions_from_db(db).unwrap().len()).unwrap(), 0);
+            assert_eq!(crate::gtk_test::stored_count(&app), 0);
             window.destroy();
 
             // One step at a time, held by the test: the window greys, a
@@ -887,7 +909,7 @@ mod tests {
             crate::gtk_test::pump_until(|| other.is_sensitive());
             assert!(!refused, "a read can be closed");
             other.destroy();
-            assert_eq!(app.with_db(|db| meditate_core::db::list_sessions_from_db(db).unwrap().len()).unwrap(), 0);
+            assert_eq!(crate::gtk_test::stored_count(&app), 0);
         });
     }
 
@@ -895,10 +917,14 @@ mod tests {
     /// slot, not the end bell's.
     #[test]
     fn closing_preferences_stops_the_test_sound() {
-        let code = production("src/preferences.rs");
-        let closed = &code[code.find("dialog.connect_closed(").unwrap()..];
-        let closed = &closed[..closed.find("));").unwrap()];
-        assert!(closed.contains("crate::sound::stop_preview();"));
+        crate::gtk_test::run(|| {
+            let (_app, window, dialog) = preferences();
+            test_button(&dialog).emit_clicked();
+            assert!(crate::sound::previewing(), "the Test plays");
+            dialog.close();
+            assert!(!crate::sound::previewing());
+            window.destroy();
+        });
     }
 
     /// A Bluetooth group right after Statistics: the explanation as its
@@ -906,22 +932,116 @@ mod tests {
     /// steps (usable only while the switch is on), and Test.
     #[test]
     fn the_bluetooth_group_holds_the_lead_in() {
-        let code = production("src/preferences.rs");
-        let stats = code.find(" page.add(&stats_group);").unwrap();
-        let bt = code.find(" page.add(&bluetooth_group);").unwrap();
-        assert!(stats < bt && bt < code.find(" page.add(&backup_group);").unwrap(), "right after Statistics");
-        assert!(code.contains(".title(gettext(\"Bluetooth\"))"));
-        assert!(code.contains(".description(gettext(\"Bluetooth devices fall asleep after 30 to 60 seconds of silence."));
-        assert!(code.contains(".title(gettext(\"Wake-up Lead-in for Bluetooth\"))"));
-        assert!(code.contains(".title(gettext(\"Length (Seconds)\"))"));
-        assert!(code.contains("gtk::Adjustment::new(ms(lead_ms), ms(lead_in::MIN_MS), ms(lead_in::MAX_MS), 0.01, 0.10, 0.0)"));
-        assert!(code.contains(".digits(2)"));
-        assert!(code.contains("lead_switch.bind_property(\"active\", &length_row, \"sensitive\").sync_create().build();"));
-        assert!(code.contains("meditate_core::settings_keys::write_bluetooth_wake_lead_in(db, row.is_active())"));
-        assert!(code.contains("meditate_core::settings_keys::write_bluetooth_wake_lead_in_secs(db, secs)"));
-        assert!(code.contains(".title(gettext(\"Test\"))"));
-        assert!(code.contains("crate::sound::play_bell_preview(&app, crate::db::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default())"));
-        // Play / Stop from its own state, not from its translated label.
-        assert!(code.contains("if playing.get() {"));
+        crate::gtk_test::run(|| {
+            let (app, window, dialog) = preferences();
+            let groups: Vec<adw::PreferencesGroup> = crate::gtk_test::widgets_in(&dialog).into_iter().filter_map(|w| w.downcast().ok()).collect();
+            let titles: Vec<String> = groups.iter().map(|g| g.title().to_string()).collect();
+            let at = |t: &str| titles.iter().position(|x| x == t).unwrap_or_else(|| panic!("no group {t} in {titles:?}"));
+            assert_eq!((at("Statistics") + 1, at("Bluetooth") + 1), (at("Bluetooth"), at("Backup")), "{titles:?}");
+            let group = &groups[at("Bluetooth")];
+            assert!(group.description().unwrap().starts_with("Bluetooth devices fall asleep after 30 to 60 seconds of silence."));
+
+            let switch = crate::gtk_test::row_in(group, "Wake-up Lead-in for Bluetooth").downcast::<adw::SwitchRow>().unwrap();
+            let length = crate::gtk_test::row_in(group, "Length (Seconds)").downcast::<adw::SpinRow>().unwrap();
+            let adj = length.adjustment();
+            assert_eq!((adj.lower(), adj.upper(), adj.step_increment(), length.digits()), (0.10, 5.00, 0.01, 2));
+            switch.set_active(false);
+            assert!(!length.is_sensitive(), "only while the switch is on");
+            switch.set_active(true);
+            assert!(length.is_sensitive());
+            assert_eq!(app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in_from_db).map(Result::unwrap), Some(true), "stored");
+            length.set_value(1.23);
+            assert!(crate::gtk_test::pump_until(|| app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in_ms_from_db).map(Result::unwrap) == Some(1230)), "the length stored");
+            // Off again (also so the Test plays no lead-in on a Bluetooth output here).
+            switch.set_active(false);
+            assert_eq!(app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in_from_db).map(Result::unwrap), Some(false), "stored");
+
+            // Play, then Stop, from its own state; it plays the woodblock.
+            assert!(crate::test_src::production("src/preferences.rs").contains("crate::sound::play_bell_preview(&app, crate::db::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default())"));
+            let play = test_button(&dialog);
+            assert_eq!(play.label().as_deref(), Some("Play"));
+            play.emit_clicked();
+            assert!(crate::sound::previewing());
+            play.emit_clicked();
+            assert!(!crate::sound::previewing(), "the second press stops");
+            dialog.close();
+            window.destroy();
+        });
+    }
+
+    /// A file is read before anything is written. One with unreadable
+    /// lines is imported in part only when the user says so: the
+    /// question names the first such line, and Cancel writes nothing.
+    #[test]
+    fn a_partly_unreadable_file_asks_before_importing() {
+        crate::gtk_test::run(|| {
+            let (app, window, dialog) = preferences();
+            let dir = tempfile::tempdir().unwrap();
+            let file = |name: &str, text: &str| { let path = dir.path().join(name); std::fs::write(&path, text).unwrap(); path };
+            let partly = file("partly.csv", "start_time_unix,duration_secs,mode,label,note\n1700000000,600,timer,,\nx,600,timer,,\n1700007200,600,timer,,\n");
+            let import = |path: std::path::PathBuf| {
+                let (app, dialog) = (app.clone(), dialog.clone());
+                gtk::glib::spawn_future_local(async move {
+                    super::import_path(&app, &dialog, path, meditate_core::data_io::CsvFormat::Backup).await;
+                });
+            };
+            let shown_alert = || window.visible_dialog().and_downcast::<adw::AlertDialog>();
+            let question = || {
+                assert!(crate::gtk_test::pump_until(|| shown_alert().is_some()), "asked");
+                shown_alert().unwrap()
+            };
+            // Until the job ends, so nothing of it runs in the next step.
+            let stored = |n: usize| crate::gtk_test::pump_until(|| crate::gtk_test::stored_count(&app) == n && !super::data_job_writing());
+
+            import(partly.clone());
+            let alert = question();
+            assert!(alert.body().contains("Line 3: the start time can't be read."), "{}", alert.body());
+            crate::gtk_test::answer(&alert, "cancel");
+            assert!(stored(0), "Cancel writes nothing");
+
+            import(partly);
+            crate::gtk_test::answer(&question(), "import");
+            assert!(stored(2), "the readable lines");
+
+            import(file("clean.csv", "start_time_unix,duration_secs,mode,label,note\n1700100000,600,timer,,\n"));
+            assert!(stored(3), "a clean file asks nothing");
+            assert!(shown_alert().is_none());
+
+            // Nothing readable: Import can't be chosen.
+            import(file("none.csv", "start_time_unix,duration_secs,mode,label,note\nx,600,timer,,\n"));
+            let alert = question();
+            assert!(!alert.is_response_enabled("import"));
+            crate::gtk_test::answer(&alert, "cancel");
+            dialog.close();
+            window.destroy();
+        });
+    }
+
+    /// Save kept an empty password field even with nothing stored for a
+    /// changed URL, and Test sent the password over http. Both now run
+    /// the same checks, so every error has its toast. (An http URL is
+    /// refused before the keyring is asked, and the password field stays
+    /// empty, so nothing could be stored; the other two messages need
+    /// the system keyring.)
+    #[test]
+    fn save_and_test_check_the_password_and_https_alike() {
+        crate::gtk_test::run(|| {
+            let (app, window, dialog) = preferences();
+            let entry = |title: &str, text: &str| crate::gtk_test::row_in(&dialog, title).downcast::<adw::EntryRow>().unwrap().set_text(text);
+            entry("WebDAV URL", "http://example.invalid/remote.php/dav/files/me/");
+            entry("Username", "me");
+            let overlay = crate::db::first_overlay(dialog.upcast_ref()).unwrap();
+            for button in ["_Save", "_Test"] {
+                crate::gtk_test::button_in(&dialog, button).emit_clicked();
+                assert!(crate::gtk_test::pump_until(|| crate::db::shows_toast(&overlay, "URL must start with https://")), "{button}");
+                overlay.dismiss_all();
+                crate::gtk_test::settle();
+            }
+            assert_eq!(app.with_db(|db| meditate_core::sync::settings::nextcloud_account_from_db(db).unwrap()).unwrap(), None, "nothing stored");
+            // One mapping for the keyring's answers too, which need the system keyring.
+            assert_eq!(crate::test_src::production("src/preferences.rs").matches(".map_err(settings_error_text)").count(), 2, "Test and Save");
+            dialog.close();
+            window.destroy();
+        });
     }
 }

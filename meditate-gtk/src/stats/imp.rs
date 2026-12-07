@@ -683,27 +683,46 @@ mod tests {
         assert_eq!(super::heatmap_cell_name(&cell(30, 4), "Nov 28"), "Nov 28: goal exceeded, 30 minutes");
     }
 
-    /// #308: a failed read says so and overwrites nothing; the next
-    /// visit reads again. A source check: the view only runs in a window.
+    /// #308: a failed read overwrites nothing and marks Stats, so the
+    /// next visit reads again; a failed period change puts the toggle
+    /// back, and Bars/Line redraws without a read.
     #[test]
     fn a_failed_stats_read_says_so_and_keeps_the_page() {
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/stats/imp.rs")).unwrap();
-        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
-        let read = &code[code.find("    fn read<T>(").unwrap()..];
-        let read = &read[..read.find("\n    }\n").unwrap()];
-        assert!(read.contains("show_in_view(gettext(\"Stats can't be read\"))"), "{read}");
-        assert!(read.contains("mark_stale(meditate_core::db::Refresh::STATS)"), "the next visit retries");
-        let all = &code[code.find("    pub fn reload_all(").unwrap()..code.find("    fn reread_chart(").unwrap()];
-        assert_eq!(all.matches("self.read(").count(), 1, "one read, then every part");
-        assert!(all.find("else { return }").unwrap() < all.find("self.reload_goal_ring(").unwrap(), "nothing drawn after a failure");
-        assert!(!code.contains("with_db(|db| meditate_core::db::"), "no reader of its own outside the page");
-        let shown = read.find("if self.obj().is_mapped()").expect("only while Stats is on screen");
-        assert!(shown < read.find("show_in_view(").unwrap());
-        let kind = &code[code.find("self.chart_kind_toggle.connect_active_name_notify(").unwrap()..code.find("    fn install_ring_draw(").unwrap()];
-        assert!(kind.contains("this.imp().shown.borrow()") && !kind.contains("read(") && !kind.contains("reload_all"), "Bars/Line redraws, no read");
-        let chart = &code[code.find("    fn reread_chart(").unwrap()..code.find("    fn show_chart(").unwrap()];
-        let failed = &chart[chart.find("None =>").unwrap()..];
-        assert!(failed.contains("set_active_name(") && !failed.contains("reload_chart("), "the toggle goes back, the bars stay");
+        crate::gtk_test::run(|| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window) = crate::gtk_test::log_host();
+            crate::gtk_test::add_session(&app, "2025-06-01T08:00:00", 1200, None, None);
+            let stats = window.imp().stats_view.get();
+            stats.refresh();
+            let total = stats.imp().mini_total_value.label();
+            assert_eq!(total, "20m");
+            let period = stats.imp().period_toggle_group.active_name();
+
+            crate::gtk_test::without_db(&app, || {
+            app.take_stats_dirty();
+            stats.imp().reload_all();
+            assert_eq!(stats.imp().mini_total_value.label(), total, "nothing overwritten");
+            assert!(app.take_stats_dirty(), "the next visit reads again");
+
+            let chart = || crate::gtk_test::widgets_in(&*stats.imp().chart_container);
+            let bars = chart();
+            let other = ["1w", "4w", "3m", "1y"].into_iter().find(|p| Some(*p) != period.as_deref()).unwrap();
+            stats.imp().period_toggle_group.set_active_name(Some(other));
+            assert_eq!(stats.imp().period_toggle_group.active_name(), period, "the toggle goes back");
+            assert_eq!(chart(), bars, "the bars stay");
+            app.take_stats_dirty();
+            let kind = if stats.imp().chart_kind_toggle.active_name().as_deref() == Some("bars") { "line" } else { "bars" };
+            stats.imp().chart_kind_toggle.set_active_name(Some(kind));
+            assert!(!app.take_stats_dirty(), "Bars/Line reads nothing");
+            assert_ne!(chart(), bars, "and draws again");
+            });
+
+            // Said only while Stats is on screen: a window never shown maps
+            // nothing.
+            let code = crate::test_src::production("src/stats/imp.rs");
+            assert!(code.contains("if self.obj().is_mapped() {\n                    crate::db::show_in_view(gettext(\"Stats can't be read\"));"));
+            gtk::prelude::GtkWindowExt::destroy(&window);
+        });
         // The toggle names are the periods' own, so going back selects one.
         let blp = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/data/ui/stats_view.blp")).unwrap();
         let group = &blp[blp.find("Adw.ToggleGroup period_toggle_group").unwrap()..blp.find("Gtk.Box chart_card").unwrap()];

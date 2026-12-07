@@ -85,24 +85,3 @@ pub async fn delete_all(app: &MeditateApplication) -> Result<usize, DataIoError>
         .ok_or(DataIoError::NoDatabase)?
         .map_err(Into::into)
 }
-
-#[cfg(test)]
-mod tests {
-    /// A file is read before anything is written. One with unreadable
-    /// lines is imported in part only when the user says so: the
-    /// question names the first such line, and Cancel writes nothing.
-    #[test]
-    fn a_partly_unreadable_file_asks_before_importing() {
-        let src = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preferences.rs"),
-        )
-        .unwrap();
-        let at = src.find("async fn import_file(").unwrap();
-        let body = &src[at..at + src[at..].find("\n}\n").unwrap()];
-        let ask = body.find("if let Some(question) = parsed.question() {").expect("asks first");
-        assert!(body.contains("alert.set_response_enabled(\"import\", question.can_import);"));
-        let answer = body.find("if alert.choose_future(Some(dialog)).await != \"import\" {\n            return;").expect("Cancel writes nothing");
-        assert!(ask < answer && answer < body.find("data_io::import_parsed(").unwrap());
-        assert_eq!(src.matches("data_io::import_parsed(").count(), 1, "one write");
-    }
-}

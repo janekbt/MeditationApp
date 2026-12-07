@@ -36,8 +36,16 @@ use gtk::prelude::*;
 pub(crate) use rebuilder::Rebuilder;
 
 /// The app's own data folder: database, log, audio files, key file.
+#[cfg(not(test))]
 pub fn data_dir() -> std::path::PathBuf {
     glib::user_data_dir().join("meditate")
+}
+
+/// Tests never reach the user's data (database, sounds, guided files,
+/// keychain fallback): a folder of their own.
+#[cfg(test)]
+pub fn data_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("meditate-gtk-tests")
 }
 
 fn main() -> glib::ExitCode {
@@ -168,21 +176,33 @@ mod gtk_test {
     type Job = Box<dyn FnOnce() + Send>;
     type Done = mpsc::Sender<std::thread::Result<()>>;
 
-    /// Run the main loop until `done` holds, for at most 10 s.
-    pub fn pump_until(done: impl Fn() -> bool) {
+    /// Run the main loop until `done` holds, for at most 10 s; whether it did.
+    pub fn pump_until(done: impl Fn() -> bool) -> bool {
         let ctx = gtk::glib::MainContext::default();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !done() && std::time::Instant::now() < until {
+        while !done() {
+            if std::time::Instant::now() >= until {
+                return false;
+            }
             if !ctx.iteration(false) {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
+        true
     }
 
     /// An app with a seeded in-memory database (sounds and one of the
     /// user's own, patterns and two of the user's own, labels, presets,
     /// one interval bell, two guided files; no audio file is there) and a navigation view in a window that is never shown.
     pub fn chooser_host() -> (crate::application::MeditateApplication, adw::Window, adw::NavigationView) {
+        let app = seeded_app();
+        let nav = nav_view("Setup");
+        let window = adw::Window::builder().content(&nav).build();
+        (app, window, nav)
+    }
+
+    /// The app of `chooser_host`, with no window.
+    pub fn seeded_app() -> crate::application::MeditateApplication {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         use meditate_core::db::ChartKind;
         let _ = gtk::gio::resources_register_include!("compiled.gresource");
@@ -199,9 +219,7 @@ mod gtk_test {
             db.insert_vibration_pattern(name, 1000, &[0.3, 0.6], ChartKind::Line, false).unwrap();
         }
         *app.imp().db.lock().unwrap() = Some(db);
-        let nav = nav_view("Setup");
-        let window = adw::Window::builder().content(&nav).build();
-        (app, window, nav)
+        app
     }
 
     /// A navigation view without transitions, on a first page `title`.
@@ -336,6 +354,96 @@ mod gtk_test {
             .unwrap_or_else(|| panic!("no row {title:?}"))
     }
 
+    /// A main window that is never shown, on its Log, of the seeded and
+    /// started app (`seeded_app`, `start`).
+    pub fn log_host() -> (crate::application::MeditateApplication, crate::window::MeditateWindow) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let app = seeded_app();
+        start(&app);
+        let window = crate::window::MeditateWindow::new(&app);
+        window.imp().view_stack.set_visible_child_name("log");
+        (app, window)
+    }
+
+    /// `app` started (its `startup` run, keeping its seeded database) as an
+    /// instance of its own, beside a Meditate that may be running, and
+    /// made the running app: its windows are then the app's, so
+    /// `data_changed` and messages with no page of their own reach them.
+    pub fn start(app: &crate::application::MeditateApplication) {
+        use gtk::gio::prelude::*;
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        assert!(app.imp().db.lock().unwrap().is_some(), "seed first: startup keeps a database it has");
+        // One name each: every app of the test run is on the session bus.
+        static STARTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        app.set_application_id(Some(&format!("{}.Test{n}", crate::config::APP_ID)));
+        app.set_flags(app.flags() | gtk::gio::ApplicationFlags::NON_UNIQUE);
+        app.register(None::<&gtk::gio::Cancellable>).expect("registered");
+        app.set_default();
+    }
+
+    /// Run `body` with `app`'s database gone, then put it back.
+    pub fn without_db<R>(app: &crate::application::MeditateApplication, body: impl FnOnce() -> R) -> R {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let db = app.imp().db.lock().unwrap().take();
+        let r = body();
+        *app.imp().db.lock().unwrap() = db;
+        r
+    }
+
+    /// Session `id` as stored.
+    pub fn stored(app: &crate::application::MeditateApplication, id: i64) -> meditate_core::db::Session {
+        app.with_db(|db| meditate_core::db::list_sessions_from_db(db).unwrap()).unwrap()
+            .into_iter().find(|(i, _)| *i == id).expect("stored").1
+    }
+
+    /// How many sessions are stored.
+    pub fn stored_count(app: &crate::application::MeditateApplication) -> usize {
+        app.with_db(|db| meditate_core::db::list_sessions_from_db(db).unwrap().len()).unwrap()
+    }
+
+    /// Click `dialog`'s `response` button (one response, then it closes).
+    pub fn answer(dialog: &adw::AlertDialog, response: &str) {
+        use adw::prelude::*;
+        button_in(dialog, &dialog.response_label(response)).emit_clicked();
+        settle();
+    }
+
+    /// A Timer session stored at `start` (local time, no offset); its id.
+    pub fn add_session(app: &crate::application::MeditateApplication, start: &str, secs: u32, note: Option<&str>, label_id: Option<i64>) -> i64 {
+        use meditate_core::db::{Session, SessionMode, SessionUuid};
+        app.with_db(|db| db.insert_session(&Session {
+            start_iso: start.into(),
+            duration_secs: secs,
+            label_id,
+            notes: note.map(Into::into),
+            mode: SessionMode::Timer,
+            uuid: SessionUuid::new(""),
+            guided_file_uuid: None,
+            guided_file_name: None,
+        })).unwrap().unwrap()
+    }
+
+    /// Session `id`'s edit dialog from the Log, with `note` typed in, saved.
+    pub fn save_note(window: &crate::window::MeditateWindow, id: i64, note: &str) {
+        use adw::prelude::*;
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        window.log_view().imp().show_edit_dialog(id);
+        let dialog = window.visible_dialog().expect("the editor");
+        let view = widgets_in(&dialog).into_iter().find_map(|w| w.downcast::<gtk::TextView>().ok()).unwrap();
+        view.buffer().set_text(note);
+        button_in(&dialog, "_Save").emit_clicked();
+        settle();
+    }
+
+    /// The button labelled `label` (mnemonic included) in `root`.
+    pub fn button_in(root: &impl gtk::prelude::IsA<gtk::Widget>, label: &str) -> gtk::Button {
+        use gtk::prelude::*;
+        widgets_in(root).into_iter()
+            .find_map(|w| w.downcast::<gtk::Button>().ok().filter(|b| b.label().as_deref() == Some(label)))
+            .unwrap_or_else(|| panic!("no button {label:?}"))
+    }
+
     /// Answer the dialog in view with `response`, running what is pending
     /// before and after.
     pub fn respond(window: &adw::Window, response: &str) {
@@ -344,11 +452,12 @@ mod gtk_test {
         settle();
     }
 
-    /// Answer the dialog in view with `response`, running nothing.
+    /// Answer the dialog in view with `response` (its button clicked),
+    /// running nothing else.
     pub fn respond_now(window: &adw::Window, response: &str) {
         use adw::prelude::*;
         let dialog = window.visible_dialog().and_downcast::<adw::AlertDialog>().expect("an alert");
-        dialog.emit_by_name::<()>("response", &[&response]);
+        button_in(&dialog, &dialog.response_label(response)).emit_clicked();
     }
 
     /// In the list in view: Play on `title`, then Delete it, with nothing
@@ -376,8 +485,14 @@ mod gtk_test {
             let (tx, rx) = mpsc::channel::<(Job, Done)>();
             std::thread::spawn(move || {
                 adw::init().expect("needs a display");
+                // The desktop's 12 h setting must not reach the tests.
+                crate::format::use_24_hours();
                 for (job, done) in rx {
-                    let _ = done.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)));
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                    // No test's started app (`start`) is the next one's.
+                    // SAFETY: gio's documented way to unset the default; no safe binding exists.
+                    unsafe { gtk::gio::ffi::g_application_set_default(std::ptr::null_mut()) };
+                    let _ = done.send(result);
                 }
             });
             Mutex::new(tx)
@@ -429,3 +544,4 @@ mod tests {
         });
     }
 }
+

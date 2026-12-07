@@ -206,7 +206,7 @@ impl LogView {
                 cards_box.append(card);
             }
         }
-        let page = if !days.is_empty() || self.load_more_btn.is_visible() {
+        let page = if !days.is_empty() || self.load_more_btn.get_visible() {
             "list"
         } else if self.filter.get().has_active() {
             "filtered-empty"
@@ -613,7 +613,7 @@ impl LogView {
 // ── Add / Edit dialog ─────────────────────────────────────────────────────────
 
 impl LogView {
-    fn show_edit_dialog(&self, session_id: i64) {
+    pub(crate) fn show_edit_dialog(&self, session_id: i64) {
         let session = self.sessions.borrow()
             .iter()
             .find(|s| s.id == session_id)

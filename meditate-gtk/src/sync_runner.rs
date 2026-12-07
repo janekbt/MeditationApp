@@ -71,18 +71,4 @@ mod tests {
         assert_eq!(crate::window::status_title(&SyncIndicatorState::NeedsPassword), "No password saved");
         assert!(source("src/window/imp.rs").contains("SyncIndicatorState::NeedsPassword => gettext(\"No password saved\"),"), "translated");
     }
-
-    /// Save kept an empty password field even with nothing stored for a
-    /// changed URL, and Test sent the password over http. Both now run
-    /// the same checks, so every error has its toast.
-    #[test]
-    fn save_and_test_check_the_password_and_https_alike() {
-        let src = source("src/preferences.rs");
-        assert!(!src.contains("unreachable!("));
-        // One mapping, used by both.
-        for text in ["URL must start with https://", "Enter a password", "Keyring read failed"] {
-            assert_eq!(src.matches(&format!("gettext(\"{text}\")")).count(), 1, "{text}");
-        }
-        assert_eq!(src.matches(".map_err(settings_error_text)").count(), 2, "Test and Save");
-    }
 }

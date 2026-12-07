@@ -160,8 +160,10 @@ build-aux/check-specs.sh                                 # every test named in a
   `libfontconfig1-dev`.
 
 - `cargo test --workspace` needs the GTK/libadwaita development packages and
-  blueprint-compiler, but not meson. One GTK test parses the stylesheet under
-  libadwaita, so it also needs a display (Wayland or X11).
+  blueprint-compiler, but not meson. The GTK widget tests build real windows
+  (never shown), so they need a display (Wayland or X11) and a session bus:
+  each starts its app under a name of its own, next to a Meditate that may be
+  running, and keeps its data in a temporary folder, never the user's.
 - The GTK shell's cargo package is named **`meditate`**, not `meditate-gtk`.
 - Most of `meditate-android` is compiled only for Android, so host clippy
   doesn't see it. To lint it, run clippy for the Android target with the NDK

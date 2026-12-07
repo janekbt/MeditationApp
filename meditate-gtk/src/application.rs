@@ -5,7 +5,6 @@ mod imp {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
-    use crate::config;
     use crate::db::Database;
     use crate::i18n::{gettext, ngettext};
     use crate::window::MeditateWindow;
@@ -159,42 +158,51 @@ mod imp {
 
             crate::format::read_clock_format();
 
-            // Open (or create) the SQLite database in the user data directory.
-            let db_path = crate::data_dir().join("meditate.db");
-            match meditate_core::startup::open_for_app(&db_path, crate::db::resource_path, true, &crate::sync_runner::local_sounds_dir(), &crate::sync_runner::local_guided_dir()) {
-                Ok(opened) => {
-                    // Activate shows these once the window exists.
-                    *self.pending_recovery_toast.lock().unwrap() = opened.recovered;
-                    *self.startup_notices.lock().unwrap() = opened.notices;
-                    // Activate starts the first sync itself, after the window.
-                    *self.db.lock().unwrap() = Some(opened.db);
+            // A test's app comes seeded (`gtk_test::start`): nothing is
+            // opened, and no sync gets a path.
+            let seeded = cfg!(test) && self.db.lock().unwrap().is_some();
+            if !seeded {
+                // Open (or create) the SQLite database in the user data directory.
+                let db_path = crate::data_dir().join("meditate.db");
+                match meditate_core::startup::open_for_app(&db_path, crate::db::resource_path, true, &crate::sync_runner::local_sounds_dir(), &crate::sync_runner::local_guided_dir()) {
+                    Ok(opened) => {
+                        // Activate shows these once the window exists.
+                        *self.pending_recovery_toast.lock().unwrap() = opened.recovered;
+                        *self.startup_notices.lock().unwrap() = opened.notices;
+                        // Activate starts the first sync itself, after the window.
+                        *self.db.lock().unwrap() = Some(opened.db);
+                    }
+                    Err(key) => {
+                        eprintln!("Failed to open database: {key:?}");
+                        *self.last_open_error.lock().unwrap() = Some(key);
+                    }
                 }
-                Err(key) => {
-                    eprintln!("Failed to open database: {key:?}");
-                    *self.last_open_error.lock().unwrap() = Some(key);
-                }
+                // Cache the path so the sync worker thread can open its own
+                // connection later. We do this even if the open above failed —
+                // a successful retry by the worker would be a nice surprise,
+                // and there's no harm in handing it the path either way.
+                *self.db_path.lock().unwrap() = Some(db_path);
             }
-            // Cache the path so the sync worker thread can open its own
-            // connection later. We do this even if the open above failed —
-            // a successful retry by the worker would be a nice surprise,
-            // and there's no harm in handing it the path either way.
-            *self.db_path.lock().unwrap() = Some(db_path);
 
-            // Register the bundled app icon so the About dialog and GNOME Shell
-            // can find it in development builds (installed builds use the
-            // hicolor theme path; GResource acts as a fallback).
-            let display = gdk::Display::default().expect("No display");
-            gtk::IconTheme::for_display(&display)
-                .add_resource_path("/io/github/janekbt/Meditate/icons");
+            // Once per process: the display outlives an app (tests start several).
+            static DISPLAY_SET_UP: std::sync::Once = std::sync::Once::new();
+            DISPLAY_SET_UP.call_once(|| {
+                // Register the bundled app icon so the About dialog and GNOME Shell
+                // can find it in development builds (installed builds use the
+                // hicolor theme path; GResource acts as a fallback).
+                let display = gdk::Display::default().expect("No display");
+                gtk::IconTheme::for_display(&display)
+                    .add_resource_path("/io/github/janekbt/Meditate/icons");
 
-            // Load application CSS (chart bar styles, etc.)
-            let provider = gtk::CssProvider::new();
-            provider.load_from_resource("/io/github/janekbt/Meditate/style.css");
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
+                // Load application CSS (chart bar styles, etc.)
+                let provider = gtk::CssProvider::new();
+                provider.load_from_resource("/io/github/janekbt/Meditate/style.css");
+                gtk::style_context_add_provider_for_display(
+                    &display,
+                    &provider,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                );
+            });
 
             self.setup_actions();
             self.setup_accels();
@@ -294,34 +302,7 @@ mod imp {
             about_action.connect_activate(clone!(
                 #[weak]
                 app,
-                move |_, _| {
-                    use crate::i18n::gettext;
-                    // Every stable release's notes, newest first, read
-                    // from the metainfo and translated with its gettext
-                    // entries, so the dialog can't fall behind a bump.
-                    let notes = meditate_core::release_notes::about_markup(
-                        include_str!("../data/io.github.janekbt.Meditate.metainfo.xml.in"),
-                        gettext::<String>,
-                    );
-                    let dialog = adw::AboutDialog::builder()
-                        .application_name("Meditate")
-                        .application_icon(config::APP_ID)
-                        .version(config::VERSION)
-                        .developer_name("Janek")
-                        .website("https://github.com/janekbt/MeditationApp")
-                        .issue_url("https://github.com/janekbt/MeditationApp/issues")
-                        .license_type(gtk::License::Gpl30)
-                        .release_notes_version(config::VERSION)
-                        .release_notes(&notes)
-                        // Debug Info view in AdwAboutDialog has built-in
-                        // Copy + Save buttons, so wiring the diag log here
-                        // gives us the "Copy diagnostics" UX for free.
-                        .debug_info(meditate_core::diag::read_all())
-                        .debug_info_filename("meditate-diagnostics.log")
-                        .build();
-
-                    dialog.present(app.active_window().as_ref());
-                }
+                move |_, _| super::about_dialog().present(app.active_window().as_ref())
             ));
             app.add_action(&about_action);
 
@@ -462,6 +443,32 @@ impl MeditateApplication {
             .property("flags", gtk::gio::ApplicationFlags::FLAGS_NONE)
             .build()
     }
+}
+
+/// The About dialog. Every stable release's notes, newest first, are
+/// read from the metainfo and translated with its gettext entries, so
+/// the dialog can't fall behind a bump.
+fn about_dialog() -> adw::AboutDialog {
+    let notes = meditate_core::release_notes::about_markup(
+        include_str!("../data/io.github.janekbt.Meditate.metainfo.xml.in"),
+        crate::i18n::gettext::<String>,
+    );
+    adw::AboutDialog::builder()
+        .application_name("Meditate")
+        .application_icon(crate::config::APP_ID)
+        .version(crate::config::VERSION)
+        .developer_name("Janek")
+        .website("https://github.com/janekbt/MeditationApp")
+        .issue_url("https://github.com/janekbt/MeditationApp/issues")
+        .license_type(gtk::License::Gpl30)
+        .release_notes_version(crate::config::VERSION)
+        .release_notes(&notes)
+        // Debug Info view in AdwAboutDialog has built-in
+        // Copy + Save buttons, so wiring the diag log here
+        // gives us the "Copy diagnostics" UX for free.
+        .debug_info(meditate_core::diag::read_all())
+        .debug_info_filename("meditate-diagnostics.log")
+        .build()
 }
 
 impl Default for MeditateApplication {
@@ -722,6 +729,20 @@ mod tests {
         });
     }
 
+    /// A started app keeps a database it already has (the tests' seeded
+    /// one): nothing else is opened, and no sync can reach a file.
+    #[test]
+    fn a_started_app_keeps_the_database_it_has() {
+        crate::gtk_test::run(|| {
+            use gtk::glib::subclass::prelude::ObjectSubclassIsExt;
+            let app = crate::gtk_test::seeded_app();
+            let id = crate::gtk_test::add_session(&app, "2025-06-01T08:00:00", 600, Some("seeded"), None);
+            crate::gtk_test::start(&app);
+            assert_eq!(crate::gtk_test::stored(&app, id).notes.as_deref(), Some("seeded"));
+            assert!(app.imp().db_path.lock().unwrap().is_none());
+        });
+    }
+
     /// The status poll reads without waiting while a CSV job holds the
     /// database (#359), and reads as usual otherwise.
     #[test]
@@ -748,62 +769,116 @@ mod tests {
         assert!(!startup.contains("trigger_sync"));
     }
 
+    /// A guided session's card names its file between the label and
+    /// the note, dimmed; core resolves the name, so a file deleted from
+    /// the library keeps its last one.
     #[test]
     fn log_cards_name_the_guided_file() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let log = std::fs::read_to_string(root.join("src/log/imp.rs")).unwrap();
-        let card = log.find("fn build_card(").unwrap();
-        let end = card + log[card..].find("\n}\n").unwrap();
-        let card = &log[card..end];
-        // Between the label chip and the note, dimmed; core resolves
-        // the name (deleted library files keep their last name).
-        let chip = card.find("build_label_chip(").unwrap();
-        let guided = card.find("meditate_core::db::guided_file_name_for(").expect("guided line");
-        let note = card.find("let note_text").unwrap();
-        assert!(chip < guided && guided < note);
-        assert!(card[guided..note].contains("\"dimmed\""));
-        assert!(log.contains("with_db(meditate_core::db::guided_file_names_from_db)"));
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window) = crate::gtk_test::log_host();
+            let log = window.log_view();
+            let label = app.with_db(|db| db.insert_label("Dawn")).unwrap().unwrap();
+            app.with_db(|db| db.insert_session(&meditate_core::db::Session {
+                start_iso: "2025-06-01T08:00:00".into(),
+                duration_secs: 600,
+                label_id: Some(label.id),
+                notes: Some("calm".into()),
+                mode: meditate_core::db::SessionMode::Guided,
+                uuid: meditate_core::db::SessionUuid::new(""),
+                guided_file_uuid: Some("guided-a".into()),
+                guided_file_name: None,
+            })).unwrap().unwrap();
+            let file_line = |log: &crate::log::LogView| crate::gtk_test::widgets_in(&*log.imp().feed_box).into_iter()
+                .filter_map(|w| w.downcast::<gtk::Label>().ok())
+                .find(|l| l.text() == "Body Scan");
+            log.refresh();
+            let file = file_line(&log).expect("the file's line");
+            assert!(file.has_css_class("dimmed"));
+            assert!(crate::gtk_test::shown_text(&file.prev_sibling().unwrap()).contains("Dawn"), "after the label chip");
+            assert_eq!(file.next_sibling().and_downcast::<gtk::Label>().unwrap().text(), "calm", "before the note");
+
+            app.with_db(|db| db.delete_guided_file("guided-a")).unwrap().unwrap();
+            log.refresh();
+            assert!(file_line(&log).is_some(), "kept its last name");
+            window.destroy();
+        });
     }
 
     /// A note-only edit turned 20m34s into 20m00s, and Add saved a
     /// 0-second session. Both go through core's duration rule.
     #[test]
     fn log_edit_duration_comes_from_core() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let log = std::fs::read_to_string(root.join("src/log/imp.rs")).unwrap();
-        assert_eq!(log.matches("meditate_core::format::log_edit_duration_secs(").count(), 2);
-        assert!(log.contains("save_btn.set_sensitive("));
-        assert!(!log.contains("hours_spin.value() as i64 * 3600"));
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, window) = crate::gtk_test::log_host();
+            let log = window.log_view();
+            let id = crate::gtk_test::add_session(&app, "2025-06-01T08:00:00", 1234, None, None);
+            log.refresh();
+            crate::gtk_test::save_note(&window, id, "edited");
+            assert_eq!(crate::gtk_test::stored(&app, id).duration_secs, 1234);
+
+            log.show_add_dialog();
+            let dialog = window.visible_dialog().expect("the editor");
+            assert!(!crate::gtk_test::button_in(&dialog, "_Add").is_sensitive(), "no 0-second session");
+            dialog.close();
+            window.destroy();
+        });
     }
 
     /// A failed write closed the dialog as if saved (#4), and the
     /// Hours spin's 23 cap cut a 25 h session on any edit (#5).
     #[test]
     fn log_edit_keeps_failed_saves_and_long_sessions() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let log = std::fs::read_to_string(root.join("src/log/imp.rs")).unwrap();
-        assert!(log.contains("if !write_ok(&toolbar_view, \"log.edit.save\", saved, Failed::Save) {\n                        return;"), "the dialog stays open");
-        assert!(!log.contains("app.with_db(|db| crate::db::update_session(db, id, &data));"));
-        assert!(!log.contains("Adjustment::new(0.0, 0.0, 23.0, 1.0, 5.0, 0.0)"));
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window) = crate::gtk_test::log_host();
+            let log = window.log_view();
+            let id = crate::gtk_test::add_session(&app, "2025-06-01T08:00:00", 25 * 3600, None, None);
+            log.refresh();
+            crate::gtk_test::save_note(&window, id, "edited");
+            assert_eq!(crate::gtk_test::stored(&app, id).duration_secs, 25 * 3600);
+
+            log.refresh();
+            log.imp().show_edit_dialog(id);
+            let dialog = window.visible_dialog().expect("the editor");
+            crate::gtk_test::without_db(&app, || {
+                crate::gtk_test::button_in(&dialog, "_Save").emit_clicked();
+                crate::gtk_test::settle();
+            });
+            assert!(window.visible_dialog().is_some(), "the dialog stays open");
+            let overlay = crate::db::first_overlay(dialog.upcast_ref()).unwrap();
+            assert!(crate::db::shows_toast(&overlay, "Save failed"), "and says so");
+            dialog.close();
+            window.destroy();
+        });
     }
 
-    /// Stats inputs come from core (#18), and the day caption sums
-    /// the cards (#35).
+    /// Stats shows core's figures (#18) and says what the trend compares;
+    /// the day captions are the Log's test
+    /// (`the_log_captions_come_from_core_days`), the trend's translation
+    /// `i18n.rs` `every_language_translates_every_text`.
     #[test]
     fn stats_inputs_and_day_caption_come_from_core() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let stats = std::fs::read_to_string(root.join("src/stats/imp.rs")).unwrap();
-        let log = std::fs::read_to_string(root.join("src/log/imp.rs")).unwrap();
-        assert!(stats.contains("meditate_core::insights::stats_page_from_db(db, "));
-        assert_eq!(log.matches("meditate_core::format::log_days(").count(), 1, "one recaption");
-        // The trend compares rolling 30-day windows, and says so.
-        assert!(stats.contains("gettext(\"{pct}% vs the 30 days before ({this} vs {last})\")"));
-        for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("po/{lang}.po"))).unwrap();
-            let id = "msgid \"{pct}% vs the 30 days before ({this} vs {last})\"\nmsgstr \"";
-            let at = po.find(id).unwrap_or_else(|| panic!("{lang}: trend"));
-            assert!(!po[at + id.len()..].starts_with('"'), "{lang}: trend translated");
-        }
+        crate::gtk_test::run(|| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window) = crate::gtk_test::log_host();
+            for (day, secs) in [(1, 600), (2, 1200), (2, 300)] {
+                crate::gtk_test::add_session(&app, &format!("2025-06-{day:02}T08:00:00"), secs, None, None);
+            }
+            let stats = window.imp().stats_view.get();
+            stats.refresh();
+            let s = stats.imp();
+            assert_eq!(s.mini_sessions_value.label(), "3");
+            assert_eq!(s.mini_total_value.label(), "35m");
+            assert_eq!(s.mini_streak_value.label(), "2d");
+            // The trend compares rolling 30-day windows, and says so (it
+            // shows only after 60 days of sessions).
+            assert!(crate::test_src::production("src/stats/imp.rs").contains("gettext(\"{pct}% vs the 30 days before ({this} vs {last})\")"));
+            gtk::prelude::GtkWindowExt::destroy(&window);
+        });
     }
 
     /// Deleting a custom bell left its audio on disk.
@@ -903,15 +978,12 @@ mod tests {
     /// Breath release for many versions).
     #[test]
     fn about_release_notes_come_from_the_metainfo() {
-        let src = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/application.rs"),
-        )
-        .unwrap();
-        let about = src.find("let about_action").unwrap();
-        let about = &src[about..about + src[about..].find(".release_notes(&notes)").unwrap()];
-        assert!(about.contains("meditate_core::release_notes::about_markup("));
-        assert!(about.contains("include_str!(\"../data/io.github.janekbt.Meditate.metainfo.xml.in\")"));
-        assert!(!about.contains("gettext(\""), "no hand-kept copy of the notes");
+        crate::gtk_test::run(|| {
+            let metainfo = include_str!("../data/io.github.janekbt.Meditate.metainfo.xml.in");
+            let notes = super::about_dialog().release_notes();
+            assert!(!notes.is_empty());
+            assert_eq!(notes, meditate_core::release_notes::about_markup(metainfo, crate::i18n::gettext::<String>));
+        });
     }
 
     /// Each release links the screenshots at its own tag, so moving a file
