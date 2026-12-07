@@ -105,9 +105,31 @@ impl Settle {
     }
 }
 
-/// A level waiting to be saved: its timer, the bell it is for and
-/// the level.
-type Pending<T> = Option<(glib::SourceId, T, BellVolume)>;
+/// When a slider's level is saved and played: a pointer's release
+/// plays it at once, as on Android; a resting slider after `SETTLE`, a
+/// held one only after `HELD_FALLBACK` (a swipe took the release).
+struct Slider<T, Id = glib::SourceId> {
+    /// A pointer holds the slider.
+    pressed: bool,
+    /// The level waiting: its timer, the bell (and mode) it is for.
+    pending: Option<(Id, T, BellVolume)>,
+}
+
+impl<T, Id> Slider<T, Id> {
+    /// A new level waits, on a timer `arm` sets for how long; it
+    /// replaces the waiting one, whose timer is returned to cancel.
+    #[must_use]
+    fn changed(&mut self, target: T, volume: BellVolume, arm: impl FnOnce(std::time::Duration) -> Id) -> Option<Id> {
+        let id = arm(if self.pressed { HELD_FALLBACK } else { SETTLE });
+        self.pending.replace((id, target, volume)).map(|(old, ..)| old)
+    }
+
+    /// Let go (released): what waits, with its timer.
+    fn let_go(&mut self) -> Option<(Id, T, BellVolume)> {
+        self.pressed = false;
+        self.pending.take()
+    }
+}
 
 /// A Volume row's slider, to set its level.
 #[derive(Clone)]
@@ -178,37 +200,35 @@ impl VolumeRow {
         row.set_activatable(false);
         row.set_child(Some(&content));
 
-        let pending: Rc<RefCell<Pending<T>>> = Rc::default();
+        let slider = Rc::new(RefCell::new(Slider::<T> { pressed: false, pending: None }));
         let save = Rc::new(save);
         let flush: Rc<dyn Fn()> = Rc::new(glib::clone!(
-            #[strong] pending,
+            #[strong] slider,
             #[strong] save,
             move || {
-                if let Some((id, target, volume)) = pending.take() {
+                let waiting = slider.borrow_mut().pending.take();
+                if let Some((id, target, volume)) = waiting {
                     id.remove();
                     save(&target, volume);
                 }
             }
         ));
         register_flusher(&flush);
-        // Whether a pointer holds the slider: as on Android, a held
-        // slider restarts its bell only once let go.
-        let pressed = Rc::new(Cell::new(false));
         // Leaving the screen (page closed, window closed) saves at once.
         scale.connect_unmap(glib::clone!(
-            #[strong] pressed,
+            #[strong] slider,
             #[strong] flush,
             move |_| {
-                pressed.set(false);
+                slider.borrow_mut().pressed = false;
                 flush();
             }
         ));
         // Greyed under the finger (a read failed), no release comes: let go.
         scale.connect_sensitive_notify(glib::clone!(
-            #[strong] pressed,
+            #[strong] slider,
             move |scale| {
                 if !scale.is_sensitive() {
-                    pressed.set(false);
+                    slider.borrow_mut().pressed = false;
                 }
             }
         ));
@@ -248,16 +268,15 @@ impl VolumeRow {
         let release = gtk::EventControllerLegacy::new();
         release.set_propagation_phase(gtk::PropagationPhase::Capture);
         release.connect_event(glib::clone!(
-            #[strong] pending,
+            #[strong] slider,
             #[strong] preview,
-            #[strong] pressed,
             move |_, event| {
                 use gtk::gdk::EventType;
                 match event.event_type() {
-                    EventType::ButtonPress | EventType::TouchBegin => pressed.set(true),
+                    EventType::ButtonPress | EventType::TouchBegin => slider.borrow_mut().pressed = true,
                     EventType::ButtonRelease | EventType::TouchEnd | EventType::TouchCancel => {
-                        pressed.set(false);
-                        if let Some((id, target, volume)) = pending.take() {
+                        let waiting = slider.borrow_mut().let_go();
+                        if let Some((id, target, volume)) = waiting {
                             id.remove();
                             preview(target, volume);
                         }
@@ -279,18 +298,19 @@ impl VolumeRow {
             }
             crate::sound::set_preview_volume(volume);
             let Some(target) = target() else { return };
-            if let Some((id, ..)) = pending.take() {
+            let settled = slider.clone();
+            let preview = preview.clone();
+            let replaced = slider.borrow_mut().changed(target, volume, |delay| {
+                glib::timeout_add_local_once(delay, move || {
+                    let waiting = settled.borrow_mut().pending.take();
+                    if let Some((_, target, volume)) = waiting {
+                        preview(target, volume);
+                    }
+                })
+            });
+            if let Some(id) = replaced {
                 id.remove();
             }
-            let delay = if pressed.get() { HELD_FALLBACK } else { SETTLE };
-            let settled = pending.clone();
-            let preview = preview.clone();
-            let id = glib::timeout_add_local_once(delay, move || {
-                if let Some((_, target, volume)) = settled.take() {
-                    preview(target, volume);
-                }
-            });
-            pending.replace(Some((id, target, volume)));
         });
         this
     }
@@ -348,63 +368,54 @@ mod tests {
         });
     }
 
+    fn slider() -> super::Slider<&'static str, std::time::Duration> {
+        super::Slider { pressed: false, pending: None }
+    }
+
+    fn level(p: f64) -> super::BellVolume {
+        super::BellVolume::from_percent(p)
+    }
+
     /// Letting go of the slider (mouse or finger) saves and plays at
     /// once, as on Android, instead of after the settle delay; the
-    /// keyboard still waits for it. GtkRange claims its own pointer
-    /// gestures, so the release is watched by a capture-phase legacy
-    /// controller, which no claim can cancel.
+    /// keyboard still waits for it. Nothing plays while the slider is
+    /// held, however long it rests mid-drag. GtkRange claims its own
+    /// pointer gestures, so the release is watched by a capture-phase
+    /// legacy controller, which no claim can cancel (GTK can't send it
+    /// a pointer event in a test, so that wiring is read).
     #[test]
     fn letting_go_of_the_slider_plays_at_once() {
-        let source = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/volume_row.rs"),
-        )
-        .unwrap();
-        let code = source.split("#[cfg(test)]").next().unwrap();
+        // The timer here is the wait it was armed with.
+        let mut s = slider();
+        assert_eq!(s.changed("end", level(40.0), |wait| wait), None);
+        s.pressed = true;
+        // Each step cancels the last timer, or a drag would play 2 s after its first step.
+        assert_eq!(s.changed("end", level(50.0), |wait| wait), Some(super::SETTLE), "the keyboard waits for the level to rest");
+        assert_eq!(s.changed("end", level(60.0), |wait| wait), Some(super::HELD_FALLBACK), "a held slider waits for its release");
+        assert_eq!(s.let_go(), Some((super::HELD_FALLBACK, "end", level(60.0))), "the release takes the last level only");
+        assert!(!s.pressed && s.let_go().is_none(), "once");
+
+        let code = crate::test_src::production("src/volume_row.rs");
         let at = code.find("gtk::EventControllerLegacy::new()").expect("the release is watched");
         let release = &code[at..code.find("this.scale.connect_value_changed").unwrap()];
         assert!(release.contains("this.scale.add_controller(release)"), "the controller is attached");
         assert!(release.contains("PropagationPhase::Capture"));
-        assert!(release.contains("ButtonRelease") && release.contains("TouchEnd"), "mouse and finger");
         assert!(release.contains("Propagation::Proceed"), "the slider still gets the event");
-        let take = release.find("pending.take()").expect("the waiting level is taken");
-        let remove = release.find("id.remove()").expect("its timer is cancelled");
-        let play = release.find("preview(").expect("and saved and played now");
-        assert!(take < remove && remove < play);
-        // As on Android, nothing plays while the slider is held, however
-        // long it rests mid-drag; a cancelled touch still saves.
-        assert!(release.contains("ButtonPress") && release.contains("TouchBegin"), "the hold is tracked");
-        assert!(release.contains("TouchCancel"), "a cancelled touch is let go too");
-        let arm = |kinds: &str| {
-            let at = release.find(kinds).unwrap_or_else(|| panic!("no arm for {kinds}"));
-            &release[at..at + release[at..].find("=>").unwrap() + 60]
-        };
-        let press = arm("EventType::ButtonPress");
-        assert!(press.contains("TouchBegin") && press.contains("pressed.set(true)"));
-        let let_go = arm("EventType::ButtonRelease");
-        assert!(let_go.contains("TouchEnd") && let_go.contains("TouchCancel") && let_go.contains("pressed.set(false)"));
-        let unmap = &code[code.find(".connect_unmap(").unwrap()..];
-        assert!(unmap[..unmap.find("));").unwrap()].contains("pressed.set(false)"), "leaving the screen lets go");
+        assert!(release.contains("EventType::ButtonPress | EventType::TouchBegin => slider.borrow_mut().pressed = true"));
+        let let_go = &release[release.find("EventType::ButtonRelease | EventType::TouchEnd | EventType::TouchCancel => {").expect("mouse, finger, a cancelled touch")..];
+        assert!(let_go.find("let_go()").unwrap() < let_go.find("id.remove()").unwrap() && let_go.find("id.remove()").unwrap() < let_go.find("preview(").unwrap());
         let greyed = &code[code.find("scale.connect_sensitive_notify(").expect("greyed under the finger")..];
-        assert!(greyed[..greyed.find("));").unwrap()].contains("pressed.set(false)"), "a slider greyed under the finger lets go");
-        // A release eaten above the scale (a swipe gesture on the phone)
-        // leaves it held; the long timer still saves and plays it.
+        assert!(greyed[..greyed.find("));").unwrap()].contains("slider.borrow_mut().pressed = false"));
         let changed = &code[code.find("this.scale.connect_value_changed").unwrap()..];
-        let delay = changed.find("if pressed.get() { HELD_FALLBACK } else { SETTLE }").expect("a held slider waits longer");
-        assert!(delay < changed.find("timeout_add_local_once(delay").unwrap());
-        // Each step cancels the last timer, or a drag would play 2 s after its first step.
-        let take = changed.find("pending.take()").unwrap();
-        assert!(take < changed.find("id.remove()").unwrap() && changed.find("id.remove()").unwrap() < delay);
+        assert!(changed.contains("if let Some(id) = replaced {\n                id.remove();"), "the replaced timer is cancelled");
     }
 
     /// The settle timer skipped its whole body, the save included,
-    /// once the bell page was gone (#53). GTK needs a display, so this
-    /// reads the source.
+    /// once the bell page was gone (#53). GTK needs a display, so the
+    /// play step is read from the source.
     #[test]
     fn a_volume_is_saved_even_when_the_page_has_closed() {
-        let source = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/volume_row.rs"),
-        )
-        .unwrap();
+        let source = crate::test_src::production("src/volume_row.rs");
         let at = source.find("let preview: Rc<dyn Fn").unwrap();
         let settled = &source[at..source.find("let release = gtk::EventControllerLegacy").unwrap()];
         assert!(!settled.contains("#[weak] stop"), "a closed page doesn't skip the save");
@@ -419,7 +430,8 @@ mod tests {
         // whole stale bell over a change made in the list meanwhile, and
         // quitting within 0.4 s lost it: saved, unplayed, once the row leaves the screen.
         let unmap = &source[source.find(".connect_unmap(").expect("saved as the row leaves the screen")..];
-        assert!(unmap[..unmap.find("));").unwrap()].contains("flush();"));
+        let unmap = &unmap[..unmap.find("));").unwrap()];
+        assert!(unmap.contains("pressed = false") && unmap.contains("flush();"));
         // Clicking levels quickly dropped one player per click, and
         // GStreamer's player thread crashed the app on such a drop: the
         // row restarts its own bell, and only a new player gets a handler.
@@ -432,6 +444,7 @@ mod tests {
         let restarted = &settled[restart..fresh];
         assert!(restarted.find("stop.set_visible(true)").unwrap() < restarted.find("return").unwrap(), "a restarted bell shows Stop");
         // A target-less step must not cancel the level still waiting.
-        assert!(source.find("target() else").unwrap() < source.find("if let Some((id, ..)) = pending.take()").unwrap());
+        let changed = &source[source.find("this.scale.connect_value_changed").unwrap()..];
+        assert!(changed.find("target() else").unwrap() < changed.find(".changed(target, volume").unwrap());
     }
 }

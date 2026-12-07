@@ -794,10 +794,10 @@ mod tests {
             }
             assert_eq!(playing.icon_name().as_deref(), Some(PLAY));
         });
-        use crate::source_test::{fn_body, source};
+        use crate::test_src::{fn_body, source};
         let src = source("src/sounds.rs");
-        assert!(!fn_body(&src, "rebuild_chooser_rows").contains("Preview::new("));
-        assert_eq!(fn_body(&src, "push_sounds_chooser").matches("Preview::new(").count(), 1);
+        assert!(!fn_body(&src, "fn rebuild_chooser_rows(").contains("Preview::new("));
+        assert_eq!(fn_body(&src, "fn push_sounds_chooser(").matches("Preview::new(").count(), 1);
     }
 
     #[test]

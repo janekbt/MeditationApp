@@ -215,9 +215,9 @@ mod tests {
     /// (vibration can't run on the host).
     #[test]
     fn both_pattern_pages_stop_their_preview_when_left() {
-        use crate::source_test::{fn_body, source};
+        use crate::test_src::{fn_body, source};
         for (file, page) in [("vibrations", "push_vibrations_chooser"), ("vibration_editor", "push_pattern_editor")] {
-            assert!(fn_body(&source(&format!("src/{file}.rs")), page).contains("stop_when_hidden(&page, &preview);"), "{file}");
+            assert!(fn_body(&source(&format!("src/{file}.rs")), &format!("fn {page}(")).contains("stop_when_hidden(&page, &preview);"), "{file}");
         }
     }
 }

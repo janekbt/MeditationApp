@@ -891,12 +891,8 @@ mod tests {
         assert_eq!(bell_title(&b(IntervalBellKind::FixedFromEnd, s(30), NONE, NONE)), "30 s before end");
     }
 
-    fn production_fn(sig: &str) -> String {
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/bells.rs")).unwrap();
-        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap().to_string();
-        let at = code.find(sig).unwrap_or_else(|| panic!("{sig} not found"));
-        let end = code[at..].find("\n}\n").unwrap();
-        code[at..at + end].to_string()
+    fn production_fn(head: &str) -> String {
+        crate::test_src::fn_body(&crate::test_src::production("src/bells.rs"), head).to_string()
     }
 
     #[test]
@@ -941,8 +937,7 @@ mod tests {
         for f in ["fn sound_name(", "fn pattern_name("] {
             assert!(production_fn(f).contains("name_text("), "{f}");
         }
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/timer/imp.rs")).unwrap();
-        let setup = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let setup = crate::test_src::production("src/timer/imp.rs");
         assert!(!setup.contains("resolve_sound_name(db, &uuid)"), "Setup reads names through its slot");
         assert!(setup.contains("crate::bells::name_text(app.with_db(|db| meditate_core::bells::slot_sound_name(db, slot)))"), "Setup's bell rows");
         assert!(setup.contains("set_subtitle(&self.slot_sound_name(slot))") && setup.contains("set_subtitle(&self.slot_pattern_name(slot))"), "every bell block, each name on its own");

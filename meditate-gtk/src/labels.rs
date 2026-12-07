@@ -348,6 +348,7 @@ pub(crate) fn ask_about_label_conflict(app: &MeditateApplication, win: &crate::w
 
 #[cfg(test)]
 mod tests {
+    use crate::test_src::{fn_body, source};
     /// Leaving the page frees it and every widget in it (#352).
     /// The chooser holds nothing of the view it is open in, so a view
     /// that goes away with it (a dialog closed over the chooser) is
@@ -394,31 +395,22 @@ mod tests {
         });
     }
 
-    fn read(path: &str) -> String {
-        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
-    }
-
-    fn body<'a>(src: &'a str, head: &str) -> &'a str {
-        let start = src.find(head).unwrap();
-        &src[start..start + src[start..].find("\n}\n").unwrap()]
-    }
-
     /// A label deleted in the chooser kept its name on Setup and in
     /// the Log edit; the rows re-read it when they show again.
     #[test]
     fn label_rows_reread_their_label_when_shown_again() {
-        let timer = read("src/timer/imp.rs");
+        let timer = source("src/timer/imp.rs");
         assert!(timer.contains("self.setup_label_chooser_row.connect_map("));
-        assert!(read("src/log/imp.rs").contains("label_chooser_row.connect_map("));
+        assert!(source("src/log/imp.rs").contains("label_chooser_row.connect_map("));
     }
 
     /// Two devices that named a label alike before syncing kept two
     /// labels the laptop couldn't merge; the phone asks.
     #[test]
     fn a_sync_asks_about_a_duplicate_label_like_the_phone() {
-        assert!(read("src/application.rs").contains("crate::labels::ask_about_label_conflict(app, &win);"));
-        let src = read("src/labels.rs");
-        let ask = body(&src, "pub(crate) fn ask_about_label_conflict(");
+        assert!(source("src/application.rs").contains("crate::labels::ask_about_label_conflict(app, &win);"));
+        let src = source("src/labels.rs");
+        let ask = fn_body(&src, "pub(crate) fn ask_about_label_conflict(");
         assert!(ask.contains("visible_dialog().is_some()"));
         assert!(ask.contains("db.merge_labels(conflict.duplicate_id, conflict.base_id)"));
         assert!(ask.contains("db.dismiss_label_conflict(&conflict.duplicate_uuid)"));
@@ -431,8 +423,8 @@ mod tests {
     /// the same dialog came straight back.
     #[test]
     fn a_failed_keep_both_says_so() {
-        let src = read("src/labels.rs");
-        let ask = body(&src, "pub(crate) fn ask_about_label_conflict(");
+        let src = source("src/labels.rs");
+        let ask = fn_body(&src, "pub(crate) fn ask_about_label_conflict(");
         let keep = ask.find("db.dismiss_label_conflict(&conflict.duplicate_uuid)").unwrap();
         let after = &ask[keep..];
         let said = after.find("if !crate::db::write_ok(&win_for_response, \"label.conflict\", saved, crate::db::Failed::Save) {").expect("says so");
@@ -472,8 +464,8 @@ mod tests {
     /// Undo after a delete put the item at the end of its list.
     #[test]
     fn undo_puts_a_deleted_item_back_in_its_place() {
-        assert!(read("src/presets.rs").contains("db.restore_preset(&preset_undo)"));
-        assert!(read("src/guided.rs").contains("meditate_core::guided::undo_delete(db, &file)"));
-        assert!(read("src/vibrations.rs").contains("db.restore_vibration_pattern(&snapshot)"));
+        assert!(source("src/presets.rs").contains("db.restore_preset(&preset_undo)"));
+        assert!(source("src/guided.rs").contains("meditate_core::guided::undo_delete(db, &file)"));
+        assert!(source("src/vibrations.rs").contains("db.restore_vibration_pattern(&snapshot)"));
     }
 }

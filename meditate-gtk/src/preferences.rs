@@ -732,14 +732,11 @@ fn unreadable_row(row: &impl IsA<gtk::Widget>) {
 
 #[cfg(test)]
 mod tests {
-    fn source() -> String {
-        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preferences.rs")).unwrap()
-    }
-
+    use crate::test_src::{production, source};
     /// The suggested export name is core's, as on Android.
     #[test]
     fn the_export_takes_its_name_from_core() {
-        assert!(source().contains(".initial_name(meditate_core::data_io::export_file_name(meditate_core::time::now_local_naive()))"));
+        assert!(source("src/preferences.rs").contains(".initial_name(meditate_core::data_io::export_file_name(meditate_core::time::now_local_naive()))"));
     }
 
     /// A stored value that can't be read is never stepped from its
@@ -898,8 +895,7 @@ mod tests {
     /// slot, not the end bell's.
     #[test]
     fn closing_preferences_stops_the_test_sound() {
-        let src = source();
-        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        let code = production("src/preferences.rs");
         let closed = &code[code.find("dialog.connect_closed(").unwrap()..];
         let closed = &closed[..closed.find("));").unwrap()];
         assert!(closed.contains("crate::sound::stop_preview();"));
@@ -910,8 +906,7 @@ mod tests {
     /// steps (usable only while the switch is on), and Test.
     #[test]
     fn the_bluetooth_group_holds_the_lead_in() {
-        let src = source();
-        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        let code = production("src/preferences.rs");
         let stats = code.find(" page.add(&stats_group);").unwrap();
         let bt = code.find(" page.add(&bluetooth_group);").unwrap();
         assert!(stats < bt && bt < code.find(" page.add(&backup_group);").unwrap(), "right after Statistics");

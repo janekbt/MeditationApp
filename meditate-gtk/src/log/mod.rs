@@ -70,33 +70,20 @@ impl LogView {
 mod tests {
     //! The Log needs a display, which the test host may lack, so
     //! these read the production source (all but the stylesheet test).
-    fn production(file: &str) -> String {
-        let src = std::fs::read_to_string(format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        src[..src.find("#[cfg(test)]").unwrap_or(src.len())].to_string()
-    }
-
-    fn body<'a>(src: &'a str, sig: &str) -> &'a str {
-        let at = src.find(sig).unwrap_or_else(|| panic!("{sig} not found"));
-        let end = src[at + 1..].find("\n    pub fn ").into_iter()
-            .chain(src[at + 1..].find("\n    fn "))
-            .chain(src[at + 1..].find("\n    pub(super) fn "))
-            .min().map_or(src.len(), |e| at + 1 + e);
-        &src[at..end]
-    }
-
+    use crate::test_src::{method, production};
     /// #505: a filter change reads the Log at once; it doesn't mark
     /// the app-wide "data changed" flag, and its read covers a mark a
     /// sync left.
     #[test]
     fn a_filter_change_reloads_without_marking_the_data_stale() {
-        let m = production("log/mod.rs");
+        let m = production("src/log/mod.rs");
         for sig in ["pub fn set_filter_notes_only(", "pub fn pick_filter_label("] {
-            assert!(body(&m, sig).contains("self.reload();"), "{sig}");
+            assert!(method(&m, sig).contains("self.reload();"), "{sig}");
         }
-        let reload = body(&m, "fn reload(");
+        let reload = method(&m, "fn reload(");
         assert!(reload.contains("app.take_log_dirty();") && reload.contains("self.imp().refresh();"));
         assert!(!m.contains("mark_stale"));
-        let app = production("application.rs");
+        let app = production("src/application.rs");
         assert!(!app.contains("pub stats_dirty") && !app.contains("pub log_dirty"), "only behind mark_stale and take_*");
     }
 
@@ -177,7 +164,7 @@ mod tests {
     /// Log; the dialog's close re-reads the Log it covered.
     #[test]
     fn the_edit_dialog_re_reads_the_log_when_it_closes() {
-        assert!(production("log/imp.rs").contains("dialog.connect_closed(move |_| obj.refresh());"));
+        assert!(production("src/log/imp.rs").contains("dialog.connect_closed(move |_| obj.refresh());"));
     }
 
     /// The dropdown came back at "All labels" while still filtering,
@@ -185,8 +172,8 @@ mod tests {
     /// holds the rules; this checks the wiring.
     #[test]
     fn the_filter_shows_and_maps_the_labels_it_was_built_from() {
-        let imp = production("log/imp.rs");
-        let b = body(&imp, "pub fn refresh_filter_labels(");
+        let imp = production("src/log/imp.rs");
+        let b = method(&imp, "pub fn refresh_filter_labels(");
         assert!(b.contains("*self.filter_label_ids.borrow_mut() = ids;"), "remembers what it shows");
         assert!(b.contains("combo.set_selected(row)") && b.contains("self.filter.get().row(&ids)"), "selects the active filter");
         let on = b.find("self.building_filter.set(true)").expect("guards its own rebuild");
@@ -197,12 +184,12 @@ mod tests {
         // Every label change marks the Log, which re-read them first.
         assert!(!b.contains("with_db"), "the labels refresh read, no second read");
 
-        let m = production("log/mod.rs");
-        let pick = body(&m, "pub fn pick_filter_label(");
+        let m = production("src/log/mod.rs");
+        let pick = method(&m, "pub fn pick_filter_label(");
         assert!(pick.contains("building_filter.get()"));
         assert!(pick.contains(".pick(index, &imp.filter_label_ids.borrow())"), "maps through the shown ids");
 
-        let win = production("window/imp.rs");
+        let win = production("src/window/imp.rs");
         let h = &win[win.find("self.filter_label_row.connect_notify_local(").unwrap()..];
         let h = &h[..h.find("\n        );").unwrap()];
         assert!(h.contains("if imp.log_view.pick_filter_label(row.selected()) {"), "no reload or popdown when nothing changed");
@@ -216,17 +203,17 @@ mod tests {
     /// by an id no entry named.
     #[test]
     fn a_deleted_filter_label_clears_the_filter() {
-        let imp = production("log/imp.rs");
-        let r = body(&imp, "pub fn refresh(&self)");
+        let imp = production("src/log/imp.rs");
+        let r = method(&imp, "pub fn refresh(&self)");
         let labels = r.find("self.reload_labels(&app);").expect("every reload checks the labels");
         assert!(labels < r.find("self.read_sessions(&app, 0,").unwrap(), "before the read uses the filter");
-        let l = body(&imp, "fn reload_labels(");
+        let l = method(&imp, "fn reload_labels(");
         let read = l.find("if let Some(labels) = read {")
             .expect("a failed read is no deleted label");
         assert!(read < l.find(".reconcile(&ids);").unwrap());
         assert!(l[..read].contains("meditate_core::log(\"log.labels\""), "a failed read is logged (#545)");
         // A sync while the popover is open: the list it shows follows.
-        let win = production("window/imp.rs");
+        let win = production("src/window/imp.rs");
         let shown = &win[win.find("Some(\"log\") => {").expect("the Log arm")..];
         let refresh = shown.find("self.log_view.refresh();").unwrap();
         let rebuild = shown.find("if refresh.labels && self.log_filter_btn.is_active() {").expect("an open popover");
@@ -237,8 +224,8 @@ mod tests {
     /// A note-only edit moved 07:12:45 to 07:12:00 and synced it.
     #[test]
     fn an_edit_keeps_the_start_seconds() {
-        let imp = production("log/imp.rs");
-        let b = body(&imp, "fn show_session_dialog(");
+        let imp = production("src/log/imp.rs");
+        let b = method(&imp, "fn show_session_dialog(");
         assert!(b.contains("let original_second = session"), "taken from the session being edited");
         let start = &b[b.find("let start_time =").unwrap()..];
         let start = &start[..start.find(";\n").unwrap()];
@@ -251,13 +238,13 @@ mod tests {
     /// changed cards (#334); a rename in the chooser still reloads on close.
     #[test]
     fn a_save_keeps_the_loaded_log() {
-        let imp = production("log/imp.rs");
+        let imp = production("src/log/imp.rs");
         assert_eq!(imp.matches("fn read_sessions(").count(), 1, "one reader for refresh, Load more and Save");
-        let read = body(&imp, "fn read_sessions(");
+        let read = method(&imp, "fn read_sessions(");
         assert!(read.contains("if offset == 0"), "from the top it replaces the loaded sessions");
         assert!(read.contains("if new.get(&old.id) != Some(&&old) {\n                    cards.remove(&old.id);"), "an unchanged session keeps its card");
-        assert!(body(&imp, "pub fn refresh(&self)").contains("self.cards_by_id.borrow_mut().clear();"), "a refresh rebuilds every card");
-        let dialog = body(&imp, "fn show_session_dialog(");
+        assert!(method(&imp, "pub fn refresh(&self)").contains("self.cards_by_id.borrow_mut().clear();"), "a refresh rebuilds every card");
+        let dialog = method(&imp, "fn show_session_dialog(");
         let save = &dialog[dialog.find("save_btn.connect_clicked(").unwrap()..];
         // The write leaves the Log unmarked, so a mark set before (a
         // chooser rename, a sync) survives; a failed re-read marks it.
@@ -266,13 +253,13 @@ mod tests {
         let reread = save.find("if !imp.read_sessions(&app, 0, (loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE)) {").expect("the loaded rows again");
         assert!(write < reread);
         assert!(save[reread..].contains("app.mark_stale(Refresh::LOG);"), "the close reads again");
-        let app_rs = production("application.rs");
-        let in_log = body(&app_rs, "pub fn with_db_in_log<");
+        let app_rs = production("src/application.rs");
+        let in_log = method(&app_rs, "pub fn with_db_in_log<");
         assert!(in_log.contains("let marked = self.imp().log_dirty.get();") && in_log.contains("self.imp().log_dirty.set(marked);"));
         // Load more as core says (one row past the limit); a failed read
         // is an empty page that says so.
         assert!(read.contains("self.load_more_btn.set_visible(more);"));
-        assert!(read.contains("(Vec::new(), false, false)") && read.contains("self.layout();\n        read\n"));
+        assert!(read.contains("(Vec::new(), false, false)") && read.ends_with("self.layout();\n        read"));
         assert!(read.contains("        if offset == 0 {\n            // A card stays"), "a failed read replaces the rows too: none of another filter stay");
         assert!(dialog.contains("dialog.connect_closed(move |_| obj.refresh());"), "the dirty-checked refresh on close");
     }
@@ -281,28 +268,28 @@ mod tests {
     /// for Undo (#35, #329); every change to the cards lays them out again.
     #[test]
     fn the_log_captions_come_from_core_days() {
-        let imp = production("log/imp.rs");
-        let l = body(&imp, "fn layout(");
+        let imp = production("src/log/imp.rs");
+        let l = method(&imp, "fn layout(");
         assert!(l.contains("meditate_core::format::log_days(") && l.contains("pending.contains(&s.id)"));
         assert!(l.contains("self.load_more_btn.is_visible()") && l.contains("\"filtered-empty\""), "nothing left showing and no Load more: the empty state, as on the phone");
         for sig in ["fn read_sessions(", "pub(super) fn commit_all_pending("] {
-            assert!(body(&imp, sig).contains("self.layout();"), "{sig}");
+            assert!(method(&imp, sig).contains("self.layout();"), "{sig}");
         }
-        assert_eq!(body(&imp, "pub fn on_delete_clicked(").matches("layout();").count(), 2, "delete and Undo");
+        assert_eq!(method(&imp, "pub fn on_delete_clicked(").matches("layout();").count(), 2, "delete and Undo");
         // Load more continues after the loaded rows, a committed delete drops its row.
-        let page = body(&imp, "fn read_sessions(");
+        let page = method(&imp, "fn read_sessions(");
         assert!(!page.contains("return"), "every page, an empty one too, is laid out");
-        assert!(body(&imp, "pub fn load_more(").contains("let loaded = self.sessions.borrow().len();"));
+        assert!(method(&imp, "pub fn load_more(").contains("let loaded = self.sessions.borrow().len();"));
         assert!(page.find("self.load_more_btn.set_visible(").unwrap() < page.find("self.layout();").unwrap(), "the empty state sees this page's Load more");
-        assert!(body(&imp, "pub(super) fn commit_all_pending(").contains("self.sessions.borrow_mut().retain(|s| !pending.contains(&s.id));"));
+        assert!(method(&imp, "pub(super) fn commit_all_pending(").contains("self.sessions.borrow_mut().retain(|s| !pending.contains(&s.id));"));
     }
 
     #[test]
     fn a_failed_delete_brings_the_card_back() {
         // #52: a delete that fails after the Undo time says so and
         // reloads the Log, instead of removing a card whose row stays.
-        let imp = production("log/imp.rs");
-        let b = body(&imp, "fn commit_all_pending(");
+        let imp = production("src/log/imp.rs");
+        let b = method(&imp, "fn commit_all_pending(");
         assert_eq!(b.matches("delete_sessions(&pending)").count(), 1, "all in one write (#335)");
         assert!(!b.contains("delete_sessions(&["), "no delete per row");
         let ok = b.find("if deleted {").expect("the delete result decides");

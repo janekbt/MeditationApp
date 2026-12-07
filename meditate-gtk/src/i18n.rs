@@ -38,28 +38,13 @@ pub use gettextrs::{gettext, ngettext};
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     fn crate_dir() -> &'static Path {
         Path::new(env!("CARGO_MANIFEST_DIR"))
     }
 
-    fn rust_sources() -> Vec<PathBuf> {
-        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    walk(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    out.push(path);
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(&crate_dir().join("src"), &mut out);
-        out.sort();
-        out
-    }
+    use crate::test_src::rust_sources;
 
     fn relative(path: &Path) -> String {
         path.strip_prefix(crate_dir()).unwrap().to_string_lossy().into_owned()
@@ -68,8 +53,7 @@ mod tests {
     /// The source up to its `mod tests`, with `//` comment lines blanked,
     /// so doc examples and these tests' own messages don't count as call
     /// sites.
-    fn code_of(path: &Path) -> String {
-        let text = std::fs::read_to_string(path).unwrap();
+    fn code_of(text: &str) -> String {
         let end = text.find("#[cfg(test)]\nmod tests").unwrap_or(text.len());
         text[..end]
             .lines()
@@ -208,8 +192,8 @@ mod tests {
         let listed = potfiles();
         let mut missing: Vec<String> = rust_sources()
             .iter()
-            .filter(|p| !msgids(&code_of(p)).is_empty())
-            .map(|p| relative(p))
+            .filter(|(_, src)| !msgids(&code_of(src)).is_empty())
+            .map(|(path, _)| path.clone())
             .filter(|p| !listed.contains(p))
             .collect();
         for entry in std::fs::read_dir(crate_dir().join("data/ui")).unwrap() {
@@ -229,11 +213,11 @@ mod tests {
     fn no_gettext_call_is_path_qualified() {
         let offenders: Vec<String> = rust_sources()
             .iter()
-            .filter(|p| {
-                let code = code_of(p);
+            .filter(|(_, src)| {
+                let code = code_of(src);
                 code.contains("::gettext(") || code.contains("::ngettext(")
             })
-            .map(|p| relative(p))
+            .map(|(path, _)| path.clone())
             .collect();
         assert!(
             offenders.is_empty(),
@@ -244,8 +228,8 @@ mod tests {
     #[test]
     fn no_gettext_call_sits_inside_a_path_qualified_macro() {
         let mut offenders = Vec::new();
-        for path in rust_sources() {
-            let code = code_of(&path);
+        for (path, src) in rust_sources() {
+            let code = code_of(src);
             for (at, _) in code.match_indices("!(") {
                 let head = &code[..at];
                 let name_start = head.trim_end_matches(is_ident).len();
@@ -256,7 +240,7 @@ mod tests {
                 let i = group_len(body);
                 if !msgids(&body[..i]).is_empty() {
                     let line = head.lines().count();
-                    offenders.push(format!("{}:{line}", relative(&path)));
+                    offenders.push(format!("{path}:{line}"));
                 }
             }
         }
@@ -274,8 +258,8 @@ mod tests {
     #[test]
     fn every_plural_count_is_filled_in() {
         let mut offenders = Vec::new();
-        for path in rust_sources() {
-            let code = code_of(&path);
+        for (path, src) in rust_sources() {
+            let code = code_of(src);
             for (at, _) in code.match_indices("ngettext(") {
                 if code[..at].chars().next_back().is_some_and(is_ident) {
                     continue;
@@ -288,7 +272,7 @@ mod tests {
                 let after = code[open + group_len(&code[open..]) + 1..].trim_start();
                 if !after.starts_with(".replace(\"{n}\"") {
                     let line = code[..at].lines().count();
-                    offenders.push(format!("{}:{line}", relative(&path)));
+                    offenders.push(format!("{path}:{line}"));
                 }
             }
         }
@@ -303,7 +287,7 @@ mod tests {
         let template = template_msgids();
         let missing: BTreeSet<String> = rust_sources()
             .iter()
-            .flat_map(|p| msgids(&code_of(p)))
+            .flat_map(|(_, src)| msgids(&code_of(src)))
             .filter(|m| !template.contains(m))
             .collect();
         assert!(
@@ -519,7 +503,7 @@ mod tests {
     /// Texts that showed English in every language, or a fixed unit.
     #[test]
     fn visible_text_goes_through_translation() {
-        let code: String = rust_sources().iter().map(|p| code_of(p)).collect();
+        let code: String = rust_sources().iter().map(|(_, src)| code_of(src)).collect();
         for literal in [
             "Notification::new(\"Meditation Complete\"",
             "\"Session: {}\"",

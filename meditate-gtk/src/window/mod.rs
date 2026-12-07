@@ -1,5 +1,7 @@
 mod imp;
 pub(crate) use imp::failure_reason_text;
+#[cfg(test)]
+pub(crate) use imp::{not_synced_line, status_title};
 
 use glib::prelude::IsA;
 use gtk::{gio, glib};

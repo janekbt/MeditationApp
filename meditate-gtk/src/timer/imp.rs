@@ -708,16 +708,10 @@ impl TimerView {
             .with_db(|db| meditate_core::settings_keys::keep_screen_awake_from_db(db, mode))
             .and_then(Result::ok)
             .unwrap_or(false);
-        // Every session blocks suspend so bells and the end stay on
-        // time; the screen stays on only with "Keep screen awake".
-        let mut flags = gtk::ApplicationInhibitFlags::SUSPEND;
-        if keep_screen_on {
-            flags |= gtk::ApplicationInhibitFlags::IDLE;
-        }
         let window = app.active_window();
         let cookie = app.inhibit(
             window.as_ref(),
-            flags,
+            inhibit_flags(keep_screen_on),
             Some(&gettext("Meditation session running")),
         );
         if cookie == 0 {
@@ -2998,13 +2992,19 @@ fn custom_time_minutes(h: &gtk::SpinButton, m: &gtk::SpinButton) -> Option<u32> 
     (total > 0).then_some(total)
 }
 
+/// Every session blocks suspend so bells and the end stay on time;
+/// the screen stays on only with "Keep screen awake".
+pub(super) fn inhibit_flags(keep_screen_on: bool) -> gtk::ApplicationInhibitFlags {
+    if keep_screen_on {
+        gtk::ApplicationInhibitFlags::SUSPEND | gtk::ApplicationInhibitFlags::IDLE
+    } else {
+        gtk::ApplicationInhibitFlags::SUSPEND
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    fn production() -> String {
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/timer/imp.rs")).unwrap();
-        src.split("#[cfg(test)]\nmod tests").next().unwrap().to_string()
-    }
-
+    use crate::test_src::{method, production};
     /// Start greys by core's rule on the real Setup page (#459): a
     /// Timer at 0:00 without Stopwatch or Guided without a file can't
     /// start; Stopwatch or a length can.
@@ -3199,26 +3199,26 @@ mod tests {
             imp.mode_toggle_group.set_active_name(Some("breathing"));
             assert_eq!(imp.current_mode(), super::SessionMode::BoxBreath);
             assert!(imp.boxbreath_inputs.property::<bool>("visible"), "Box Breath's rows show");
-            let code = production();
-            let load = body(&code, "pub fn load_setup(&self)");
+            let code = production("src/timer/imp.rs");
+            let load = method(&code, "pub fn load_setup(&self)");
             // Every write and choice reads the store; a refusal says why.
-            let tap = body(&code, "fn on_preset_row_activated(&self");
+            let tap = method(&code, "fn on_preset_row_activated(&self");
             assert!(tap.contains("if preset.mode != want_session_mode {\n            settings_unreadable(&app);") && tap.contains("Some(Ok(None)) => return,\n            _ => {\n                settings_unreadable(&app);"), "{tap}");
-            let label = body(&code, "self.setup_label_chooser_row.connect_activated(");
+            let label = method(&code, "self.setup_label_chooser_row.connect_activated(");
             assert!(label.contains("let Some(current) = setup_read(&app, |db| meditate_core::labels::resolve_label_for_mode(db, mode)) else { return; };"), "{label}");
             // Core's rule (a file only once the mode read): `restore_last`.
-            let restore = body(&code, "pub fn restore_last_choice(&self)");
+            let restore = method(&code, "pub fn restore_last_choice(&self)");
             assert!(restore.contains("restore_last(db, Some(&dir))") && restore.contains("self.choice_restored.set(whole);"), "{restore}");
-            assert!(body(&code, "fn show_custom_time_dialog(&self)").contains("let Some(secs) = setup_read(&app, |db| meditate_core::settings_keys::length_secs_from_db(db, mode)) else { return; };"), "the dialog starts from the stored length");
-            let start = body(&code, "fn on_start(&self)");
+            assert!(method(&code, "fn show_custom_time_dialog(&self)").contains("let Some(secs) = setup_read(&app, |db| meditate_core::settings_keys::length_secs_from_db(db, mode)) else { return; };"), "the dialog starts from the stored length");
+            let start = method(&code, "fn on_start(&self)");
             let guard = start.find("if mode == SessionMode::Guided && self.guided.borrow().pick().is_none() {").expect("Guided without a file");
             assert!(["crate::sound::stop_preview();", "self.flush_volume_rows();", "window.dismiss_toasts();", "CoreSessionSettings::start_from_db("].iter().all(|f| guard < start.find(f).unwrap()), "nothing goes, nothing is read");
             assert!(start.contains("} else {\n                    // A page that offered Start shows what is stored.\n                    self.load_setup();"));
-            let window_src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/window/imp.rs")).unwrap();
+            let window_src = crate::test_src::source("src/window/imp.rs");
             assert!(window_src.contains("match self.timer_view.session_shape() {") && window_src.contains("if self.timer_view.session_shape().is_some_and(|s| s.mode() == crate::db::SessionMode::BoxBreath) {"), "the running page follows the session");
             assert!(load.contains("setup_read(&app, |db| meditate_core::preset_config::SetupValues::from_db(db, mode))"), "says so");
-            assert!(body(&code, "pub(crate) fn setup_read<").contains("settings_unreadable(app);"));
-            assert!(body(&code, "pub(crate) fn settings_unreadable(").contains("show_in_view(gettext(\"Settings can't be read\"))"));
+            assert!(method(&code, "pub(crate) fn setup_read<").contains("settings_unreadable(app);"));
+            assert!(method(&code, "pub(crate) fn settings_unreadable(").contains("show_in_view(gettext(\"Settings can't be read\"))"));
             window.destroy();
         });
     }
@@ -3254,11 +3254,11 @@ mod tests {
             imp.on_start();
             assert!(imp.core_session.borrow().is_none(), "no session runs");
             assert_eq!(imp.ui_state(), meditate_core::session::UiState::Idle, "Setup stays");
-            let code = production();
-            let start = body(&code, "fn on_start(&self)");
+            let code = production("src/timer/imp.rs");
+            let start = method(&code, "fn on_start(&self)");
             assert!(start.contains("show_in_view(gettext(\"Settings can't be read, the session didn't start\"))"), "says so");
             // An unreadable bell says so wherever it is read.
-            assert!(body(&code, "fn setup_slot_bell(").contains("setup_read(app, "));
+            assert!(method(&code, "fn setup_slot_bell(").contains("setup_read(app, "));
             // The shape as stored, never the page's cells.
             assert!(start.contains("CoreSessionSettings::start_from_db(db, mode, guided_secs)") && !start.contains("countdown_target_secs") && !start.contains("stopwatch_mode_row"));
             window.destroy();
@@ -3345,18 +3345,12 @@ mod tests {
         });
     }
 
-    fn body(code: &str, sig: &str) -> String {
-        let at = code.find(sig).unwrap_or_else(|| panic!("{sig} not found"));
-        let end = code[at..].find("\n    }\n").unwrap();
-        code[at..at + end].to_string()
-    }
-
     #[test]
     fn a_failed_setting_says_so_and_springs_back() {
         // #191: a Timer page setting that fails to save says "Save
         // failed", and the page shows the saved value again, on the
         // next main-loop turn (spin rows are mid-change in the handler).
-        let code = production();
+        let code = production("src/timer/imp.rs");
         let at = code.find("pub(crate) fn setting_saved<").expect("setting_saved");
         let saved = &code[at..at + code[at..].find("\n}\n").unwrap()];
         let failed = saved.find("crate::db::write_ok(").expect("the failure message");
@@ -3371,22 +3365,22 @@ mod tests {
             assert!(code[..at].rfind("crate::db::write_ok(").is_some_and(|w| at - w < 40), "{tag}");
         }
 
-        let load = body(&code, "pub fn load_setup(&self)");
+        let load = method(&code, "pub fn load_setup(&self)");
         for f in ["SetupValues::from_db(db, mode)", "self.refresh_volume_rows()"] {
             assert!(load.contains(f), "{f}");
         }
         // A volume that didn't save plays no preview: `save` gives no sound.
-        let volume = body(&code, "let save = move |&slot: &BellSlot, volume|");
+        let volume = method(&code, "let save = move |&slot: &BellSlot, volume|");
         assert!(volume.contains("setting_saved(") && volume.contains("return None"));
         // A failed save says so on the Bells page while it shows (#20).
         assert!(volume.contains("setting_saved(key.expander(this.imp()),"));
         // A preset's length is saved inside core's apply; the widgets
         // follow without a second write that could fail on its own.
-        let apply = body(&code, "fn apply_config(&self");
+        let apply = method(&code, "fn apply_config(&self");
         assert!(!apply.contains("set_countdown_target(") && !apply.contains("set_breathing_duration_secs("));
         assert!(!apply.contains("PresetTiming::"), "the reload shows the stored length");
         assert!(apply.contains("self.load_setup();"));
-        assert!(body(&code, "fn set_countdown_target(&self, secs: u32) -> bool").contains("setting_saved("));
+        assert!(method(&code, "fn set_countdown_target(&self, secs: u32) -> bool").contains("setting_saved("));
     }
 
     #[test]
@@ -3394,9 +3388,9 @@ mod tests {
         // #20 review: a sync pull and closing Preferences only call
         // load_setup, so the rows' summaries must follow there; the
         // Bells page holds Volume rows, so leaving it stops a preview.
-        let code = production();
-        assert!(body(&code, "    pub fn load_setup(&self)").contains("self.refresh_stopwatch_dependent_ui();"));
-        assert!(body(&code, "    fn refresh_stopwatch_dependent_ui(&self)").contains("self.refresh_setup_summaries();"));
+        let code = production("src/timer/imp.rs");
+        assert!(method(&code, "    pub fn load_setup(&self)").contains("self.refresh_stopwatch_dependent_ui();"));
+        assert!(method(&code, "    fn refresh_stopwatch_dependent_ui(&self)").contains("self.refresh_setup_summaries();"));
         let hidden = code.find("page.connect_hidden(").expect("the pages refresh when left");
         assert!(code[hidden..hidden + 300].contains("crate::sound::stop_preview()"));
     }
@@ -3406,8 +3400,8 @@ mod tests {
         // K3 #193: core applies a preset whole or not at all, so a
         // failure leaves the setup from before; writing it again could
         // fail on the same lock and leave half of it.
-        let code = production();
-        let apply = body(&code, "fn apply_config(&self");
+        let code = production("src/timer/imp.rs");
+        let apply = method(&code, "fn apply_config(&self");
         assert_eq!(apply.matches("apply(db, ").count(), 1, "one apply");
         assert!(!apply.contains("snapshot_current_setup"), "nothing to put back");
         assert!(apply.contains("setting_saved("), "a failure says Save failed");
@@ -3417,8 +3411,8 @@ mod tests {
     fn an_unreadable_preset_says_so() {
         // A preset with an entry this version can't read (a newer
         // version's, over sync) changes nothing and says so.
-        let code = production();
-        let tap = body(&code, "fn on_preset_row_activated(&self");
+        let code = production("src/timer/imp.rs");
+        let tap = method(&code, "fn on_preset_row_activated(&self");
         let read = &tap[tap.find("PresetConfig::from_json(").unwrap()..];
         let failed = &read[read.find("Err(").unwrap()..];
         let failed = &failed[..failed.find("};").unwrap()];
@@ -3431,22 +3425,22 @@ mod tests {
         // #191 review: the reload after a failed save puts the saved
         // Sound / Vibration / Both back; that must not write again (it
         // would wait on the same lock a second time).
-        let code = production();
-        let cues = body(&code, "fn setup_cues_signal_mode_toggle(&self)");
+        let code = production("src/timer/imp.rs");
+        let cues = method(&code, "fn setup_cues_signal_mode_toggle(&self)");
         assert!(cues.contains("if imp.loading.get() { return; }"), "Cues");
         assert!(cues.contains("let Some(name) = tg.active_name() else { return; };"), "no choice, nothing saved");
-        assert!(body(&code, "fn save_slot(&self").contains("setting_saved(key.expander(self),"), "a failed save says so on the Bells page");
+        assert!(method(&code, "fn save_slot(&self").contains("setting_saved(key.expander(self),"), "a failed save says so on the Bells page");
         // Every switch saves through one helper, which loading skips,
         // and says a failure on the page of the switch.
-        let switch = body(&code, "fn save_switch(&self");
+        let switch = method(&code, "fn save_switch(&self");
         assert!(switch.contains("if self.loading.get() { return; }") && switch.contains("setting_saved(row,"), "{switch}");
-        let buttons = body(&code, "fn setup_buttons(&self)");
+        let buttons = method(&code, "fn setup_buttons(&self)");
         assert_eq!(buttons.matches("this.imp().save_switch(row, ").count(), 2, "the mode's switches and the shared ones");
         let spin = &code[code.find("self.preparation_time_secs_row.connect_notify_local(").unwrap()..];
         let spin = &spin[..spin.find("\n        );").unwrap()];
         assert!(spin.contains("if imp.loading.get() { return; }") && spin.contains("setting_saved(row,"), "{spin}");
-        assert!(body(&code, "fn save_bell(&self").contains("if self.loading.get() { return; }"), "every bell's switch and Type");
-        let bells = body(&code, "fn setup_bells(&self)");
+        assert!(method(&code, "fn save_bell(&self").contains("if self.loading.get() { return; }"), "every bell's switch and Type");
+        let bells = method(&code, "fn setup_bells(&self)");
         assert!(bells.contains("rows.connect_signal(") && bells.matches("this.imp().save_bell(key,").count() == 2, "{bells}");
     }
 
@@ -3454,8 +3448,8 @@ mod tests {
     /// over the session's time.
     #[test]
     fn setup_re_reads_only_while_no_session_runs() {
-        let code = production();
-        let streak = body(&code, "    pub fn load_setup(&self)");
+        let code = production("src/timer/imp.rs");
+        let streak = method(&code, "    pub fn load_setup(&self)");
         let guard = streak.find("if self.ui_state() != UiState::Idle {").expect("only the chip while a session runs");
         let load = streak.find("SetupValues::from_db(db, mode)").unwrap();
         let session = &streak[guard..load];
@@ -3471,12 +3465,12 @@ mod tests {
     /// freshly opened Manage Bells would build it twice (#353).
     #[test]
     fn an_open_manage_bells_follows_the_bell_inputs() {
-        let code = production();
-        let refresh = body(&code, "    pub(crate) fn refresh_setup_summaries(&self)");
+        let code = production("src/timer/imp.rs");
+        let refresh = method(&code, "    pub(crate) fn refresh_setup_summaries(&self)");
         assert!(refresh.contains("intervals_count_subtitle(summaries.intervals)") && !refresh.contains("manage_bells"));
-        let length = body(&code, "    fn set_countdown_target(&self, secs: u32) -> bool");
+        let length = method(&code, "    fn set_countdown_target(&self, secs: u32) -> bool");
         assert!(length.contains("self.refresh_setup_summaries();\n            self.rebuild_open_manage_bells();"));
-        let load = body(&code, "    pub fn load_setup(&self)");
+        let load = method(&code, "    pub fn load_setup(&self)");
         assert!(load.contains("self.refresh_stopwatch_dependent_ui();") && load.contains("self.rebuild_open_manage_bells();"));
     }
 
@@ -3485,12 +3479,12 @@ mod tests {
         // #6: with Auto-Finish the countdown saves itself (note
         // included, same path as Save), then "Session saved" offers
         // Undo; a failed Undo says "Delete failed".
-        let code = production();
+        let code = production("src/timer/imp.rs");
         // Every tick and the track end go through one reaction, which
         // saves at once when core's end says so.
-        assert!(body(&code, "fn session_tick(&self)").contains("self.react(&effects)"));
+        assert!(method(&code, "fn session_tick(&self)").contains("self.react(&effects)"));
         assert!(code.contains("                    imp.react(&effects);\n"), "the track end too");
-        let auto = body(&code, "pub(crate) fn react(&self, effects: &[CoreSessionEffect])");
+        let auto = method(&code, "pub(crate) fn react(&self, effects: &[CoreSessionEffect])");
         let now = auto.find("if CoreSessionEffect::saves_now(effects) {").expect("Auto-Finish saves at once");
         assert!(auto[now..].contains("self.on_save(true)"));
         assert!(auto.contains("CoreSessionEffect::completed_secs(effects)") && auto.contains("self.notify_complete(planned)"), "the notification still goes out");
@@ -3506,8 +3500,8 @@ mod tests {
         let undo = &save[save.find("undo_session_save(&uuid, local_file_id)").unwrap()..];
         assert!(undo[..undo.find("post_toast(&win, Some(\"session.saved\"), toast)").unwrap()].contains("data_changed(Refresh::ALL)"));
         // The switch: per mode, written like every other setting.
-        assert!(body(&code, "pub fn load_setup(&self)").contains("self.auto_finish_row.set_active(v.auto_finish);"));
-        let row = body(&code, "fn refresh_stopwatch_dependent_ui(&self)");
+        assert!(method(&code, "pub fn load_setup(&self)").contains("self.auto_finish_row.set_active(v.auto_finish);"));
+        let row = method(&code, "fn refresh_stopwatch_dependent_ui(&self)");
         assert!(row.contains("auto_finish_row.set_sensitive(") && !code.contains("auto_finish_row.set_visible("), "greyed out, not hidden");
         assert!(code.contains("(&*self.auto_finish_row, auto_finish_key_for_mode)"));
     }
@@ -3516,8 +3510,8 @@ mod tests {
     fn the_add_button_says_that_it_saves() {
         assert_eq!(super::overtime_add_button_label(std::time::Duration::from_secs(180)), "+ 03:00 and Save");
         // Two lines where one doesn't fit.
-        let code = production();
-        let refresh = body(&code, "fn refresh_end_buttons(&self)");
+        let code = production("src/timer/imp.rs");
+        let refresh = method(&code, "fn refresh_end_buttons(&self)");
         assert!(refresh.contains("set_wrap(true)") && refresh.contains("Justification::Center"));
     }
 
@@ -3525,7 +3519,7 @@ mod tests {
     fn an_auto_save_lets_the_end_bell_ring() {
         // #6 review: the save silenced everything, so the end bell
         // that Auto-Finish just rang was cut at once.
-        let code = production();
+        let code = production("src/timer/imp.rs");
         let save = &code[code.find("fn on_save(&self, auto: bool)").unwrap()..];
         let save = &save[..save.find("\n    fn ").unwrap()];
         let stop = save.find("self.stop_active_signals();").expect("a tapped Save silences what rings");
@@ -3536,12 +3530,12 @@ mod tests {
     fn a_discard_question_closes_when_the_session_saves_itself() {
         // #6 review: Discard asked, the time ran out, the session saved
         // itself behind the dialog, and the later "Discard" did nothing.
-        let code = production();
-        let auto = body(&code, "pub(crate) fn react(&self, effects: &[CoreSessionEffect])");
+        let code = production("src/timer/imp.rs");
+        let auto = method(&code, "pub(crate) fn react(&self, effects: &[CoreSessionEffect])");
         let auto = &auto[auto.find("if CoreSessionEffect::saves_now(effects) {").unwrap()..];
         assert!(auto.contains("self.discard_dialog.take()") && auto.contains(".close()"));
         // Asking silences nothing: Cancel leaves a ringing bell ringing.
-        let discard = body(&code, "pub(crate) fn on_discard(&self)");
+        let discard = method(&code, "pub(crate) fn on_discard(&self)");
         let ask = discard.find("AlertDialog::builder()").unwrap();
         assert!(!discard[..ask].contains("stop_active_signals"));
         assert_eq!(discard.matches("self.stop_active_signals();").count() + discard.matches("obj.imp().stop_active_signals();").count(), 2, "on confirm, and without a note");
@@ -3551,13 +3545,13 @@ mod tests {
     fn setup_rereads_bell_rows_when_shown_again() {
         // #84: back from a chooser where the bell's sound or pattern
         // was renamed or deleted, Setup shows the new name or "Missing".
-        let code = production();
-        let constructed = body(&code, "fn constructed(&self)");
+        let code = production("src/timer/imp.rs");
+        let constructed = method(&code, "fn constructed(&self)");
         let shown = &constructed[constructed.find("self.bells_page.connect_shown(").expect("the Bells page re-reads when shown again")..];
         assert!(shown[..shown.find("});").unwrap()].contains("refresh_bell_row_names()"));
-        let names = body(&code, "fn refresh_bell_row_names(&self)");
+        let names = method(&code, "fn refresh_bell_row_names(&self)");
         assert!(names.contains("for key in SetupBell::ALL {") && names.contains("self.refresh_bell(key);"));
-        let refresh = body(&code, "fn refresh_bell(&self");
+        let refresh = method(&code, "fn refresh_bell(&self");
         assert!(refresh.contains("self.slot_sound_name(slot)") && refresh.contains("self.slot_pattern_name(slot)"));
         // A failed read keeps the rows as shown, names too.
         assert!(refresh.contains("let Some(bell) = setup_slot_bell(&app, slot) else { return; };") && refresh.matches("rows.show(").count() == 1, "{refresh}");
@@ -3568,12 +3562,12 @@ mod tests {
         // #124: a selected file deleted or renamed in Manage Files, or
         // by a sync pull, is cleared or renamed on Setup, never during
         // a session or on Done (Save reads the selection).
-        let code = production();
-        let manage = body(&code, "self.manage_guided_files_btn.connect_clicked(");
+        let code = production("src/timer/imp.rs");
+        let manage = method(&code, "self.manage_guided_files_btn.connect_clicked(");
         assert!(manage.contains("follow_selected_guided_file()"), "Manage Files changes");
-        let streak = body(&code, "pub fn load_setup(&self)");
+        let streak = method(&code, "pub fn load_setup(&self)");
         assert!(streak.contains("follow_selected_guided_file()"), "after a sync pull");
-        let follow = body(&code, "fn follow_selected_guided_file(&self)");
+        let follow = method(&code, "fn follow_selected_guided_file(&self)");
         let guard = follow.find("UiState::Idle").expect("only on Setup");
         assert!(guard < follow.find("self.guided").unwrap());
         assert!(follow.contains(".follow(db, &dir)"), "the rule lives in core");
@@ -3582,8 +3576,8 @@ mod tests {
 
     #[test]
     fn a_failed_guided_track_pauses_and_says_so() {
-        let code = production();
-        let start = body(&code, "fn on_start(&self)");
+        let code = production("src/timer/imp.rs");
+        let start = method(&code, "fn on_start(&self)");
         let on_error = &start[start.find("move || {\n                    // A track that fails mid-session").expect("the error callback")..];
         let on_error = &on_error[..on_error.find("\n                },").unwrap()];
         let dropped = on_error.find("*imp.guided_playback.borrow_mut() = None;").expect("the broken player goes");

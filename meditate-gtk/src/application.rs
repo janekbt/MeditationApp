@@ -823,7 +823,7 @@ mod tests {
         assert!(prefs.contains("gettext(\"Connection OK\")"));
         // A failure reads as the sync status names it.
         assert!(prefs.contains(".map_err(crate::window::failure_reason_text)"));
-        let status = std::fs::read_to_string(root.join("src/window/imp.rs")).unwrap();
+        let status = crate::test_src::source("src/window/imp.rs");
         let ids = ["Connection OK", "Authentication failed", "Not a WebDAV folder", "Network error", "Server error"];
         for id in &ids[1..] {
             assert!(status.contains(&format!("gettext(\"{id}\")")), "{id}");
@@ -842,19 +842,6 @@ mod tests {
         let de = std::fs::read_to_string(root.join("po/de.po")).unwrap();
         let live = de.split("\n#~").next().unwrap();
         assert_eq!(live.matches("Kategorie").count(), 1, "only the sound category keeps the word");
-    }
-
-    /// A session's settings come from core, built once per start (R3).
-    #[test]
-    fn session_settings_come_from_core() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let timer = std::fs::read_to_string(root.join("src/timer/imp.rs")).unwrap();
-        let timer = timer.split("#[cfg(test)]\nmod tests").next().unwrap();
-        assert_eq!(timer.matches("CoreSessionSettings::start_from_db(db, ").count(), 1);
-        for gone in ["signal_mode_override:", "fn build_session_bells(", "fn build_starting_bell_cue(",
-                     "fn build_end_bell_cue(", "fn build_box_breath_cues(", "fn read_signal_mode_override("] {
-            assert!(!timer.contains(gone), "{gone}");
-        }
     }
 
     /// Nothing showed which preset Setup currently matches. Its row

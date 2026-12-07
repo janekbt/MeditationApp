@@ -363,21 +363,15 @@ mod tests {
     fn no_write_result_is_dropped() {
         let setting_writes = ["set_setting(", "bell_volume::write(", "set_box_breath_phase(", "edit_box_breath_phase(", "edit_slot_bell(", "settings_keys::set_", "labels::set_", "labels::persist_"];
         let mut found = Vec::new();
-        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
-        while let Some(dir) = dirs.pop() {
-            for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
-                if path.is_dir() { dirs.push(path); continue; }
-                if path.extension().is_none_or(|e| e != "rs") { continue; }
-                let full = std::fs::read_to_string(&path).unwrap();
-                let src = full.split("#[cfg(test)]\nmod").next().unwrap();
-                for (n, line) in src.lines().enumerate() {
-                    let dropped = line.contains("let _ =") && (line.contains("with_db") || line.contains("db."));
-                    // #191: a setting write whose error only reaches the log.
-                    let logged = line.trim_start().starts_with("if let ") && line.contains("Err(")
-                        && setting_writes.iter().any(|w| line.contains(w));
-                    if dropped || logged {
-                        found.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
-                    }
+        for (path, full) in crate::test_src::rust_sources() {
+            let src = full.split("#[cfg(test)]\nmod").next().unwrap();
+            for (n, line) in src.lines().enumerate() {
+                let dropped = line.contains("let _ =") && (line.contains("with_db") || line.contains("db."));
+                // #191: a setting write whose error only reaches the log.
+                let logged = line.trim_start().starts_with("if let ") && line.contains("Err(")
+                    && setting_writes.iter().any(|w| line.contains(w));
+                if dropped || logged {
+                    found.push(format!("{path}:{}: {}", n + 1, line.trim()));
                 }
             }
         }
@@ -400,6 +394,22 @@ mod tests {
         assert_eq!(clash_text(&E::EmptyName), None);
     }
 
+    /// Every production file under `src/`, cut at its test module.
+    fn production_sources() -> Vec<(String, String)> {
+        crate::test_src::rust_sources().iter().map(|(path, src)| {
+            // The test module ends at the first `}` in column 0;
+            // some files keep production code after it.
+            let cut = match src.find("#[cfg(test)]\nmod tests {") {
+                Some(at) => {
+                    let end = src[at..].find("\n}\n").map_or(src.len(), |e| at + e + 3);
+                    format!("{}{}", &src[..at], &src[end..])
+                }
+                None => src.clone(),
+            };
+            (path.clone(), cut)
+        }).collect()
+    }
+
     /// The app opens through core's startup with the bells' GResource paths; core's plain opener skips the seeds.
     #[test]
     fn the_app_opens_its_database_with_the_bundled_bells() {
@@ -409,35 +419,7 @@ mod tests {
             .map(|(p, _)| p.clone())
             .collect();
         assert!(callers.is_empty(), "core's opener used directly: {callers:?}");
-        assert!(file(&sources, "application.rs").contains("open_for_app(&db_path, crate::db::resource_path, true,"));
-    }
-
-    /// Every production file under `src/`, cut at its test module.
-    fn production_sources() -> Vec<(String, String)> {
-        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
-            for e in std::fs::read_dir(dir).unwrap() {
-                let p = e.unwrap().path();
-                if p.is_dir() {
-                    walk(&p, out);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    let src = std::fs::read_to_string(&p).unwrap();
-                    // The test module ends at the first `}` in column 0;
-                    // some files keep production code after it.
-                    let cut = match src.find("#[cfg(test)]\nmod tests {") {
-                        Some(at) => {
-                            let end = src[at..].find("\n}\n").map_or(src.len(), |e| at + e + 3);
-                            format!("{}{}", &src[..at], &src[end..])
-                        }
-                        None => src,
-                    };
-                    let name = p.strip_prefix(concat!(env!("CARGO_MANIFEST_DIR"), "/src/")).unwrap();
-                    out.push((name.to_string_lossy().into_owned(), cut));
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut out);
-        out
+        assert!(file(&sources, "src/application.rs").contains("open_for_app(&db_path, crate::db::resource_path, true,"));
     }
 
     /// A toast built or posted past the shared path was cut with "…"
@@ -447,14 +429,14 @@ mod tests {
         let sources = production_sources();
         let mut stray = Vec::new();
         for (file, src) in &sources {
-            if file == "db/mod.rs" { continue; }
+            if file == "src/db/mod.rs" { continue; }
             for pat in ["Toast::new(", "Toast::builder(", "add_toast("] {
                 if src.contains(pat) { stray.push(format!("{file}: {pat}")); }
             }
         }
         assert_eq!(stray, Vec::<String>::new());
         // ...and that path wraps its title instead of cutting it.
-        let db = file(&sources, "db/mod.rs");
+        let db = file(&sources, "src/db/mod.rs");
         let plain = &db[db.find("pub fn plain_toast(").unwrap()..];
         let plain = &plain[..plain.find("\n}\n").unwrap()];
         assert!(plain.contains(".wrap(true)") && plain.contains(".custom_title(&label)"));
@@ -470,7 +452,7 @@ mod tests {
         assert!(missing[..missing.find("\n}\n").unwrap()].contains("crate::db::button_toast("), "so does Refresh");
         // The running and Local Folder pages, where a failure also comes
         // while they are in view, have an overlay of their own.
-        for name in ["window/imp.rs", "local_folder.rs"] {
+        for name in ["src/window/imp.rs", "src/local_folder.rs"] {
             let src = file(&sources, name);
             assert!(src.contains("let overlay = adw::ToastOverlay::new();\n") && src.contains("overlay.set_child(Some(&toolbar"), "{name}");
             assert!(src.contains(".child(&overlay)"), "{name}: the page shows the overlay");
@@ -485,7 +467,7 @@ mod tests {
             .filter(|(_, src)| [".present(Some(&win))", ".present(Some(&window))"].iter().any(|p| src.contains(p)))
             .map(|(f, _)| f.clone()).collect();
         assert_eq!(guard, Vec::<String>::new());
-        let bells = file(&sources, "bells.rs");
+        let bells = file(&sources, "src/bells.rs");
         assert_eq!(bells.matches("\"Delete Bell?\"").count(), 1, "one delete dialog");
         let edit = &bells[bells.find("fn push_edit_page(").unwrap()..];
         assert!(edit.contains("confirm_and_delete(btn, "), "the edit page uses it too");
@@ -503,8 +485,8 @@ mod tests {
             }
         }
         assert_eq!(found, Vec::<String>::new());
-        assert!(file(&sources, "vibrations.rs").contains("gettext(\"'{name}' updated\")"));
-        assert!(file(&sources, "guided.rs").contains("gettext(\"'{name}' deleted\")"));
+        assert!(file(&sources, "src/vibrations.rs").contains("gettext(\"'{name}' updated\")"));
+        assert!(file(&sources, "src/guided.rs").contains("gettext(\"'{name}' deleted\")"));
     }
 
     /// A message with no page of its own (the window as anchor) went
@@ -514,18 +496,18 @@ mod tests {
     #[test]
     fn messages_with_no_page_go_to_the_page_in_view() {
         let sources = production_sources();
-        let db = file(&sources, "db/mod.rs");
+        let db = file(&sources, "src/db/mod.rs");
         let post = &db[db.find("pub fn post_toast(").unwrap()..];
         assert!(post.contains("None => {\n            post_in_view(slot, toast);"), "no page of its own");
         assert!(db.contains("idle_add_local_once(move || show_on(&window.overlay_in_view()"), "picked after the handler");
         assert!(db.contains("format!(\"{:p}/{slot}\", overlay.as_ptr())"), "slots per overlay");
         let first = &db[db.find("fn first_overlay(").unwrap()..];
         assert!(first[..first.find("\n}\n").unwrap()].contains("nav.visible_page()"), "only the shown page");
-        assert!(file(&sources, "window/mod.rs").contains("self.dialogs()"), "every open dialog, top first");
-        let timer = file(&sources, "timer/imp.rs");
+        assert!(file(&sources, "src/window/mod.rs").contains("self.dialogs()"), "every open dialog, top first");
+        let timer = file(&sources, "src/timer/imp.rs");
         let start = &timer[timer.find("fn on_start(&self)").unwrap()..];
         assert!(start[..start.find("emit_by_name::<()>(\"timer-started\"").unwrap()].contains("crate::sound::rearm_audio_error_toast();"));
-        let log = file(&sources, "log/imp.rs");
+        let log = file(&sources, "src/log/imp.rs");
         let commit = &log[log.find("fn commit_all_pending(").unwrap()..];
         assert!(commit.contains("self.obj().root()") && commit.contains("write_ok(&anchor, \"log.delete\""));
     }

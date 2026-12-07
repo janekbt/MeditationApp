@@ -103,18 +103,59 @@ fn setup_gettext() {
     }
 }
 
-/// Source-text checks for what can't run on the host (audio, dialogs).
+/// Source-text checks for what can't run on the host (audio, dialogs,
+/// translation rules).
 #[cfg(test)]
-mod source_test {
+mod test_src {
+    use std::sync::OnceLock;
+
+    /// A file of this crate, e.g. `"src/sound.rs"` (a source from `rust_sources`).
     pub fn source(rel: &str) -> String {
-        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
+        rust_sources().iter().find(|(p, _)| p == rel).map_or_else(
+            || std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap(),
+            |(_, text)| text.clone(),
+        )
     }
 
-    /// The body of `fn name` in `src`, up to the next top-level item.
-    pub fn fn_body<'a>(src: &'a str, name: &str) -> &'a str {
-        let start = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no fn {name}"));
+    /// A file of this crate up to its first test module.
+    pub fn production(rel: &str) -> String {
+        let src = source(rel);
+        src[..src.find("#[cfg(test)]\nmod ").unwrap_or(src.len())].to_string()
+    }
+
+    /// From `head` (e.g. `"fn start("`) up to the next top-level `}`.
+    pub fn fn_body<'a>(src: &'a str, head: &str) -> &'a str {
+        let start = src.find(head).unwrap_or_else(|| panic!("no {head}"));
         let end = src[start..].find("\n}\n").map_or(src.len(), |e| start + e);
         &src[start..end]
+    }
+
+    /// A method, from `head` up to its own closing brace.
+    pub fn method<'a>(src: &'a str, head: &str) -> &'a str {
+        let start = src.find(head).unwrap_or_else(|| panic!("no {head}"));
+        &src[start..start + src[start..].find("\n    }\n").unwrap()]
+    }
+
+    /// Every `src/**/*.rs` file, sorted: (path like `"src/sound.rs"`, text). Read once.
+    pub fn rust_sources() -> &'static [(String, String)] {
+        static FILES: OnceLock<Vec<(String, String)>> = OnceLock::new();
+        FILES.get_or_init(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            let mut out = Vec::new();
+            let mut dirs = vec![root.join("src")];
+            while let Some(dir) = dirs.pop() {
+                for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+                    if path.is_dir() {
+                        dirs.push(path);
+                    } else if path.extension().is_some_and(|e| e == "rs") {
+                        let rel = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                        out.push((rel, std::fs::read_to_string(&path).unwrap()));
+                    }
+                }
+            }
+            out.sort();
+            out
+        })
     }
 }
 

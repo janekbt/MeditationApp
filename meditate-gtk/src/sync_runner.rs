@@ -37,16 +37,24 @@ pub fn local_guided_dir() -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
-    fn read(path: &str) -> String {
-        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
-    }
-
+    use crate::test_src::source;
     /// A file the server refused shows by name in the status, and
     /// Sync Now sends it again: automatic syncs skip it.
     #[test]
     fn refused_uploads_show_by_name_and_retry_sends_them_again() {
-        let src = read("src/window/imp.rs");
-        assert!(src.contains("SyncIndicatorState::NotSynced(files) => files.iter().map(not_synced_line)"));
+        use meditate_core::sync::indicator::{NotSynced, SyncIndicatorState};
+        use meditate_core::sync::uploads::SyncRefusal as R;
+        let line = |reason| crate::window::not_synced_line(&NotSynced { name: "Rain.ogg".into(), reason });
+        assert_eq!(line(R::TooLargeToSync), "Rain.ogg: too large to sync");
+        assert_eq!(line(R::TooLargeForServer), "Rain.ogg: too large for the server");
+        assert_eq!(line(R::ServerFull), "Rain.ogg: the server is full");
+        assert_eq!(line(R::TooLargeToDownload), "Rain.ogg: too large to download");
+        assert_eq!(line(R::Unreadable), "Rain.ogg: can't be read on this device");
+        assert_eq!(line(R::NotSaved), "Rain.ogg: couldn't be saved on this device");
+        assert_eq!(line(R::Refused(403)), "Rain.ogg: refused by the server (403)");
+        assert_eq!(crate::window::status_title(&SyncIndicatorState::NotSynced(Vec::new())), "Some files weren't synced");
+        let src = source("src/window/imp.rs");
+        assert!(src.contains("SyncIndicatorState::NotSynced(files) => files.iter().map(not_synced_line)"), "the status lists them");
         assert!(src.contains(
             "StatusButton::SyncNow => {\n                            \
              let cleared = app.with_db(meditate_core::sync::indicator::sync_now);\n                            \
@@ -59,8 +67,9 @@ mod tests {
     /// healthy. The status says so; its only button opens the settings.
     #[test]
     fn a_missing_password_shows_in_the_status() {
-        let src = read("src/window/imp.rs");
-        assert!(src.contains("SyncIndicatorState::NeedsPassword => gettext(\"No password saved\"),"));
+        use meditate_core::sync::indicator::SyncIndicatorState;
+        assert_eq!(crate::window::status_title(&SyncIndicatorState::NeedsPassword), "No password saved");
+        assert!(source("src/window/imp.rs").contains("SyncIndicatorState::NeedsPassword => gettext(\"No password saved\"),"), "translated");
     }
 
     /// Save kept an empty password field even with nothing stored for a
@@ -68,7 +77,7 @@ mod tests {
     /// the same checks, so every error has its toast.
     #[test]
     fn save_and_test_check_the_password_and_https_alike() {
-        let src = read("src/preferences.rs");
+        let src = source("src/preferences.rs");
         assert!(!src.contains("unreachable!("));
         // One mapping, used by both.
         for text in ["URL must start with https://", "Enter a password", "Keyring read failed"] {

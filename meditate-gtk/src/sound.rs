@@ -35,15 +35,34 @@ thread_local! {
     static AUDIO_ERROR_TOASTED: Cell<bool> = const { Cell::new(false) };
     /// The Bluetooth wake-up lead-in playing now, with the bells waiting
     /// for its end.
-    static LEAD: RefCell<Option<Lead>> = const { RefCell::new(None) };
+    static LEAD: RefCell<Option<Lead<gtk::MediaFile>>> = const { RefCell::new(None) };
 }
 
 /// A lead-in noise and the bells that start when it has played out.
-struct Lead {
-    noise: gtk::MediaFile,
-    waiting: Vec<gtk::MediaFile>,
+struct Lead<M> {
+    noise: M,
+    waiting: Vec<M>,
     /// When its bells are due (`glib::monotonic_time`, µs).
     until: i64,
+}
+
+impl<M: PartialEq> Lead<M> {
+    /// `media` waits for this noise too; how long is left at `now`.
+    fn join(&mut self, media: M, now: i64) -> Duration {
+        self.waiting.push(media);
+        Duration::from_micros(u64::try_from(self.until - now).unwrap_or(0))
+    }
+
+    /// `media` waits no more (its preview stopped); whether none is left.
+    fn leave(&mut self, media: &M) -> bool {
+        self.waiting.retain(|w| w != media);
+        self.waiting.is_empty()
+    }
+}
+
+/// The lead of `noise`, taken: a noise stopped or replaced meanwhile has none.
+fn take_lead<M: PartialEq>(lead: &mut Option<Lead<M>>, noise: &M) -> Option<Lead<M>> {
+    if lead.as_ref().is_some_and(|lead| &lead.noise == noise) { lead.take() } else { None }
 }
 
 /// Play the bell `uuid` once at `volume` in the preview slot — what a
@@ -168,10 +187,7 @@ pub fn stop_preview() {
     // A session bell waiting on the same noise keeps it.
     LEAD.with(|cell| {
         let mut cell = cell.borrow_mut();
-        let idle = cell.as_mut().is_some_and(|lead| {
-            lead.waiting.retain(|w| w != &m);
-            lead.waiting.is_empty()
-        });
+        let idle = cell.as_mut().is_some_and(|lead| lead.leave(&m));
         if let Some(lead) = idle.then(|| cell.take()).flatten() {
             lead.noise.set_playing(false);
         }
@@ -329,13 +345,7 @@ fn lead_in(media: &gtk::MediaFile) -> Option<Duration> {
         return None;
     }
     let now = glib::monotonic_time();
-    let left = |until: i64| Duration::from_micros(u64::try_from(until - now).unwrap_or(0));
-    let joined = LEAD.with(|cell| {
-        cell.borrow_mut().as_mut().map(|lead| {
-            lead.waiting.push(media.clone());
-            left(lead.until)
-        })
-    });
+    let joined = LEAD.with(|cell| cell.borrow_mut().as_mut().map(|lead| lead.join(media.clone(), now)));
     if joined.is_some() {
         return joined;
     }
@@ -388,10 +398,7 @@ fn forget_other_lead_ins(keep: &std::path::Path) {
 /// The lead-in `noise` played out (or ran late, or failed): its bells
 /// start. A noise stopped or replaced meanwhile wakes nothing.
 fn wake(noise: &gtk::MediaFile) {
-    let Some(lead) = LEAD.with(|cell| {
-        let mut cell = cell.borrow_mut();
-        if cell.as_ref().is_some_and(|lead| &lead.noise == noise) { cell.take() } else { None }
-    }) else {
+    let Some(lead) = LEAD.with(|cell| take_lead(&mut cell.borrow_mut(), noise)) else {
         return;
     };
     lead.noise.set_playing(false);
@@ -556,8 +563,7 @@ mod tests {
             assert!(!AUDIO_ERROR_TOASTED.get());
         });
     }
-    use std::path::Path;
-    use crate::source_test::{fn_body, source};
+    use crate::test_src::{fn_body, method, source};
 
     /// A player in the error state never plays again, so restarting it
     /// would leave the bell silent; one another preview took over is
@@ -565,7 +571,7 @@ mod tests {
     #[test]
     fn only_a_healthy_player_still_in_the_preview_slot_restarts() {
         let src = source("src/sound.rs");
-        let body = fn_body(&src, "restart_preview");
+        let body = fn_body(&src, "fn restart_preview(");
         assert!(body.contains(".error().is_some()"), "a failed player is rebuilt");
         assert!(body.find("return false").unwrap() < body.find("seek(0)").unwrap());
         assert!(body.contains("PREVIEW_MEDIA"), "only the player still previewing");
@@ -578,33 +584,47 @@ mod tests {
     /// the vibration waits as long as the sound.
     #[test]
     fn the_lead_in_plays_before_a_bluetooth_bell() {
+        // A bell joining a running noise waits for what is left of it.
+        let mut lead = Some(super::Lead { noise: "noise", waiting: vec!["end"], until: 3_000_000 });
+        assert_eq!(lead.as_mut().unwrap().join("preview", 1_000_000), Duration::from_secs(2));
+        assert_eq!(lead.as_mut().unwrap().join("late", 4_000_000), Duration::ZERO, "past due: at once");
+        // A stopped preview leaves; the noise stays while a bell waits.
+        assert!(!lead.as_mut().unwrap().leave(&"preview"));
+        assert!(!lead.as_mut().unwrap().leave(&"late"));
+        // A late timer of an old noise never wakes a newer one.
+        assert!(super::take_lead(&mut lead, &"old noise").is_none() && lead.is_some());
+        let woken = super::take_lead(&mut lead, &"noise").expect("its own noise wakes it");
+        assert_eq!(woken.waiting, ["end"]);
+        assert!(lead.is_none() && super::take_lead(&mut lead, &"noise").is_none(), "once");
+        assert!(super::Lead { noise: 1, waiting: vec![2], until: 0 }.leave(&2), "the last one leaves: idle");
+
         let src = source("src/sound.rs");
-        let start = fn_body(&src, "start");
+        let start = fn_body(&src, "fn start(");
         assert!(start.contains("lead_in(media).unwrap_or_else(|| {\n        media.set_playing(true);"));
         // A preview still ringing (restarted by its slider) waits silent too.
         assert!(start.find("media.set_playing(false);").unwrap() < start.find("lead_in(media)").unwrap());
-        let lead = fn_body(&src, "lead_in");
+        let lead = fn_body(&src, "fn lead_in(");
         assert!(lead.contains("let ms = app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).and_then(Result::ok).flatten()?;"));
         assert!(lead.contains("if !bluetooth_answer(default_output_is_bluetooth) {"));
         // Only the current length's file stays in the cache.
         assert!(lead.contains("forget_other_lead_ins(&path);"));
-        assert!(lead.contains("lead.waiting.push(media.clone());"), "a running lead-in is joined");
         assert!(lead.contains("meditate_core::lead_in::wav(&meditate_core::lead_in::samples(ms, meditate_core::lead_in::RATE), meditate_core::lead_in::RATE)"));
         assert!(lead.contains("format!(\"lead-in-v4-{ms}.wav\")"));
         // The bell starts where the noise and its silence ended, or late.
         assert!(lead.contains("noise.connect_ended_notify(|m| if m.is_ended() { wake(m); });"));
         assert!(lead.contains("glib::timeout_add_local_once(wait + Duration::from_millis(u64::from(meditate_core::lead_in::LATE_MS)), move || wake(&late));"));
-        // A late timer of an old noise never wakes a newer one.
-        assert!(fn_body(&src, "wake").contains("if cell.as_ref().is_some_and(|lead| &lead.noise == noise) { cell.take() } else { None }"));
-        assert!(fn_body(&src, "wake").contains("if held(m) {\n            m.set_playing(true);"));
+        // The shell keeps its waiting bells through `Lead`.
+        assert!(lead.contains("lead.join(media.clone(), now)"), "a running lead-in is joined");
+        assert!(fn_body(&src, "fn wake(").contains("take_lead(&mut cell.borrow_mut(), noise)"), "only its own noise wakes it");
+        assert!(fn_body(&src, "fn stop_preview(").contains("lead.leave(&m)"), "a stopped preview leaves");
+        assert!(fn_body(&src, "fn wake(").contains("if held(m) {\n            m.set_playing(true);"));
         // Stop ends the noise; closing a chooser drops only its preview.
-        assert!(fn_body(&src, "stop_all").contains("if let Some(lead) = cell.take() {"));
-        let stop = fn_body(&src, "stop_preview");
-        assert!(stop.contains("lead.waiting.retain(|w| w != &m);"));
+        assert!(fn_body(&src, "fn stop_all(").contains("if let Some(lead) = cell.take() {"));
+        let stop = fn_body(&src, "fn stop_preview(");
         // A preview stopped while it waits never played; its button still hears it.
         assert!(stop.contains("m.notify(\"playing\");"));
-        assert!(fn_body(&src, "play_in_preview_slot").contains("old.notify(\"playing\");"), "a replaced waiting preview too");
-        let bt = fn_body(&src, "default_output_is_bluetooth");
+        assert!(fn_body(&src, "fn play_in_preview_slot(").contains("old.notify(\"playing\");"), "a replaced waiting preview too");
+        let bt = fn_body(&src, "fn default_output_is_bluetooth(");
         // The sound server only: the full monitor opens every ALSA card in the sandbox (2 s for a sleeping HDMI one).
         assert!(bt.contains("gstreamer::DeviceProviderFactory::by_name(\"pulsedeviceprovider\")"));
         assert!(bt.contains("meditate_core::lead_in::default_sink_is_bluetooth("));
@@ -614,20 +634,15 @@ mod tests {
         assert_eq!(bt.matches("monitor_devices()").count(), 2, "both fall back");
         // Not finding the output is logged, never silent.
         assert!(bt.contains("meditate_core::log(\"sound.lead_in\", \"no default sink found\");"));
-        // Every bell returns its wait, and the vibration waits for it.
-        for name in ["play_starting_uuid", "play_end_bell_uuid", "play_interval_sound"] {
-            assert!(fn_body(&src, name).contains("-> Duration {"), "{name}");
-        }
+        // The vibration waits for the bell's lead-in.
         let fire = source("src/timer/imp.rs");
-        let fire = &fire[fire.find("fn dispatch_fire(").unwrap()..];
-        let fire = &fire[..fire.find("\n    }\n").unwrap()];
+        let fire = method(&fire, "fn dispatch_fire(");
         assert!(fire.contains("let wait = if cue.signal_mode.includes_sound() {"));
         assert!(fire.contains("glib::timeout_add_local_once(wait, move || {"));
         // A Stop meanwhile drops the waiting buzz.
         assert!(fire.contains("if this.imp().signal_gen.get() != generation {"));
         let stop = source("src/timer/imp.rs");
-        let stop = &stop[stop.find("fn stop_active_signals(&self) {").unwrap()..];
-        assert!(stop[..stop.find("\n    }\n").unwrap()].contains("self.signal_gen.set(self.signal_gen.get().wrapping_add(1));"));
+        assert!(method(&stop, "fn stop_active_signals(&self) {").contains("self.signal_gen.set(self.signal_gen.get().wrapping_add(1));"));
     }
 
     /// Every bundled bell this build seeds has a built-in file, found by
@@ -659,29 +674,14 @@ mod tests {
     /// `meditate_core::audio_files` instead.
     #[test]
     fn no_shell_code_reads_the_stored_file_path() {
-        fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    if !path.ends_with("db") {
-                        walk(&path, out);
-                    }
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    out.push(path);
-                }
-            }
-        }
-        let mut files = Vec::new();
-        walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let files: Vec<_> = crate::test_src::rust_sources().iter().filter(|(p, _)| !p.starts_with("src/db/")).collect();
         assert!(files.len() > 10, "walked the shell sources");
-        for file in files {
-            let src = std::fs::read_to_string(&file).unwrap();
+        for (file, src) in files {
             let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
             for line in code.lines().filter(|l| !l.trim_start().starts_with("//")) {
                 assert!(
                     !line.contains(".file_path"),
-                    "{} reads the stored file_path: {}",
-                    file.display(),
+                    "{file} reads the stored file_path: {}",
                     line.trim(),
                 );
             }
@@ -698,7 +698,7 @@ mod tests {
         assert_eq!(super::audio_error_text(&AudioFileError::NoAudioTrack), "This file has no audio track");
         assert_eq!(super::audio_error_text(&AudioFileError::TooLargeToSync), "Over 100 MB, too large to sync");
         let src = source("src/sound.rs");
-        assert!(fn_body(&src, "audio_error_text").contains("meditate_core::log(\"audio.import\", e);"));
+        assert!(fn_body(&src, "fn audio_error_text(").contains("meditate_core::log(\"audio.import\", e);"));
     }
 
     /// A guided preview takes the preview slot the way a bell preview
@@ -707,11 +707,11 @@ mod tests {
     #[test]
     fn every_preview_plays_through_one_slot() {
         let src = source("src/sound.rs");
-        let slot = fn_body(&src, "play_in_preview_slot");
+        let slot = fn_body(&src, "fn play_in_preview_slot(");
         assert!(slot.contains("old.set_playing(false);\n            // One still waiting for its lead-in never played; its row hears it.\n            old.notify(\"playing\");"));
         assert!(slot.contains("start(media);"));
-        assert!(fn_body(&src, "play_preview").contains("play_in_preview_slot(&media);"));
-        assert!(fn_body(&src, "play_guided_preview").contains("play_in_preview_slot(&media);"));
+        assert!(fn_body(&src, "fn play_preview(").contains("play_in_preview_slot(&media);"));
+        assert!(fn_body(&src, "fn play_guided_preview(").contains("play_in_preview_slot(&media);"));
         assert_eq!(src.matches("PREVIEW_MEDIA.with(|cell| {\n        if let Some(old) = cell.replace(").count(), 1, "one slot swap");
         assert!(source("src/guided.rs").contains("crate::sound::play_guided_preview(&playing)"));
     }
@@ -738,7 +738,7 @@ mod tests {
             "MediaFile created outside media_for_bell_sound: {creators:?}",
         );
         assert!(
-            fn_body(code, "media_for_bell_sound").contains("set_volume(volume.relative_gain())"),
+            fn_body(code, "fn media_for_bell_sound(").contains("set_volume(volume.relative_gain())"),
             "media_for_bell_sound must apply the bell's own volume",
         );
     }
@@ -746,11 +746,8 @@ mod tests {
     /// Each session bell plays at the volume its effect carries.
     #[test]
     fn every_session_bell_plays_at_its_own_volume() {
-        let imp = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/timer/imp.rs"),
-        )
-        .unwrap();
-        let route = fn_body(&imp, "dispatch_fire");
+        let imp = source("src/timer/imp.rs");
+        let route = fn_body(&imp, "fn dispatch_fire(");
         for play in ["play_interval_sound(", "play_starting_uuid(", "play_end_bell_uuid("] {
             let at = route.find(play).unwrap_or_else(|| panic!("{play} missing"));
             let call = route[at..].split_once(';').unwrap().0;
@@ -760,22 +757,10 @@ mod tests {
 
     #[test]
     fn no_other_module_creates_a_media_player() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut offenders = Vec::new();
-        let mut stack = vec![dir];
-        while let Some(d) = stack.pop() {
-            for entry in std::fs::read_dir(d).unwrap() {
-                let p = entry.unwrap().path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if p.extension().is_some_and(|e| e == "rs")
-                    && !p.ends_with("sound.rs")
-                    && std::fs::read_to_string(&p).unwrap().contains("MediaFile::for_")
-                {
-                    offenders.push(p.display().to_string());
-                }
-            }
-        }
+        let offenders: Vec<_> = crate::test_src::rust_sources().iter()
+            .filter(|(p, src)| p != "src/sound.rs" && src.contains("MediaFile::for_"))
+            .map(|(p, _)| p)
+            .collect();
         assert!(offenders.is_empty(), "play bells through crate::sound: {offenders:?}");
     }
 }

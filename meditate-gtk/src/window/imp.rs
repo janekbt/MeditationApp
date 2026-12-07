@@ -811,15 +811,7 @@ impl MeditateWindow {
 
         // Busy with a CSV job: look again on the next poll.
         let Some(state) = sync_state(&app) else { return; };
-        let title = match &state {
-            SyncIndicatorState::Hidden => String::new(),
-            SyncIndicatorState::Syncing => gettext("Syncing with Nextcloud…"),
-            SyncIndicatorState::Error { .. } => gettext("Last sync failed"),
-            SyncIndicatorState::NotSynced(_) => gettext("Some files weren't synced"),
-            SyncIndicatorState::NeedsPassword => gettext("No password saved"),
-            SyncIndicatorState::OkWithTs(ts) => format_synced_ago(*ts),
-            SyncIndicatorState::OkNoTs => gettext("Sync configured (waiting for first run)"),
-        };
+        let title = status_title(&state);
         // The poll asks every 2 s; the widgets change only with what
         // they show (#333). The title holds the "synced N ago" time.
         if self.sync_shown.borrow().as_ref().is_some_and(|(s, t)| *s == state && *t == title) {
@@ -880,6 +872,26 @@ impl MeditateWindow {
     }
 }
 
+/// Whether Space toggles the timer: not while typing or in a dialog.
+fn space_toggles(focus: Option<&gtk::Widget>, dialog_open: bool) -> bool {
+    let typing = focus.is_some_and(|w| w.is::<gtk::Text>() || w.is::<gtk::TextView>());
+    !typing && !dialog_open
+}
+
+/// The status's title, in the user's language.
+pub(crate) fn status_title(state: &meditate_core::sync::indicator::SyncIndicatorState) -> String {
+    use meditate_core::sync::indicator::SyncIndicatorState;
+    match state {
+        SyncIndicatorState::Hidden => String::new(),
+        SyncIndicatorState::Syncing => gettext("Syncing with Nextcloud…"),
+        SyncIndicatorState::Error { .. } => gettext("Last sync failed"),
+        SyncIndicatorState::NotSynced(_) => gettext("Some files weren't synced"),
+        SyncIndicatorState::NeedsPassword => gettext("No password saved"),
+        SyncIndicatorState::OkWithTs(ts) => format_synced_ago(*ts),
+        SyncIndicatorState::OkNoTs => gettext("Sync configured (waiting for first run)"),
+    }
+}
+
 /// Why the last sync failed, in the user's language.
 pub(crate) fn failure_reason_text(key: SyncFailureKey) -> String {
     match key {
@@ -907,7 +919,7 @@ fn sync_state(app: &crate::application::MeditateApplication) -> Option<meditate_
 }
 
 /// One file that wasn't synced, as the status lists it.
-fn not_synced_line(file: &meditate_core::sync::indicator::NotSynced) -> String {
+pub(crate) fn not_synced_line(file: &meditate_core::sync::indicator::NotSynced) -> String {
     use meditate_core::sync::uploads::SyncRefusal;
     match file.reason {
         SyncRefusal::TooLargeToSync => gettext("{name}: too large to sync"),
@@ -1056,9 +1068,7 @@ impl MeditateWindow {
                 #[weak] obj,
                 #[upgrade_or] glib::Propagation::Proceed,
                 move |_, _| {
-                    let typing = gtk::prelude::GtkWindowExt::focus(&obj)
-                        .is_some_and(|w| w.is::<gtk::Text>() || w.is::<gtk::TextView>());
-                    if typing || obj.visible_dialog().is_some() {
+                    if !space_toggles(gtk::prelude::GtkWindowExt::focus(&obj).as_ref(), obj.visible_dialog().is_some()) {
                         return glib::Propagation::Proceed;
                     }
                     obj.imp().timer_view.toggle_playback();
@@ -1104,76 +1114,40 @@ impl MeditateWindow {
 }
 
 #[cfg(test)]
-mod sync_status_tests {
-    //! `format_synced_ago` is the only piece of the status worth a unit
-    //! test: the GTK glue (template wiring, tooltip text setting, CSS class
-    //! flips) is verified by running the app. The "ago" formatting is
-    //! pure logic and easy to pin: pick a fixed `now` via the formula
-    //! and step `unix_ts` through each bucket boundary.
-    use super::format_synced_ago;
+mod tests {
+    use crate::test_src::{method, production};
 
-    fn ago(unix_ts_offset_secs: i64) -> String {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
-        format_synced_ago(now + unix_ts_offset_secs)
-    }
-
+    /// An app-wide Space accelerator ran before the focused widget, so
+    /// typed spaces never reached text fields. A focused Entry is its
+    /// inner Text, as the window sees it.
     #[test]
-    fn under_a_minute_says_just_now() {
-        assert!(ago(-30).contains("just now"),
-            "30 s ago should fall into the 'just now' bucket, got `{}`", ago(-30));
-        assert!(ago(0).contains("just now"));
+    fn space_toggles_the_timer_only_outside_text_fields_and_dialogs() {
+        use gtk::prelude::*;
+        crate::gtk_test::run(|| {
+            let entry = gtk::Entry::new();
+            let text = entry.first_child().and_downcast::<gtk::Text>().expect("an Entry types into its Text");
+            assert!(!super::space_toggles(Some(text.upcast_ref()), false), "an Entry");
+            assert!(!super::space_toggles(Some(gtk::TextView::new().upcast_ref()), false), "a TextView");
+            assert!(super::space_toggles(Some(gtk::Button::new().upcast_ref()), false), "a focused button");
+            assert!(super::space_toggles(None, false), "nothing focused");
+            assert!(!super::space_toggles(None, true), "a dialog open");
+        });
+        // Before a focused button takes it; never an app accelerator,
+        // which would beat a text field to the key.
+        let src = production("src/window/imp.rs");
+        assert!(src[src.find("let space = gtk::ShortcutController::new();").unwrap()..].starts_with("let space = gtk::ShortcutController::new();\n        space.set_propagation_phase(gtk::PropagationPhase::Capture);"));
+        assert!(!production("src/application.rs").contains("timer-toggle"));
     }
-
-    #[test]
-    fn between_one_minute_and_an_hour_uses_minutes() {
-        assert!(ago(-90).contains("minute"));
-        assert!(ago(-3540).contains("minute"),
-            "59 minutes still falls in the minutes bucket, got `{}`", ago(-3540));
-    }
-
-    #[test]
-    fn between_one_hour_and_a_day_uses_hours() {
-        assert!(ago(-3600).contains("hour"));
-        assert!(ago(-86399).contains("hour"));
-    }
-
-    #[test]
-    fn beyond_a_day_uses_days() {
-        assert!(ago(-86400).contains("day"));
-        assert!(ago(-86400 * 7).contains("day"));
-    }
-
-    #[test]
-    fn future_timestamps_clamp_to_just_now_rather_than_negative() {
-        // Defensive: clock skew between two devices can land a
-        // timestamp slightly in the future. Avoid showing "synced -3
-        // minutes ago" via the saturating max(0) clamp.
-        let s = ago(60);  // 60 s in the future
-        assert!(s.contains("just now"),
-            "future timestamps should clamp to 'just now', got `{s}`");
-    }
-}
-
-#[cfg(test)]
-mod day_tests {
-    fn production() -> String {
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/window/imp.rs")).unwrap();
-        src[..src.find("#[cfg(test)]").unwrap()].to_string()
-    }
-
     /// Left open overnight, Stats and the Log kept yesterday as today.
     #[test]
     fn the_window_poll_reloads_both_pages_on_a_new_day() {
-        let src = production();
+        let src = production("src/window/imp.rs");
         let poll = &src[src.find("glib::timeout_add_seconds_local(2,").expect("the 2 s poll")..];
         let poll = &poll[..poll.find("\n        });").unwrap()];
         let ask = poll.find("day.new_day(meditate_core::time::today_local())").expect("the poll asks the day watch");
         assert!(ask < poll.find("if !w.is_mapped()").unwrap(), "asked even while hidden, so wake-up catches up");
         assert!(poll[ask..].contains("reload_for_new_day()"));
-        let reload = &src[src.find("fn reload_for_new_day(&self)").expect("reload")..];
-        let reload = &reload[..reload.find("\n    }\n").unwrap()];
+        let reload = method(&src, "fn reload_for_new_day(&self)");
         assert!(reload.contains("data_changed(Refresh::ALL)"), "every page, the Timer's streak too");
     }
 
@@ -1181,9 +1155,8 @@ mod day_tests {
     /// but builds and draws it only when core's quick check changed.
     #[test]
     fn the_ring_follows_every_frame() {
-        let src = production();
-        let ring = &src[src.find("fn bell_ring(&self").unwrap()..];
-        let ring = &ring[..ring.find("\n    }\n").unwrap()];
+        let src = production("src/window/imp.rs");
+        let ring = method(&src, "fn bell_ring(&self");
         let sync = &ring[ring.find("let sync = Rc::new(clone!(").expect("one place builds what changed")..];
         let sync = &sync[..sync.find("\n        ));").unwrap()];
         let build = sync.find("timer_view.bell_ring_if_changed(&seen)").expect("only on a change");
@@ -1201,9 +1174,8 @@ mod day_tests {
     /// Pausing used to move Discard and lift the whole column.
     #[test]
     fn the_session_buttons_keep_their_place() {
-        let src = production();
-        let page = &src[src.find("fn push_running_page_with_content(").expect("the shared page")..];
-        let page = &page[..page.find("\n    }\n").unwrap()];
+        let src = production("src/window/imp.rs");
+        let page = method(&src, "fn push_running_page_with_content(");
         // As on the phone: a spacer as tall as half the room the time and
         // buttons leave in the visible page keeps them centred; the note
         // hangs below and the page scrolls when there is no room for it.
@@ -1214,14 +1186,51 @@ mod day_tests {
         assert!(follow.contains("spacer.set_height_request("), "from the visible page, never from the note");
         assert!(!follow[..follow.find("));").unwrap()].contains("note"));
         for push in ["fn push_time_running_page(&self)", "fn push_breathing_running_page(&self)"] {
-            let body = &src[src.find(push).unwrap()..];
-            assert!(body[..body.find("\n    }\n").unwrap()].contains("let (controls, note) = self.end_controls();"), "{push}");
+            assert!(method(&src, push).contains("let (controls, note) = self.end_controls();"), "{push}");
         }
-        let timer = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/timer/imp.rs")).unwrap();
-        let refresh = &timer[timer.find("fn refresh_end_buttons(&self)").unwrap()..];
-        let refresh = &refresh[..refresh.find("\n    }\n").unwrap()];
+        let timer = crate::test_src::source("src/timer/imp.rs");
+        let refresh = method(&timer, "fn refresh_end_buttons(&self)");
         assert!(!refresh.contains("discard"), "Discard is always there");
         assert!(refresh.contains("c.second.set_visible(buttons.second.is_some())"));
+    }
+
+    /// Each state's title, the age of the last sync counted back from
+    /// now (a clock ahead on another device reads "just now"), and
+    /// each failure's reason.
+    #[test]
+    fn the_status_says_what_happened() {
+        use meditate_core::sync::indicator::{SyncFailureKey as K, SyncIndicatorState as S};
+        let now = meditate_core::time::unix_now();
+        for (state, title) in [
+            (S::Hidden, ""),
+            (S::Syncing, "Syncing with Nextcloud…"),
+            (S::Error { reason: None, data_lost: false }, "Last sync failed"),
+            (S::OkNoTs, "Sync configured (waiting for first run)"),
+            (S::OkWithTs(now + 60), "Synced just now"),
+            (S::OkWithTs(now - 30), "Synced just now"),
+            (S::OkWithTs(now - 90), "Synced 1 minute ago"),
+            (S::OkWithTs(now - 3 * 60), "Synced 3 minutes ago"),
+            (S::OkWithTs(now - 3600), "Synced 1 hour ago"),
+            (S::OkWithTs(now - 5 * 3600), "Synced 5 hours ago"),
+            (S::OkWithTs(now - 86_400), "Synced 1 day ago"),
+            (S::OkWithTs(now - 7 * 86_400), "Synced 7 days ago"),
+        ] {
+            assert_eq!(super::status_title(&state), title, "{state:?}");
+        }
+        for (key, text) in [
+            (K::Network, "Network error"),
+            (K::Unauthorized, "Authentication failed"),
+            (K::Server(None), "Server error"),
+            (K::Server(Some(507)), "Server error (507)"),
+            (K::Redirected, "The server redirected the address"),
+            (K::UnreadableReply, "The server's reply can't be read"),
+            (K::LocalDatabase, "Local database error"),
+            (K::LocalFile, "A file couldn't be saved on this device"),
+            (K::NotWebDavRoot, "Not a WebDAV folder"),
+            (K::Keyring, "The password couldn't be read"),
+        ] {
+            assert_eq!(super::failure_reason_text(key), text);
+        }
     }
 }
 

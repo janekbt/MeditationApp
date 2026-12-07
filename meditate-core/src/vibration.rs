@@ -752,6 +752,9 @@ mod tests {
 
     #[test]
     fn max_points_floors_to_min_spacing() {
+        // 0.5 s, the editor's shortest → 5; 1.5 s → 15.
+        assert_eq!(max_points_for_duration_s(0.5), 5);
+        assert_eq!(max_points_for_duration_s(1.5), 15);
         // 1.0 s → 1000 ms / 100 ms = 10 → clamped by POINTS_MAX (24).
         assert_eq!(max_points_for_duration_s(1.0), 10);
         // 2.4 s → 24 → exactly POINTS_MAX.
@@ -781,6 +784,26 @@ mod tests {
         assert_eq!(new.len(), 5);
         assert!((new[0] - 0.0).abs() < 1e-6);
         assert!((new[4] - 1.0).abs() < 1e-6);
+        assert!((new[2] - 0.5).abs() < 1e-6, "the ramp's midpoint");
+    }
+
+    #[test]
+    fn resample_shortens_a_curve_by_picking_grid_samples() {
+        let down = resample_envelope(&[0.0, 0.25, 0.5, 0.75, 1.0], 3);
+        assert_eq!(down.len(), 3);
+        for (got, want) in down.iter().zip([0.0, 0.5, 1.0]) {
+            assert!((got - want).abs() < 1e-6, "got {got}, want {want}");
+        }
+    }
+
+    #[test]
+    fn resample_fills_out_a_single_sample() {
+        assert_eq!(resample_envelope(&[0.7], 4), vec![0.7; 4]);
+    }
+
+    #[test]
+    fn resample_to_zero_points_is_empty() {
+        assert!(resample_envelope(&[0.0, 1.0], 0).is_empty());
     }
 
     #[test]
