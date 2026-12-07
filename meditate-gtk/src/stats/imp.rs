@@ -155,7 +155,7 @@ impl StatsView {
         }
         let period = self.current_chart_period();
         let Some(page) = self.read("stats.page", |db, now| {
-            meditate_core::insights::stats_page_from_db(db, now, meditate_core::date_math::locale_week_start_dow(), period)
+            meditate_core::insights::stats_page_from_db(db, now, crate::format::locale_week_start_dow(), period)
         }) else { return };
         self.reload_goal_ring(&page.goal);
         self.reload_contrib_grid(&page.heatmap);
@@ -398,14 +398,13 @@ impl StatsView {
     }
 
     fn reload_chart(&self, data: &[(chrono::NaiveDate, i64)], period: meditate_core::date_math::ChartPeriod) {
-        let days = period.days();
         // Axis caption tracks the aggregation tier — "/ Day" for
         // the daily views, "/ Week" for 3m, "/ Month" for 1y.
         // The unit decision is portable (core); only the
         // gettext rendering is shell-side.
         {
             use meditate_core::date_math::ChartUnit;
-            let label = match meditate_core::date_math::chart_unit_for_days(days) {
+            let label = match period.unit() {
                 ChartUnit::Day => gettext("Minutes / Day"),
                 ChartUnit::Week => gettext("Minutes / Week"),
                 ChartUnit::Month => gettext("Minutes / Month"),

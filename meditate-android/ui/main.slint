@@ -3389,7 +3389,7 @@ export component MainWindow inherits Window {
     in property <string> stat-chart-ymid: "0m";
     // Axis caption — "MINUTES / DAY" | "… / WEEK" | "… /
     // MONTH" tracking the aggregation tier
-    // (`date_math::chart_unit_for_days`). Was hard-coded to
+    // (`ChartPeriod::unit`). Was hard-coded to
     // DAY; that mis-labelled the 3-Months (weekly) and Year
     // (monthly) views — a bug shared with the GTK shell,
     // fixed in both.

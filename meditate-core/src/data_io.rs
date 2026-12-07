@@ -124,6 +124,45 @@ pub(crate) fn write_atomically<T, E: From<std::io::Error>>(
     result
 }
 
+/// The kinds of CSV file the import reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CsvFormat {
+    Backup,
+    InsightTimer,
+    MeditationAssistant,
+}
+
+impl CsvFormat {
+    /// The kind Android's picker names ("meditate", "insight",
+    /// "meditation-assistant"); anything else is a backup.
+    pub fn parse(kind: &str) -> Self {
+        match kind {
+            "insight" => CsvFormat::InsightTimer,
+            "meditation-assistant" => CsvFormat::MeditationAssistant,
+            _ => CsvFormat::Backup,
+        }
+    }
+
+    /// Read `path` in this format without writing anything; logged.
+    pub fn read(self, path: &Path) -> Result<ParsedImport, DataIoError> {
+        let (tag, result) = match self {
+            CsvFormat::Backup => ("import.csv", parse_csv(path)),
+            CsvFormat::InsightTimer => ("import.insighttimer", parse_insighttimer_csv(path)),
+            CsvFormat::MeditationAssistant => ("import.meditation_assistant", parse_meditation_assistant_csv(path)),
+        };
+        match &result {
+            Ok(p) => crate::log(tag, &format!("read rows={} unreadable={} path={}", p.rows.len(), p.unreadable.len(), path.display())),
+            Err(e) => crate::log(tag, &format!("FAILED path={} err={e}", path.display())),
+        }
+        result
+    }
+}
+
+/// The name both apps suggest for an export started at local time `now`.
+pub fn export_file_name(now: chrono::NaiveDateTime) -> String {
+    now.format("meditate-backup-%Y-%m-%d_%H%M%S.csv").to_string()
+}
+
 /// Write every session in the DB to `path` as CSV. Returns how many rows
 /// were written.
 pub fn export_csv(db: &Database, path: &Path) -> Result<usize, DataIoError> {
@@ -293,11 +332,7 @@ type Row = Result<Option<(Session, Option<usize>)>, Unreadable>;
 
 /// A stored start time (`YYYY-MM-DDTHH:MM:SS`), as the DB keeps it.
 fn a_local_iso(s: &str) -> Option<String> {
-    use chrono::Datelike;
-    chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
-        .ok()
-        .filter(|n| (0..=9999).contains(&n.year()))
-        .map(|n| n.format("%Y-%m-%dT%H:%M:%S").to_string())
+    crate::time::parse_local_iso(s).map(|n| n.format(crate::time::ISO_LOCAL).to_string())
 }
 
 /// A field that is a valid id, as written.
@@ -449,10 +484,15 @@ fn meditation_assistant_secs(s: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use crate::time::unix_to_local_iso;
     use std::io::Write;
+
+    #[test]
+    fn the_export_file_is_named_after_its_moment() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap().and_hms_opt(14, 20, 30).unwrap();
+        assert_eq!(export_file_name(now), "meditate-backup-2026-12-07_142030.csv");
+    }
 
     #[cfg(unix)]
     #[test]

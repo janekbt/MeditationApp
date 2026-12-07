@@ -54,7 +54,7 @@ class MeditateFilePickerActivity : Activity() {
                 putExtra(
                     Intent.EXTRA_TITLE,
                     intent.getStringExtra(EXTRA_SUGGESTED_NAME)
-                        ?: "meditate-sessions.csv",
+                        ?: "meditate-backup.csv",
                 )
             }
             // Guided Local Folder: a folder the user manages outside

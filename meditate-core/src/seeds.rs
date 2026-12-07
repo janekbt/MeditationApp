@@ -165,6 +165,13 @@ pub fn default_presets() -> [(&'static str, &'static str, SessionMode, PresetCon
         vibration_pattern_uuid: BUNDLED_PATTERN_PULSE_UUID.into(),
         volume: Default::default(),
     };
+    let end_bell = || PresetEndBell {
+        enabled: true,
+        sound_uuid: BUNDLED_BELL_UUID.into(),
+        signal_mode: crate::bells::SignalMode::Sound,
+        vibration_pattern_uuid: BUNDLED_PATTERN_PULSE_UUID.into(),
+        volume: Default::default(),
+    };
     let sitting = PresetConfig {
         label: PresetLabel {
             enabled: true,
@@ -172,13 +179,7 @@ pub fn default_presets() -> [(&'static str, &'static str, SessionMode, PresetCon
         },
         starting_bell: PresetStartingBell { enabled: true, ..default_starting_bell_off() },
         interval_bells: PresetIntervalBells::default(),
-        end_bell: PresetEndBell {
-            enabled: true,
-            sound_uuid: BUNDLED_BELL_UUID.into(),
-            signal_mode: crate::bells::SignalMode::Sound,
-            vibration_pattern_uuid: BUNDLED_PATTERN_PULSE_UUID.into(),
-            volume: Default::default(),
-        },
+        end_bell: end_bell(),
         timing: PresetTiming::Timer { stopwatch: false, duration_secs: 15 * 60 },
         cues_signal_mode: crate::bells::SignalMode::Both,
         keep_screen_awake: false,
@@ -192,13 +193,7 @@ pub fn default_presets() -> [(&'static str, &'static str, SessionMode, PresetCon
         },
         starting_bell: default_starting_bell_off(),
         interval_bells: PresetIntervalBells::default(),
-        end_bell: PresetEndBell {
-            enabled: true,
-            sound_uuid: BUNDLED_BELL_UUID.into(),
-            signal_mode: crate::bells::SignalMode::Sound,
-            vibration_pattern_uuid: BUNDLED_PATTERN_PULSE_UUID.into(),
-            volume: Default::default(),
-        },
+        end_bell: end_bell(),
         timing: PresetTiming::BoxBreath {
             stopwatch: false,
             inhale_secs: 4,

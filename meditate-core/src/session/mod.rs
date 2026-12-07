@@ -161,6 +161,14 @@ pub struct MediaStatus {
     pub standing: bool,
 }
 
+impl MediaStatus {
+    /// The bar's anchor: where it started on the boot clock while it
+    /// moves, how far in while it stands.
+    pub fn anchor(&self, now: Duration) -> Option<Duration> {
+        self.bar.map(|b| if self.standing { b.elapsed } else { now.saturating_sub(b.elapsed) })
+    }
+}
+
 /// The media control's title: the guided file's name, else the app's.
 pub fn media_title(guided_name: Option<&str>) -> &str {
     guided_name.unwrap_or("Meditate")
@@ -919,6 +927,16 @@ fn fire_due_bells(
 mod tests {
     use super::*;
     use crate::breath::BreathPattern;
+
+    #[test]
+    fn the_media_anchor_is_the_start_while_running_and_the_position_while_standing() {
+        let bar = Some(MediaBar { elapsed: Duration::from_secs(40), total_secs: 600 });
+        let status = |standing| MediaStatus { line: MediaLine::Left(560), bar, standing };
+        let now = Duration::from_secs(1000);
+        assert_eq!(status(false).anchor(now), Some(Duration::from_secs(960)));
+        assert_eq!(status(true).anchor(now), Some(Duration::from_secs(40)));
+        assert_eq!(MediaStatus { bar: None, ..status(false) }.anchor(now), None);
+    }
 
     fn timer_settings_with_prep(prep_secs: u32) -> SessionSettings {
         SessionSettings {

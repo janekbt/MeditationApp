@@ -11,7 +11,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | Done | Package | Items | Do with bug batch |
 |:---:|---|---|---|
 | [x] | P14. GTK structure (five parts, the Timer page, the choosers, vibration, the window with Preferences, and the keychain with the small ones, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook, gtk-window-prefs and gtk-keychain-and-small-ones 2026-12-06) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
-| [ ] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232; part 2a in core-sync-statements 2026-12-06: #219, #232, #494, #503, most of #221 and #223; part 2b in core-names-as-data 2026-12-06: the rest of #221, #238's reclaim item; part 2c in core-one-rebuild 2026-12-07: #223, #227, #238; part 3a in core-settings-readers 2026-12-07: #299, #502, #522, bug #308, the daily goal cap; part 3b in core-preset-labels 2026-12-07: #504, bugs #498, #499) | #303, #487, #289 (three kept items, from P6) |  |
+| [x] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232; part 2a in core-sync-statements 2026-12-06: #219, #232, #494, #503, most of #221 and #223; part 2b in core-names-as-data 2026-12-06: the rest of #221, #238's reclaim item; part 2c in core-one-rebuild 2026-12-07: #223, #227, #238; part 3a in core-settings-readers 2026-12-07: #299, #502, #522, bug #308, the daily goal cap; part 3b in core-preset-labels 2026-12-07: #504, bugs #498, #499; part 3c in core-kept-items 2026-12-07: #303, #487, #289, bug #309) | #303, #487, #289 (three kept items, from P6) |  |
 | [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
 
@@ -92,6 +92,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - sync-files (2026-11-29): both apps, German and Russian: a sound listed as too large to download, as unreadable, or as couldn't be saved (a full phone), under "Some files weren't synced": the lines show in full at phone width, and Sync Now on the list tries them again.
 - sync-requests (2026-11-29): phone and laptop against the real Nextcloud: a sync after an update over the last build goes through (login and folder names are now coded by the base64 and percent-encoding crates); a session saved on one shows on the other.
 - sync-requests (2026-11-29): before the next release, a repro probe: `meditate-core/Cargo.toml` gained `base64` and `percent-encoding` (Cargo.lock: two dependency lines, no new version).
+- core-kept-items (2026-12-07): phone, Bluetooth headphones, lead-in on (Preferences): a session with interval bells and a bell preview: every bell and the preview start after the short noise; change the length, the next bell's noise has the new length; switch the lead-in off: the next bell has none.
 
 ## Findings
 
@@ -149,11 +150,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
 
-#### #289 Smaller ones
-- Done in one-bell-address (2026-11-13) except three, kept on purpose there (a reason each); moved to P15 when P6 closed (2026-11-27):
-  - `ModeSetupVisibility` (`preset_config.rs`) has eight fields from three booleans; each names one Setup row's decision, three booleans would move the row rules into both apps.
-  - `edit_interval_bell` clones `old` and `bell` into `PresetIntervalBell`; converting by reference moves the clones to the two list paths.
-  - `bells_summary` and `session_summary` each read the stopwatch flag and are always called together (gtk `timer/imp.rs`, android `ui.rs` `refresh_setup_summaries`); merging them changes both call sites and the summary tests for one settings read.
 #### #290 Tests
 - `fn pct(p)` three times (`bells.rs:1641`, `preset_config.rs:1627`, `bell_volume.rs:270`): call `BellVolume::from_percent`.
 - `bells.rs`: `interval_row` (1159) is `row(kind, m, j, true)` (1341); `fixed_bell`/`interval_bell` (1010/1021) repeat one literal.
@@ -162,19 +158,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 ### Slice 7: the rest of core: format, time, date math, insights, data io, settings keys, local folder, diag and the small modules (swept 2026-11-10 at 3c845d9)
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
-
-#### #303 Smaller ones
-- Related: #487 (lead-in noise built per bell on Android).
-- Chart period as a day count: the 90 and 365 thresholds twice (`date_math.rs:279/294` vs 324-332, "keep in lockstep"), `x_label_kind` matches 7 and 28 (149): take `ChartPeriod` and match on its unit. `aggregate_for_chart_period` and `ChartYAxisTicks` have no outside caller; the "smoke" loop at 364-372 asserts nothing.
-- Lead-in: ms to seconds to ms (`settings_keys.rs:266-268, 285-289`), `100` hard-coded twice instead of `lead_in::MIN_MS`; Android rebuilds up to 480k noise samples and takes the db lock on every bell (`ui.rs:10376-10379`): cache by length as GTK caches its WAV.
-- Time helpers: `Local.timestamp_opt(..).single()` six times (`format.rs:652-720`, `date_math.rs:102`, `time.rs:99-101`): one `time::local_dt`; the 0..=9999 year check and ISO parse three times (`time.rs:104, 139-151`, `data_io.rs:267`); the same `fixed_offset` closure twice (`time.rs:128, 181`); Log grouping converts each row twice (Android `app.rs:1055, 1070`); `"%Y-%m-%d"` has no shared constant.
-- `local_folder.rs`: `by_name` (56-61) and the folder sort (41-42) allocate lowercase strings per comparison (`sort_by_cached_key`); `folder_title`/`folder_label` (65-86) repeat the path display; the `ListSort` string mapping (245-262) is written both ways.
-- Android's vibration editor builds its own preview generation counter (`ui.rs:7679-7693, 10327-10336`) instead of `PreviewToggle`; the `preview.rs` doc (3-7) is stale.
-- `insights.rs:191-208`: the percent change twice; `GoalStatus` (`goal.rs:255-281`) is derivable and its early return repeats the main literal.
-- `seeds.rs`: the same `PresetEndBell` twice (153-159, 173-179), `"sound"`/`"both"` literals instead of `SignalMode`.
-- `audio_files.rs:59-67` vs 86-98: two walkers over `<uuid>.*` with different id rules (`file_stem` vs `split('.')`).
-- Docs on the wrong item: `format.rs:619-624` (`parse_prep_secs` on `prep_plan_from_db`), `661-663`, `416-419`; `contrib.rs` still mentions the weekly goal.
-- Could be private or merged: `contrib::CONTRIB_COLS/ROWS`, `lead_in::is_bluetooth_sink`, `format::prep_target_duration`; the two `parse_hms_duration` arms; `format_time` and `format_duration_brief` share their split.
 
 #### #304 Tests
 - `time.rs:289-296` sleeps a real second to test `SystemTime`; delete it.
@@ -240,23 +223,13 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 /simplify (four angles) and /code-review (high, asked for places where the apps decide the same thing differently); every item re-checked against the code. `gtk` is `meditate-gtk/src/`, `android` is `meditate-android/src/`. Only items earlier slices didn't have, or a deeper form of one. Ordered by gain.
 
-#### #487 Smaller ones
-- Android builds the lead-in noise for every bell (`lead_in()`, `ui.rs:10376-10379`: DB lock, up to about 480k samples, a 1 MB JNI copy, `audio.rs:147, 175`), but Kotlin uses it only on Bluetooth (`MeditateAudio.kt:265`); GTK checks the route first and caches one WAV per length (`sound.rs:395-420`). Pass it only on a Bluetooth route, or the length and let Kotlin cache. Related: #303.
-- The export file name: gtk `meditate-backup-%Y-%m-%d_%H%M%S.csv` (`data_io.rs:66-70`), android `meditate-sessions-{today}.csv` (`ui.rs:108`). One core `export_file_name(now)`.
-- The CSV format choice: android `app.rs:863-873` matches strings, gtk `data_io.rs:96-118` has one wrapper per button. A core `CsvFormat` with `parse`. Related: #441.
-- `locale_week_start_dow` (core `date_math.rs:42-62`) is glibc `nl_langinfo` code used only by GTK (`stats/imp.rs:582-584`); it belongs in gtk `format.rs`.
-- Media: the bar anchor rule twice (gtk `mpris.rs:95`, android `app.rs:175-182`), `MediaStatus::anchor(now)`; Android's `media_tap` (`app.rs:114-123`) finds Pause or Resume in the offered buttons where GTK uses core's `toggle_action` (`mpris.rs:97, 126-128`). Related: #339.
-- `set_breathing` (core `settings_keys.rs:234-244`) writes the length unclamped and clamps on read; GTK clamps before (`timer/imp.rs:4634`), Android doesn't (`ui.rs:1847-1855`). Clamp inside.
-- Android writes a preset snapshot to JSON to parse it back (`apply_preset_json`, `ui.rs:1809-1810`): `snapshot_setup -> PresetConfig`, `.to_json()` only where stored.
-- The default import name: GTK guided `guided.rs:142-146` copies `display_name_from_path` with an untranslated "Untitled"; Android strips the extension itself (`ui.rs`); core's own fallback is the English "Custom sound" (`sound.rs:215-221`). Return an `Option` or a key.
-
 ## Bugs found
 
 The bugs the sweep turned up moved to OPEN-ISSUES.md on 2026-11-10, in batches CC to MM and the existing K3, Q, T and W; their numbers stay. "Checked and not kept" findings are at the end of OPEN-ISSUES.md.
 
 ## S. Cleanup (moved from OPEN-ISSUES.md on 2026-11-10)
 
-Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base suites green then (core 1390, android 261, gtk 162). Open decisions before a proposal: #197 plain show/hide without the slide; #85 whether a ringing end bell keeps ringing when its settings change; #171 comment only or `synchronous=FULL` around Save and Edit; #167/#175 protected files (ask). Proposed to drop: merging the five `(Context)V` JNI helpers (the batch-R JNI table test only sees `helper(app, "method")` calls and would need a rewrite), moving `snapshot_setup_json` timing to core (Android reads the UI and a Cell, core the DB), and `tick_mode` (not dead: read at `timer/imp.rs:2313, 2814`).
+Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base suites green then (core 1390, android 261, gtk 162). Open decisions before a proposal: #197 plain show/hide without the slide; #85 whether a ringing end bell keeps ringing when its settings change; #171 comment only or `synchronous=FULL` around Save and Edit; #167/#175 protected files (ask). Proposed to drop: merging the five `(Context)V` JNI helpers (the batch-R JNI table test only sees `helper(app, "method")` calls and would need a rewrite), moving `snapshot_setup` timing to core (Android reads the UI and a Cell, core the DB), and `tick_mode` (not dead: read at `timer/imp.rs:2313, 2814`).
 
 ### #58 Dead and duplicated code (core and Android)
 - Related: #438 (`service.rs::call` and every other JNI bridge).

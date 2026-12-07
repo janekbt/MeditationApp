@@ -5,8 +5,6 @@
 //!
 //! Native CSV format documented in `meditate_core::data_io`.
 
-use std::path::Path;
-
 use meditate_core::data_io::ParsedImport;
 
 use crate::application::MeditateApplication;
@@ -37,13 +35,6 @@ impl From<meditate_core::db::DbError> for DataIoError {
     fn from(e: meditate_core::db::DbError) -> Self { DataIoError::Core(e.into()) }
 }
 
-/// Suggested filename for an export, e.g. `meditate-backup-2026-04-20_142030.csv`.
-pub fn suggested_export_filename() -> String {
-    let now = crate::time::now_local();
-    let ts  = now.format("%Y-%m-%d_%H%M%S").map_or_else(|_| "unknown".to_string(), |s| s.to_string());
-    format!("meditate-backup-{ts}.csv")
-}
-
 // ── Export ────────────────────────────────────────────────────────────────────
 
 /// Write every session in the DB to `path` as CSV. Returns how many rows
@@ -69,45 +60,6 @@ pub async fn export_csv(app: &MeditateApplication, path: std::path::PathBuf) -> 
 }
 
 // ── Import ────────────────────────────────────────────────────────────────────
-
-/// Read a backup (native format) without writing anything.
-pub fn parse_csv(path: &Path) -> Result<ParsedImport, DataIoError> {
-    logged("import.csv", path, meditate_core::data_io::parse_csv(path))
-}
-
-/// Read an Insight Timer export without writing anything. Its
-/// local-time conversion is core's, DST-safe.
-pub fn parse_insighttimer(path: &Path) -> Result<ParsedImport, DataIoError> {
-    logged(
-        "import.insighttimer",
-        path,
-        meditate_core::data_io::parse_insighttimer_csv(path),
-    )
-}
-
-/// Read a Meditation Assistant export without writing anything.
-pub fn parse_meditation_assistant(path: &Path) -> Result<ParsedImport, DataIoError> {
-    logged(
-        "import.meditation_assistant",
-        path,
-        meditate_core::data_io::parse_meditation_assistant_csv(path),
-    )
-}
-
-fn logged(
-    tag: &str,
-    path: &Path,
-    result: Result<ParsedImport, meditate_core::data_io::DataIoError>,
-) -> Result<ParsedImport, DataIoError> {
-    match &result {
-        Ok(p) => meditate_core::log(
-            tag,
-            &format!("read rows={} unreadable={} path={}", p.rows.len(), p.unreadable.len(), path.display()),
-        ),
-        Err(e) => meditate_core::log(tag, &format!("FAILED path={} err={e}", path.display())),
-    }
-    Ok(result?)
-}
 
 /// Write a read file: all of it, or on an error nothing. Runs off the
 /// main thread.

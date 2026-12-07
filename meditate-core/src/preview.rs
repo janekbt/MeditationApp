@@ -1,8 +1,9 @@
 //! Single-slot preview state machine: toggle / supersede / auto-revert.
 //!
-//! The preview lists use it: on Linux the sound, guided-file and
-//! pattern lists through `preview_button.rs`, on the phone the bell
-//! and pattern previews. The rules:
+//! Every preview uses it: on Linux the sound, guided-file and pattern
+//! lists and the vibration editor through `preview_button.rs`, on the
+//! phone the bell and pattern choosers, the vibration editor and the
+//! Volume row. The rules:
 //!
 //! - Tap on an inactive row/button → start playback, flip icon to Stop.
 //! - Tap on the active row/button → stop playback, flip back to Play.

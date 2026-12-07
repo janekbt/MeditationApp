@@ -104,7 +104,11 @@ fn run_with<W: WebDav>(
             }
         }
     });
-    record_outcome(db, &result).and(result)
+    if let Err(e) = record_outcome(db, &result) {
+        // The next pass writes the status again; the outcome is the sync's.
+        crate::diag::log("sync.status", &format!("status not stored: {e}"));
+    }
+    result
 }
 
 fn attempt<W: WebDav>(
@@ -327,6 +331,28 @@ mod tests {
             SyncIndicatorState::Error { reason: Some(SyncFailureKey::Server(Some(500))), data_lost: false },
         );
         assert_eq!(db.get_sync_state(KEY_LAST_SYNC_UNIX_TS, "").unwrap(), "1700000000");
+    }
+
+    /// Make writing the status key `key` fail as a full disk would.
+    fn refuse_status(db: &Database, key: &str) {
+        crate::db::test_helpers::sql(db, &format!(
+            "CREATE TRIGGER full BEFORE INSERT ON sync_state WHEN NEW.key = '{key}' BEGIN SELECT RAISE(FAIL, 'disk full'); END;"));
+    }
+
+    #[test]
+    fn a_failed_status_write_keeps_a_successful_pass() {
+        let db = configured_db();
+        refuse_status(&db, KEY_LAST_SYNC_UNIX_TS);
+        let result = run(&db, Ok(Some("pw".into())), &FakeWebDav::new());
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn a_failed_status_write_keeps_the_passs_own_error() {
+        let db = configured_db();
+        refuse_status(&db, settings::KEY_LAST_SYNC_ERROR);
+        let result = run_broken(&db, WebDavError::Server { status: 500, body: "boom".into() });
+        assert!(matches!(result, Err(RunError::Sync(_))), "{result:?}");
     }
 
     /// The status showed the English transport text, unreadable on a

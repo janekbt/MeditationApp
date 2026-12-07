@@ -247,7 +247,7 @@ pub(super) fn session_by_id(db: &Database, id: i64) -> Result<Option<Session>> {
 }
 
 fn parse_day(day: &str) -> Option<chrono::NaiveDate> {
-    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()
+    chrono::NaiveDate::parse_from_str(day, crate::time::ISO_DATE).ok()
 }
 
 /// The run of consecutive days ending today, or yesterday while today
@@ -322,7 +322,7 @@ pub fn get_daily_totals_since_from_db(
     db.day_totals(
         "SELECT SUBSTR(start_iso, 1, 10) AS day, SUM(duration_secs) FROM sessions
          WHERE start_iso >= ?1 GROUP BY day ORDER BY day",
-        params![since.format("%Y-%m-%d").to_string()],
+        params![since.format(crate::time::ISO_DATE).to_string()],
     )
 }
 /// The current streak, by the same days the Stats page counts.

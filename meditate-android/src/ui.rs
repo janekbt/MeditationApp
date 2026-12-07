@@ -94,8 +94,7 @@ fn started_export() -> bool {
     match written {
         Ok(n) => {
             meditate_core::log("data.export", &format!("wrote {n} sessions to temp"));
-            let today = meditate_core::time::today_local().format("%Y-%m-%d").to_string();
-            guided::open_export(app, &tmp.to_string_lossy(), &format!("meditate-sessions-{today}.csv"))
+            guided::open_export(app, &tmp.to_string_lossy(), &meditate_core::data_io::export_file_name(meditate_core::time::now_local_naive()))
         }
         Err(e) => {
             meditate_core::log("data.export", &format!("export_csv FAILED: {e:?}"));
@@ -1426,7 +1425,7 @@ fn poll_drop_files(
             Err(e) => Err(format!("copy FAILED: {e}")),
             Ok((path, kind)) => {
                 let p = std::path::PathBuf::from(&path);
-                let parsed = app::read_picked_csv(&p, &kind);
+                let parsed = meditate_core::data_io::CsvFormat::parse(&kind).read(&p);
                 let _ = std::fs::remove_file(&p);
                 parsed.map_err(|e| format!("kind={kind} {e:?}"))
             }
@@ -1579,12 +1578,10 @@ fn find_preset_by_uuid(ui: &MainWindow, uuid: &str) -> Option<meditate_core::db:
 
 /// Apply a `PresetConfig` JSON blob for `mode` and re-read the
 /// whole Setup surface — the Android analogue of GTK's
-/// `apply_config`. Used by both the row-tap (forward apply) and
-/// the snackbar Undo (re-apply the pre-apply snapshot), exactly
-/// as GTK's Undo calls the same `apply_config(&snapshot)`.
+/// `apply_config`. Used by the row tap and the widget; the snackbar
+/// Undo re-applies its snapshot through `apply_preset`, as GTK's Undo
+/// calls the same `apply_config(&snapshot)`.
 ///
-/// `apply()` does all the DB writes, the length included; the lock
-/// is dropped before the UI reloads from the DB (it re-locks).
 /// Returns `false` on parse or a failed write, and then the
 /// snackbar says so, like GTK; nothing of the preset was stored.
 fn apply_preset_json(
@@ -1592,9 +1589,8 @@ fn apply_preset_json(
     json: &str,
     mode: meditate_core::SessionMode,
 ) -> bool {
-    use meditate_core::preset_config::PresetConfig;
     // A newer version's entry, over sync: nothing is applied.
-    let cfg = match PresetConfig::from_json(json) {
+    let cfg = match meditate_core::preset_config::PresetConfig::from_json(json) {
         Ok(cfg) => cfg,
         Err(e) => {
             meditate_core::log("preset.apply", &format!("unreadable: {e}"));
@@ -1602,9 +1598,15 @@ fn apply_preset_json(
             return false;
         }
     };
+    apply_preset(ui, &cfg, mode)
+}
+
+/// `apply()` does all the DB writes, the length included; the lock
+/// is dropped before the UI reloads from the DB (it re-locks).
+fn apply_preset(ui: &MainWindow, cfg: &meditate_core::preset_config::PresetConfig, mode: meditate_core::SessionMode) -> bool {
     // Core stores all of it, the length included, or nothing; the
     // reload shows what is stored.
-    let outcome = lock_db().map(|db| meditate_core::preset_config::apply(&db, &cfg, mode));
+    let outcome = lock_db().map(|db| meditate_core::preset_config::apply(&db, cfg, mode));
     if !setting_saved(ui, "preset.apply", outcome) {
         return false;
     }
@@ -1614,13 +1616,13 @@ fn apply_preset_json(
     true
 }
 
-/// Setup as stored, as a `PresetConfig` JSON blob: the pre-apply
-/// state the snackbar Undo re-applies and what Save Settings stores
-/// (GTK's `snapshot_current_setup`). Never the page's copy.
-fn snapshot_setup_json(ui: &MainWindow, mode: meditate_core::SessionMode) -> Option<String> {
+/// Setup as stored: the pre-apply state the snackbar Undo re-applies
+/// and what Save Settings stores (GTK's `snapshot_current_setup`).
+/// Never the page's copy.
+fn snapshot_setup(ui: &MainWindow, mode: meditate_core::SessionMode) -> Option<meditate_core::preset_config::PresetConfig> {
     // A setup that can't be read is no preset: "Save failed" (#291).
     let outcome = lock_db().map(|db| meditate_core::preset_config::current_setup(&db, mode));
-    read_or_say(ui, "preset.snapshot", outcome).map(|cfg| cfg.to_json())
+    read_or_say(ui, "preset.snapshot", outcome)
 }
 
 /// Push the chooser's `label-items` array (with `selected`
@@ -1966,7 +1968,6 @@ fn refresh_chart(ui: &MainWindow) {
 fn render_chart(ui: &MainWindow, data: &[(chrono::NaiveDate, i64)], shown: i32) {
     SHOWN_PERIOD.set(Some(shown));
     let period = chart_period_from_index(shown);
-    let days = period.days();
     let series: Vec<i64> = data.iter().map(|(_, d)| *d).collect();
     let ticks = meditate_core::date_math::chart_y_axis_ticks(&series);
     let bars: Vec<f32> = series.iter().map(|v| (*v as f32 / ticks.max as f32).clamp(0.0, 1.0)).collect();
@@ -1980,7 +1981,7 @@ fn render_chart(ui: &MainWindow, data: &[(chrono::NaiveDate, i64)], shown: i32) 
     // decision lives in core; the render goes through Tr).
     use meditate_core::date_math::ChartUnit;
     ui.set_stat_chart_unit(
-        match meditate_core::date_math::chart_unit_for_days(days) {
+        match period.unit() {
             ChartUnit::Day => ui.global::<Tr>().invoke_minutes_per_day(),
             ChartUnit::Week => ui.global::<Tr>().invoke_minutes_per_week(),
             ChartUnit::Month => ui.global::<Tr>().invoke_minutes_per_month(),
@@ -2442,14 +2443,12 @@ fn setup_read<T>(ui: &MainWindow, tag: &str, read: impl FnOnce(&meditate_core::D
 
 /// The Session and Bells rows' subtitles, from core (GitHub #20).
 fn refresh_setup_summaries(ui: &MainWindow, mode: meditate_core::SessionMode) {
-    use meditate_core::preset_config::{bells_summary, session_summary, BellsSummaryPart, SessionSummaryPart};
+    use meditate_core::preset_config::{setup_summaries, BellsSummaryPart, SessionSummaryPart, SetupSummaries};
     // Unreadable: the subtitles keep what they show, said (#308).
-    let Some((session, bells, count)) = setup_read(ui, "setup.summaries", |db| {
-        Ok((session_summary(db, mode)?, bells_summary(db, mode)?, meditate_core::bells::interval_bells_count(db)?))
-    }) else {
+    let Some(SetupSummaries { session, bells, intervals }) = setup_read(ui, "setup.summaries", |db| setup_summaries(db, mode)) else {
         return;
     };
-    ui.set_interval_bells_summary(interval_bells_summary(ui, count).into());
+    ui.set_interval_bells_summary(interval_bells_summary(ui, intervals).into());
     // Core's parts in core's order, " · " as in preset_subtitle; GTK mirrors it.
     let tr = ui.global::<Tr>();
     let session: Vec<String> = session.into_iter().map(|part| match part {
@@ -3282,7 +3281,7 @@ fn interval_bells_summary(ui: &MainWindow, n: usize) -> String {
 /// to add one; GTK's `show_session_dialog`. A label that can't be read
 /// stays on with no name, so Save keeps it.
 fn open_edit_session(ui: &MainWindow, session: Option<&meditate_core::db::Session>) {
-    use chrono::{Datelike, Local, TimeZone, Timelike};
+    use chrono::{Datelike, Local, Timelike};
     let tr = ui.global::<Tr>();
     ui.set_edit_session_title(if session.is_some() { tr.invoke_edit_session_title() } else { tr.invoke_add_session_title() });
     ui.set_edit_note_text(session.and_then(|s| s.notes.clone()).unwrap_or_default().into());
@@ -3291,7 +3290,7 @@ fn open_edit_session(ui: &MainWindow, session: Option<&meditate_core::db::Sessio
     ui.set_edit_duration_hours((secs / 3600) as i32);
     ui.set_edit_duration_minutes(((secs % 3600) / 60) as i32);
     // The pickers start at the wall-clock start.
-    let start = session.and_then(|s| Local.timestamp_opt(s.start_unix(), 0).single()).unwrap_or_else(Local::now);
+    let start = session.and_then(|s| meditate_core::time::local_dt(s.start_unix())).unwrap_or_else(Local::now);
     ui.set_edit_start_date(Date { year: start.year(), month: start.month() as i32, day: start.day() as i32 });
     ui.set_edit_start_time(Time { hour: start.hour() as i32, minute: start.minute() as i32, second: start.second() as i32 });
     // A label gone since the Log loaded is off, so Save can work; an
@@ -4739,7 +4738,7 @@ fn build_ui(startup: Startup) -> MainWindow {
     // Preset row tap → apply (P-3). Mirrors GTK's
     // `on_preset_row_activated`: mode-guard, snapshot the
     // pre-apply state, `apply_preset_json`, then show "'X'
-    // applied" with Undo. Undo re-applies the snapshot through the same `apply_preset_json`
+    // applied" with Undo. Undo re-applies the snapshot through `apply_preset`
     // (GTK's Undo calls `apply_config(&snapshot)`).
     {
         let weak = ui.as_weak();
@@ -4762,7 +4761,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             }
             // Snapshot BEFORE apply so Undo can restore it; a
             // failure has said so already.
-            let Some(snapshot) = snapshot_setup_json(&ui, mode) else {
+            let Some(snapshot) = snapshot_setup(&ui, mode) else {
                 return;
             };
             if !apply_preset_json(
@@ -4814,10 +4813,10 @@ fn build_ui(startup: Startup) -> MainWindow {
                 return;
             }
             // A failure has said so already.
-            let Some(snap) = snapshot_setup_json(&ui, mode) else {
+            let Some(snap) = snapshot_setup(&ui, mode) else {
                 return;
             };
-            *pending_save_snapshot.borrow_mut() = Some((snap, mode));
+            *pending_save_snapshot.borrow_mut() = Some((snap.to_json(), mode));
             populate_preset_chooser(&ui, mode);
             ui.set_preset_chooser_save_mode(true);
             open_page(&ui, Page::PresetChooser);
@@ -6428,8 +6427,8 @@ fn build_ui(startup: Startup) -> MainWindow {
                         refresh_guided_files(&ui);
                     }
                 }
-                U::PresetApply(json) => {
-                    apply_preset_json(&ui, &json, mode);
+                U::PresetApply(snapshot) => {
+                    apply_preset(&ui, &snapshot, mode);
                 }
                 U::PresetDelete(p) => {
                     write_ok(&ui, "preset.undo", lock_db().map(|db| db.restore_preset(&p)));
@@ -7966,10 +7965,18 @@ fn bell_levels(volume: meditate_core::bell_volume::BellVolume) -> alarm_volume::
 }
 
 /// The wake-up lead-in's samples while it is on in Preferences, else
-/// none; read as each bell starts.
-fn lead_in() -> Vec<i16> {
+/// none; read as each bell starts, built once per length.
+fn lead_in() -> Rc<Vec<i16>> {
+    thread_local! { static LAST: RefCell<(u32, Rc<Vec<i16>>)> = RefCell::default(); }
     let ms = lock_db().and_then(|db| meditate_core::settings_keys::bluetooth_wake_lead_in(&db).ok().flatten());
-    ms.map_or_else(Vec::new, |ms| meditate_core::lead_in::samples(ms, meditate_core::lead_in::RATE))
+    let Some(ms) = ms else { return Rc::default() };
+    LAST.with_borrow_mut(|(at, samples)| {
+        if *at != ms {
+            *samples = Rc::new(meditate_core::lead_in::samples(ms, meditate_core::lead_in::RATE));
+            *at = ms;
+        }
+        samples.clone()
+    })
 }
 
 /// Show the stored lead-in switch and length in Preferences.

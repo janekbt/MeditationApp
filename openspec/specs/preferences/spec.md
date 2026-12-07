@@ -140,6 +140,11 @@ Preferences SHALL have a "Bluetooth" group, on Android right after "Bells" and o
 - **THEN** off and 100 ms; on; 1230 ms, 1240 ms, 100 ms, 5000 ms; 100 ms; still off
 - **TEST** `meditate-core/src/settings_keys.rs::the_lead_in_is_off_and_a_tenth_of_a_second_until_set`
 
+#### Scenario: A length typed with more decimals is rounded once
+- **WHEN** the length is set to 0.1049 s, then 0.105 s, then 1.005 s
+- **THEN** it is stored as 100 ms, then 110 ms, then 1010 ms
+- **TEST** `meditate-core/src/settings_keys.rs::a_typed_lead_in_length_is_rounded_once`
+
 #### Scenario: The group on Android
 - **WHEN** Preferences is opened
 - **THEN** the Bluetooth group follows Bells and holds the explanation, the switch, the length stepper with two decimals revealed by the switch, and Test; each control saves through the synced settings and shows the stored value again after a failed save

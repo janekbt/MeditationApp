@@ -54,16 +54,23 @@ pub fn guided_file_path(guided_dir: &Path, uuid: &str) -> PathBuf {
 }
 
 /// Remove a custom bell's audio, `<sounds_dir>/<uuid>.*`, after its
-/// row is gone. Matched by uuid: the stored `file_path` may be another
+/// row is gone; a `.part` may be a sync's download in flight, so the
+/// startup sweep takes it. Matched by uuid: the stored `file_path` may be another
 /// device's. Best effort, a missing file or folder is fine.
 pub fn remove_sound_files(sounds_dir: &Path, uuid: &str) {
     let Ok(entries) = std::fs::read_dir(sounds_dir) else { return };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.file_stem().and_then(|s| s.to_str()) == Some(uuid) {
+    for path in entries.flatten().map(|e| e.path()) {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        if file_id(name) == uuid && !name.ends_with(".part") {
             let _ = std::fs::remove_file(&path);
         }
     }
+}
+
+/// The id a stored audio file is named by: its name up to the first
+/// `.` (`<uuid>.ogg`, a half download `<uuid>.ogg.part`).
+fn file_id(name: &str) -> &str {
+    name.split('.').next().unwrap_or(name)
 }
 
 /// Delete what an interrupted import or download left behind: a file
@@ -88,7 +95,7 @@ fn remove_unowned(dir: &Path, owners: &std::collections::HashSet<String>) -> usi
     let mut removed = 0;
     for path in entries.flatten().map(|e| e.path()) {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-        let id = name.split('.').next().unwrap_or_default();
+        let id = file_id(name);
         let orphan = name.ends_with(".part") || (uuid::Uuid::parse_str(id).is_ok() && !owners.contains(id));
         if orphan && path.is_file() && std::fs::remove_file(&path).is_ok() {
             removed += 1;
@@ -135,7 +142,7 @@ mod tests {
     #[test]
     fn remove_sound_files_takes_only_that_uuids_files() {
         let dir = tempfile::tempdir().unwrap();
-        for name in [format!("{CUSTOM_UUID}.wav"), format!("{CUSTOM_UUID}.ogg"), format!("{CUSTOM_UUID}x.wav"), "other.wav".into()] {
+        for name in [format!("{CUSTOM_UUID}.wav"), format!("{CUSTOM_UUID}.ogg"), format!("{CUSTOM_UUID}.ogg.part"), format!("{CUSTOM_UUID}x.wav"), "other.wav".into()] {
             std::fs::write(dir.path().join(name), b"A").unwrap();
         }
         remove_sound_files(dir.path(), CUSTOM_UUID);
@@ -144,7 +151,9 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
-        assert_eq!(left, vec![format!("{CUSTOM_UUID}x.wav"), "other.wav".to_string()]);
+        // A `.part` may be a download still being written: the startup
+        // sweep takes it, never a delete racing that download.
+        assert_eq!(left, vec![format!("{CUSTOM_UUID}.ogg.part"), format!("{CUSTOM_UUID}x.wav"), "other.wav".to_string()]);
         remove_sound_files(&dir.path().join("missing"), CUSTOM_UUID);
     }
     use crate::db::{BellSoundCategory, Database, Event};

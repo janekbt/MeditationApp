@@ -2858,14 +2858,14 @@ impl TimerView {
 
     /// The Session and Bells rows' subtitles on the main screen (#20).
     pub(crate) fn refresh_setup_summaries(&self) {
-        use meditate_core::preset_config::{bells_summary, session_summary};
+        use meditate_core::preset_config::setup_summaries;
         let Some(app) = self.get_app() else { return; };
         let mode: SessionMode = self.current_mode();
         // Unreadable: the subtitles keep what they show, said.
-        let Some((session, bells, count)) = setup_read(&app, |db| Ok((session_summary(db, mode)?, bells_summary(db, mode)?, meditate_core::bells::interval_bells_count(db)?))) else { return; };
-        self.session_summary_row.set_subtitle(&session_summary_text(&session));
-        self.bells_summary_row.set_subtitle(&bells_summary_text(&bells));
-        self.interval_bells_row.set_subtitle(&intervals_count_subtitle(count));
+        let Some(summaries) = setup_read(&app, |db| setup_summaries(db, mode)) else { return; };
+        self.session_summary_row.set_subtitle(&session_summary_text(&summaries.session));
+        self.bells_summary_row.set_subtitle(&bells_summary_text(&summaries.bells));
+        self.interval_bells_row.set_subtitle(&intervals_count_subtitle(summaries.intervals));
     }
 
     /// An open Manage Bells greys or frees its bells with new inputs.
@@ -3473,7 +3473,7 @@ mod tests {
     fn an_open_manage_bells_follows_the_bell_inputs() {
         let code = production();
         let refresh = body(&code, "    pub(crate) fn refresh_setup_summaries(&self)");
-        assert!(refresh.contains("meditate_core::bells::interval_bells_count(db)") && !refresh.contains("manage_bells"));
+        assert!(refresh.contains("intervals_count_subtitle(summaries.intervals)") && !refresh.contains("manage_bells"));
         let length = body(&code, "    fn set_countdown_target(&self, secs: u32) -> bool");
         assert!(length.contains("self.refresh_setup_summaries();\n            self.rebuild_open_manage_bells();"));
         let load = body(&code, "    pub fn load_setup(&self)");

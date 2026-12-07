@@ -86,25 +86,11 @@ pub struct GoalProgress {
 /// back to a positive default), but the math is total either way.
 pub fn compute(today_secs: i64, goal_mins: i64) -> GoalProgress {
     let today_mins = crate::format::round_mins(today_secs);
-    if goal_mins <= 0 {
-        return GoalProgress {
-            today_mins,
-            goal_mins,
-            arc_pct: 0.0,
-            display_pct: 0,
-            remaining_mins: 0,
-            status: GoalStatus::InProgress,
-        };
-    }
-    let raw_pct = today_mins as f64 / goal_mins as f64;
+    let raw_pct = if goal_mins > 0 { today_mins as f64 / goal_mins as f64 } else { 0.0 };
     let arc_pct = raw_pct.clamp(0.0, 1.0);
     let display_pct = (raw_pct.clamp(0.0, 9.99) * 100.0).round() as i32;
     let remaining_mins = (goal_mins - today_mins).max(0);
-    let status = if remaining_mins == 0 {
-        GoalStatus::Reached
-    } else {
-        GoalStatus::InProgress
-    };
+    let status = if goal_mins > 0 && remaining_mins == 0 { GoalStatus::Reached } else { GoalStatus::InProgress };
     GoalProgress {
         today_mins,
         goal_mins,

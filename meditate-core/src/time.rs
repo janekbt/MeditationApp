@@ -6,8 +6,8 @@
 //!   the i64-unix-timestamp domain shells use for ergonomics and the
 //!   ISO-string format the DB stores ("naive local").
 //!
-//! Glib-bound helpers (e.g. `now_local() -> glib::DateTime`) stay in
-//! the GTK shell; this module is pure chrono + libc.
+//! Glib-bound helpers (e.g. `glib_date`) stay in the GTK shell; this
+//! module is pure chrono + libc.
 
 /// Suspend-resilient monotonic time. Linux's `std::time::Instant` uses
 /// CLOCK_MONOTONIC, which freezes during system suspend — a 30s suspend
@@ -45,6 +45,11 @@ pub fn unix_now() -> i64 {
 /// "today" reads from the same source.
 pub fn today_local() -> chrono::NaiveDate {
     chrono::Local::now().date_naive()
+}
+
+/// The local wall-clock time now.
+pub fn now_local_naive() -> chrono::NaiveDateTime {
+    chrono::Local::now().naive_local()
 }
 
 /// The day a screen was built for. Both apps ask it from a loop
@@ -96,13 +101,44 @@ pub fn unix_to_local_iso(unix_secs: i64) -> String {
 /// `unix_to_local_iso`, or `None` where it would write the epoch: a
 /// file's millisecond timestamp, read as seconds, is year 55,000.
 pub fn unix_to_local_iso_checked(unix_secs: i64) -> Option<String> {
-    use chrono::{Datelike, TimeZone};
-    chrono::Local
-        .timestamp_opt(unix_secs, 0)
-        .single()
+    local_dt(unix_secs)
         .map(|dt| dt.naive_local())
-        .filter(|naive| (0..=9999).contains(&naive.year()))
-        .map(|naive| naive.format("%Y-%m-%dT%H:%M:%S").to_string())
+        .filter(in_years)
+        .map(|naive| naive.format(ISO_LOCAL).to_string())
+}
+
+/// The stored form of a session's local start time.
+pub(crate) const ISO_LOCAL: &str = "%Y-%m-%dT%H:%M:%S";
+/// A local day as the database and the grouping keys write it.
+pub(crate) const ISO_DATE: &str = "%Y-%m-%d";
+
+/// The local time at `unix_secs`; `None` where the zone makes it
+/// ambiguous or chrono can't represent it.
+pub fn local_dt(unix_secs: i64) -> Option<chrono::DateTime<chrono::Local>> {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_opt(unix_secs, 0).single()
+}
+
+/// Chrono reads years -262144..=262143; a stored time keeps four digits,
+/// or every SUBSTR-based stat misreads it.
+fn in_years(naive: &chrono::NaiveDateTime) -> bool {
+    use chrono::Datelike;
+    (0..=9999).contains(&naive.year())
+}
+
+fn parse_in_years(s: &str, format: &str) -> Option<chrono::NaiveDateTime> {
+    chrono::NaiveDateTime::parse_from_str(s, format).ok().filter(in_years)
+}
+
+/// A stored start time (`YYYY-MM-DDTHH:MM:SS`, year 0 to 9999).
+pub(crate) fn parse_local_iso(s: &str) -> Option<chrono::NaiveDateTime> {
+    parse_in_years(s, ISO_LOCAL)
+}
+
+/// The device's zone as a fixed-offset lookup, as the `*_with` helpers take it.
+fn local_lookup(n: chrono::NaiveDateTime) -> chrono::LocalResult<chrono::DateTime<chrono::FixedOffset>> {
+    use chrono::TimeZone;
+    chrono::Local.from_local_datetime(&n).map(|dt| dt.fixed_offset())
 }
 
 /// Inverse of `unix_to_local_iso`: parse a local-naive ISO 8601 string
@@ -124,10 +160,7 @@ pub fn unix_to_local_iso_checked(unix_secs: i64) -> Option<String> {
 /// 0000-9999. Both indicate corrupt or fabricated input, since
 /// `unix_to_local_iso` never produces either.
 pub fn local_iso_to_unix(iso: &str) -> i64 {
-    use chrono::TimeZone;
-    iso_to_unix_with(iso, |n| {
-        chrono::Local.from_local_datetime(&n).map(|dt| dt.fixed_offset())
-    })
+    iso_to_unix_with(iso, local_lookup)
 }
 
 /// `local_iso_to_unix` with the time-zone lookup passed in, for tests.
@@ -135,20 +168,11 @@ pub(crate) fn iso_to_unix_with(
     iso: &str,
     lookup: impl Fn(chrono::NaiveDateTime) -> chrono::LocalResult<chrono::DateTime<chrono::FixedOffset>>,
 ) -> i64 {
-    use chrono::Datelike;
-    let Ok(naive) = chrono::NaiveDateTime::parse_from_str(iso, "%Y-%m-%dT%H:%M:%S")
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(iso, "%Y-%m-%d %H:%M:%S"))
-    else {
+    // A 5-digit or negative year from a peer's event reads as corrupt,
+    // like a parse failure.
+    let Some(naive) = parse_local_iso(iso).or_else(|| parse_in_years(iso, "%Y-%m-%d %H:%M:%S")) else {
         return 0;
     };
-    // Chrono accepts extreme years (-262144..=262143). A peer-authored
-    // event with a 5-digit / negative year would parse cleanly here
-    // and round-trip back through `unix_to_local_iso` as an unusable
-    // string. Reject before computing the unix value so the caller
-    // gets the same "corrupt input" signal as parse failure.
-    if !(0..=9999).contains(&naive.year()) {
-        return 0;
-    }
     naive_to_unix_with(naive, lookup)
 }
 
@@ -177,10 +201,7 @@ fn disambiguate_local_result<Tz: chrono::TimeZone>(
 /// Both shells convert picked dates and Insight Timer rows through
 /// this instead of their own conversions.
 pub fn local_naive_to_unix(naive: chrono::NaiveDateTime) -> i64 {
-    use chrono::TimeZone;
-    naive_to_unix_with(naive, |n| {
-        chrono::Local.from_local_datetime(&n).map(|dt| dt.fixed_offset())
-    })
+    naive_to_unix_with(naive, local_lookup)
 }
 
 /// `local_naive_to_unix` with the time-zone lookup passed in, so tests

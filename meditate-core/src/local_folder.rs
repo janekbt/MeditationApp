@@ -45,8 +45,8 @@ pub fn folder_view<'a>(files: &'a [LocalGuidedFile], dir: &str) -> Vec<FolderRow
         }
     }
     let mut folders: Vec<_> = folders.into_iter().collect();
-    folders.sort_by(|(a, _), (b, _)| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
-    here.sort_by(|a, b| by_name(a, b));
+    folders.sort_by_cached_key(|(a, _)| (a.to_lowercase(), *a));
+    here.sort_by_cached_key(|f| name_key(f));
     folders
         .into_iter()
         .map(|(name, (subs, count))| FolderRow::Folder {
@@ -59,18 +59,16 @@ pub fn folder_view<'a>(files: &'a [LocalGuidedFile], dir: &str) -> Vec<FolderRow
         .collect()
 }
 
-fn by_name(a: &LocalGuidedFile, b: &LocalGuidedFile) -> std::cmp::Ordering {
-    file_name(&a.rel_path)
-        .to_lowercase()
-        .cmp(&file_name(&b.rel_path).to_lowercase())
-        .then_with(|| a.rel_path.cmp(&b.rel_path))
+/// By name ignoring case, ties by path.
+fn name_key(f: &LocalGuidedFile) -> (String, String) {
+    (file_name(&f.rel_path).to_lowercase(), f.rel_path.clone())
 }
 
 /// Page title and the path above it for folder `dir`:
 /// `"Retreats/Autumn 2025/Day 3"` gives `("Day 3", Some("Retreats / Autumn 2025"))`.
 pub fn folder_title(dir: &str) -> (String, Option<String>) {
     match dir.rsplit_once('/') {
-        Some((parent, name)) => (name.to_string(), Some(parent.replace('/', " / "))),
+        Some((_, name)) => (name.to_string(), Some(folder_label(dir))),
         None => (dir.to_string(), None),
     }
 }
@@ -135,14 +133,14 @@ pub fn counts(folders: u32, files: u32) -> (Option<u32>, Option<u32>) {
 /// Every file `shown` once, in `sort` order, ties by name.
 pub fn list_view(files: &[LocalGuidedFile], sort: ListSort) -> Vec<&LocalGuidedFile> {
     let mut rows: Vec<&LocalGuidedFile> = files.iter().filter(|f| shown(f)).collect();
-    rows.sort_by(|a, b| {
+    rows.sort_by_cached_key(|f| {
         let first = match sort {
-            ListSort::Name => std::cmp::Ordering::Equal,
-            ListSort::Length => a.duration_secs.cmp(&b.duration_secs),
-            ListSort::MostPlayed => b.play_count.cmp(&a.play_count),
-            ListSort::LeastPlayed => a.play_count.cmp(&b.play_count),
+            ListSort::Name => 0,
+            ListSort::Length => i64::from(f.duration_secs.unwrap_or(0)),
+            ListSort::MostPlayed => -i64::from(f.play_count),
+            ListSort::LeastPlayed => i64::from(f.play_count),
         };
-        first.then_with(|| by_name(a, b))
+        (first, name_key(f))
     });
     rows
 }
@@ -550,7 +548,7 @@ pub fn starred_guided_from_db(db: &Database) -> Result<Vec<StarredGuided>> {
         crate::db::list_starred_local_files_from_db(db)?.into_iter().partition(|f| f.star_key.is_some());
     keyed.extend(with_key.into_iter().map(local));
     keyed.sort_by(|a, b| a.key().cmp(&b.key()));
-    unkeyed.sort_by(by_name);
+    unkeyed.sort_by_cached_key(name_key);
     keyed.extend(unkeyed.into_iter().map(local));
     Ok(keyed)
 }
@@ -578,23 +576,27 @@ pub fn set_list_view_on(db: &Database, on: bool) -> Result<()> {
     db.set_setting(LIST_VIEW_KEY, crate::settings_keys::format_bool(on))
 }
 
+impl ListSort {
+    const ALL: [Self; 4] = [Self::Name, Self::Length, Self::MostPlayed, Self::LeastPlayed];
+
+    /// The stored name.
+    fn as_db_str(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Length => "length",
+            Self::MostPlayed => "most_played",
+            Self::LeastPlayed => "least_played",
+        }
+    }
+}
+
 pub fn list_sort_from_db(db: &Database) -> Result<ListSort> {
-    Ok(match db.get_setting(LIST_SORT_KEY, "name")?.as_str() {
-        "length" => ListSort::Length,
-        "most_played" => ListSort::MostPlayed,
-        "least_played" => ListSort::LeastPlayed,
-        _ => ListSort::Name,
-    })
+    let stored = db.get_setting(LIST_SORT_KEY, "name")?;
+    Ok(ListSort::ALL.into_iter().find(|s| s.as_db_str() == stored).unwrap_or(ListSort::Name))
 }
 
 pub fn set_list_sort(db: &Database, sort: ListSort) -> Result<()> {
-    let value = match sort {
-        ListSort::Name => "name",
-        ListSort::Length => "length",
-        ListSort::MostPlayed => "most_played",
-        ListSort::LeastPlayed => "least_played",
-    };
-    db.set_setting(LIST_SORT_KEY, value)
+    db.set_setting(LIST_SORT_KEY, sort.as_db_str())
 }
 
 #[cfg(test)]
@@ -1679,5 +1681,14 @@ mod tests {
         assert!(list_view_on_from_db(&db).unwrap());
         db.set_setting(LIST_SORT_KEY, "nonsense").unwrap();
         assert_eq!(list_sort_from_db(&db).unwrap(), ListSort::Name);
+        // A new order must join `ALL`, or it reads back as Name: its arm
+        // here is the reminder, the list below must grow with it.
+        let _ = |s: ListSort| match s {
+            ListSort::Name | ListSort::Length | ListSort::MostPlayed | ListSort::LeastPlayed => (),
+        };
+        for sort in ListSort::ALL {
+            set_list_sort(&db, sort).unwrap();
+            assert_eq!(list_sort_from_db(&db).unwrap(), sort);
+        }
     }
 }

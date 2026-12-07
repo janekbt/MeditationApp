@@ -384,15 +384,16 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     // Wire the data actions.
     // Export, the imports and Delete All, each a data job.
     on_click(&export_btn, &app, &dialog, |app, dialog| async move { export_session_log(&app, dialog.upcast_ref()).await });
-    let imports: [(&gtk::Button, String, Parse); 3] = [
-        (&import_btn, gettext("Import Session Log"), crate::data_io::parse_csv),
-        (&it_btn, gettext("Import from Insight Timer"), crate::data_io::parse_insighttimer),
-        (&ma_btn, gettext("Import from Meditation Assistant"), crate::data_io::parse_meditation_assistant),
+    use meditate_core::data_io::CsvFormat;
+    let imports = [
+        (&import_btn, gettext("Import Session Log"), CsvFormat::Backup),
+        (&it_btn, gettext("Import from Insight Timer"), CsvFormat::InsightTimer),
+        (&ma_btn, gettext("Import from Meditation Assistant"), CsvFormat::MeditationAssistant),
     ];
-    for (button, title, parse) in imports {
+    for (button, title, format) in imports {
         on_click(button, &app, &dialog, move |app, dialog| {
             let title = title.clone();
-            async move { import_file(&app, &dialog, &title, parse).await }
+            async move { import_file(&app, &dialog, &title, format).await }
         });
     }
     on_click(&delete_btn, &app, &dialog, |app, dialog| async move { delete_all(&app, &dialog).await });
@@ -508,7 +509,7 @@ fn file_row(group: &adw::PreferencesGroup, title: &str, subtitle: &str, icon: &s
 pub async fn export_session_log(app: &MeditateApplication, anchor: &gtk::Widget) {
     let file_dialog = gtk::FileDialog::builder()
         .title(gettext("Export Session Log"))
-        .initial_name(crate::data_io::suggested_export_filename())
+        .initial_name(meditate_core::data_io::export_file_name(meditate_core::time::now_local_naive()))
         .default_filter(&csv_filter())
         .build();
     let parent = app.active_window();
@@ -605,9 +606,6 @@ fn on_click<F: std::future::Future<Output = ()> + 'static>(
     });
 }
 
-/// A reader of one kind of CSV file.
-type Parse = fn(&std::path::Path) -> Result<meditate_core::data_io::ParsedImport, crate::data_io::DataIoError>;
-
 /// After an import or Delete All: the page behind Preferences re-reads
 /// once, as Preferences closes (it refreshes the shown page then), or
 /// now when it has closed meanwhile.
@@ -653,13 +651,13 @@ async fn import_file(
     app: &MeditateApplication,
     dialog: &adw::PreferencesDialog,
     title: &str,
-    parse: Parse,
+    format: meditate_core::data_io::CsvFormat,
 ) {
     let file_dialog = gtk::FileDialog::builder().title(title).default_filter(&csv_filter()).build();
     let parent = app.active_window();
     let Ok(file) = file_dialog.open_future(parent.as_ref()).await else { return; };
     let Some(path) = file.path() else { return; };
-    let parsed = match while_busy(app, dialog.upcast_ref(), false, gio::spawn_blocking(move || parse(&path))).await {
+    let parsed = match while_busy(app, dialog.upcast_ref(), false, gio::spawn_blocking(move || format.read(&path).map_err(crate::data_io::DataIoError::from))).await {
         Ok(Ok(parsed)) => parsed,
         Ok(Err(e)) => {
             crate::db::show_toast(dialog, gettext("Import failed: {error}").replace("{error}", &e.to_string()));
@@ -736,6 +734,12 @@ fn unreadable_row(row: &impl IsA<gtk::Widget>) {
 mod tests {
     fn source() -> String {
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preferences.rs")).unwrap()
+    }
+
+    /// The suggested export name is core's, as on Android.
+    #[test]
+    fn the_export_takes_its_name_from_core() {
+        assert!(source().contains(".initial_name(meditate_core::data_io::export_file_name(meditate_core::time::now_local_naive()))"));
     }
 
     /// A stored value that can't be read is never stepped from its

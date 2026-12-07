@@ -142,10 +142,10 @@ pub fn media_minutes(line: meditate_core::session::MediaLine) -> u64 {
 /// newlines in the title become spaces.
 pub fn media_header(title: &str, line: &str, status: meditate_core::session::MediaStatus, now: Duration) -> String {
     let title: String = title.chars().map(|c| if c == '\t' || c == '\n' { ' ' } else { c }).collect();
-    let (total, bar) = match status.bar {
+    let (total, bar) = match status.bar.zip(status.anchor(now)) {
+        Some((b, at)) if !status.standing => (b.total_secs, at.as_millis().to_string()),
+        Some((b, at)) => (b.total_secs, format!("p{}", at.as_millis())),
         None => (0, String::new()),
-        Some(b) if !status.standing => (b.total_secs, now.saturating_sub(b.elapsed).as_millis().to_string()),
-        Some(b) => (b.total_secs, format!("p{}", b.elapsed.as_millis())),
     };
     format!("{title}\t{line}\t{total}\t{bar}")
 }
@@ -171,7 +171,7 @@ pub fn media_key(title: &str, status: meditate_core::session::MediaStatus, now: 
         title: title.to_string(),
         line: (std::mem::discriminant(&status.line), media_minutes(status.line)),
         standing: status.standing,
-        bar: status.bar.map(|b| (b.total_secs, if status.standing { b.elapsed } else { now.saturating_sub(b.elapsed) })),
+        bar: status.bar.zip(status.anchor(now)).map(|(b, at)| (b.total_secs, at)),
         buttons: buttons.to_vec(),
         add_label: add_label.to_string(),
     }
@@ -200,8 +200,7 @@ pub enum DayHeader {
 
 /// The local calendar day of a unix time.
 pub fn local_date(unix_secs: i64) -> chrono::NaiveDate {
-    use chrono::TimeZone;
-    chrono::Local.timestamp_opt(unix_secs, 0).single().map(|t| t.date_naive()).unwrap_or_default()
+    meditate_core::time::local_dt(unix_secs).map(|t| t.date_naive()).unwrap_or_default()
 }
 
 pub fn day_header(unix_secs: i64, now_unix: i64) -> DayHeader {
@@ -526,19 +525,6 @@ impl AppState {
     }
 }
 
-/// Read a landed CSV pick with the reader its kind names.
-pub fn read_picked_csv(
-    path: &std::path::Path,
-    kind: &str,
-) -> Result<meditate_core::data_io::ParsedImport, meditate_core::data_io::DataIoError> {
-    use meditate_core::data_io as io;
-    match kind {
-        "insight" => io::parse_insighttimer_csv(path),
-        "meditation-assistant" => io::parse_meditation_assistant_csv(path),
-        _ => io::parse_csv(path),
-    }
-}
-
 /// A landed CSV import pick, as the picker activity drops it: the
 /// copied file's path and its kind ("meditate" | "insight" |
 /// "meditation-assistant") on two
@@ -746,7 +732,7 @@ pub enum PendingUndo {
     Recovery(String, Option<i64>),
     /// The pre-apply snapshot. A mode switch closes the snackbar, so
     /// it always belongs to the mode shown.
-    PresetApply(String),
+    PresetApply(meditate_core::preset_config::PresetConfig),
     /// A deleted preset, restored whole on Undo.
     PresetDelete(meditate_core::db::Preset),
     /// An overridden preset: uuid, prior config JSON.
@@ -910,8 +896,9 @@ pub fn group_log_sessions(
     hidden_ids: &std::collections::HashSet<i64>,
     clock: &ClockFormat,
 ) -> Vec<LogDaySectionData> {
-    let card = |(rowid, s): &(i64, meditate_core::db::Session)| {
-        let start_unix = s.start_unix();
+    // Each start parsed once, for its day and its card.
+    let starts: Vec<i64> = rows.iter().map(|(_, s)| s.start_unix()).collect();
+    let card = |(rowid, s): &(i64, meditate_core::db::Session), start_unix: i64| {
         let label_name = s
             .label_id
             .and_then(|id| names.labels.get(&id).cloned())
@@ -940,14 +927,14 @@ pub fn group_log_sessions(
     // Day, header and card time all come from the start instant in the
     // device's current zone, as in GTK.
     meditate_core::format::log_days(
-        rows.iter().map(|(id, s)| (s.start_unix(), s.duration_secs.into(), hidden_ids.contains(id))),
+        rows.iter().zip(&starts).map(|((id, s), &start)| (start, s.duration_secs.into(), hidden_ids.contains(id))),
     )
     .into_iter()
     .map(|day| LogDaySectionData {
         start_unix: day.start_unix,
         count: day.rows.len() as i64,
         total_secs: day.total_secs,
-        items: day.rows.iter().map(|&i| card(&rows[i])).collect(),
+        items: day.rows.iter().map(|&i| card(&rows[i], starts[i])).collect(),
     })
     .collect()
 }
@@ -1530,7 +1517,7 @@ mod tests {
     use super::{Notice, PendingUndo};
 
     fn apply() -> PendingUndo {
-        PendingUndo::PresetApply("{}".into())
+        PendingUndo::PresetApply(Default::default())
     }
 
     #[test]
@@ -1657,6 +1644,15 @@ mod tests {
         assert!(slint.contains("changed modal => {\n        if (root.modal == Modal.none) {\n            KeyboardArea.hide();"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(lib.contains("ui.global::<KeyboardArea>().on_hide(hide_soft_keyboard);"));
+    }
+
+    /// The suggested export name is core's, as on Linux.
+    #[test]
+    fn the_export_takes_its_name_from_core() {
+        let ui = ui_code();
+        let kotlin = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kotlin/MeditateFilePickerActivity.kt")).unwrap();
+        assert!(ui.contains("data_io::export_file_name(meditate_core::time::now_local_naive())"));
+        assert!(!ui.contains("meditate-sessions") && !kotlin.contains("meditate-sessions"));
     }
 
     /// Preferences has a Bluetooth group right after Bells: the
@@ -1922,7 +1918,6 @@ mod tests {
         }
         assert!(lib.matches("locale_date(").count() >= 7, "every date name goes through the locale");
         assert!(kt.contains("getBestDateTimePattern(") && kt.contains("firstDayOfWeek"));
-        assert!(!lib.contains("date_math::locale_week_start_dow()"), "the Linux lookup is Monday on Android");
         assert!(slint.contains("use_24_hour_format: root.clock-24h;"));
         assert!(slint.contains("root.render-time(root.edit-start-time.hour, root.edit-start-time.minute)"));
         assert!(lib.contains("ui.on_render_time("));
@@ -2619,14 +2614,15 @@ mod tests {
         );
         let it = write("it.csv", "Started At,Duration,Type,Activity\n04/21/2026 08:30:00,00:10:00,T,Meditation\n");
         let backup = write("backup.csv", "start_time_unix,duration_secs,mode,label,note\n1712345678,600,timer,,\n");
-        let rows = |p: &std::path::Path, kind: &str| super::read_picked_csv(p, kind).unwrap().rows.len();
+        let read = |p: &std::path::Path, kind: &str| meditate_core::data_io::CsvFormat::parse(kind).read(p).unwrap();
+        let rows = |p: &std::path::Path, kind: &str| read(p, kind).rows.len();
         assert_eq!(rows(&ma, "meditation-assistant"), 1);
         assert_eq!(rows(&ma, "meditate"), 0);
         assert_eq!(rows(&it, "insight"), 1);
         // Insight Timer's local time goes through core's DST-safe conversion.
         let it_start = meditate_core::data_io::insighttimer_started_at("04/21/2026 08:30:00").unwrap();
         assert_eq!(
-            super::read_picked_csv(&it, "insight").unwrap().rows[0].0.start_iso,
+            read(&it, "insight").rows[0].0.start_iso,
             meditate_core::time::unix_to_local_iso(it_start),
         );
         assert_eq!(rows(&it, "meditation-assistant"), 0);
@@ -2976,22 +2972,15 @@ mod tests {
         // #291 / #306: the snapshot and the two writes that start from
         // the stored pattern read it inside core, with the error passed
         // on, never through the reader that falls back to 4-4-4-4.
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
-        let body = |sig: &str| {
-            let at = code.find(sig).unwrap_or_else(|| panic!("{sig}"));
-            &code[at..at + code[at..].find("\n}\n").unwrap()]
-        };
-        assert!(body("fn snapshot_setup_json(").contains("preset_config::current_setup(&db, mode)"));
-        let write = body("fn write_breathing(");
+        let code = ui_code();
+        assert!(ui_fn(&code, "fn snapshot_setup(").contains("preset_config::current_setup(&db, mode)"));
+        let write = ui_fn(&code, "fn write_breathing(");
         assert!(write.contains("settings_keys::edit_breathing("));
         assert!(write.contains("setting_saved("), "a failed read or write says so");
-        for handler in ["ui.on_bb_adjust(", "ui.on_duration_set("] {
-            let at = &code[code.find(handler).unwrap()..];
-            let at = &at[..at.find("\n    }\n").unwrap()];
-            assert!(at.contains("write_breathing("), "{handler}");
-            assert!(!at.contains("get_bb_") && !at.contains("read_breathing("), "{handler}: from the stored pattern");
+        for name in ["bb_adjust", "duration_set"] {
+            let at = handler(&code, name);
+            assert!(at.contains("write_breathing("), "{name}");
+            assert!(!at.contains("get_bb_") && !at.contains("read_breathing("), "{name}: from the stored pattern");
         }
     }
 
@@ -3220,20 +3209,19 @@ mod tests {
     /// through apply_preset_json. GTK shows the same message.
     #[test]
     fn a_preset_that_cannot_apply_says_so() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
-
-        let at = code.find("fn apply_preset_json(").unwrap();
-        let apply = &code[at..at + code[at..].find("\n}\n").unwrap()];
+        let code = ui_code();
         // Every failure says so: a bad config, the apply (the length is part of it).
-        assert!(apply.contains("show_notice(ui, ui.global::<Tr>().invoke_preset_unreadable(), None, 4);"), "a bad config");
+        let parse = ui_fn(&code, "fn apply_preset_json(");
+        assert!(parse.contains("show_notice(ui, ui.global::<Tr>().invoke_preset_unreadable(), None, 4);"), "a bad config");
+        assert_eq!(parse.matches("return false;").count(), 1, "no failure path stays silent");
+        assert!(parse.contains("apply_preset(ui, &cfg, mode)"));
+        let apply = ui_fn(&code, "fn apply_preset(");
         assert!(apply.contains("if !setting_saved(ui, \"preset.apply\", outcome)"), "the apply");
-        assert_eq!(apply.matches("return false;").count(), 2, "no failure path stays silent");
+        assert_eq!(apply.matches("return false;").count(), 1, "no failure path stays silent");
 
         // Sync brings rows in order: a missing sound was deleted, and
         // "Wait for sync" never ended.
-        let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        let slint = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/main.slint")).unwrap();
         assert!(!slint.contains("Wait for sync"));
     }
 
@@ -4449,7 +4437,7 @@ mod tests {
     }
 
     /// Picked dates go through core's `local_naive_to_unix` (Insight
-    /// Timer rows too, via `read_picked_csv`): chrono's `.single()` / `.earliest()` return None in a
+    /// Timer rows too, via `CsvFormat::read`): chrono's `.single()` / `.earliest()` return None in a
     /// DST gap, which turned an edited start into "now" and aborted
     /// imports.
     #[test]
@@ -6293,8 +6281,7 @@ mod tests {
         // A preset with an entry this version can't read (a newer
         // version's, over sync) changes nothing and says why.
         let code = ui_code();
-        let apply = ui_fn(&code, "fn apply_preset_json(");
-        let failed = &apply[..apply.find("lock_db()").unwrap()];
+        let failed = ui_fn(&code, "fn apply_preset_json(");
         assert!(failed.contains("invoke_preset_unreadable()"), "{failed}");
         assert!(!failed.contains("invoke_save_failed()"), "not a failed save");
         assert!(failed.contains("return false"), "nothing is applied");
@@ -6834,7 +6821,7 @@ mod tests {
     #[test]
     fn a_bell_vibrates_when_its_sound_starts() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
+        let lib = ui_code();
         assert!(lib.contains("let wait = if cue.signal_mode.includes_sound() {"));
         assert!(lib.contains("audio::play_bell(app, app::bell_channel_slot(*channel), &path, &bell_levels(cue.volume), &lead_in())"));
         assert!(lib.contains("slint::Timer::single_shot(Duration::from_millis(wait as u64), move || {"));
@@ -6842,11 +6829,13 @@ mod tests {
         assert!(lib.contains("if SIGNAL_GEN.get() == generation {\n                            vibrate_pattern(app, p.shape());"));
         assert!(lib.contains("if matches!(effect, Effect::StopActiveSignals) {\n            SIGNAL_GEN.set(SIGNAL_GEN.get().wrapping_add(1));"));
         assert_eq!(lib.matches("audio::play(app, ").count(), lib.matches(", &lead_in())").count() - 1, "every preview passes the lead-in");
-        let lead = &lib[lib.find("fn lead_in() -> Vec<i16> {").unwrap()..];
-        let lead = &lead[..lead.find("\n}\n").unwrap()];
-        // The database is free again before the samples are made.
+        let lead = ui_fn(&lib, "fn lead_in() -> Rc<Vec<i16>> {");
+        // The database is free again before the samples are made; the
+        // switch and length are read every bell, the samples built once
+        // per length (as Linux caches one WAV per length).
         assert!(lead.contains("let ms = lock_db().and_then(|db| meditate_core::settings_keys::bluetooth_wake_lead_in(&db).ok().flatten());"));
-        assert!(lead.contains("ms.map_or_else(Vec::new, |ms| meditate_core::lead_in::samples(ms, meditate_core::lead_in::RATE))"));
+        assert!(lead.contains("let Some(ms) = ms else { return Rc::default() };"));
+        assert!(lead.contains("if *at != ms {\n            *samples = Rc::new(meditate_core::lead_in::samples(ms, meditate_core::lead_in::RATE));"));
         let kotlin = std::fs::read_to_string(root.join("kotlin/MeditateAudio.kt")).unwrap();
         // Kotlin plays the samples at core's rate (`alarm_volume::native::lead_rate`).
         assert!(kotlin.contains("private val LEAD_RATE by lazy { leadRate() }"));
@@ -7151,10 +7140,9 @@ mod tests {
         // failure leaves the setup from before; writing it again could
         // fail on the same lock and leave half of it.
         let code = ui_code();
-        let at = code.find("fn apply_preset_json(").unwrap();
-        let apply = &code[at..at + code[at..].find("\n}\n").unwrap()];
+        let apply = ui_fn(&code, "fn apply_preset(");
         assert_eq!(apply.matches("apply(&db, ").count(), 1, "one apply");
-        assert!(!apply.contains("snapshot_setup_json"), "nothing to put back");
+        assert!(!apply.contains("snapshot_setup"), "nothing to put back");
         assert!(apply.contains("setting_saved("), "a failure says Save failed");
     }
 

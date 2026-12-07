@@ -271,8 +271,9 @@ impl From<IntervalBell> for PresetIntervalBell {
 }
 
 impl PresetIntervalBell {
-    /// Same kind, timing, sound, pattern and volume, on or off.
-    fn same_settings(&self, o: &Self) -> bool {
+    /// Same kind, timing, sound, pattern and volume as library bell
+    /// `o`, on or off.
+    fn same_settings(&self, o: &IntervalBell) -> bool {
         // Destructured, so a new field can't be left out of the check.
         let Self { kind, time, jitter, step, sound_uuid, enabled: _, signal_mode, vibration_pattern_uuid, volume, uuid: _ } = self;
         (*kind, *time, *jitter, *step, *signal_mode, *volume) == (o.kind, o.time, o.jitter, o.step, o.signal_mode, o.volume)
@@ -487,9 +488,29 @@ pub enum SessionSummaryPart {
     AutoFinish,
 }
 
-pub fn session_summary(db: &Database, mode: SessionMode) -> crate::db::Result<Vec<SessionSummaryPart>> {
+/// The Session and Bells rows' subtitles on the main screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupSummaries {
+    pub session: Vec<SessionSummaryPart>,
+    pub bells: Vec<BellsSummaryPart>,
+    /// The interval bells that can ring, with their switch off too
+    /// (the Interval Bells row names them).
+    pub intervals: usize,
+}
+
+pub fn setup_summaries(db: &Database, mode: SessionMode) -> crate::db::Result<SetupSummaries> {
+    let stopwatch = crate::settings_keys::stopwatch_from_db(db, mode)?;
+    let intervals = crate::bells::interval_bells_count(db)?;
+    Ok(SetupSummaries {
+        session: session_summary(db, mode, stopwatch)?,
+        bells: bells_summary(db, mode, stopwatch, intervals)?,
+        intervals,
+    })
+}
+
+fn session_summary(db: &Database, mode: SessionMode, stopwatch: bool) -> crate::db::Result<Vec<SessionSummaryPart>> {
     let mut parts = Vec::new();
-    let stopwatch = setup_visibility(mode).duration && crate::settings_keys::stopwatch_from_db(db, mode)?;
+    let stopwatch = setup_visibility(mode).duration && stopwatch;
     if stopwatch {
         parts.push(SessionSummaryPart::Stopwatch);
     }
@@ -516,9 +537,9 @@ pub enum BellsSummaryPart {
 /// What will ring, not what is switched on: Stopwatch drops the end
 /// bell and bells timed from the end, the mode's signal setting drops
 /// what it mutes, and the Timer's length drops bells past its end.
-pub fn bells_summary(db: &Database, mode: SessionMode) -> crate::db::Result<Vec<BellsSummaryPart>> {
-    use crate::bells::{box_breath_cues_from_db, display_mode_from_db, effective_signal_mode, end_bell_cue_from_db, interval_bells_count, interval_bells_on, signal_mode_override_from_db, starting_bell_cue_from_db, BellCue};
-    let display = display_mode_from_db(db, mode)?;
+fn bells_summary(db: &Database, mode: SessionMode, stopwatch: bool, intervals: usize) -> crate::db::Result<Vec<BellsSummaryPart>> {
+    use crate::bells::{box_breath_cues_from_db, effective_signal_mode, end_bell_cue_from_db, interval_bells_on, signal_mode_override_from_db, starting_bell_cue_from_db, BellCue};
+    let display = crate::bells::DisplayMode::from_stopwatch_flag(stopwatch);
     // The mode's signal setting can mute a cue.
     let override_ = signal_mode_override_from_db(db, mode)?;
     let rings = |cue: Option<&BellCue>| cue.is_some_and(|c| effective_signal_mode(c.signal_mode, override_).is_some());
@@ -526,11 +547,8 @@ pub fn bells_summary(db: &Database, mode: SessionMode) -> crate::db::Result<Vec<
     if rings(starting_bell_cue_from_db(db, mode)?.as_ref()) {
         parts.push(BellsSummaryPart::StartingBell);
     }
-    if interval_bells_on(db, mode)? {
-        let n = interval_bells_count(db)?;
-        if n > 0 {
-            parts.push(BellsSummaryPart::IntervalBells(n));
-        }
+    if intervals > 0 && interval_bells_on(db, mode)? {
+        parts.push(BellsSummaryPart::IntervalBells(intervals));
     }
     if rings(end_bell_cue_from_db(db, display, mode)?.as_ref()) {
         parts.push(BellsSummaryPart::EndBell);
@@ -708,7 +726,7 @@ pub fn apply(db: &Database, cfg: &PresetConfig, mode: SessionMode) -> crate::db:
 struct ApplyPlan<'a> {
     settings: Vec<(&'static str, String)>,
     phases: Vec<(Phase, crate::bells::SlotEdit)>,
-    library: Vec<PresetIntervalBell>,
+    library: Vec<IntervalBell>,
     switch: Vec<usize>,
     add: Vec<&'a PresetIntervalBell>,
 }
@@ -771,11 +789,7 @@ impl<'a> ApplyPlan<'a> {
             }
         }
 
-        let library: Vec<PresetIntervalBell> = if is_timer {
-            db.list_interval_bells()?.into_iter().map(PresetIntervalBell::from).collect()
-        } else {
-            Vec::new()
-        };
+        let library = if is_timer { db.list_interval_bells()? } else { Vec::new() };
         let (switch, add) = interval_plan(&library, if is_timer { &cfg.interval_bells.bells } else { &[] });
         Ok(Self { settings, phases, library, switch, add })
     }
@@ -816,14 +830,14 @@ impl<'a> ApplyPlan<'a> {
 /// the same settings. A bell the preset rings that the library lacks
 /// is added back; bells set up for other presets are switched off,
 /// never deleted.
-fn interval_plan<'a>(library: &[PresetIntervalBell], bells: &'a [PresetIntervalBell]) -> (Vec<usize>, Vec<&'a PresetIntervalBell>) {
+fn interval_plan<'a>(library: &[IntervalBell], bells: &'a [PresetIntervalBell]) -> (Vec<usize>, Vec<&'a PresetIntervalBell>) {
     let mut on: Vec<Option<bool>> = vec![None; library.len()];
     let mut add = Vec::new();
     for s in bells {
         let row = library
             .iter()
             .position(|b| !s.uuid.is_empty() && b.uuid == s.uuid)
-            .or_else(|| (0..library.len()).find(|&i| on[i].is_none() && library[i].same_settings(s)));
+            .or_else(|| (0..library.len()).find(|&i| on[i].is_none() && s.same_settings(&library[i])));
         match row {
             Some(i) => on[i] = Some(s.enabled),
             None if s.enabled => add.push(s),
@@ -867,8 +881,7 @@ pub enum BellEdit {
 pub fn edit_interval_bell(db: &Database, bell: &IntervalBell) -> crate::db::Result<BellEdit> {
     let library = db.list_interval_bells()?;
     if let Some(old) = library.iter().find(|b| b.uuid == bell.uuid) {
-        let before = PresetIntervalBell::from(old.clone());
-        if !before.same_settings(&PresetIntervalBell::from(bell.clone())) && rung_by_a_preset(db, &before, &library)? {
+        if !PresetIntervalBell::from(bell.clone()).same_settings(old) && rung_by_a_preset(db, old, &library)? {
             // Two devices copying the same bell offline make the same
             // copy, so the later edit wins, as for any edit. Never the
             // uuid of a deleted copy, which a preset may still ring.
@@ -900,7 +913,7 @@ fn copy_uuid(old: &str, n: u32) -> String {
 /// finds it when the preset's row is gone (or it was saved before bells
 /// carried their row), by its settings. A Timer preset that can't be
 /// read may ring any bell, so it counts as ringing this one.
-fn rung_by_a_preset(db: &Database, bell: &PresetIntervalBell, library: &[IntervalBell]) -> crate::db::Result<bool> {
+fn rung_by_a_preset(db: &Database, bell: &IntervalBell, library: &[IntervalBell]) -> crate::db::Result<bool> {
     let rings = |c: PresetConfig| {
         c.interval_bells.enabled
             && c.interval_bells.bells.iter().any(|s| {
@@ -2085,12 +2098,12 @@ mod tests {
         db.set_setting(crate::settings_keys::auto_finish_key_for_mode(SessionMode::Timer), "true").unwrap();
         // Stopwatch has no end to finish at, so Auto-Finish says nothing.
         assert_eq!(
-            session_summary(&db, SessionMode::Timer).unwrap(),
+            setup_summaries(&db, SessionMode::Timer).unwrap().session,
             vec![SessionSummaryPart::Stopwatch, SessionSummaryPart::Label("Walking".into())],
         );
         db.set_setting("timer_stopwatch_active", "false").unwrap();
         assert_eq!(
-            session_summary(&db, SessionMode::Timer).unwrap(),
+            setup_summaries(&db, SessionMode::Timer).unwrap().session,
             vec![SessionSummaryPart::Label("Walking".into()), SessionSummaryPart::AutoFinish],
         );
     }
@@ -2098,10 +2111,10 @@ mod tests {
     #[test]
     fn session_summary_is_empty_when_plain() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(session_summary(&db, SessionMode::Timer).unwrap(), vec![]);
+        assert_eq!(setup_summaries(&db, SessionMode::Timer).unwrap().session, vec![]);
         // A label chosen but switched off says nothing.
         db.set_setting("label_active_breathing", "false").unwrap();
-        assert_eq!(session_summary(&db, SessionMode::BoxBreath).unwrap(), vec![]);
+        assert_eq!(setup_summaries(&db, SessionMode::BoxBreath).unwrap().session, vec![]);
     }
 
     #[test]
@@ -2117,9 +2130,9 @@ mod tests {
         db.set_setting("boxbreath_cues_active", "true").unwrap();
         set_phases(&db, true);
         use BellsSummaryPart::*;
-        assert_eq!(bells_summary(&db, SessionMode::Timer).unwrap(), vec![StartingBell, IntervalBells(2), EndBell]);
-        assert_eq!(bells_summary(&db, SessionMode::BoxBreath).unwrap(), vec![EndBell, PhaseCues]);
-        assert_eq!(bells_summary(&db, SessionMode::Guided).unwrap(), vec![EndBell]);
+        assert_eq!(setup_summaries(&db, SessionMode::Timer).unwrap().bells, vec![StartingBell, IntervalBells(2), EndBell]);
+        assert_eq!(setup_summaries(&db, SessionMode::BoxBreath).unwrap().bells, vec![EndBell, PhaseCues]);
+        assert_eq!(setup_summaries(&db, SessionMode::Guided).unwrap().bells, vec![EndBell]);
     }
 
     #[test]
@@ -2129,14 +2142,14 @@ mod tests {
         db.set_setting("starting_bell_signal_mode", "sound").unwrap();
         db.set_setting(crate::settings_keys::end_bell_signal_mode_key_for_mode(SessionMode::Timer), "sound").unwrap();
         db.set_setting(crate::settings_keys::signal_mode_key_for_mode(SessionMode::Timer), "vibration").unwrap();
-        assert_eq!(bells_summary(&db, SessionMode::Timer).unwrap(), vec![]);
+        assert_eq!(setup_summaries(&db, SessionMode::Timer).unwrap().bells, vec![]);
         // Box Breath: sound-only phase cues under a vibration-only setting.
         db.set_setting("boxbreath_cues_active", "true").unwrap();
         for phase in Phase::all() {
             db.set_box_breath_phase(*phase, true, SignalMode::Sound, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, Default::default()).unwrap();
         }
         db.set_setting(crate::settings_keys::signal_mode_key_for_mode(SessionMode::BoxBreath), "vibration").unwrap();
-        assert!(!bells_summary(&db, SessionMode::BoxBreath).unwrap().contains(&BellsSummaryPart::PhaseCues));
+        assert!(!setup_summaries(&db, SessionMode::BoxBreath).unwrap().bells.contains(&BellsSummaryPart::PhaseCues));
     }
 
     #[test]
@@ -2148,7 +2161,7 @@ mod tests {
         insert_bell(&db, IntervalBellKind::Interval);
         insert_bell(&db, IntervalBellKind::FixedFromEnd);
         use BellsSummaryPart::*;
-        assert_eq!(bells_summary(&db, SessionMode::Timer).unwrap(), vec![StartingBell, IntervalBells(1)]);
+        assert_eq!(setup_summaries(&db, SessionMode::Timer).unwrap().bells, vec![StartingBell, IntervalBells(1)]);
     }
 
     #[test]
@@ -2162,7 +2175,7 @@ mod tests {
         db.set_setting("boxbreath_cues_active", "true").unwrap();
         set_phases(&db, false);
         for mode in [SessionMode::Timer, SessionMode::BoxBreath, SessionMode::Guided] {
-            assert_eq!(bells_summary(&db, mode).unwrap(), vec![], "{mode:?}");
+            assert_eq!(setup_summaries(&db, mode).unwrap().bells, vec![], "{mode:?}");
         }
     }
     #[test]

@@ -1,9 +1,7 @@
 //! Date / weekday arithmetic shared between shells for stats roll-ups.
 //!
-//! Two kinds of helpers live here:
-//! - Locale week-start detection (`locale_week_start_dow`) — a tiny
-//!   libc bridge that survives the move to core because libc is
-//!   portable enough; non-glibc platforms fall back to Monday.
+//! Each app finds the locale's first weekday itself (Linux in its
+//! `format.rs`, Android from `java.util.Calendar`); here are:
 //! - Pure arithmetic on integer day-of-week values
 //!   (`days_since_week_start`) + the `week_over_week` aggregator
 //!   that takes a `now_unix` reference moment and a pre-built
@@ -26,39 +24,6 @@ pub struct ChartYAxisTicks {
 pub fn chart_y_axis_ticks(values: &[i64]) -> ChartYAxisTicks {
     let max = values.iter().copied().max().unwrap_or(0).max(1);
     ChartYAxisTicks { max, mid: max / 2 }
-}
-
-/// First day of the week per the active locale, in 1=Mon..7=Sun
-/// numbering (compatible with `chrono::Weekday::number_from_monday()`
-/// and `glib::DateTime::day_of_week()`).
-///
-/// On glibc-based Linux this queries `nl_langinfo(_NL_TIME_FIRST_WEEKDAY)`
-/// — a POSIX extension whose returned byte is 1=Sun..7=Sat — and
-/// translates into the 1=Mon..7=Sun convention. On any non-Linux
-/// target (Android's bionic and any future shell platform) the
-/// query returns Monday; locale-aware first-weekday on those
-/// platforms needs a different bridge that's beyond this helper's
-/// scope.
-pub fn locale_week_start_dow() -> i32 {
-    // libc-rs doesn't expose glibc-specific _NL_* enumerants as named
-    // constants, so we reconstruct the value. _NL_ITEM(category,
-    // index) is ((category << 16) | index); on glibc __LC_TIME == 2
-    // and the nl_langinfo.h enum lands _NL_TIME_FIRST_WEEKDAY at
-    // index 40 in the LC_TIME block, giving 0x20028 = 131176.
-    #[cfg(target_os = "linux")]
-    const NL_TIME_FIRST_WEEKDAY: libc::nl_item = 131176;
-
-    #[cfg(not(target_os = "linux"))]
-    return 1;
-
-    #[cfg(target_os = "linux")]
-    unsafe {
-        let ptr = libc::nl_langinfo(NL_TIME_FIRST_WEEKDAY);
-        if ptr.is_null() {
-            return 1;
-        }
-        week_start_from_sunday_one(i32::from(*ptr as u8))
-    }
 }
 
 /// A first weekday numbered 1 = Sun … 7 = Sat (POSIX, and Android's
@@ -95,9 +60,9 @@ pub fn week_over_week(
     now_unix: i64,
     week_start_dow: i32,
 ) -> (i64, i64) {
-    use chrono::{Datelike, Duration, TimeZone};
+    use chrono::{Datelike, Duration};
     let map: HashMap<chrono::NaiveDate, i64> = daily_totals.iter().copied().collect();
-    let Some(now) = chrono::Local.timestamp_opt(now_unix, 0).single() else {
+    let Some(now) = crate::time::local_dt(now_unix) else {
         return (0, 0);
     };
     let today_dow = now.weekday().number_from_monday() as i32;
@@ -190,6 +155,16 @@ impl ChartPeriod {
         }
     }
 
+    /// The time each bar covers: a day up to four weeks, a week for
+    /// three months, a month for a year.
+    pub fn unit(self) -> ChartUnit {
+        match self {
+            ChartPeriod::Week | ChartPeriod::FourWeeks => ChartUnit::Day,
+            ChartPeriod::ThreeMonths => ChartUnit::Week,
+            ChartPeriod::OneYear => ChartUnit::Month,
+        }
+    }
+
     /// First day the chart covers. The year starts on the 1st of the
     /// month 11 months back, so it shows 12 calendar months (#60).
     pub fn window_start(self, today: chrono::NaiveDate) -> chrono::NaiveDate {
@@ -231,7 +206,7 @@ impl ChartPeriod {
 
 /// The chart's bars for `period` ending today: every day from the
 /// window start through today (gaps and future days dropped to the
-/// window), rolled up by `aggregate_for_chart_period`. Both apps
+/// window), rolled up into the period's unit. Both apps
 /// draw from this.
 pub fn chart_series(
     totals: &[(chrono::NaiveDate, i64)],
@@ -245,57 +220,36 @@ pub fn chart_series(
         .take_while(|d| *d <= today)
         .map(|d| (d, map.get(&d).copied().unwrap_or(0)))
         .collect();
-    aggregate_for_chart_period(&daily, period.days())
+    aggregate(&daily, period.unit())
 }
 
-/// Roll a dense daily series up into the granularity the stats chart
-/// wants for `days`: months for a year (each bar dated by its first
-/// day seen), chunks of 7 days from 90 days, else daily.
-pub fn aggregate_for_chart_period(
-    daily: &[(chrono::NaiveDate, i64)],
-    days: u32,
-) -> Vec<(chrono::NaiveDate, i64)> {
+/// Roll a dense daily series up into `unit`s: months dated by their
+/// first day seen, chunks of 7 days, or the days themselves.
+fn aggregate(daily: &[(chrono::NaiveDate, i64)], unit: ChartUnit) -> Vec<(chrono::NaiveDate, i64)> {
     use chrono::Datelike;
-    if days >= 365 {
-        let mut months: Vec<(chrono::NaiveDate, i64)> = Vec::new();
-        for &(day, secs) in daily {
-            match months.last_mut() {
-                Some((first, sum)) if (first.year(), first.month()) == (day.year(), day.month()) => *sum += secs,
-                _ => months.push((day, secs)),
+    match unit {
+        ChartUnit::Month => {
+            let mut months: Vec<(chrono::NaiveDate, i64)> = Vec::new();
+            for &(day, secs) in daily {
+                match months.last_mut() {
+                    Some((first, sum)) if (first.year(), first.month()) == (day.year(), day.month()) => *sum += secs,
+                    _ => months.push((day, secs)),
+                }
             }
+            months
         }
-        months
-    } else if days >= 90 {
-        daily.chunks(7).map(|c| (c[0].0, c.iter().map(|(_, s)| s).sum())).collect()
-    } else {
-        daily.to_vec()
+        ChartUnit::Week => daily.chunks(7).map(|c| (c[0].0, c.iter().map(|(_, s)| s).sum())).collect(),
+        ChartUnit::Day => daily.to_vec(),
     }
 }
 
-/// The time bucket each chart bar represents, given the period
-/// `days`. Mirrors the aggregation tiers in
-/// `aggregate_for_chart_period` exactly — keep the thresholds
-/// in lockstep. The shell renders the axis caption ("Minutes /
-/// Day" vs "… / Week" vs "… / Month") from this; the unit
-/// decision is portable so GTK and Android stay consistent.
+/// The time bucket each chart bar represents; the apps caption the
+/// axis ("Minutes / Day", "… / Week", "… / Month") from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChartUnit {
     Day,
     Week,
     Month,
-}
-
-/// Which `ChartUnit` `aggregate_for_chart_period` rolls a
-/// `days`-wide window into. Thresholds are identical to that
-/// function's by construction.
-pub fn chart_unit_for_days(days: u32) -> ChartUnit {
-    if days >= 365 {
-        ChartUnit::Month
-    } else if days >= 90 {
-        ChartUnit::Week
-    } else {
-        ChartUnit::Day
-    }
 }
 
 #[cfg(test)]
@@ -319,24 +273,11 @@ mod tests {
     }
 
     #[test]
-    fn chart_unit_tracks_aggregate_tiers() {
-        // Boundaries match `aggregate_for_chart_period` and the
-        // four `ChartPeriod::days()` values (7 / 28 / 90 / 365).
-        assert_eq!(chart_unit_for_days(7), ChartUnit::Day);
-        assert_eq!(chart_unit_for_days(28), ChartUnit::Day);
-        assert_eq!(chart_unit_for_days(89), ChartUnit::Day);
-        assert_eq!(chart_unit_for_days(90), ChartUnit::Week);
-        assert_eq!(chart_unit_for_days(364), ChartUnit::Week);
-        assert_eq!(chart_unit_for_days(365), ChartUnit::Month);
-        for p in [
-            ChartPeriod::Week,
-            ChartPeriod::FourWeeks,
-            ChartPeriod::ThreeMonths,
-            ChartPeriod::OneYear,
-        ] {
-            // Smoke: every period maps to *some* unit without panic.
-            let _ = chart_unit_for_days(p.days());
-        }
+    fn each_period_has_its_unit() {
+        assert_eq!(ChartPeriod::Week.unit(), ChartUnit::Day);
+        assert_eq!(ChartPeriod::FourWeeks.unit(), ChartUnit::Day);
+        assert_eq!(ChartPeriod::ThreeMonths.unit(), ChartUnit::Week);
+        assert_eq!(ChartPeriod::OneYear.unit(), ChartUnit::Month);
     }
 
     #[test]
@@ -490,7 +431,7 @@ mod tests {
         ]);
     }
 
-    // ── aggregate_for_chart_period ────────────────────────────────────
+    // ── aggregate ─────────────────────────────────────────────────────
 
     fn daily(rows: &[(u32, u32, i64)]) -> Vec<(chrono::NaiveDate, i64)> {
         rows.iter().map(|&(m, d, v)| (ymd(2024, m, d), v)).collect()
@@ -503,14 +444,13 @@ mod tests {
             (4, 16, 20),
             (4, 17, 30),
         ]);
-        assert_eq!(aggregate_for_chart_period(&rows, 7), rows);
-        assert_eq!(aggregate_for_chart_period(&rows, 28), rows);
+        assert_eq!(aggregate(&rows, ChartUnit::Day), rows);
     }
 
     #[test]
     fn aggregate_three_month_view_chunks_into_weeks_of_seven() {
         let rows: Vec<_> = (1..=14).map(|d| (ymd(2024, 4, d), 10)).collect();
-        let out = aggregate_for_chart_period(&rows, 90);
+        let out = aggregate(&rows, ChartUnit::Week);
         // 14 days → 2 weeks → 2 rows of 70 each.
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].1, 70);
@@ -524,7 +464,7 @@ mod tests {
     fn aggregate_one_year_view_collapses_into_months() {
         // 3 days in April + 3 days in May.
         let rows: Vec<_> = (28..=30).map(|d| (ymd(2024, 4, d), 10)).chain((1..=3).map(|d| (ymd(2024, 5, d), 20))).collect();
-        let out = aggregate_for_chart_period(&rows, 365);
+        let out = aggregate(&rows, ChartUnit::Month);
         assert_eq!(out.len(), 2);
         // First month: 3 × 10 = 30. Second: 3 × 20 = 60.
         assert_eq!(out[0].1, 30);

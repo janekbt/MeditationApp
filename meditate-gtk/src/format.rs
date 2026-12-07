@@ -11,6 +11,35 @@ use gtk::glib;
 use gtk::prelude::*;
 use meditate_core::format::HmKey;
 
+/// First day of the week per the active locale, in 1=Mon..7=Sun
+/// numbering (compatible with `chrono::Weekday::number_from_monday()`
+/// and `glib::DateTime::day_of_week()`).
+///
+/// On glibc-based Linux this queries `nl_langinfo(_NL_TIME_FIRST_WEEKDAY)`
+/// — a POSIX extension whose returned byte is 1=Sun..7=Sat — and
+/// translates into the 1=Mon..7=Sun convention; elsewhere Monday.
+pub fn locale_week_start_dow() -> i32 {
+    // libc-rs doesn't expose glibc-specific _NL_* enumerants as named
+    // constants, so we reconstruct the value. _NL_ITEM(category,
+    // index) is ((category << 16) | index); on glibc __LC_TIME == 2
+    // and the nl_langinfo.h enum lands _NL_TIME_FIRST_WEEKDAY at
+    // index 40 in the LC_TIME block, giving 0x20028 = 131176.
+    #[cfg(target_os = "linux")]
+    const NL_TIME_FIRST_WEEKDAY: libc::nl_item = 131176;
+
+    #[cfg(not(target_os = "linux"))]
+    return 1;
+
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let ptr = libc::nl_langinfo(NL_TIME_FIRST_WEEKDAY);
+        if ptr.is_null() {
+            return 1;
+        }
+        meditate_core::date_math::week_start_from_sunday_one(i32::from(*ptr as u8))
+    }
+}
+
 /// Render a core `HmKey` into the user-visible "1h 4m" / "–" /
 /// etc. string. Unit suffixes route through `ngettext` even though
 /// English uses the same abbreviation in both forms — that lets a

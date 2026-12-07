@@ -257,8 +257,7 @@ impl InsightKey {
 /// returned order, which matches the gtk shell's prior layout.
 ///
 /// `now_unix` is the reference moment; `week_start_dow` is the
-/// locale's first weekday (1=Mon..7=Sun, see
-/// `meditate_core::date_math::locale_week_start_dow`).
+/// locale's first weekday (1=Mon..7=Sun, each app asks its platform).
 pub fn compute(input: &InsightInput, now_unix: i64, week_start_dow: i32) -> Vec<InsightKey> {
     let mut out: Vec<InsightKey> = Vec::new();
 

@@ -7,14 +7,6 @@
 
 use gtk::glib;
 
-/// Current local time. Falls back to UTC if the tzdata lookup fails —
-/// better a slightly wrong clock than a panic on the stats tab.
-pub fn now_local() -> glib::DateTime {
-    glib::DateTime::now_local()
-        .or_else(|_| glib::DateTime::now_utc())
-        .expect("system reports no working clock")
-}
-
 /// Local midnight of `day`, for glib's locale-aware date formats.
 pub fn glib_date(day: chrono::NaiveDate) -> Option<glib::DateTime> {
     use chrono::Datelike;

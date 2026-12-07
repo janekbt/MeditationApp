@@ -23,7 +23,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
 | [ ] | W. Sync that stops on one bad item | #164, #172, #173, #188, #192 | one bad file or event blocks sync |
-| [ ] | HH. Timer engine and bells | #309, #518 | bells and lengths that are off |
+| [ ] | HH. Timer engine and bells | #518 | bells and lengths that are off |
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
 | [ ] | KK. Android screen recreate and widget | #553 (done: #406 in android-tick-loop) | rotation, recreate and widget taps |
@@ -192,8 +192,6 @@ Decided 2026-11-03: each skipped item stays visible in the sync status that the 
 - Ruled out (2026-11-03, with the ureq 3 port): a plain-HTTP read on a fresh or reused connection. `webdav.rs` tests `a_server_silent_after_the_headers_ends_the_request` and `a_server_silent_on_a_reused_connection_ends_the_request` end within the read limit on ureq 2 and on ureq 3; the TLS path is unchecked.
 - Fix: find where it blocks, most likely a read inside TLS (test with a self-signed certificate that only the test client trusts); then bound it and test that.
 
-- Plausible, smaller, not yet checked (sweep, slice 4): if `record_outcome` fails, it hides a successful sync (`runner.rs:69`); in `Sync::sync` a push error replaces the pull error before it; two devices compacting at once can overwrite each other's `compacted.json`.
-
 
 ## HH. Timer engine and bells
 
@@ -203,10 +201,6 @@ Mostly core, host-testable.
 - Where: `session/mod.rs`: `finish_overtime` saves the planned (probed) length; `add_overtime_and_finish` and the crash-recovery heartbeat save the time so far.
 - Scenario: a VBR file probed at 15:00 ends at 10:00. The page shows 15:00, the Add button "+ 00:00" for five minutes; Save saves 15:00, Add ("with the overtime") 10:00. The same before one-session-end.
 - Decide: what an early-ended guided session saves (the probed length or the time so far), then make Save, Add and the heartbeat agree. Found 2026-11-11 (one-session-end review).
-
-### #309 The lead-in length rounds twice
-- Where: `settings_keys.rs:287`: rounds to whole ms, then half up to 10 ms.
-- Scenario: a typed 0.1049 s becomes 105 ms, then 110 ms; rounding once gives 100 ms. Do with the lead-in bullet of #303.
 
 ## KK. Android screen recreate and widget
 

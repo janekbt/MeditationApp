@@ -24,33 +24,18 @@ pub fn parse_hms_duration(s: &str) -> Option<Duration> {
     // Use checked_* throughout so a hostile import row ("99999999:59:59")
     // returns None rather than panicking in debug builds or silently
     // wrapping in release.
-    match parts.as_slice() {
-        [m, sec] => {
-            let m: u64 = m.parse().ok()?;
-            let sec: f64 = sec.parse().ok()?;
-            let sec = sec.round();
-            if !(0.0..=u64::MAX as f64).contains(&sec) {
-                return None;
-            }
-            let total = m.checked_mul(60)?.checked_add(sec as u64)?;
-            Some(Duration::from_secs(total))
-        }
-        [h, m, sec] => {
-            let h: u64 = h.parse().ok()?;
-            let m: u64 = m.parse().ok()?;
-            let sec: f64 = sec.parse().ok()?;
-            let sec = sec.round();
-            if !(0.0..=u64::MAX as f64).contains(&sec) {
-                return None;
-            }
-            let total = h
-                .checked_mul(3600)?
-                .checked_add(m.checked_mul(60)?)?
-                .checked_add(sec as u64)?;
-            Some(Duration::from_secs(total))
-        }
-        _ => None,
+    let (h, m, sec) = match parts.as_slice() {
+        [m, sec] => ("0", *m, *sec),
+        [h, m, sec] => (*h, *m, *sec),
+        _ => return None,
+    };
+    let (h, m): (u64, u64) = (h.parse().ok()?, m.parse().ok()?);
+    let sec = sec.parse::<f64>().ok()?.round();
+    if !(0.0..=u64::MAX as f64).contains(&sec) {
+        return None;
     }
+    let total = h.checked_mul(3600)?.checked_add(m.checked_mul(60)?)?.checked_add(sec as u64)?;
+    Some(Duration::from_secs(total))
 }
 
 pub fn parse_insighttimer_datetime(s: &str) -> Option<chrono::NaiveDateTime> {
@@ -136,11 +121,13 @@ pub fn hm_compact_key(secs: i64) -> HmKey {
     }
 }
 
+/// Hours, minutes and seconds of `secs`.
+fn hms(secs: u64) -> (u64, u64, u64) {
+    (secs / 3600, secs % 3600 / 60, secs % 60)
+}
+
 pub fn format_time(d: Duration) -> String {
-    let total = d.as_secs();
-    let h = total / 3600;
-    let m = (total % 3600) / 60;
-    let s = total % 60;
+    let (h, m, s) = hms(d.as_secs());
     if h > 0 {
         format!("{h:02}:{m:02}:{s:02}")
     } else {
@@ -155,9 +142,7 @@ pub fn format_time(d: Duration) -> String {
 /// width clock display picks `format_time`; a free-flowing inline
 /// label picks `format_duration_brief`.
 pub fn format_duration_brief(secs: u32) -> String {
-    let h = secs / 3600;
-    let m = (secs % 3600) / 60;
-    let s = secs % 60;
+    let (h, m, s) = hms(u64::from(secs));
     if h > 0 {
         format!("{h}:{m:02}:{s:02}")
     } else {
@@ -195,8 +180,7 @@ pub fn box_breath_counter_label(elapsed: Duration, target: Option<Duration>) -> 
 /// suffix where seconds aren't shown (minute-aligned by the spinner).
 /// Hours zero-pad to two digits to keep the label width stable.
 pub fn format_hhmm(secs: u32) -> String {
-    let h = secs / 3600;
-    let m = (secs % 3600) / 60;
+    let (h, m, _) = hms(u64::from(secs));
     format!("{h:02}:{m:02}")
 }
 
@@ -480,28 +464,15 @@ pub const PREP_SECS_MIN: u32 = 5;
 pub const PREP_SECS_MAX: u32 = 300;
 pub const PREP_SECS_DEFAULT: u32 = 30;
 
-/// Decide whether to enter the Preparing state at session start.
-///
-/// `Some(d)` means schedule a prep tick of `d` and play the starting
-/// bell at the end of it; `None` means skip prep and go straight to
-/// Running. A 0-second prep is treated as "no prep" — bouncing through
-/// Preparing for an instant would just create a flicker.
-pub fn prep_target_duration(prep_active: bool, prep_secs: u32) -> Option<Duration> {
-    if prep_active && prep_secs > 0 {
-        Some(Duration::from_secs(u64::from(prep_secs)))
-    } else {
-        None
-    }
-}
-
 /// Resolve the prep silence the shell should put in
 /// `SessionSettings::prep_secs` from persisted state: `None` when prep
 /// is off, when the starting bell is off (silence with no bell is just
-/// waiting for nothing), or when the configured secs degenerate.
+/// waiting for nothing). The stored length is at least `PREP_SECS_MIN`.
 pub fn prep_plan_from_db(db: &crate::db::Database) -> crate::db::Result<Option<Duration>> {
     use crate::settings_keys::{read_bool, PREPARATION_TIME_ACTIVE_KEY, STARTING_BELL_ACTIVE_KEY};
     let active = read_bool(db, PREPARATION_TIME_ACTIVE_KEY, false)? && read_bool(db, STARTING_BELL_ACTIVE_KEY, false)?;
-    Ok(prep_target_duration(active, prep_secs_from_db(db)?))
+    let secs = prep_secs_from_db(db)?;
+    Ok(active.then(|| Duration::from_secs(u64::from(secs))))
 }
 
 /// The stored preparation length, clamped (`parse_prep_secs`).
@@ -523,11 +494,8 @@ pub fn parse_prep_secs(s: &str) -> u32 {
 /// the user. Empty string on the rare arithmetic edge case where
 /// chrono can't represent the timestamp locally.
 pub fn date_group_key(unix_secs: i64) -> String {
-    use chrono::TimeZone;
-    chrono::Local
-        .timestamp_opt(unix_secs, 0)
-        .single()
-        .map(|dt| dt.format("%Y-%m-%d").to_string())
+    crate::time::local_dt(unix_secs)
+        .map(|dt| dt.format(crate::time::ISO_DATE).to_string())
         .unwrap_or_default()
 }
 
@@ -540,10 +508,8 @@ pub struct TimeOfDayKey {
 }
 
 fn time_of_day_key(unix_secs: i64) -> Option<TimeOfDayKey> {
-    use chrono::{TimeZone, Timelike};
-    chrono::Local
-        .timestamp_opt(unix_secs, 0)
-        .single()
+    use chrono::Timelike;
+    crate::time::local_dt(unix_secs)
         .map(|dt| TimeOfDayKey {
             hour: dt.hour() as u8,
             minute: dt.minute() as u8,
@@ -679,11 +645,11 @@ pub enum DateGroupKey {
 /// timestamps). Caller supplies `now_unix` so tests can pin a
 /// reference moment without messing with the system clock.
 pub fn date_group_kind(unix_secs: i64, now_unix: i64) -> DateGroupKey {
-    use chrono::{Datelike, TimeZone};
-    let Some(then) = chrono::Local.timestamp_opt(unix_secs, 0).single() else {
+    use chrono::Datelike;
+    let Some(then) = crate::time::local_dt(unix_secs) else {
         return DateGroupKey::EarlierYearOther;
     };
-    let Some(now) = chrono::Local.timestamp_opt(now_unix, 0).single() else {
+    let Some(now) = crate::time::local_dt(now_unix) else {
         return DateGroupKey::EarlierYearOther;
     };
     if then.year() == now.year() && then.ordinal() == now.ordinal() {
@@ -1428,39 +1394,18 @@ mod tests {
         assert_eq!(parse_prep_secs("30.0"), PREP_SECS_DEFAULT);
     }
 
-    // ── prep_target_duration ─────────────────────────────────────────
-    // Decides whether the timer should enter the Preparing state. The
-    // shell calls this once at on_start; Some(d) → schedule prep,
-    // None → skip prep and go straight to Running.
-
     #[test]
-    fn prep_target_duration_returns_some_only_when_active_and_positive() {
-        assert_eq!(
-            prep_target_duration(true, 30),
-            Some(Duration::from_secs(30))
-        );
-        assert_eq!(
-            prep_target_duration(true, PREP_SECS_MIN),
-            Some(Duration::from_secs(u64::from(PREP_SECS_MIN)))
-        );
-        assert_eq!(
-            prep_target_duration(true, PREP_SECS_MAX),
-            Some(Duration::from_secs(u64::from(PREP_SECS_MAX)))
-        );
-    }
-
-    #[test]
-    fn prep_target_duration_is_none_when_inactive() {
-        // Switch off → no prep, regardless of seconds value.
-        assert_eq!(prep_target_duration(false, 30), None);
-        assert_eq!(prep_target_duration(false, 0), None);
-    }
-
-    #[test]
-    fn prep_target_duration_is_none_when_zero_seconds() {
-        // A 0-second prep is just "no prep" — don't bounce through
-        // the Preparing state for an instant.
-        assert_eq!(prep_target_duration(true, 0), None);
+    fn the_prep_plan_needs_prep_and_the_starting_bell() {
+        use crate::settings_keys::{PREPARATION_TIME_ACTIVE_KEY, PREPARATION_TIME_SECS_KEY, STARTING_BELL_ACTIVE_KEY};
+        let db = crate::db::Database::open_in_memory().unwrap();
+        db.set_setting(PREPARATION_TIME_SECS_KEY, "30").unwrap();
+        assert_eq!(prep_plan_from_db(&db).unwrap(), None, "both off until set");
+        db.set_setting(PREPARATION_TIME_ACTIVE_KEY, "true").unwrap();
+        assert_eq!(prep_plan_from_db(&db).unwrap(), None, "no starting bell, nothing to wait for");
+        db.set_setting(STARTING_BELL_ACTIVE_KEY, "true").unwrap();
+        assert_eq!(prep_plan_from_db(&db).unwrap(), Some(Duration::from_secs(30)));
+        db.set_setting(PREPARATION_TIME_ACTIVE_KEY, "false").unwrap();
+        assert_eq!(prep_plan_from_db(&db).unwrap(), None);
     }
 
     #[test]

@@ -93,7 +93,7 @@ pub fn shown(session: &Session, now: Duration, guided_name: Option<&str>) -> Opt
         line: line_text(status),
         bar: status.bar,
         standing: status.standing,
-        anchor: status.bar.map(|b| if status.standing { b.elapsed } else { now.saturating_sub(b.elapsed) }),
+        anchor: status.anchor(now),
         toggle: session.toggle_action(),
     })
 }

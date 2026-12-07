@@ -68,7 +68,7 @@ pub fn wav(samples: &[i16], rate: u32) -> Vec<u8> {
 /// Whether a sound output with these properties is Bluetooth:
 /// PipeWire and PulseAudio name the API "bluez5" / "bluez" and the node
 /// "bluez_output." / "bluez_sink.".
-pub fn is_bluetooth_sink(api: Option<&str>, node: Option<&str>) -> bool {
+fn is_bluetooth_sink(api: Option<&str>, node: Option<&str>) -> bool {
     api.is_some_and(|a| a.starts_with("bluez")) || node.is_some_and(|n| n.starts_with("bluez_"))
 }
 

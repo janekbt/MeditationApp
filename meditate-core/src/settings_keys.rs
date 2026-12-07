@@ -273,7 +273,8 @@ pub fn bluetooth_wake_lead_in_from_db(db: &Database) -> crate::db::Result<bool> 
 }
 
 pub fn bluetooth_wake_lead_in_ms_from_db(db: &Database) -> crate::db::Result<u32> {
-    Ok(lead_in_ms(f64::from(read_u32(db, BLUETOOTH_WAKE_LEAD_IN_MS_KEY, 100)?) / 1000.0))
+    // Every writer stores whole 10 ms; the clamp guards what sync brings.
+    Ok(read_u32(db, BLUETOOTH_WAKE_LEAD_IN_MS_KEY, crate::lead_in::MIN_MS)?.clamp(crate::lead_in::MIN_MS, crate::lead_in::MAX_MS))
 }
 
 /// The lead-in a bell plays: its length in ms while it is on, else none.
@@ -303,9 +304,11 @@ pub fn void_controls_from_db(db: &Database) -> crate::db::Result<bool> {
 /// The stored length for `secs` as typed or stepped: clamped to 0.10 to
 /// 5.00 s and rounded half up to 10 ms.
 pub fn lead_in_ms(secs: f64) -> u32 {
-    // A NaN from a bad field would pass `clamp` and cast to 0.
-    let ms = if secs.is_nan() { 100 } else { (secs * 1000.0).round().clamp(f64::from(crate::lead_in::MIN_MS), f64::from(crate::lead_in::MAX_MS)) as u32 };
-    (ms + 5) / 10 * 10
+    use crate::lead_in::{MAX_MS, MIN_MS};
+    // A NaN from a bad field would pass `clamp` and cast to 0; the 1e-9
+    // keeps a typed 1.005 (1.00499… as a float) rounding up.
+    if secs.is_nan() { return MIN_MS }
+    ((secs * 100.0 + 1e-9).round() * 10.0).clamp(f64::from(MIN_MS), f64::from(MAX_MS)) as u32
 }
 
 /// The mode open last, per device (`sync_state`, never synced): the app
@@ -369,6 +372,14 @@ mod tests {
         assert!(!void_controls_from_db(&db).unwrap());
         db.set_setting("void_controls", "true").unwrap();
         assert!(void_controls_from_db(&db).unwrap());
+    }
+
+    /// #309: 0.1049 went to 105 ms, then up to 110.
+    #[test]
+    fn a_typed_lead_in_length_is_rounded_once() {
+        assert_eq!(lead_in_ms(0.1049), 100);
+        assert_eq!(lead_in_ms(0.105), 110);
+        assert_eq!(lead_in_ms(1.005), 1010, "1.00499… as a float");
     }
 
     #[test]

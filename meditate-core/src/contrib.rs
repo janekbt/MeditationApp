@@ -37,8 +37,8 @@ pub struct ContribCell {
     /// and for past days with no sessions.
     pub mins: i64,
     /// Heatmap level `0..=4` from `format::minutes_to_level`. Zero
-    /// for future days; non-zero past days bucket by daily share of
-    /// the weekly goal.
+    /// for future days; non-zero past days bucket by their share of
+    /// the daily goal.
     pub level: u8,
 }
 
@@ -60,7 +60,7 @@ impl ContribCell {
 /// - `today` anchors the rightmost column; the grid spans
 ///   `[today − 12 weeks aligned to week start, today]`.
 /// - `locale_first_dow` is the locale's first weekday (1=Mon..7=Sun)
-///   — typically `date_math::locale_week_start_dow()`. Determines
+///   (each app asks its platform). Determines
 ///   which weekday sits on row 0.
 /// - `totals` is a date → seconds map. Days missing from the map
 ///   contribute zero.
