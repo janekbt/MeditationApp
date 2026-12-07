@@ -17,8 +17,8 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 |:---:|---|---|---|
 | [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #557, #558 (done: #497 in vibration-one-rulebook) | what the user typed or saved goes missing |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
-| [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365, #556 | the user thinks it worked |
-| [x] | FF. Failures nobody sees: Android | #409, #551, #552 (done in android-tick-loop) | the user thinks it worked |
+| [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365, #556, #559 | the user thinks it worked |
+| [ ] | FF. Failures nobody sees: Android | #560 (done: #409, #551, #552 in android-tick-loop) | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
@@ -121,9 +121,14 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 - Fix: a button that opens the diagnostics (or the About dialog) on that page.
 
 ### #365 A failed read shows an empty bell, preset or sound list
-- Where: `bells.rs:135-137`, `presets.rs:202`, `sounds.rs:173` turn an error into an empty list.
-- Scenario: a locked database shows "No interval bells configured" or an empty chooser; the user may recreate what exists. Same class as #291 and #308. (Its "Missing" half, a failed sound-library read naming working sounds "Missing", was fixed in one-bell-address, 2026-11-13.)
+- Where: `presets.rs:202`, `sounds.rs:173` turn an error into an empty list. (The Manage Bells list keeps its rows and says so since core-settings-readers, 2026-12-07.)
+- Scenario: a locked database shows an empty chooser; the user may recreate what exists. Same class as #291. (Its "Missing" half, a failed sound-library read naming working sounds "Missing", was fixed in one-bell-address, 2026-11-13.)
 - Fix: show the error on the page.
+
+### #559 A session saved while its label can't be read loses its label, silently
+- Where: GTK `timer/imp.rs` `setup_selected_label_id` and Android `ui.rs` `session_label_id` / `session_in_progress_snapshot` turn a failed `labels::session_label` read into "no label" (`.ok().flatten()`). Found in core-settings-readers' review (2026-12-07); kept as it was there.
+- Scenario: the label switch is on with "Morning"; at Save the settings read fails: the session lands in the Log without its label and nothing says so; Stats per label are off.
+- Fix: read the label at Start (it is decided once) with the session's settings, or say it at Save. Both apps.
 
 ### #545 A failed Log read says nothing
 - Where: GTK `log/imp.rs` `read_sessions` and Android `ui.rs` `load_log_page` log a failed read and show an empty page with Load more hidden, but no message ("No sessions yet"). Found in log-writes' review (2026-11-29). The label read behind the Log filter (`reload_labels`, `refresh_filter_label_items`) keeps the last labels and the filter, and only logs too (log-filter, 2026-11-29).
@@ -135,14 +140,6 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 Each is fixed in the REFACTORING package that rewrites its code, not before (2026-11-11). Under each package, the refactor item that covers it.
 
 ### P15. Core speed and smaller ones
-
-With #502:
-
-#### #308 A failed read shows defaults as if they were stored
-- The Stats page says "Stats can't be read" since stats-reads (2026-11-29). The same class at other reads, from K3 (2026-11-10, maintainer: with #308):
-  - Session start (#291's other half): `bells.rs` `session_bells_from_db` reads the interval bells with `unwrap_or_default`, so a failed read starts a session with no interval bells, silently; `SessionSettings::from_db` reads every other setting the same way.
-  - Setup's loaded values: a failed read at a page load puts defaults into the shell's state, and the next write starts from them. (Box Breath: a step, a length and "Save current setup" start from the stored pattern in both apps since one-breath-rule, 2026-11-27; the tiles still show 4-4-4-4 after a failed load.) Both apps: a failed read of the Timer length leaves 10 minutes in the length cell, which "Save current setup" and a preset tap's Undo snapshot then store.
-  - The active-preset check: `preset_config::active_presets` logs an unreadable setup (`preset.active`) and shows no preset active, with no message.
 
 With #504:
 
@@ -158,11 +155,14 @@ With #501 (done in core-one-write-path, 2026-12-06, except this):
 - Scenario: the user taps the preset that is already applied while a sync holds the lock: the tap waits out busy_timeout and can say "Save failed".
 - Fix: a "would anything change" look for the whole apply (its settings, slots, phases and bell switches), or an optimistic write that takes the lock only at its first real write.
 
-With #299: the daily goal is never capped at 1440 on write or read (`goal.rs:38-48`; `DAILY_GOAL_MAX` is unused there). From the sweep, not checked to the end.
-
 ## FF. Failures nobody sees: Android
 
-The Android half of EE. Done 2026-12-06 (change android-tick-loop, with P13 part 3).
+The Android half of EE. #409, #551, #552 done 2026-12-06 (change android-tick-loop, with P13 part 3).
+
+### #560 Android's label chooser empties or loses its tick on a failed read, silently
+- Where: `ui.rs` `list_labels_with_selection` (`unwrap_or_default`) builds the chooser's list, and `setup_label_tick` (the open chooser's tick after a refresh) turn a failed read into an empty list or no tick. Found in core-settings-readers' review (2026-12-07); as before that change.
+- Scenario: the Labels chooser is open for Setup and a sync's refresh or the list read fails: the list empties or the tick goes, and nothing says so.
+- Fix: read the list and the tick in one read that says it and keeps the rows (as Setup's reads do since core-settings-readers).
 
 ## GG. Android Edit Session
 

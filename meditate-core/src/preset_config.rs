@@ -60,10 +60,16 @@ pub enum PresetTiming {
 }
 
 impl PresetTiming {
+    pub fn stopwatch(&self) -> bool {
+        match *self {
+            Self::Timer { stopwatch, .. } | Self::BoxBreath { stopwatch, .. } => stopwatch,
+        }
+    }
+
     /// Box Breath's timing as stored, for a preset; a failed read is
     /// passed on, never the 4-4-4-4 default.
     pub fn box_breath_from_db(db: &Database, stopwatch: bool) -> crate::db::Result<Self> {
-        let (p, duration_secs) = crate::settings_keys::try_breathing_from_db(db)?;
+        let (p, duration_secs) = crate::settings_keys::breathing_from_db(db)?;
         Ok(Self::BoxBreath {
             stopwatch,
             inhale_secs: p.in_secs,
@@ -342,7 +348,6 @@ use crate::db::{
     Phase, Database, IntervalBell, IntervalBellKind, SessionMode,
 };
 use crate::bell_volume::BellSlot;
-use crate::format::PREP_SECS_DEFAULT;
 use crate::settings_keys::{
     keep_screen_awake_key_for_mode, label_active_key_for_mode, label_uuid_key_for_mode,
     signal_mode_key_for_mode, stopwatch_key_for_mode,
@@ -393,6 +398,51 @@ pub fn setup_visibility(mode: SessionMode) -> ModeSetupVisibility {
     }
 }
 
+/// What the Setup page shows for a mode, from one read, so both apps
+/// load the same values. Display only: every write reads the store.
+#[derive(Debug, Clone)]
+pub struct SetupValues {
+    pub timer_secs: u32,
+    pub breath_pattern: crate::breath::BreathPattern,
+    pub breath_secs: u32,
+    pub stopwatch: bool,
+    pub keep_awake: bool,
+    pub auto_finish: bool,
+    pub signal_override: crate::db::SignalMode,
+    pub label_active: bool,
+    pub label: Option<crate::db::Label>,
+    pub starting_bell_on: bool,
+    pub prep_on: bool,
+    pub prep_secs: u32,
+    pub interval_bells_on: bool,
+    pub cues_on: bool,
+    pub phases: Vec<crate::db::BoxBreathPhase>,
+}
+
+impl SetupValues {
+    pub fn from_db(db: &Database, mode: SessionMode) -> crate::db::Result<Self> {
+        use crate::settings_keys::{self as keys, read_bool};
+        let (breath_pattern, breath_secs) = keys::breathing_from_db(db)?;
+        Ok(Self {
+            timer_secs: keys::timer_session_secs_from_db(db)?,
+            breath_pattern,
+            breath_secs,
+            stopwatch: keys::stopwatch_from_db(db, mode)?,
+            keep_awake: keys::keep_screen_awake_from_db(db, mode)?,
+            auto_finish: keys::auto_finish_from_db(db, mode)?,
+            signal_override: crate::bells::signal_mode_override_from_db(db, mode)?,
+            label_active: crate::labels::label_active_from_db(db, mode)?,
+            label: crate::labels::resolve_label_for_mode(db, mode)?,
+            starting_bell_on: read_bool(db, keys::STARTING_BELL_ACTIVE_KEY, false)?,
+            prep_on: read_bool(db, keys::PREPARATION_TIME_ACTIVE_KEY, false)?,
+            prep_secs: crate::format::prep_secs_from_db(db)?,
+            interval_bells_on: read_bool(db, keys::INTERVAL_BELLS_ACTIVE_KEY, false)?,
+            cues_on: read_bool(db, keys::BOXBREATH_CUES_ACTIVE_KEY, false)?,
+            phases: db.list_box_breath_phases()?,
+        })
+    }
+}
+
 /// One piece of the main screen's Session row subtitle (GitHub #20).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionSummaryPart {
@@ -401,20 +451,20 @@ pub enum SessionSummaryPart {
     AutoFinish,
 }
 
-pub fn session_summary(db: &Database, mode: SessionMode) -> Vec<SessionSummaryPart> {
+pub fn session_summary(db: &Database, mode: SessionMode) -> crate::db::Result<Vec<SessionSummaryPart>> {
     let mut parts = Vec::new();
-    let stopwatch = setup_visibility(mode).duration && crate::bells::display_mode_from_db(db, mode).is_stopwatch();
+    let stopwatch = setup_visibility(mode).duration && crate::settings_keys::stopwatch_from_db(db, mode)?;
     if stopwatch {
         parts.push(SessionSummaryPart::Stopwatch);
     }
-    if let Some(label) = crate::labels::session_label(db, mode) {
+    if let Some(label) = crate::labels::session_label(db, mode)? {
         parts.push(SessionSummaryPart::Label(label.name));
     }
     // A stopwatch has no end to finish at; both apps grey the switch then.
-    if !stopwatch && crate::settings_keys::auto_finish_from_db(db, mode) {
+    if !stopwatch && crate::settings_keys::auto_finish_from_db(db, mode)? {
         parts.push(SessionSummaryPart::AutoFinish);
     }
-    parts
+    Ok(parts)
 }
 
 /// One piece of the main screen's Bells row subtitle; none at all
@@ -430,32 +480,32 @@ pub enum BellsSummaryPart {
 /// What will ring, not what is switched on: Stopwatch drops the end
 /// bell and bells timed from the end, the mode's signal setting drops
 /// what it mutes, and the Timer's length drops bells past its end.
-pub fn bells_summary(db: &Database, mode: SessionMode) -> Vec<BellsSummaryPart> {
+pub fn bells_summary(db: &Database, mode: SessionMode) -> crate::db::Result<Vec<BellsSummaryPart>> {
     use crate::bells::{box_breath_cues_from_db, display_mode_from_db, effective_signal_mode, end_bell_cue_from_db, interval_bells_count, interval_bells_on, signal_mode_override_from_db, starting_bell_cue_from_db, BellCue};
-    let display = display_mode_from_db(db, mode);
+    let display = display_mode_from_db(db, mode)?;
     // The mode's signal setting can mute a cue.
-    let override_ = signal_mode_override_from_db(db, mode);
+    let override_ = signal_mode_override_from_db(db, mode)?;
     let rings = |cue: Option<&BellCue>| cue.is_some_and(|c| effective_signal_mode(c.signal_mode, override_).is_some());
     let mut parts = Vec::new();
-    if rings(starting_bell_cue_from_db(db, mode).as_ref()) {
+    if rings(starting_bell_cue_from_db(db, mode)?.as_ref()) {
         parts.push(BellsSummaryPart::StartingBell);
     }
-    if interval_bells_on(db, mode) {
-        let n = interval_bells_count(db);
+    if interval_bells_on(db, mode)? {
+        let n = interval_bells_count(db)?;
         if n > 0 {
             parts.push(BellsSummaryPart::IntervalBells(n));
         }
     }
-    if rings(end_bell_cue_from_db(db, display, mode).as_ref()) {
+    if rings(end_bell_cue_from_db(db, display, mode)?.as_ref()) {
         parts.push(BellsSummaryPart::EndBell);
     }
     if setup_visibility(mode).boxbreath_phase {
-        let cues = box_breath_cues_from_db(db);
+        let cues = box_breath_cues_from_db(db)?;
         if Phase::all().iter().any(|&p| rings(cues.cue_for(p))) {
             parts.push(BellsSummaryPart::PhaseCues);
         }
     }
-    parts
+    Ok(parts)
 }
 
 /// The starred presets of `mode` whose settings are exactly Setup's
@@ -463,22 +513,9 @@ pub fn bells_summary(db: &Database, mode: SessionMode) -> Vec<BellsSummaryPart> 
 /// for the mode counts (a Timer preset's saved Box Breath cues don't).
 /// Derived, never stored, so it follows every change, local or synced.
 /// `starred` is the caller's list of the mode's starred presets.
-pub fn active_presets(db: &Database, mode: SessionMode, starred: &[crate::db::Preset]) -> std::collections::HashSet<String> {
-    use crate::settings_keys::{stopwatch_from_db, timer_session_secs_from_db};
-    let stopwatch = stopwatch_from_db(db, mode);
-    let timing = if mode == SessionMode::BoxBreath {
-        PresetTiming::box_breath_from_db(db, stopwatch)
-    } else {
-        Ok(PresetTiming::Timer { stopwatch, duration_secs: timer_session_secs_from_db(db) })
-    };
-    // Unreadable: no preset shows as active; a message for it is #308.
-    let current = match timing.and_then(|timing| snapshot(db, mode, timing)) {
-        Ok(c) => c,
-        Err(e) => {
-            crate::diag::log("preset.active", &format!("setup unreadable: {e:?}"));
-            return std::collections::HashSet::new();
-        }
-    };
+pub fn active_presets(db: &Database, mode: SessionMode, starred: &[crate::db::Preset]) -> crate::db::Result<std::collections::HashSet<String>> {
+    let current = current_setup(db, mode)?;
+    let stopwatch = current.timing.stopwatch();
     let shown = |mut c: PresetConfig| {
         let vis = setup_visibility(mode);
         if stopwatch {
@@ -512,11 +549,23 @@ pub fn active_presets(db: &Database, mode: SessionMode, starred: &[crate::db::Pr
         c
     };
     let current_shown = shown(current.clone());
-    starred
+    Ok(starred
         .iter()
         .filter(|p| PresetConfig::from_json(&p.config_json).is_ok_and(|c| shown(c) == current_shown))
         .map(|p| p.uuid.to_string())
-        .collect()
+        .collect())
+}
+
+/// Setup as stored for `mode`, timing included: what "Save current
+/// setup", a preset tap's Undo and the active check compare.
+pub fn current_setup(db: &Database, mode: SessionMode) -> crate::db::Result<PresetConfig> {
+    let stopwatch = crate::settings_keys::stopwatch_from_db(db, mode)?;
+    let timing = if mode == SessionMode::BoxBreath {
+        PresetTiming::box_breath_from_db(db, stopwatch)?
+    } else {
+        PresetTiming::Timer { stopwatch, duration_secs: crate::settings_keys::timer_session_secs_from_db(db)? }
+    };
+    snapshot(db, mode, timing)
 }
 
 /// Snapshot the current setup state into a `PresetConfig`. The shell
@@ -526,13 +575,11 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
     // Every read passes its error on: a preset saved from a setup
     // that couldn't be read would carry defaults in its place. A value
     // that reads but doesn't parse keeps the default, as everywhere.
-    let read_str = |k: &str, default: &str| db.get_setting(k, default);
-    let read_bool = |k: &str, default: bool| crate::settings_keys::try_read_bool(db, k, default);
-    let read_u32 = |k: &str, default: u32| crate::settings_keys::try_read_u32(db, k, default);
+    use crate::settings_keys::read_bool;
 
     let label = PresetLabel {
-        enabled: read_bool(label_active_key_for_mode(mode), false)?,
-        uuid: Some(read_str(label_uuid_key_for_mode(mode), "")?)
+        enabled: read_bool(db, label_active_key_for_mode(mode), false)?,
+        uuid: Some(db.get_setting(label_uuid_key_for_mode(mode), "")?)
             .filter(|s| !s.is_empty())
             .map(crate::db::LabelUuid::new),
     };
@@ -541,8 +588,8 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
     let starting_bell = PresetStartingBell {
         enabled: starting.on,
         sound_uuid: starting.cue.sound_uuid,
-        prep_time_enabled: read_bool("preparation_time_active", false)?,
-        prep_time_secs: read_u32("preparation_time_secs", PREP_SECS_DEFAULT)?,
+        prep_time_enabled: read_bool(db, crate::settings_keys::PREPARATION_TIME_ACTIVE_KEY, false)?,
+        prep_time_secs: crate::format::prep_secs_from_db(db)?,
         signal_mode: starting.cue.signal_mode,
         vibration_pattern_uuid: starting.cue.vibration_pattern_uuid,
         volume: starting.cue.volume,
@@ -557,7 +604,7 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
         volume: end.cue.volume,
     };
 
-    let intervals_enabled = read_bool(crate::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, false)?;
+    let intervals_enabled = read_bool(db, crate::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, false)?;
     let bells: Vec<PresetIntervalBell> = db
         .list_interval_bells()?
         .into_iter()
@@ -581,13 +628,13 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
     })
     .collect();
     let box_breath_cues = PresetBoxBreathCues {
-        master_enabled: read_bool(crate::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, false)?,
+        master_enabled: read_bool(db, crate::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, false)?,
         phases,
     };
 
-    let cues_signal_mode = crate::settings_keys::try_read_signal_mode(db, signal_mode_key_for_mode(mode), crate::bells::SignalMode::Both)?;
-    let keep_screen_awake = read_bool(keep_screen_awake_key_for_mode(mode), false)?;
-    let auto_finish = read_bool(crate::settings_keys::auto_finish_key_for_mode(mode), false)?;
+    let cues_signal_mode = crate::settings_keys::read_signal_mode(db, signal_mode_key_for_mode(mode), crate::bells::SignalMode::Both)?;
+    let keep_screen_awake = read_bool(db, keep_screen_awake_key_for_mode(mode), false)?;
+    let auto_finish = read_bool(db, crate::settings_keys::auto_finish_key_for_mode(mode), false)?;
 
     Ok(PresetConfig {
         label,
@@ -663,8 +710,8 @@ fn apply_writes(db: &Database, cfg: &PresetConfig, mode: SessionMode) -> crate::
     if is_timer {
         let b = &cfg.starting_bell;
         apply_slot(db, BellSlot::Starting, b.enabled, &b.sound_uuid, &b.vibration_pattern_uuid, b.signal_mode, b.volume)?;
-        set("preparation_time_active", bool_str(b.prep_time_enabled))?;
-        set("preparation_time_secs", &b.prep_time_secs.to_string())?;
+        set(crate::settings_keys::PREPARATION_TIME_ACTIVE_KEY, bool_str(b.prep_time_enabled))?;
+        set(crate::settings_keys::PREPARATION_TIME_SECS_KEY, &b.prep_time_secs.to_string())?;
         set(crate::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, bool_str(cfg.interval_bells.enabled))?;
     }
     let e = &cfg.end_bell;
@@ -1555,7 +1602,7 @@ mod tests {
     }
 
     fn active(db: &Database, mode: SessionMode) -> std::collections::HashSet<String> {
-        active_presets(db, mode, &crate::db::list_starred_presets_for_mode_from_db(db, mode).unwrap())
+        active_presets(db, mode, &crate::db::list_starred_presets_for_mode_from_db(db, mode).unwrap()).unwrap()
     }
 
     /// The names of the presets that show their check, sorted.
@@ -1768,10 +1815,10 @@ mod tests {
         apply(&db, &timer, SessionMode::Timer).unwrap();
         apply(&db, &box_breath, SessionMode::BoxBreath).unwrap();
 
-        let starting = crate::bells::starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap();
+        let starting = crate::bells::starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().unwrap();
         assert_eq!(starting.volume, pct(15.0));
         let end = |mode| {
-            crate::bells::end_bell_cue_from_db(&db, crate::bells::DisplayMode::Countdown, mode)
+            crate::bells::end_bell_cue_from_db(&db, crate::bells::DisplayMode::Countdown, mode).unwrap()
                 .unwrap()
                 .volume
         };
@@ -1975,12 +2022,12 @@ mod tests {
         db.set_setting(crate::settings_keys::auto_finish_key_for_mode(SessionMode::Timer), "true").unwrap();
         // Stopwatch has no end to finish at, so Auto-Finish says nothing.
         assert_eq!(
-            session_summary(&db, SessionMode::Timer),
+            session_summary(&db, SessionMode::Timer).unwrap(),
             vec![SessionSummaryPart::Stopwatch, SessionSummaryPart::Label("Walking".into())],
         );
         db.set_setting("timer_stopwatch_active", "false").unwrap();
         assert_eq!(
-            session_summary(&db, SessionMode::Timer),
+            session_summary(&db, SessionMode::Timer).unwrap(),
             vec![SessionSummaryPart::Label("Walking".into()), SessionSummaryPart::AutoFinish],
         );
     }
@@ -1988,10 +2035,10 @@ mod tests {
     #[test]
     fn session_summary_is_empty_when_plain() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(session_summary(&db, SessionMode::Timer), vec![]);
+        assert_eq!(session_summary(&db, SessionMode::Timer).unwrap(), vec![]);
         // A label chosen but switched off says nothing.
         db.set_setting("label_active_breathing", "false").unwrap();
-        assert_eq!(session_summary(&db, SessionMode::BoxBreath), vec![]);
+        assert_eq!(session_summary(&db, SessionMode::BoxBreath).unwrap(), vec![]);
     }
 
     #[test]
@@ -2007,9 +2054,9 @@ mod tests {
         db.set_setting("boxbreath_cues_active", "true").unwrap();
         set_phases(&db, true);
         use BellsSummaryPart::*;
-        assert_eq!(bells_summary(&db, SessionMode::Timer), vec![StartingBell, IntervalBells(2), EndBell]);
-        assert_eq!(bells_summary(&db, SessionMode::BoxBreath), vec![EndBell, PhaseCues]);
-        assert_eq!(bells_summary(&db, SessionMode::Guided), vec![EndBell]);
+        assert_eq!(bells_summary(&db, SessionMode::Timer).unwrap(), vec![StartingBell, IntervalBells(2), EndBell]);
+        assert_eq!(bells_summary(&db, SessionMode::BoxBreath).unwrap(), vec![EndBell, PhaseCues]);
+        assert_eq!(bells_summary(&db, SessionMode::Guided).unwrap(), vec![EndBell]);
     }
 
     #[test]
@@ -2019,14 +2066,14 @@ mod tests {
         db.set_setting("starting_bell_signal_mode", "sound").unwrap();
         db.set_setting(crate::settings_keys::end_bell_signal_mode_key_for_mode(SessionMode::Timer), "sound").unwrap();
         db.set_setting(crate::settings_keys::signal_mode_key_for_mode(SessionMode::Timer), "vibration").unwrap();
-        assert_eq!(bells_summary(&db, SessionMode::Timer), vec![]);
+        assert_eq!(bells_summary(&db, SessionMode::Timer).unwrap(), vec![]);
         // Box Breath: sound-only phase cues under a vibration-only setting.
         db.set_setting("boxbreath_cues_active", "true").unwrap();
         for phase in Phase::all() {
             db.set_box_breath_phase(*phase, true, SignalMode::Sound, BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID, Default::default()).unwrap();
         }
         db.set_setting(crate::settings_keys::signal_mode_key_for_mode(SessionMode::BoxBreath), "vibration").unwrap();
-        assert!(!bells_summary(&db, SessionMode::BoxBreath).contains(&BellsSummaryPart::PhaseCues));
+        assert!(!bells_summary(&db, SessionMode::BoxBreath).unwrap().contains(&BellsSummaryPart::PhaseCues));
     }
 
     #[test]
@@ -2038,7 +2085,7 @@ mod tests {
         insert_bell(&db, IntervalBellKind::Interval);
         insert_bell(&db, IntervalBellKind::FixedFromEnd);
         use BellsSummaryPart::*;
-        assert_eq!(bells_summary(&db, SessionMode::Timer), vec![StartingBell, IntervalBells(1)]);
+        assert_eq!(bells_summary(&db, SessionMode::Timer).unwrap(), vec![StartingBell, IntervalBells(1)]);
     }
 
     #[test]
@@ -2052,7 +2099,7 @@ mod tests {
         db.set_setting("boxbreath_cues_active", "true").unwrap();
         set_phases(&db, false);
         for mode in [SessionMode::Timer, SessionMode::BoxBreath, SessionMode::Guided] {
-            assert_eq!(bells_summary(&db, mode), vec![], "{mode:?}");
+            assert_eq!(bells_summary(&db, mode).unwrap(), vec![], "{mode:?}");
         }
     }
     #[test]
@@ -2084,7 +2131,7 @@ mod tests {
             ..PresetConfig::default()
         };
         apply(&db, &timer, SessionMode::Timer).unwrap();
-        assert_eq!(crate::settings_keys::timer_session_secs_from_db(&db), 1500);
+        assert_eq!(crate::settings_keys::timer_session_secs_from_db(&db).unwrap(), 1500);
 
         let breath = PresetConfig {
             timing: PresetTiming::BoxBreath {
@@ -2125,7 +2172,7 @@ mod tests {
         };
         db.insert_preset("No label", SessionMode::Timer, &cfg.to_json()).unwrap();
         apply(&db, &cfg, SessionMode::Timer).unwrap();
-        assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer), None, "the mode default");
+        assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap(), None, "the mode default");
         assert_eq!(active(&db, SessionMode::Timer).len(), 1, "the preset shows as active");
     }
 
@@ -2147,7 +2194,7 @@ mod tests {
         crate::labels::persist_uuid_for_mode(&db, SessionMode::Timer, "walking-uuid").unwrap();
         let stored = crate::db::list_presets_from_db(&db).unwrap().remove(0);
         apply(&db, &PresetConfig::from_json(&stored.config_json).unwrap(), SessionMode::Timer).unwrap();
-        assert_eq!(crate::labels::resolve_label_for_mode(&db, SessionMode::Timer).map(|l| l.name).as_deref(), Some("Sitting"));
+        assert_eq!(crate::labels::resolve_label_for_mode(&db, SessionMode::Timer).unwrap().map(|l| l.name).as_deref(), Some("Sitting"));
         assert_eq!(active(&db, SessionMode::Timer).len(), 1, "the preset shows as active");
     }
 
@@ -2165,7 +2212,7 @@ mod tests {
             ..timer_config()
         };
         apply(&db, &cfg, SessionMode::Timer).unwrap();
-        assert_eq!(crate::labels::resolve_label_for_mode(&db, SessionMode::Timer).map(|l| l.name).as_deref(), Some("Sitting"));
+        assert_eq!(crate::labels::resolve_label_for_mode(&db, SessionMode::Timer).unwrap().map(|l| l.name).as_deref(), Some("Sitting"));
     }
 
     #[test]
@@ -2194,7 +2241,7 @@ mod tests {
         };
         apply(&db, &cfg, SessionMode::Timer).unwrap();
         assert_eq!(db.get_setting(label_active_key_for_mode(SessionMode::Timer), "").unwrap(), "false");
-        assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).as_deref(), Some("walking-uuid"));
+        assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap().as_deref(), Some("walking-uuid"));
     }
     #[test]
     fn a_box_breath_preset_takes_the_stored_pattern() {
@@ -2208,6 +2255,45 @@ mod tests {
         );
         crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
         assert!(PresetTiming::box_breath_from_db(&db, true).is_err(), "no preset with the defaults");
+    }
+
+    #[test]
+    fn the_current_setup_is_read_from_the_database() {
+        let db = Database::open_in_memory().unwrap();
+        crate::settings_keys::set_timer_session_secs(&db, 1500).unwrap();
+        db.set_setting(crate::settings_keys::stopwatch_key_for_mode(SessionMode::Timer), "true").unwrap();
+        assert_eq!(
+            current_setup(&db, SessionMode::Timer).unwrap().timing,
+            PresetTiming::Timer { stopwatch: true, duration_secs: 1500 }
+        );
+        crate::settings_keys::set_breathing(&db, crate::breath::BreathPattern::clamp_from_raw(5, 7, 8, 0), 900).unwrap();
+        assert_eq!(
+            current_setup(&db, SessionMode::BoxBreath).unwrap().timing,
+            PresetTiming::BoxBreath { stopwatch: false, inhale_secs: 5, hold_full_secs: 7, exhale_secs: 8, hold_empty_secs: 0, duration_secs: 900 }
+        );
+        crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
+        assert!(current_setup(&db, SessionMode::Timer).is_err(), "never 10 minutes in its place");
+    }
+
+    #[test]
+    fn setup_shows_the_stored_values_or_nothing() {
+        let db = Database::open_in_memory().unwrap();
+        db.seed_all_non_audio().unwrap();
+        crate::settings_keys::set_timer_session_secs(&db, 1500).unwrap();
+        db.set_setting(crate::settings_keys::stopwatch_key_for_mode(SessionMode::BoxBreath), "true").unwrap();
+        let v = SetupValues::from_db(&db, SessionMode::BoxBreath).unwrap();
+        assert_eq!((v.timer_secs, v.stopwatch, v.phases.len()), (1500, true, 4));
+        assert!(!SetupValues::from_db(&db, SessionMode::Timer).unwrap().stopwatch, "the mode's own switch");
+        crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
+        assert!(SetupValues::from_db(&db, SessionMode::Timer).is_err(), "never defaults in its place");
+    }
+
+    #[test]
+    fn an_unreadable_setup_is_an_error_for_the_active_check() {
+        let db = Database::open_in_memory().unwrap();
+        db.seed_all_non_audio().unwrap();
+        crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
+        assert!(active_presets(&db, SessionMode::Timer, &[]).is_err());
     }
 
     #[test]

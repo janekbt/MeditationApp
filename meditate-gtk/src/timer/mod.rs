@@ -4,6 +4,7 @@ mod imp;
 pub use imp::RunningControls;
 pub(crate) use bell_rows::BellRows;
 pub(crate) use imp::show_no_vibration_note;
+pub(crate) use imp::setup_read;
 
 use gtk::glib;
 use gtk::glib::prelude::*;
@@ -130,27 +131,13 @@ impl TimerView {
     // Thin wrappers used by window/imp.rs to build the square-frame
     // running page. All read from imp state; no side effects.
 
-    pub fn is_breathing_mode(&self) -> bool {
-        self.imp().current_mode() == crate::db::SessionMode::BoxBreath
-    }
-
-    pub fn breathing_pattern(&self) -> meditate_core::breath::BreathPattern {
-        self.imp().breathing_pattern.get()
-    }
-
-    pub fn breathing_target_secs(&self) -> u64 {
-        self.imp().breathing_target_secs()
+    /// The running session's shape, as it started (never the page's copy).
+    pub fn session_shape(&self) -> Option<meditate_core::session::SessionShape> {
+        self.imp().core_session.borrow().as_ref().map(|s| s.shape().clone())
     }
 
     pub fn breath_elapsed(&self) -> std::time::Duration {
         self.imp().session_elapsed()
-    }
-
-    /// Active mode's stopwatch flag (refreshed on visit, on mode
-    /// switch, and on toggle). Used by the running pages to render
-    /// the counter as elapsed-only instead of elapsed/target when on.
-    pub fn stopwatch_active(&self) -> bool {
-        self.imp().stopwatch_mode_row.is_active()
     }
 
 }
@@ -183,7 +170,7 @@ mod tests {
             assert!(!code.contains(literal), "found `{literal}`");
         }
         // One build for every mode, in core (R3).
-        assert_eq!(code.matches("CoreSessionSettings::from_db(").count(), 1);
+        assert_eq!(code.matches("CoreSessionSettings::start_from_db(").count(), 1);
     }
 
     /// Start greys by core's rule after every input that changes it
@@ -193,9 +180,9 @@ mod tests {
     fn an_empty_guided_file_says_playback_failed() {
         let imp = read("src/timer/imp.rs");
         let start = body_of(&imp, "    fn on_start(&self) {");
-        let no_shape = start.split("CoreSessionShape::new(").nth(1).unwrap().split("};").next().unwrap();
+        let no_shape = start.split("Some(Ok(None)) => {").nth(1).unwrap().split("return;").next().unwrap();
         // A chosen file of 0 s only; no file says nothing (as on the phone).
-        assert!(no_shape.contains("if pick.is_some() {\n                crate::db::show_in_view(gettext(\"Couldn't start playback\"));"), "{no_shape}");
+        assert!(no_shape.contains("if pick.is_some() {\n                    crate::db::show_in_view(gettext(\"Couldn't start playback\"));"), "{no_shape}");
         let gate = body_of(&imp, "    fn refresh_start_sensitive(&self, mode: SessionMode) {");
         assert!(gate.contains("CoreSessionShape::can_start("), "{gate}");
         // Stopwatch flips the hero; every length change sets the Duration row.
@@ -511,7 +498,7 @@ mod tests {
         assert!(edit.contains("settings_keys::edit_breathing(") && edit.contains("setting_saved("), "a failed read says Save failed");
         assert!(!imp.contains("settings_keys::set_breathing("), "no write from the page's copy");
         let snapshot = method(&imp, "    fn snapshot_current_setup(");
-        assert!(snapshot.contains("PresetTiming::box_breath_from_db(") && !snapshot.contains("breathing_pattern.get()"));
+        assert!(snapshot.contains("preset_config::current_setup(") && !snapshot.contains("breathing_pattern.get()"));
     }
 
     /// Coming back from Stats in Box Breath, the Duration row showed

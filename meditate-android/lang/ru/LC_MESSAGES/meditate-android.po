@@ -1434,3 +1434,9 @@ msgstr "Медитация завершена"
 
 msgid "Session: {0}"
 msgstr "Сессия: {0}"
+
+msgid "Settings can't be read"
+msgstr "Не удаётся прочитать настройки"
+
+msgid "Settings can't be read, the session didn't start"
+msgstr "Не удаётся прочитать настройки, сессия не начата"

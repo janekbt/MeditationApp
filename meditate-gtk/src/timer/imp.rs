@@ -6,7 +6,7 @@ use gtk::{glib, CompositeTemplate};
 use glib::subclass::Signal;
 use std::sync::OnceLock;
 
-use crate::db::{Phase, Label, SessionMode};
+use crate::db::{Phase, SessionMode};
 use crate::i18n::{gettext, ngettext};
 use glib::clone;
 
@@ -238,7 +238,7 @@ pub struct TimerView {
 
     // ── Breathing (Box Breath) state ─────────────────────────────────
     /// Four phase durations. Defaults 4/4/4/4 (classic box breathing).
-    pub(super) breathing_pattern: Cell<BreathPattern>,
+    breathing_pattern: Cell<BreathPattern>,
     /// Total session length in minutes, drives the hero label and the
     /// cycle-aligned stop condition.
     breathing_session_secs: Cell<u32>,
@@ -254,7 +254,7 @@ pub struct TimerView {
     /// every mode and phase.
     /// `Some` between start_session and on_stop / finish_overtime /
     /// add_overtime_and_finish; `None` while idle.
-    core_session: RefCell<Option<CoreSession>>,
+    pub(super) core_session: RefCell<Option<CoreSession>>,
     /// The session as a media player in the shell; `None` without one.
     media_player: RefCell<Option<crate::mpris::Player>>,
     /// The player couldn't be registered: no retry until the next session.
@@ -355,7 +355,7 @@ impl TimerView {
         ));
         // Switches shared by every mode, on the Bells page.
         for (row, key) in [
-            (&*self.preparation_time_row, "preparation_time_active"),
+            (&*self.preparation_time_row, meditate_core::settings_keys::PREPARATION_TIME_ACTIVE_KEY),
             (&*self.interval_bells_enabled_row, meditate_core::settings_keys::INTERVAL_BELLS_ACTIVE_KEY),
             (&*self.boxbreath_master_row, meditate_core::settings_keys::BOXBREATH_CUES_ACTIVE_KEY),
         ] {
@@ -611,7 +611,9 @@ impl TimerView {
                     .and_then(|r| r.downcast::<crate::window::MeditateWindow>().ok())
                 else { return; };
                 let mode = imp.current_mode();
-                let current_id = imp.resolve_label_for_mode(mode).map(|l| l.id);
+                // Unreadable (said): no chooser that ticks nothing.
+                let Some(current) = setup_read(&app, |db| meditate_core::labels::resolve_label_for_mode(db, mode)) else { return; };
+                let current_id = current.map(|l| l.id);
                 let this_for_pick = this.clone();
                 window.push_label_chooser(&app, current_id, move |label| {
                     let imp2 = this_for_pick.imp();
@@ -651,7 +653,7 @@ impl TimerView {
                         i64::from(meditate_core::format::PREP_SECS_MAX),
                     );
                     if let Some(app) = imp.get_app() {
-                        setting_saved(row, "timer.setting", app.with_db(|db| db.set_setting("preparation_time_secs", &v.to_string())));
+                        setting_saved(row, "timer.setting", app.with_db(|db| db.set_setting(meditate_core::settings_keys::PREPARATION_TIME_SECS_KEY, &v.to_string())));
                     }
                 }
             ),
@@ -706,6 +708,7 @@ impl TimerView {
         let mode = self.current_mode();
         let keep_screen_on = app
             .with_db(|db| meditate_core::settings_keys::keep_screen_awake_from_db(db, mode))
+            .and_then(Result::ok)
             .unwrap_or(false);
         // Every session blocks suspend so bells and the end stay on
         // time; the screen stays on only with "Keep screen awake".
@@ -756,7 +759,7 @@ impl TimerView {
                 if !setting_saved(key.expander(this.imp()), "bell_volume.write", app.with_db(|db| edit_slot_bell(db, slot, &SlotEdit { volume: Some(volume), ..Default::default() }))) {
                     return None;
                 }
-                Some(setup_slot_bell(&app, slot).cue.sound_uuid.into_string())
+                Some(setup_slot_bell(&app, slot)?.cue.sound_uuid.into_string())
             };
             installed.push((key, crate::volume_row::VolumeRow::install(row, target, save)));
         }
@@ -780,7 +783,12 @@ impl TimerView {
         let mode: meditate_core::SessionMode = self.current_mode();
         for (key, row) in self.volume_rows.borrow().iter() {
             let slot = key.slot(mode);
-            row.set_volume(setup_slot_bell(&app, slot).cue.volume);
+            // Unreadable: no key or wheel step from the level it shows.
+            let bell = setup_slot_bell(&app, slot);
+            row.set_sensitive(bell.is_some());
+            if let Some(bell) = bell {
+                row.set_volume(bell.cue.volume);
+            }
         }
     }
 
@@ -851,7 +859,7 @@ impl TimerView {
         let obj = self.obj();
         let Some(window) = obj.root().and_downcast::<crate::window::MeditateWindow>() else { return; };
         let slot = key.slot(self.current_mode());
-        let cue = setup_slot_bell(&app, slot).cue;
+        let Some(cue) = setup_slot_bell(&app, slot).map(|b| b.cue) else { return; };
         let view = obj.clone();
         let picked = move |edit: SlotEdit| {
             view.imp().save_slot(key, slot, &edit);
@@ -868,14 +876,15 @@ impl TimerView {
         }
     }
 
-    /// Show a Setup bell's stored Type, sound and pattern (its defaults
+    /// Show a Setup bell's stored Type, sound and pattern (kept as shown
     /// when the read fails), saving nothing.
     fn refresh_bell(&self, key: SetupBell) {
         let Some(app) = self.get_app() else { return; };
         let slot = key.slot(self.current_mode());
         let rows = self.bell(key);
-        // Its defaults when the read fails, as the session plays it and the Volume row shows.
-        rows.show(setup_slot_bell(&app, slot).cue.signal_mode);
+        // Unreadable (said): the rows keep what they show, names too.
+        let Some(bell) = setup_slot_bell(&app, slot) else { return; };
+        rows.show(bell.cue.signal_mode);
         rows.sound_row.set_subtitle(&self.slot_sound_name(slot));
         rows.pattern_row.set_subtitle(&self.slot_pattern_name(slot));
     }
@@ -908,7 +917,7 @@ pub(crate) fn setting_saved<T, E: std::fmt::Debug + 'static>(
     let view = anchor.ancestor(super::TimerView::static_type()).and_downcast::<super::TimerView>()
         .or_else(|| anchor.root().and_downcast::<crate::window::MeditateWindow>().map(|w| w.timer_view()));
     if let Some(view) = view {
-        glib::idle_add_local_once(move || view.imp().load_setup());
+        glib::idle_add_local_once(move || { view.imp().load_setup(); });
     }
     false
 }
@@ -933,18 +942,9 @@ pub(crate) fn show_no_vibration_note(toggle_group: &adw::ToggleGroup) {
     toggle_group.set_size_request(whole, -1);
 }
 
-
 // ── Mode switching ────────────────────────────────────────────────────────────
 
 impl TimerView {
-    pub(super) fn breathing_target_secs(&self) -> u64 {
-        // Cycle-aligned target lives on BreathPattern in core.
-        self.breathing_pattern
-            .get()
-            .cycle_aligned_target_secs(u64::from(self.breathing_session_secs.get()))
-    }
-
-
     /// The mode the toggle group shows; exactly one is active.
     pub(crate) fn current_mode(&self) -> SessionMode {
         let name = self.mode_toggle_group.active_name();
@@ -1044,21 +1044,10 @@ impl TimerView {
         // as the user left it — flipping stopwatch off in any mode
         // brings the previous state back.
         let stopwatch_on = self.stopwatch_mode_row.is_active();
-        let state = self
-            .get_app()
-            .and_then(|app| {
-                app.with_db(|db| {
-                    meditate_core::bells::end_bell_row_state(
-                        db,
-                        meditate_core::bells::DisplayMode::from_stopwatch_flag(stopwatch_on),
-                        self.current_mode(),
-                    )
-                })
-            })
-            .unwrap_or(meditate_core::bells::EndBellRowState {
-                active: true,
-                sensitive: !stopwatch_on,
-            });
+        // Unreadable: the row stays as shown, said.
+        let Some(app) = self.get_app() else { return; };
+        let display = meditate_core::bells::DisplayMode::from_stopwatch_flag(stopwatch_on);
+        let Some(state) = setup_read(&app, |db| meditate_core::bells::end_bell_row_state(db, display, self.current_mode())) else { return; };
         self.quietly(|| {
             self.end_bell_row.set_enable_expansion(state.active);
             self.end_bell_row.set_expanded(state.active);
@@ -1078,6 +1067,11 @@ impl TimerView {
             return;
         }
         let mode = self.current_mode();
+        // Guided without a file starts nothing and says nothing, before
+        // anything goes (as on the phone).
+        if mode == SessionMode::Guided && self.guided.borrow().pick().is_none() {
+            return;
+        }
         // A Volume-row preview doesn't ring into the session, and a
         // level still settling is what the session's bells read.
         crate::sound::stop_preview();
@@ -1088,24 +1082,34 @@ impl TimerView {
             window.dismiss_toasts();
         }
 
-        // Each mode builds only its shape; the settings come from core
-        // (preparation, bells, cues), and `CoreSession::start` opens in
-        // Prep when `prep_secs` is set.
-        let stopwatch_on = self.stopwatch_mode_row.is_active();
+        // The shape and the settings as stored, never the page's copy
+        // (preparation, bells, cues come from core too), read before the
+        // track: a start that can't read them starts nothing.
+        // `CoreSession::start` opens in Prep when `prep_secs` is set.
         let pick = if mode == SessionMode::Guided { self.guided.borrow().pick().cloned() } else { None };
-        let target_secs = self.setup_target_secs(mode);
-        // Nothing to count down starts nothing; a file of 0 s says so.
-        let Some(shape) = CoreSessionShape::new(mode, stopwatch_on, target_secs, self.breathing_pattern.get()) else {
-            if pick.is_some() {
-                crate::db::show_in_view(gettext("Couldn't start playback"));
+        let guided_secs = pick.as_ref().map_or(0, |p| p.duration_secs);
+        let Some(app) = self.get_app() else { return; };
+        let read = app.with_db(|db| CoreSessionSettings::start_from_db(db, mode, guided_secs));
+        let core_settings = match read {
+            Some(Ok(Some(settings))) => settings,
+            // Nothing to count down starts nothing; a file of 0 s says so.
+            Some(Ok(None)) => {
+                if pick.is_some() {
+                    crate::db::show_in_view(gettext("Couldn't start playback"));
+                } else {
+                    // A page that offered Start shows what is stored.
+                    self.load_setup();
+                }
+                return;
             }
-            return;
+            _ => {
+                crate::db::show_in_view(gettext("Settings can't be read, the session didn't start"));
+                return;
+            }
         };
         if let Some(pick) = &pick {
             if crate::guided::local_file_gone(pick) {
-                if let Some(app) = self.get_app() {
-                    crate::local_folder::show_file_missing(&app);
-                }
+                crate::local_folder::show_file_missing(&app);
                 return;
             }
             // Audio first: a failure here (corrupt file, missing
@@ -1147,11 +1151,7 @@ impl TimerView {
             }
         }
 
-        let Some(app) = self.get_app() else { return; };
         crate::sound::refresh_bluetooth(&app);
-        let core_settings = app
-            .with_db(|db| CoreSessionSettings::from_db(db, shape.clone()))
-            .unwrap_or(CoreSessionSettings { shape, ..Default::default() });
         self.start_boot_time.set(Some(boot_time_now()));
         let (session, start_effects) = CoreSession::start(
             core_settings,
@@ -1804,6 +1804,9 @@ impl TimerView {
     /// Show Setup as stored for the mode on screen, and the streak.
     /// Under a session only what leaves its time alone: Setup's target
     /// would cover it; `reset_mode` loads Setup when the session ends.
+    /// The page is display only (Start and every write read what is
+    /// stored): values that can't be read stay as shown and are said,
+    /// the layout still follows the mode, the next show loads again.
     pub fn load_setup(&self) {
         if self.ui_state() != UiState::Idle {
             self.refresh_streak_label();
@@ -1812,43 +1815,29 @@ impl TimerView {
             return;
         }
         let Some(app) = self.get_app() else { return; };
+        let mode = self.current_mode();
         // This load answers every mark so far, its own writes' too.
         app.take_setup_dirty();
-        let mode = self.current_mode();
-        // Without a database the rows keep what they show; the mode's
-        // layout still follows.
-        let stored = app.with_db(|db| {
-            use meditate_core::{read_bool, settings_keys as keys};
-            (
-                meditate_core::db::get_streak_from_db(db, meditate_core::time::today_local()).unwrap_or(0),
-                keys::timer_session_secs_from_db(db),
-                keys::breathing_from_db(db),
-                keys::stopwatch_from_db(db, mode),
-                [keys::keep_screen_awake_from_db(db, mode), keys::auto_finish_from_db(db, mode)],
-                meditate_core::bells::signal_mode_override_from_db(db, mode),
-                [keys::STARTING_BELL_ACTIVE_KEY, "preparation_time_active", keys::INTERVAL_BELLS_ACTIVE_KEY, keys::BOXBREATH_CUES_ACTIVE_KEY].map(|k| read_bool(db, k, false)),
-                db.get_setting("preparation_time_secs", &meditate_core::format::PREP_SECS_DEFAULT.to_string())
-                    .map_or(meditate_core::format::PREP_SECS_DEFAULT, |s| meditate_core::format::parse_prep_secs(&s)),
-                // ponytail: a failed read leaves the phase switches as they are, as before (#502).
-                db.list_box_breath_phases().unwrap_or_default(),
-            )
-        });
-        if let Some((streak, timer_secs, (pattern, breath_secs), stopwatch, [awake, auto_finish], cues, switches, prep_secs, phases)) = stored {
-            self.set_streak_text(streak);
-            self.countdown_target_secs.set(timer_secs);
-            self.breathing_pattern.set(pattern);
-            self.breathing_session_secs.set(breath_secs);
+        let stored = setup_read(&app, |db| meditate_core::preset_config::SetupValues::from_db(db, mode));
+        self.refresh_streak_label();
+        // The length steps from what it shows: only once it was read.
+        self.preparation_time_secs_row.set_sensitive(stored.is_some());
+        if let Some(v) = stored {
+            self.countdown_target_secs.set(v.timer_secs);
+            self.breathing_pattern.set(v.breath_pattern);
+            self.breathing_session_secs.set(v.breath_secs);
             self.refresh_phase_tiles();
             // A sync may have renamed or deleted the selected guided file.
             self.follow_selected_guided_file();
             self.quietly(|| {
-                self.stopwatch_mode_row.set_active(stopwatch);
-                self.keep_screen_awake_row.set_active(awake);
-                self.auto_finish_row.set_active(auto_finish);
-                self.cues_signal_toggle.set_active_name(Some(cues.as_db_str()));
-                self.preparation_time_secs_row.set_value(f64::from(prep_secs));
+                self.stopwatch_mode_row.set_active(v.stopwatch);
+                self.keep_screen_awake_row.set_active(v.keep_awake);
+                self.auto_finish_row.set_active(v.auto_finish);
+                self.cues_signal_toggle.set_active_name(Some(v.signal_override.as_db_str()));
+                self.preparation_time_secs_row.set_value(f64::from(v.prep_secs));
+                let switches = [v.starting_bell_on, v.prep_on, v.interval_bells_on, v.cues_on];
                 let rows = [&*self.starting_bell_row, &*self.preparation_time_row, &*self.interval_bells_enabled_row, &*self.boxbreath_master_row];
-                let phase_rows = phases.iter().map(|p| (SetupBell::Cue(p.phase).expander(self), p.enabled));
+                let phase_rows = v.phases.iter().map(|p| (SetupBell::Cue(p.phase).expander(self), p.enabled));
                 // libadwaita follows a switch with the expansion only on a tap.
                 for (row, on) in rows.into_iter().zip(switches).chain(phase_rows) {
                     row.set_enable_expansion(on);
@@ -1902,25 +1891,33 @@ impl TimerView {
     /// each tap-to-apply. Replaces a queued rebuild.
     pub fn rebuild_starred_presets_list(&self) {
         if let Some(queued) = self.presets_rebuild_queued.take() { queued.remove(); }
+        let session_mode: crate::db::SessionMode = self.current_mode();
+        // Guided mode rebuilds via `rebuild_starred_guided_list`
+        // instead of this path. load_setup routes them.
+        let Some(app) = self.get_app() else { return; };
+        let read = if meditate_core::preset_config::mode_supports_presets(session_mode) {
+            // Unreadable: the rows and their marks stay as shown (a tap on
+            // another mode's row is refused), said.
+            let Some(read) = setup_read(&app, |db| {
+                let presets = meditate_core::db::list_starred_presets_for_mode_from_db(db, session_mode)?;
+                // Once per rebuild, so each row's subtitle lookup is O(1).
+                let label_names = meditate_core::db::label_names_from_db(db)?;
+                let active = meditate_core::preset_config::active_presets(db, session_mode, &presets)?;
+                Ok((presets, label_names, active))
+            }) else {
+                return;
+            };
+            Some(read)
+        } else {
+            None
+        };
         // Drop any rows from the previous mode / refresh — Adw groups
         // don't expose a .clear() so we walk the tracking vec.
         let focused = focused_row_name(self.starred_preset_rows.borrow().iter().map(|(row, _)| row));
         for (row, _) in self.starred_preset_rows.borrow_mut().drain(..) {
             self.presets_group.remove(&row);
         }
-
-        let session_mode: crate::db::SessionMode = self.current_mode();
-        // Guided mode rebuilds via `rebuild_starred_guided_list`
-        // instead of this path. load_setup routes them.
-        if !meditate_core::preset_config::mode_supports_presets(session_mode) {
-            return;
-        }
-        let app_opt = self.get_app();
-        let presets = app_opt
-            .as_ref()
-            .and_then(|app| app.with_db(|db| meditate_core::db::list_starred_presets_for_mode_from_db(db, session_mode)))
-            .and_then(std::result::Result::ok)
-            .unwrap_or_default();
+        let Some((presets, label_names, active)) = read else { return };
 
         if presets.is_empty() {
             self.presets_group.set_description(Some(
@@ -1929,17 +1926,6 @@ impl TimerView {
             return;
         }
         self.presets_group.set_description(None::<&str>);
-
-        // Once per rebuild, so each row's subtitle lookup is O(1).
-        let label_names: std::collections::HashMap<String, String> = app_opt
-            .as_ref()
-            .and_then(|app| app.with_db(meditate_core::db::label_names_from_db))
-            .and_then(std::result::Result::ok)
-            .unwrap_or_default();
-        let active = app_opt
-            .as_ref()
-            .and_then(|app| app.with_db(|db| meditate_core::preset_config::active_presets(db, session_mode, &presets)))
-            .unwrap_or_default();
 
         let obj = self.obj();
         let move_to: crate::presets::MoveTo = {
@@ -1993,18 +1979,14 @@ impl TimerView {
     /// makes it the choice (with its uuid) so the session-save
     /// path can record per-file attribution.
     pub fn rebuild_starred_guided_list(&self) {
+        let app_opt = self.get_app();
+        // Unreadable: the rows stay as shown, said.
+        let Some(starred) = app_opt.as_ref().and_then(|app| setup_read(app, meditate_core::local_folder::starred_guided_from_db)) else { return; };
         let focused = focused_row_name(self.starred_guided_rows.borrow().iter());
         for row in self.starred_guided_rows.borrow_mut().drain(..) {
             self.guided_files_group.remove(&row);
         }
         self.starred_guided_checks.borrow_mut().clear();
-
-        let app_opt = self.get_app();
-        let starred = app_opt
-            .as_ref()
-            .and_then(|app| app.with_db(meditate_core::local_folder::starred_guided_from_db))
-            .and_then(std::result::Result::ok)
-            .unwrap_or_default();
 
         if starred.is_empty() {
             // Empty-state row inside the group keeps the section
@@ -2224,14 +2206,11 @@ impl TimerView {
     /// (a mode switch dismisses toasts).
     pub fn restore_last_choice(&self) {
         let Some(app) = self.get_app() else { return };
-        self.choice_restored.set(true);
         let dir = crate::sync_runner::local_guided_dir();
-        let Some(mode) = app.with_db(|db| {
-            self.guided.borrow_mut().restore(db, &dir);
-            meditate_core::settings_keys::last_mode_from_db(db)
-        }) else {
-            return;
-        };
+        // Unreadable: Timer with nothing chosen, said, and nothing
+        // remembered this run, so the stored choice stays for the next.
+        let Some((mode, whole)) = setup_read(&app, |db| self.guided.borrow_mut().restore_last(db, Some(&dir))) else { return; };
+        self.choice_restored.set(whole);
         let name = MODE_NAMES.iter().find(|(_, m)| (*m) == mode).map_or("timer", |(n, _)| *n);
         self.mode_toggle_group.set_active_name(Some(name));
         self.refresh_guided_selected_row();
@@ -2299,31 +2278,15 @@ impl TimerView {
     /// it can't be read (that said "Save failed") and in Guided, which
     /// has no presets.
     fn snapshot_current_setup(&self) -> Option<meditate_core::preset_config::PresetConfig> {
-        use meditate_core::preset_config::{snapshot, PresetTiming};
         let mode = self.current_mode();
-
-        // Build the live-UI-state half from gtk Cell<>s. Core's
-        // snapshot consumes this + reads everything else from `db`.
-        let timing = match mode {
-            SessionMode::Timer => PresetTiming::Timer {
-                stopwatch: self.stopwatch_mode_row.is_active(),
-                duration_secs: self.countdown_target_secs.get(),
-            },
-            // The pattern as stored, not the page's copy.
-            SessionMode::BoxBreath => match self.get_app().and_then(|app| app.with_db(|db| PresetTiming::box_breath_from_db(db, self.stopwatch_mode_row.is_active()))) {
-                Some(Ok(timing)) => timing,
-                failed => {
-                    setting_saved(&*self.obj(), "preset.snapshot", failed);
-                    return None;
-                }
-            },
-            // Guided has no presets (its buttons are hidden); a
-            // snapshot there would carry no length to apply.
-            SessionMode::Guided => return None,
-        };
-
-        // A setup that can't be read is no preset: "Save failed" (#291).
-        match self.get_app().and_then(|app| app.with_db(|db| snapshot(db, mode, timing))) {
+        // Guided has no presets (its buttons are hidden); a
+        // snapshot there would carry no length to apply.
+        if mode == SessionMode::Guided {
+            return None;
+        }
+        // Setup as stored, never the page's copy; a setup that can't
+        // be read is no preset: "Save failed" (#291).
+        match self.get_app().and_then(|app| app.with_db(|db| meditate_core::preset_config::current_setup(db, mode))) {
             Some(Ok(cfg)) => Some(cfg),
             failed => {
                 setting_saved(&*self.obj(), "preset.snapshot", failed);
@@ -2365,7 +2328,11 @@ impl TimerView {
         let Some(app) = self.get_app() else { return; };
         let preset = match app.with_db(|db| meditate_core::db::find_preset_by_uuid_from_db(db, uuid)) {
             Some(Ok(Some(p))) => p,
-            _ => return,
+            Some(Ok(None)) => return,
+            _ => {
+                settings_unreadable(&app);
+                return;
+            }
         };
         let cfg = match PresetConfig::from_json(&preset.config_json) {
             Ok(c) => c,
@@ -2383,7 +2350,9 @@ impl TimerView {
         if !meditate_core::preset_config::mode_supports_presets(want_session_mode) {
             return;
         }
+        // A row of another mode, left by a read that failed (said again).
         if preset.mode != want_session_mode {
+            settings_unreadable(&app);
             return;
         }
 
@@ -2437,7 +2406,9 @@ impl TimerView {
         if mode == SessionMode::Guided {
             return;
         }
-        let secs = self.setup_target_secs(mode);
+        // The stored length, never the page's copy; unreadable, said, no dialog.
+        let Some(app) = self.get_app() else { return; };
+        let Some(secs) = setup_read(&app, |db| meditate_core::settings_keys::length_secs_from_db(db, mode)) else { return; };
         let (dialog, hours_spin, minutes_spin) = custom_time_dialog(f64::from(secs / 3600), f64::from(secs % 3600 / 60));
         let obj = self.obj().clone();
         dialog.connect_response(None, move |_, response| {
@@ -2452,18 +2423,13 @@ impl TimerView {
         dialog.present(Some(&*self.obj()));
     }
 
-    fn resolve_label_for_mode(&self, mode: SessionMode) -> Option<Label> {
-        self.get_app()?.with_db(|db| {
-            meditate_core::labels::resolve_label_for_mode(db, mode)
-        }).flatten()
-    }
 
     /// Returns the label currently configured for the active Setup
     /// view — `None` when the master toggle is off OR the resolved
     /// row no longer exists.
     fn setup_selected_label_id(&self) -> Option<i64> {
         let mode = self.current_mode();
-        self.get_app()?.with_db(|db| meditate_core::labels::session_label(db, mode)).flatten().map(|l| l.id)
+        self.get_app()?.with_db(|db| meditate_core::labels::session_label(db, mode))?.ok().flatten().map(|l| l.id)
     }
 
     /// Refresh the Setup-view label chooser-row's subtitle to show
@@ -2471,13 +2437,15 @@ impl TimerView {
     /// is off / the mode-default row has been deleted).
     fn refresh_setup_label_chooser_subtitle(&self) {
         let mode = self.current_mode();
-        let active = self.persisted_label_active_for_mode(mode);
+        // Unreadable: the row keeps what it shows, said.
+        let Some(app) = self.get_app() else { return; };
+        let Some((active, label)) = setup_read(&app, |db| Ok((meditate_core::labels::label_active_from_db(db, mode)?, meditate_core::labels::resolve_label_for_mode(db, mode)?))) else { return; };
         // The chooser-row sits inside the ExpanderRow's expansion
         // body; its visibility tracks the toggle automatically.
         // We still update its subtitle so it's correct the moment
         // the user expands the row.
         let subtitle = if active {
-            self.resolve_label_for_mode(mode).map_or_else(|| gettext("(none, pick one)"), |l| l.name)
+            label.map_or_else(|| gettext("(none, pick one)"), |l| l.name)
         } else {
             gettext("Off")
         };
@@ -2546,11 +2514,11 @@ impl TimerView {
     /// Refresh just the "Manage Bells" subtitle, after a change on the
     /// bell-library page (`refresh_setup_summaries` sets it otherwise).
     pub(crate) fn refresh_interval_bells_count(&self) {
-        let count = self
-            .get_app()
-            .and_then(|app| app.with_db(meditate_core::bells::interval_bells_count))
-            .unwrap_or(0);
-        self.interval_bells_row.set_subtitle(&intervals_count_subtitle(count));
+        // Unreadable: the subtitle keeps what it shows, said.
+        let Some(app) = self.get_app() else { return; };
+        if let Some(count) = setup_read(&app, meditate_core::bells::interval_bells_count) {
+            self.interval_bells_row.set_subtitle(&intervals_count_subtitle(count));
+        }
     }
 
     fn refresh_bell_row_names(&self) {
@@ -2676,11 +2644,26 @@ impl TimerView {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/// A Setup bell as stored; its defaults without a database or when the
-/// read fails, as the session would play it.
-fn setup_slot_bell(app: &crate::application::MeditateApplication, slot: BellSlot) -> meditate_core::bells::SlotBell {
-    app.with_db(|db| meditate_core::bells::slot_bell_or_default(db, slot))
-        .unwrap_or_else(|| meditate_core::bells::SlotBell::default_for(slot))
+/// Setup can't read what it would show: it says so (one toast) and
+/// loads again at its next show.
+pub(crate) fn settings_unreadable(app: &crate::application::MeditateApplication) {
+    crate::db::show_in_view(gettext("Settings can't be read"));
+    app.mark_setup_dirty();
+}
+
+/// `read` what Setup shows or uses; unreadable (or no database): said
+/// (`settings_unreadable`) and `None`.
+pub(crate) fn setup_read<T>(app: &crate::application::MeditateApplication, read: impl FnOnce(&meditate_core::db::Database) -> meditate_core::db::Result<T>) -> Option<T> {
+    let value = app.with_db(read).and_then(Result::ok);
+    if value.is_none() {
+        settings_unreadable(app);
+    }
+    value
+}
+
+/// A Setup bell as stored; `None` (said) when it can't be read.
+fn setup_slot_bell(app: &crate::application::MeditateApplication, slot: BellSlot) -> Option<meditate_core::bells::SlotBell> {
+    setup_read(app, |db| meditate_core::bells::slot_bell(db, slot))
 }
 
 /// A library file as the current pick, played from this device's copy.
@@ -2880,9 +2863,8 @@ impl TimerView {
         use meditate_core::preset_config::{bells_summary, session_summary};
         let Some(app) = self.get_app() else { return; };
         let mode: SessionMode = self.current_mode();
-        let Some((session, bells, count)) = app.with_db(|db| {
-            (session_summary(db, mode), bells_summary(db, mode), meditate_core::bells::interval_bells_count(db))
-        }) else { return; };
+        // Unreadable: the subtitles keep what they show, said.
+        let Some((session, bells, count)) = setup_read(&app, |db| Ok((session_summary(db, mode)?, bells_summary(db, mode)?, meditate_core::bells::interval_bells_count(db)?))) else { return; };
         self.session_summary_row.set_subtitle(&session_summary_text(&session));
         self.bells_summary_row.set_subtitle(&bells_summary_text(&bells));
         self.interval_bells_row.set_subtitle(&intervals_count_subtitle(count));
@@ -2940,16 +2922,6 @@ impl TimerView {
         bar.append(&time_btn);
         bar.append(&start);
         adw::Clamp::builder().maximum_size(360).tightening_threshold(300).child(&bar).build().upcast()
-    }
-
-    fn persisted_label_active_for_mode(&self, mode: SessionMode) -> bool {
-        self.get_app()
-            .and_then(|app| {
-                app.with_db(|db| {
-                    meditate_core::labels::label_active_from_db(db, mode)
-                })
-            })
-            .unwrap_or(mode == SessionMode::Guided)
     }
 
     fn persist_label_uuid_for_mode(&self, mode: SessionMode, uuid: &str) {
@@ -3174,6 +3146,127 @@ mod tests {
         });
     }
 
+    /// A window over a test app whose database holds a 25-minute Timer
+    /// with Stopwatch on and one starred preset saved from it.
+    fn setup_host() -> (crate::application::MeditateApplication, crate::window::MeditateWindow) {
+        let _ = gtk::gio::resources_register_include!("compiled.gresource");
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let app = crate::application::MeditateApplication::new();
+        let db = meditate_core::db::Database::open_in_memory().unwrap();
+        meditate_core::settings_keys::set_timer_session_secs(&db, 1500).unwrap();
+        db.set_setting(meditate_core::settings_keys::stopwatch_key_for_mode(super::SessionMode::Timer), "true").unwrap();
+        let setup = meditate_core::preset_config::current_setup(&db, super::SessionMode::Timer).unwrap();
+        db.insert_preset_with_uuid("p-25", "Twenty-five", super::SessionMode::Timer, true, &setup.to_json()).unwrap();
+        *app.imp().db.lock().unwrap() = Some(db);
+        let window = crate::window::MeditateWindow::new(&app);
+        (app, window)
+    }
+
+    #[test]
+    fn an_unreadable_setup_keeps_the_page_and_says_so() {
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window) = setup_host();
+            let view = window.timer_view();
+            let imp = view.imp();
+            // A start whose stored mode and file can't be read: Timer,
+            // nothing chosen, said, and no remembering this run.
+            let db = app.imp().db.lock().unwrap().take();
+            imp.restore_last_choice();
+            assert!(!imp.choice_restored.get(), "nothing remembered this run");
+            assert_eq!(imp.current_mode(), super::SessionMode::Timer);
+            assert!(imp.guided.borrow().pick().is_none(), "nothing chosen");
+            assert!(app.take_setup_dirty(), "said, and tried again");
+            *app.imp().db.lock().unwrap() = db;
+            imp.restore_last_choice();
+            assert!(imp.choice_restored.get(), "read back: remembered from now on");
+            imp.load_setup();
+            assert_eq!(imp.countdown_target_secs.get(), 1500);
+            *app.imp().db.lock().unwrap() = None;
+            imp.load_setup();
+            assert_eq!(imp.countdown_target_secs.get(), 1500, "never the 10-minute default");
+            assert!(imp.stopwatch_mode_row.is_active(), "never the default off");
+            assert!(!imp.preparation_time_secs_row.property::<bool>("sensitive"), "no step from a length never read");
+            assert!(imp.volume_rows.borrow().iter().all(|(_, row)| !row.is_sensitive()), "no key or wheel step from a level never read");
+            assert!(app.take_setup_dirty(), "the next show tries again");
+            // A good load frees them again.
+            let db = app.imp().db.lock().unwrap().take();
+            *app.imp().db.lock().unwrap() = Some(meditate_core::db::Database::open_in_memory().unwrap());
+            imp.load_setup();
+            assert!(imp.preparation_time_secs_row.property::<bool>("sensitive"), "a good load frees the length again");
+            assert!(imp.volume_rows.borrow().iter().all(|(_, row)| row.is_sensitive()));
+            *app.imp().db.lock().unwrap() = db;
+            // A switch goes ahead: the layout follows, the values stay as shown.
+            imp.mode_toggle_group.set_active_name(Some("breathing"));
+            assert_eq!(imp.current_mode(), super::SessionMode::BoxBreath);
+            assert!(imp.boxbreath_inputs.property::<bool>("visible"), "Box Breath's rows show");
+            let code = production();
+            let load = body(&code, "pub fn load_setup(&self)");
+            // Every write and choice reads the store; a refusal says why.
+            let tap = body(&code, "fn on_preset_row_activated(&self");
+            assert!(tap.contains("if preset.mode != want_session_mode {\n            settings_unreadable(&app);") && tap.contains("Some(Ok(None)) => return,\n            _ => {\n                settings_unreadable(&app);"), "{tap}");
+            let label = body(&code, "self.setup_label_chooser_row.connect_activated(");
+            assert!(label.contains("let Some(current) = setup_read(&app, |db| meditate_core::labels::resolve_label_for_mode(db, mode)) else { return; };"), "{label}");
+            // Core's rule (a file only once the mode read): `restore_last`.
+            let restore = body(&code, "pub fn restore_last_choice(&self)");
+            assert!(restore.contains("restore_last(db, Some(&dir))") && restore.contains("self.choice_restored.set(whole);"), "{restore}");
+            assert!(body(&code, "fn show_custom_time_dialog(&self)").contains("let Some(secs) = setup_read(&app, |db| meditate_core::settings_keys::length_secs_from_db(db, mode)) else { return; };"), "the dialog starts from the stored length");
+            let start = body(&code, "fn on_start(&self)");
+            let guard = start.find("if mode == SessionMode::Guided && self.guided.borrow().pick().is_none() {").expect("Guided without a file");
+            assert!(["crate::sound::stop_preview();", "self.flush_volume_rows();", "window.dismiss_toasts();", "CoreSessionSettings::start_from_db("].iter().all(|f| guard < start.find(f).unwrap()), "nothing goes, nothing is read");
+            assert!(start.contains("} else {\n                    // A page that offered Start shows what is stored.\n                    self.load_setup();"));
+            let window_src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/window/imp.rs")).unwrap();
+            assert!(window_src.contains("match self.timer_view.session_shape() {") && window_src.contains("if self.timer_view.session_shape().is_some_and(|s| s.mode() == crate::db::SessionMode::BoxBreath) {"), "the running page follows the session");
+            assert!(load.contains("setup_read(&app, |db| meditate_core::preset_config::SetupValues::from_db(db, mode))"), "says so");
+            assert!(body(&code, "pub(crate) fn setup_read<").contains("settings_unreadable(app);"));
+            assert!(body(&code, "pub(crate) fn settings_unreadable(").contains("show_in_view(gettext(\"Settings can't be read\"))"));
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn an_unreadable_setup_keeps_the_active_mark() {
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window) = setup_host();
+            let view = window.timer_view();
+            let imp = view.imp();
+            imp.load_setup();
+            let marked = || imp.starred_preset_rows.borrow().iter().any(|(row, uuid)| uuid == "p-25" && row.has_css_class("accent"));
+            assert!(marked(), "the preset matches Setup");
+            *app.imp().db.lock().unwrap() = None;
+            imp.rebuild_starred_presets_list();
+            assert!(marked(), "the mark stays");
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn a_start_with_unreadable_settings_starts_nothing() {
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window) = setup_host();
+            let view = window.timer_view();
+            let imp = view.imp();
+            imp.load_setup();
+            *app.imp().db.lock().unwrap() = None;
+            imp.on_start();
+            assert!(imp.core_session.borrow().is_none(), "no session runs");
+            assert_eq!(imp.ui_state(), meditate_core::session::UiState::Idle, "Setup stays");
+            let code = production();
+            let start = body(&code, "fn on_start(&self)");
+            assert!(start.contains("show_in_view(gettext(\"Settings can't be read, the session didn't start\"))"), "says so");
+            // An unreadable bell says so wherever it is read.
+            assert!(body(&code, "fn setup_slot_bell(").contains("setup_read(app, "));
+            // The shape as stored, never the page's cells.
+            assert!(start.contains("CoreSessionSettings::start_from_db(db, mode, guided_secs)") && !start.contains("countdown_target_secs") && !start.contains("stopwatch_mode_row"));
+            window.destroy();
+        });
+    }
+
     /// Save, then close the window at once: the buttons rest while the
     /// write runs, the close waits for it, and the session is in the Log
     /// once with no backup left to recover it a second time.
@@ -3281,7 +3374,7 @@ mod tests {
         }
 
         let load = body(&code, "pub fn load_setup(&self)");
-        for f in ["keys::timer_session_secs_from_db(db)", "keys::breathing_from_db(db)", "self.refresh_volume_rows()"] {
+        for f in ["SetupValues::from_db(db, mode)", "self.refresh_volume_rows()"] {
             assert!(load.contains(f), "{f}");
         }
         // A volume that didn't save plays no preview: `save` gives no sound.
@@ -3366,7 +3459,7 @@ mod tests {
         let code = production();
         let streak = body(&code, "    pub fn load_setup(&self)");
         let guard = streak.find("if self.ui_state() != UiState::Idle {").expect("only the chip while a session runs");
-        let load = streak.find("timer_session_secs_from_db(db)").unwrap();
+        let load = streak.find("SetupValues::from_db(db, mode)").unwrap();
         let session = &streak[guard..load];
         assert!(guard < load && session.contains("return;"));
         // The label row and summaries don't touch the time: they follow.
@@ -3415,7 +3508,7 @@ mod tests {
         let undo = &save[save.find("undo_session_save(&uuid, local_file_id)").unwrap()..];
         assert!(undo[..undo.find("post_toast(&win, Some(\"session.saved\"), toast)").unwrap()].contains("data_changed(Refresh::ALL)"));
         // The switch: per mode, written like every other setting.
-        assert!(body(&code, "pub fn load_setup(&self)").contains("auto_finish_from_db("));
+        assert!(body(&code, "pub fn load_setup(&self)").contains("self.auto_finish_row.set_active(v.auto_finish);"));
         let row = body(&code, "fn refresh_stopwatch_dependent_ui(&self)");
         assert!(row.contains("auto_finish_row.set_sensitive(") && !code.contains("auto_finish_row.set_visible("), "greyed out, not hidden");
         assert!(code.contains("(&*self.auto_finish_row, auto_finish_key_for_mode)"));
@@ -3468,8 +3561,8 @@ mod tests {
         assert!(names.contains("for key in SetupBell::ALL {") && names.contains("self.refresh_bell(key);"));
         let refresh = body(&code, "fn refresh_bell(&self");
         assert!(refresh.contains("self.slot_sound_name(slot)") && refresh.contains("self.slot_pattern_name(slot)"));
-        // A failed read shows what the session plays; an unsaved Type never stays after "Save failed".
-        assert!(refresh.contains("rows.show(setup_slot_bell(&app, slot).cue.signal_mode);") && refresh.matches("rows.show(").count() == 1, "{refresh}");
+        // A failed read keeps the rows as shown, names too.
+        assert!(refresh.contains("let Some(bell) = setup_slot_bell(&app, slot) else { return; };") && refresh.matches("rows.show(").count() == 1, "{refresh}");
     }
 
     #[test]

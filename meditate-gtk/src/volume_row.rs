@@ -203,6 +203,15 @@ impl VolumeRow {
                 flush();
             }
         ));
+        // Greyed under the finger (a read failed), no release comes: let go.
+        scale.connect_sensitive_notify(glib::clone!(
+            #[strong] pressed,
+            move |scale| {
+                if !scale.is_sensitive() {
+                    pressed.set(false);
+                }
+            }
+        ));
         let this = Self { scale, loading: Rc::new(Cell::new(false)), flush };
         let loading = this.loading.clone();
         let stop = stop.downgrade();
@@ -292,6 +301,16 @@ impl VolumeRow {
         (self.flush)();
     }
 
+    /// Whether the level can be changed: not while it couldn't be read.
+    pub fn set_sensitive(&self, on: bool) {
+        self.scale.set_sensitive(on);
+    }
+
+    #[cfg(test)]
+    pub fn is_sensitive(&self) -> bool {
+        self.scale.property("sensitive")
+    }
+
     /// Show a stored level without saving or playing it.
     pub fn set_volume(&self, volume: BellVolume) {
         self.loading.set(true);
@@ -365,6 +384,8 @@ mod tests {
         assert!(let_go.contains("TouchEnd") && let_go.contains("TouchCancel") && let_go.contains("pressed.set(false)"));
         let unmap = &code[code.find(".connect_unmap(").unwrap()..];
         assert!(unmap[..unmap.find("));").unwrap()].contains("pressed.set(false)"), "leaving the screen lets go");
+        let greyed = &code[code.find("scale.connect_sensitive_notify(").expect("greyed under the finger")..];
+        assert!(greyed[..greyed.find("));").unwrap()].contains("pressed.set(false)"), "a slider greyed under the finger lets go");
         // A release eaten above the scale (a swipe gesture on the phone)
         // leaves it held; the long timer still saves and plays it.
         let changed = &code[code.find("this.scale.connect_value_changed").unwrap()..];

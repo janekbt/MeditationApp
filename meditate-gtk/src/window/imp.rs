@@ -188,7 +188,8 @@ impl MeditateWindow {
         if self.nav_view.find_page("running").is_some() {
             return;
         }
-        if self.timer_view.is_breathing_mode() {
+        // The session's own mode, never the page's.
+        if self.timer_view.session_shape().is_some_and(|s| s.mode() == crate::db::SessionMode::BoxBreath) {
             self.push_breathing_running_page();
         } else {
             self.push_time_running_page();
@@ -351,9 +352,14 @@ impl MeditateWindow {
         use std::cell::Cell;
         use std::rc::Rc;
 
-        let pattern = self.timer_view.breathing_pattern();
-        // The counter's end: none in the stopwatch.
-        let target = (!self.timer_view.stopwatch_active()).then(|| Duration::from_secs(self.timer_view.breathing_target_secs()));
+        // The session's own pattern and end (none in the stopwatch), as
+        // it started from what is stored, never the page's copy.
+        use meditate_core::session::SessionShape;
+        let (pattern, target) = match self.timer_view.session_shape() {
+            Some(SessionShape::BoxBreathCountdown { pattern, target_secs }) => (pattern, Some(Duration::from_secs(u64::from(target_secs)))),
+            Some(SessionShape::BoxBreathStopwatch { pattern }) => (pattern, None),
+            _ => return,
+        };
 
         // ── Top strip: "BOX BREATHING" eyebrow + counter ──
         // Counter shows "elapsed / target" when stopwatch is off

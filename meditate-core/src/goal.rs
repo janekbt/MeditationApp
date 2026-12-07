@@ -33,17 +33,16 @@ pub const DAILY_GOAL_KEY: &str = "daily_goal_mins";
 
 /// Read the user's persisted daily goal in minutes, falling back to
 /// `DAILY_GOAL_DEFAULT` when the row is missing, unparseable, or
-/// non-positive (a zero goal would collapse the ring math). A failed
-/// read is an error.
+/// non-positive (a zero goal would collapse the ring math), and capped
+/// at a full day. A failed read is an error.
 pub fn daily_goal_mins_from_db(db: &Database) -> crate::db::Result<i64> {
     let stored = db.get_setting(DAILY_GOAL_KEY, &DAILY_GOAL_DEFAULT.to_string())?;
-    Ok(stored.parse::<i64>().ok().filter(|v| *v > 0).unwrap_or(DAILY_GOAL_DEFAULT))
+    Ok(stored.parse::<i64>().ok().filter(|v| *v > 0).map_or(DAILY_GOAL_DEFAULT, |v| v.min(DAILY_GOAL_MAX)))
 }
 
-/// Persist a new daily goal. The shell calls this from its
-/// preferences goal input.
+/// Persist a new daily goal, kept within `DAILY_GOAL_MIN..=DAILY_GOAL_MAX`.
 pub fn write_daily_goal_mins(db: &Database, mins: i64) -> crate::db::Result<()> {
-    db.set_setting(DAILY_GOAL_KEY, &mins.to_string())
+    db.set_setting(DAILY_GOAL_KEY, &mins.clamp(DAILY_GOAL_MIN, DAILY_GOAL_MAX).to_string())
 }
 
 /// Where the user currently stands against the daily goal. The
@@ -138,6 +137,17 @@ mod tests {
         write_daily_goal_mins(&db, 1).unwrap();
         assert_eq!(daily_goal_mins_from_db(&db).unwrap(), 1);
         assert_eq!(compute(60, 1).status, GoalStatus::Reached);
+    }
+
+    #[test]
+    fn a_goal_over_a_day_reads_and_saves_as_a_full_day() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_setting(DAILY_GOAL_KEY, "5000").unwrap();
+        assert_eq!(daily_goal_mins_from_db(&db).unwrap(), 1440);
+        write_daily_goal_mins(&db, 2000).unwrap();
+        assert_eq!(db.get_setting(DAILY_GOAL_KEY, "").unwrap(), "1440");
+        write_daily_goal_mins(&db, 0).unwrap();
+        assert_eq!(db.get_setting(DAILY_GOAL_KEY, "").unwrap(), "1");
     }
 
     #[test]

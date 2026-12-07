@@ -661,11 +661,11 @@ pub fn slot_bell(db: &Database, slot: BellSlot) -> crate::db::Result<SlotBell> {
     };
     let d = &unset.cue;
     Ok(SlotBell {
-        on: crate::settings_keys::try_read_bool(db, keys.on, unset.on)?,
+        on: crate::settings_keys::read_bool(db, keys.on, unset.on)?,
         cue: BellCue {
             sound_uuid: db.get_setting(keys.sound, d.sound_uuid.as_str())?.into(),
             vibration_pattern_uuid: db.get_setting(keys.pattern, d.vibration_pattern_uuid.as_str())?.into(),
-            signal_mode: crate::settings_keys::try_read_signal_mode(db, keys.signal_mode, d.signal_mode)?,
+            signal_mode: crate::settings_keys::read_signal_mode(db, keys.signal_mode, d.signal_mode)?,
             volume: crate::bell_volume::BellVolume::parse(&db.get_setting(keys.volume, "")?),
         },
     })
@@ -769,15 +769,9 @@ impl BoxBreathCueConfig {
 /// setting internally via `settings_keys::signal_mode_key_for_mode`
 /// so call sites stay in the `(db, SessionMode)` shape that every
 /// other per-mode reader uses.
-pub fn signal_mode_override_from_db(db: &Database, mode: SessionMode) -> SignalMode {
+pub fn signal_mode_override_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<SignalMode> {
     let key = crate::settings_keys::signal_mode_key_for_mode(mode);
     read_signal_mode(db, key, SignalMode::Both)
-}
-
-/// `slot_bell`, or the slot's defaults when the read fails: a session
-/// still starts on a locked database (its half of #308 is P15).
-pub fn slot_bell_or_default(db: &Database, slot: BellSlot) -> SlotBell {
-    slot_bell(db, slot).unwrap_or_else(|_| SlotBell::default_for(slot))
 }
 
 impl SlotBell {
@@ -800,12 +794,12 @@ impl SlotBell {
 /// `None` when the user disabled the master starting-bell toggle, or
 /// when `mode`'s Setup view doesn't show the starting bell (it's a
 /// Timer setting; Session simply rings no starting bell).
-pub fn starting_bell_cue_from_db(db: &Database, mode: SessionMode) -> Option<BellCue> {
+pub fn starting_bell_cue_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<Option<BellCue>> {
     if !crate::preset_config::setup_visibility(mode).starting_bell {
-        return None;
+        return Ok(None);
     }
-    let bell = slot_bell_or_default(db, BellSlot::Starting);
-    bell.on.then_some(bell.cue)
+    let bell = slot_bell(db, BellSlot::Starting)?;
+    Ok(bell.on.then_some(bell.cue))
 }
 
 /// End-bell cue config from the persisted settings rows. `None`
@@ -815,19 +809,19 @@ pub fn end_bell_cue_from_db(
     db: &Database,
     display: DisplayMode,
     mode: crate::db::SessionMode,
-) -> Option<BellCue> {
+) -> crate::db::Result<Option<BellCue>> {
     if display.is_stopwatch() {
-        return None;
+        return Ok(None);
     }
-    let bell = slot_bell_or_default(db, BellSlot::End(mode));
-    bell.on.then_some(bell.cue)
+    let bell = slot_bell(db, BellSlot::End(mode))?;
+    Ok(bell.on.then_some(bell.cue))
 }
 
 /// The display mode `mode`'s persisted Stopwatch switch selects —
 /// what the End Bell row and the Manage Bells count follow on the
 /// Setup view. Reads inside the caller's DB borrow.
-pub fn display_mode_from_db(db: &Database, mode: crate::db::SessionMode) -> DisplayMode {
-    DisplayMode::from_stopwatch_flag(crate::settings_keys::stopwatch_from_db(db, mode))
+pub fn display_mode_from_db(db: &Database, mode: crate::db::SessionMode) -> crate::db::Result<DisplayMode> {
+    crate::settings_keys::stopwatch_from_db(db, mode).map(DisplayMode::from_stopwatch_flag)
 }
 
 /// What decides whether a Timer bell can ring: the end (none in
@@ -840,12 +834,12 @@ pub struct RingLimits {
 
 impl RingLimits {
     /// From the Timer's Setup: interval bells ring only in Timer.
-    pub fn from_db(db: &Database) -> Self {
-        let stopwatch = display_mode_from_db(db, SessionMode::Timer).is_stopwatch();
-        Self {
-            end: (!stopwatch).then(|| u64::from(crate::settings_keys::timer_session_secs_from_db(db))),
-            signal: signal_mode_override_from_db(db, SessionMode::Timer),
-        }
+    pub fn from_db(db: &Database) -> crate::db::Result<Self> {
+        let stopwatch = crate::settings_keys::stopwatch_from_db(db, SessionMode::Timer)?;
+        Ok(Self {
+            end: if stopwatch { None } else { Some(u64::from(crate::settings_keys::timer_session_secs_from_db(db)?)) },
+            signal: signal_mode_override_from_db(db, SessionMode::Timer)?,
+        })
     }
 
     /// Whether a bell can ring in a session: the mode's signal setting
@@ -864,19 +858,19 @@ impl RingLimits {
 
 /// Whether `mode` rings interval bells at all: they're a Timer setting,
 /// under their own switch.
-pub fn interval_bells_on(db: &Database, mode: SessionMode) -> bool {
-    crate::preset_config::setup_visibility(mode).interval_bells
-        && read_bool(db, crate::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, false)
+pub fn interval_bells_on(db: &Database, mode: SessionMode) -> crate::db::Result<bool> {
+    Ok(crate::preset_config::setup_visibility(mode).interval_bells
+        && read_bool(db, crate::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, false)?)
 }
 
 /// The Bells subtitle's count: the switched-on bells that can ring.
-pub fn interval_bells_count(db: &Database) -> usize {
-    let limits = RingLimits::from_db(db);
-    db.list_interval_bells()
-        .unwrap_or_default()
+pub fn interval_bells_count(db: &Database) -> crate::db::Result<usize> {
+    let limits = RingLimits::from_db(db)?;
+    Ok(db
+        .list_interval_bells()?
         .iter()
         .filter(|b| b.enabled && limits.rings(b.kind, b.time, b.jitter, b.signal_mode))
-        .count()
+        .count())
 }
 
 /// Per-session bell schedule from the persisted state: empty when
@@ -891,13 +885,12 @@ pub fn session_bells_from_db(
     db: &Database,
     total_target_secs: Option<u64>,
     mode: SessionMode,
-) -> (Vec<ActiveBell>, u64) {
+) -> crate::db::Result<(Vec<ActiveBell>, u64)> {
     let seed = crate::time::seed_now();
-    if !interval_bells_on(db, mode) {
-        return (Vec::new(), seed);
+    if !interval_bells_on(db, mode)? {
+        return Ok((Vec::new(), seed));
     }
-    let rows = db.list_interval_bells().unwrap_or_default();
-    build_active_bells(&rows, total_target_secs, seed)
+    Ok(build_active_bells(&db.list_interval_bells()?, total_target_secs, seed))
 }
 
 /// Setup-view End Bell row's display state given the persisted
@@ -927,16 +920,12 @@ pub fn end_bell_row_state(
     db: &Database,
     display: DisplayMode,
     mode: crate::db::SessionMode,
-) -> EndBellRowState {
+) -> crate::db::Result<EndBellRowState> {
     if display.is_stopwatch() {
-        return EndBellRowState { active: false, sensitive: false };
+        return Ok(EndBellRowState { active: false, sensitive: false });
     }
-    let persisted_on = read_bool(
-        db,
-        crate::settings_keys::end_bell_active_key_for_mode(mode),
-        true,
-    );
-    EndBellRowState { active: persisted_on, sensitive: true }
+    let persisted_on = read_bool(db, crate::settings_keys::end_bell_active_key_for_mode(mode), true)?;
+    Ok(EndBellRowState { active: persisted_on, sensitive: true })
 }
 
 /// Per-row switch state for an entry in the interval-bell library
@@ -966,13 +955,11 @@ pub fn bell_row_switch_state(bell: &IntervalBell, limits: RingLimits) -> BellRow
 }
 
 /// Box-Breath per-phase cue config from the settings + phase rows.
-/// Always returns a value (with `master_enabled` reflecting the
-/// user's toggle); Session checks the master flag + the per-phase
+/// `master_enabled` reflects the user's toggle; Session checks the master flag + the per-phase
 /// `Option<BellCue>` internally before emitting a phase cue.
-pub fn box_breath_cues_from_db(db: &Database) -> BoxBreathCueConfig {
-    let master_enabled = read_bool(db, crate::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, false);
-    // ponytail: a failed read gives no cues, silently, as before (#502).
-    let rows = db.list_box_breath_phases().unwrap_or_default();
+pub fn box_breath_cues_from_db(db: &Database) -> crate::db::Result<BoxBreathCueConfig> {
+    let master_enabled = read_bool(db, crate::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, false)?;
+    let rows = db.list_box_breath_phases()?;
     let load = |phase: Phase| -> Option<BellCue> {
         let row = rows.iter().find(|r| r.phase == phase && r.enabled)?;
         Some(BellCue {
@@ -982,13 +969,13 @@ pub fn box_breath_cues_from_db(db: &Database) -> BoxBreathCueConfig {
             volume: row.volume,
         })
     };
-    BoxBreathCueConfig {
+    Ok(BoxBreathCueConfig {
         master_enabled,
         in_phase: load(Phase::In),
         hold_in: load(Phase::HoldIn),
         out_phase: load(Phase::Out),
         hold_out: load(Phase::HoldOut),
-    }
+    })
 }
 
 // ── Bell editor invariants ──────────────────────────────────────────
@@ -1603,7 +1590,7 @@ mod tests {
     #[test]
     fn starting_bell_cue_from_db_is_none_when_master_off() {
         let db = Database::open_in_memory().unwrap();
-        assert!(starting_bell_cue_from_db(&db, SessionMode::Timer).is_none());
+        assert!(starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().is_none());
     }
 
     #[test]
@@ -1613,7 +1600,7 @@ mod tests {
         db.set_setting("starting_bell_sound", "custom-sound-uuid").unwrap();
         db.set_setting("starting_bell_pattern", "custom-pattern-uuid").unwrap();
         db.set_setting("starting_bell_signal_mode", "vibration").unwrap();
-        let cue = starting_bell_cue_from_db(&db, SessionMode::Timer).expect("master is on");
+        let cue = starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().expect("master is on");
         assert_eq!(cue.sound_uuid, "custom-sound-uuid");
         assert_eq!(cue.vibration_pattern_uuid, "custom-pattern-uuid");
         assert_eq!(cue.signal_mode, SignalMode::Vibration);
@@ -1623,7 +1610,7 @@ mod tests {
     fn starting_bell_cue_from_db_falls_back_to_bundled_defaults() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("starting_bell_active", "true").unwrap();
-        let cue = starting_bell_cue_from_db(&db, SessionMode::Timer).expect("master is on");
+        let cue = starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().expect("master is on");
         assert_eq!(cue.sound_uuid, BUNDLED_BOWL_UUID);
         assert_eq!(cue.vibration_pattern_uuid, BUNDLED_PATTERN_PULSE_UUID);
         assert_eq!(cue.signal_mode, SignalMode::Sound);
@@ -1633,7 +1620,7 @@ mod tests {
     fn end_bell_cue_from_db_is_none_for_stopwatch_session() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("timer_end_bell_active", "true").unwrap();
-        assert!(end_bell_cue_from_db(&db, DisplayMode::Stopwatch, SessionMode::Timer).is_none());
+        assert!(end_bell_cue_from_db(&db, DisplayMode::Stopwatch, SessionMode::Timer).unwrap().is_none());
     }
 
     #[test]
@@ -1641,7 +1628,7 @@ mod tests {
         // First-launch state — no per-mode active row at all. The
         // default matches the prior flat-key default (on).
         let db = Database::open_in_memory().unwrap();
-        let cue = end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Timer)
+        let cue = end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Timer).unwrap()
             .expect("default-on");
         assert_eq!(cue.signal_mode, SignalMode::Sound);
     }
@@ -1657,15 +1644,15 @@ mod tests {
         db.set_setting("guided_end_bell_sound", "guided-gong").unwrap();
 
         assert!(
-            end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Guided).is_none(),
+            end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Guided).unwrap().is_none(),
             "guided off must not silence timer",
         );
-        let timer = end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Timer)
+        let timer = end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Timer).unwrap()
             .expect("timer stays default-on");
         assert_eq!(timer.sound_uuid, "timer-bowl");
 
         db.set_setting("guided_end_bell_active", "true").unwrap();
-        let guided = end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Guided)
+        let guided = end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Guided).unwrap()
             .expect("guided re-enabled");
         assert_eq!(guided.sound_uuid, "guided-gong");
     }
@@ -1677,7 +1664,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("end_bell_active", "false").unwrap();
         db.set_setting("end_bell_sound", "stale-uuid").unwrap();
-        let cue = end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Timer)
+        let cue = end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Timer).unwrap()
             .expect("per-mode default-on wins over the dead flat off");
         assert_eq!(cue.sound_uuid, BUNDLED_BOWL_UUID, "stale flat sound ignored");
     }
@@ -1686,8 +1673,8 @@ mod tests {
     fn end_bell_row_state_reads_the_given_mode() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("boxbreath_end_bell_active", "false").unwrap();
-        assert!(!end_bell_row_state(&db, DisplayMode::Countdown, SessionMode::BoxBreath).active);
-        assert!(end_bell_row_state(&db, DisplayMode::Countdown, SessionMode::Timer).active);
+        assert!(!end_bell_row_state(&db, DisplayMode::Countdown, SessionMode::BoxBreath).unwrap().active);
+        assert!(end_bell_row_state(&db, DisplayMode::Countdown, SessionMode::Timer).unwrap().active);
     }
 
     // ── The Stopwatch switch drives the End Bell row and the count ──
@@ -1695,11 +1682,11 @@ mod tests {
     #[test]
     fn display_mode_follows_each_modes_stopwatch_switch() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(display_mode_from_db(&db, SessionMode::Timer), DisplayMode::Countdown);
+        assert_eq!(display_mode_from_db(&db, SessionMode::Timer).unwrap(), DisplayMode::Countdown);
         db.set_setting(crate::settings_keys::stopwatch_key_for_mode(SessionMode::Timer), "true").unwrap();
-        assert_eq!(display_mode_from_db(&db, SessionMode::Timer), DisplayMode::Stopwatch);
+        assert_eq!(display_mode_from_db(&db, SessionMode::Timer).unwrap(), DisplayMode::Stopwatch);
         assert_eq!(
-            display_mode_from_db(&db, SessionMode::BoxBreath),
+            display_mode_from_db(&db, SessionMode::BoxBreath).unwrap(),
             DisplayMode::Countdown,
             "each mode has its own switch",
         );
@@ -1708,9 +1695,9 @@ mod tests {
     #[test]
     fn the_end_bell_row_is_off_and_greyed_in_stopwatch() {
         let db = Database::open_in_memory().unwrap();
-        let row = end_bell_row_state(&db, DisplayMode::Stopwatch, SessionMode::Timer);
+        let row = end_bell_row_state(&db, DisplayMode::Stopwatch, SessionMode::Timer).unwrap();
         assert!(!row.active && !row.sensitive);
-        let row = end_bell_row_state(&db, DisplayMode::Countdown, SessionMode::Timer);
+        let row = end_bell_row_state(&db, DisplayMode::Countdown, SessionMode::Timer).unwrap();
         assert!(row.active && row.sensitive, "the stored choice is back after Stopwatch");
     }
 
@@ -1718,8 +1705,8 @@ mod tests {
     fn stopwatch_leaves_the_stored_end_bell_choice_alone() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("timer_end_bell_active", "false").unwrap();
-        let _ = end_bell_row_state(&db, DisplayMode::Stopwatch, SessionMode::Timer);
-        assert!(!end_bell_row_state(&db, DisplayMode::Countdown, SessionMode::Timer).active);
+        let _ = end_bell_row_state(&db, DisplayMode::Stopwatch, SessionMode::Timer).unwrap();
+        assert!(!end_bell_row_state(&db, DisplayMode::Countdown, SessionMode::Timer).unwrap().active);
     }
 
     #[test]
@@ -1729,9 +1716,9 @@ mod tests {
             db.insert_interval_bell(&crate::db::IntervalBell { kind, time: BellTime::new(2, TimeUnit::Min), jitter: BellTime::ZERO, step: BellTime::ZERO, sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BOWL_UUID), vibration_pattern_uuid: crate::db::VibrationPatternUuid::new(BUNDLED_PATTERN_PULSE_UUID), signal_mode: SignalMode::Sound, ..crate::db::IntervalBell::new_default() })
             .unwrap();
         }
-        assert_eq!(interval_bells_count(&db), 2);
+        assert_eq!(interval_bells_count(&db).unwrap(), 2);
         db.set_setting(crate::settings_keys::stopwatch_key_for_mode(SessionMode::Timer), "true").unwrap();
-        assert_eq!(interval_bells_count(&db), 1, "a before-end bell can't ring");
+        assert_eq!(interval_bells_count(&db).unwrap(), 1, "a before-end bell can't ring");
     }
 
     /// #293: the count is what can ring before the Timer's set end.
@@ -1748,9 +1735,9 @@ mod tests {
             .unwrap();
         }
         crate::settings_keys::set_timer_session_secs(&db, 600).unwrap();
-        assert_eq!(interval_bells_count(&db), 1);
+        assert_eq!(interval_bells_count(&db).unwrap(), 1);
         crate::settings_keys::set_timer_session_secs(&db, 2400).unwrap();
-        assert_eq!(interval_bells_count(&db), 4);
+        assert_eq!(interval_bells_count(&db).unwrap(), 4);
     }
 
     /// Manage Bells greys a switched-on bell that can't ring at the set
@@ -1759,7 +1746,7 @@ mod tests {
     fn a_bell_that_cannot_ring_is_greyed_off() {
         let db = Database::open_in_memory().unwrap();
         crate::settings_keys::set_timer_session_secs(&db, 600).unwrap();
-        let limits = RingLimits::from_db(&db);
+        let limits = RingLimits::from_db(&db).unwrap();
         let bell = |min: u32, enabled: bool| IntervalBell {
             enabled,
             ..timed_row(IntervalBellKind::FixedFromStart, BellTime::new(min, TimeUnit::Min), BellTime::ZERO, BellTime::ZERO)
@@ -1779,7 +1766,7 @@ mod tests {
         .unwrap();
         let row = db.list_interval_bells().unwrap().remove(0);
         db.update_interval_bell(&IntervalBell { enabled: false, ..row }).unwrap();
-        assert_eq!(interval_bells_count(&db), 0);
+        assert_eq!(interval_bells_count(&db).unwrap(), 0);
     }
 
     #[test]
@@ -1788,7 +1775,7 @@ mod tests {
         db.seed_box_breath_phases().unwrap();
         db.edit_box_breath_phase(Phase::Out, |p| p.enabled = true).unwrap();
         crate::db::test_helpers::sql(&db, "DELETE FROM box_breath_phases WHERE phase = 'in'");
-        let cfg = box_breath_cues_from_db(&db);
+        let cfg = box_breath_cues_from_db(&db).unwrap();
         assert!(cfg.in_phase.is_none() && cfg.hold_in.is_none() && cfg.hold_out.is_none());
         assert!(cfg.out_phase.is_some(), "the others are read as stored");
     }
@@ -1796,10 +1783,10 @@ mod tests {
     #[test]
     fn box_breath_cues_from_db_reflects_master_toggle() {
         let db = Database::open_in_memory().unwrap();
-        let off = box_breath_cues_from_db(&db);
+        let off = box_breath_cues_from_db(&db).unwrap();
         assert!(!off.master_enabled);
         db.set_setting("boxbreath_cues_active", "true").unwrap();
-        let on = box_breath_cues_from_db(&db);
+        let on = box_breath_cues_from_db(&db).unwrap();
         assert!(on.master_enabled);
     }
 
@@ -1807,7 +1794,7 @@ mod tests {
     fn signal_mode_override_from_db_defaults_to_both() {
         let db = Database::open_in_memory().unwrap();
         assert_eq!(
-            signal_mode_override_from_db(&db, SessionMode::Timer),
+            signal_mode_override_from_db(&db, SessionMode::Timer).unwrap(),
             SignalMode::Both,
         );
     }
@@ -1817,7 +1804,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("timer_signal_mode", "sound").unwrap();
         assert_eq!(
-            signal_mode_override_from_db(&db, SessionMode::Timer),
+            signal_mode_override_from_db(&db, SessionMode::Timer).unwrap(),
             SignalMode::Sound,
         );
     }
@@ -1825,7 +1812,7 @@ mod tests {
     #[test]
     fn session_bells_from_db_is_empty_when_master_off() {
         let db = Database::open_in_memory().unwrap();
-        let (bells, _seed) = session_bells_from_db(&db, Some(600), SessionMode::Timer);
+        let (bells, _seed) = session_bells_from_db(&db, Some(600), SessionMode::Timer).unwrap();
         assert!(bells.is_empty(), "master off must yield empty schedule");
     }
 
@@ -1842,10 +1829,10 @@ mod tests {
     fn the_starting_bell_cue_carries_its_volume() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("starting_bell_active", "true").unwrap();
-        let cue = starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap();
+        let cue = starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().unwrap();
         assert_eq!(cue.volume, BellVolume::default(), "unset is the middle");
         db.set_setting(STARTING_BELL_VOLUME_KEY, "30").unwrap();
-        let cue = starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap();
+        let cue = starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().unwrap();
         assert_eq!(cue.volume, pct(30.0));
     }
 
@@ -1854,7 +1841,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.set_setting(end_bell_volume_key_for_mode(SessionMode::Timer), "20").unwrap();
         db.set_setting(end_bell_volume_key_for_mode(SessionMode::Guided), "80").unwrap();
-        let volume = |mode| end_bell_cue_from_db(&db, DisplayMode::Countdown, mode).unwrap().volume;
+        let volume = |mode| end_bell_cue_from_db(&db, DisplayMode::Countdown, mode).unwrap().unwrap().volume;
         assert_eq!(volume(SessionMode::Timer), pct(20.0));
         assert_eq!(volume(SessionMode::Guided), pct(80.0));
         assert_eq!(volume(SessionMode::BoxBreath), BellVolume::default());
@@ -1866,7 +1853,7 @@ mod tests {
         db.set_setting("starting_bell_active", "true").unwrap();
         db.set_setting(STARTING_BELL_VOLUME_KEY, "loud").unwrap();
         assert_eq!(
-            starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().volume,
+            starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().unwrap().volume,
             BellVolume::default(),
         );
     }
@@ -1883,7 +1870,7 @@ mod tests {
             )
             .unwrap();
         }
-        let cues = box_breath_cues_from_db(&db);
+        let cues = box_breath_cues_from_db(&db).unwrap();
         assert_eq!(cues.in_phase.unwrap().volume, pct(40.0));
         assert_eq!(cues.out_phase.unwrap().volume, pct(90.0));
     }
@@ -1899,7 +1886,7 @@ mod tests {
         let rows = db.list_interval_bells().unwrap();
         db.update_interval_bell(&IntervalBell { volume: pct(15.0), ..rows[1].clone() }).unwrap();
         let (bells, _) =
-            session_bells_from_db(&db, Some(600), SessionMode::Timer);
+            session_bells_from_db(&db, Some(600), SessionMode::Timer).unwrap();
         let volumes: Vec<BellVolume> = bells.iter().map(|b| b.cue.volume).collect();
         assert_eq!(volumes, vec![BellVolume::default(), pct(15.0)]);
     }
@@ -1943,7 +1930,7 @@ mod tests {
 
     fn bells_for(db: &Database, display: DisplayMode, mode: SessionMode) -> Vec<ActiveBell> {
         let target = (display == DisplayMode::Countdown).then_some(600);
-        session_bells_from_db(db, target, mode).0
+        session_bells_from_db(db, target, mode).unwrap().0
     }
 
     #[test]
@@ -1968,9 +1955,9 @@ mod tests {
     #[test]
     fn only_timer_gets_the_starting_bell() {
         let db = db_with_every_bell_on();
-        assert!(starting_bell_cue_from_db(&db, SessionMode::Timer).is_some());
-        assert!(starting_bell_cue_from_db(&db, SessionMode::Guided).is_none());
-        assert!(starting_bell_cue_from_db(&db, SessionMode::BoxBreath).is_none());
+        assert!(starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().is_some());
+        assert!(starting_bell_cue_from_db(&db, SessionMode::Guided).unwrap().is_none());
+        assert!(starting_bell_cue_from_db(&db, SessionMode::BoxBreath).unwrap().is_none());
     }
 
     /// What the Setup view shows and what rings are one decision: a
@@ -1988,7 +1975,7 @@ mod tests {
                 );
             }
             assert_eq!(
-                starting_bell_cue_from_db(&db, mode).is_some(),
+                starting_bell_cue_from_db(&db, mode).unwrap().is_some(),
                 shown.starting_bell,
                 "starting bell, {mode:?}",
             );
@@ -2001,7 +1988,7 @@ mod tests {
         let library_before = db.list_interval_bells().unwrap();
         for mode in [SessionMode::Guided, SessionMode::BoxBreath] {
             let _ = bells_for(&db, DisplayMode::Countdown, mode);
-            let _ = starting_bell_cue_from_db(&db, mode);
+            let _ = starting_bell_cue_from_db(&db, mode).unwrap();
         }
         assert_eq!(db.get_setting("interval_bells_active", "").unwrap(), "true");
         assert_eq!(db.get_setting("starting_bell_active", "").unwrap(), "true");
@@ -2011,7 +1998,7 @@ mod tests {
             library_before.iter().map(|b| (&b.uuid, b.enabled)).collect::<Vec<_>>(),
         );
         assert_eq!(bells_for(&db, DisplayMode::Countdown, SessionMode::Timer).len(), 3);
-        assert!(starting_bell_cue_from_db(&db, SessionMode::Timer).is_some());
+        assert!(starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().is_some());
     }
 
     /// A whole session, built the way both shells build it, from a
@@ -2023,14 +2010,14 @@ mod tests {
         use std::time::Duration;
         let mode = shape.mode();
         let target = shape.target_secs().map(u64::from);
-        let (bells, bell_rng_seed) = session_bells_from_db(db, target, mode);
+        let (bells, bell_rng_seed) = session_bells_from_db(db, target, mode).unwrap();
         let settings = SessionSettings {
             shape,
             prep_secs: None,
             bells,
             bell_rng_seed,
             signal_mode_override: SignalMode::Both,
-            starting_bell: starting_bell_cue_from_db(db, mode),
+            starting_bell: starting_bell_cue_from_db(db, mode).unwrap(),
             end_bell: None,
             box_breath_cues: None,
             auto_finish: false,

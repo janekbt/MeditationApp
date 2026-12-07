@@ -282,10 +282,11 @@ SessionShape + DB  ->  SessionSettings  ->  Session  ->  Effect
  (user's setup)          (frozen plan)    (decisions)   (output)
 ```
 
-The shell builds the shape with
-`SessionShape::new(mode, stopwatch_on, length, pattern)` (`None` when
-there is nothing to count down), calls
-`SessionSettings::from_db(db, shape)`, starts a `Session`, then calls
+The shell calls `SessionSettings::start_from_db(db, mode, guided_secs)`:
+core builds the shape from what is stored (`SessionShape::from_db`: the
+mode's Stopwatch switch, length and breath pattern; Guided's length is
+its file's), `None` when there is nothing to count down, then reads the
+rest (`SessionSettings::from_db`). The shell starts a `Session`, then calls
 `tick(now)` on a repeating timer (1 s on GTK, 200 ms for GTK Box Breath and on Android) and
 dispatches the effects that come back.
 
@@ -302,9 +303,13 @@ breath pattern), `prep_secs`, the interval-bell schedule `bells` with
 its `bell_rng_seed`, the per-mode `signal_mode_override`,
 `starting_bell`, `end_bell` and `box_breath_cues`.
 
-The shell only hands over the Setup values for the shape. `SessionSettings::from_db` reads
-everything else from the stored settings, and both shells call it
-exactly once (tests in each shell enforce that). It is plain data:
+The shell hands over only the mode (and a Guided file's length); the
+Setup page is display only, so nothing on it decides what starts. Both
+shells call `start_from_db` exactly once (tests in each shell enforce
+that). A failed read is an error, and the shell starts nothing and says
+so. The Setup page itself loads through `preset_config::SetupValues::from_db`
+in both apps; a failed load says "Settings can't be read" and keeps what
+the page shows. It is plain data:
 clonable, with no Database, clock or shell reference.
 
 ### Session: the in-flight state machine
@@ -486,7 +491,7 @@ meditate-core/src/
 └── session/         the session state machine
     ├── mod.rs                 Session, SessionPhase, UiState
     ├── effect.rs              Effect, FireChannel
-    └── settings.rs            SessionShape, SessionSettings::from_db
+    └── settings.rs            SessionShape, SessionSettings::start_from_db / from_db
 ```
 
 `meditate-gtk/src/` is GTK glue only: widget bindings, file choosers,

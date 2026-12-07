@@ -49,10 +49,8 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
 
     // Daily meditation goal — drives the ring on the Stats tab
     // and the heatmap thresholds.
-    let current_goal_mins = app
-        .with_db(daily_goal_mins_from_db)
-        .and_then(Result::ok)
-        .unwrap_or(DAILY_GOAL_DEFAULT);
+    let stored_goal = app.with_db(daily_goal_mins_from_db).and_then(Result::ok);
+    let current_goal_mins = stored_goal.unwrap_or(DAILY_GOAL_DEFAULT);
     let goal_row = adw::SpinRow::builder()
         .title(gettext("Daily goal"))
         .subtitle(gettext("Minutes per day, shown as the ring on the Stats tab"))
@@ -68,6 +66,9 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
         .climb_rate(5.0)
         .digits(0)
         .build();
+    if stored_goal.is_none() {
+        unreadable_row(&goal_row);
+    }
     // Held + saves once the number rests, and on close (#363).
     let settle = crate::volume_row::Settle::default();
     goal_row.connect_notify_local(Some("value"), clone!(
@@ -95,18 +96,22 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
         .build();
     use meditate_core::lead_in;
     let ms = |ms: u32| f64::from(ms) / 1000.0;
-    let (lead_on, lead_ms) = app
+    let stored = app
         .with_db(|db| {
-            (
-                meditate_core::settings_keys::bluetooth_wake_lead_in_from_db(db),
-                meditate_core::settings_keys::bluetooth_wake_lead_in_ms_from_db(db),
-            )
+            Ok::<_, meditate_core::db::DbError>((
+                meditate_core::settings_keys::bluetooth_wake_lead_in_from_db(db)?,
+                meditate_core::settings_keys::bluetooth_wake_lead_in_ms_from_db(db)?,
+            ))
         })
-        .unwrap_or((false, lead_in::MIN_MS));
+        .and_then(Result::ok);
+    let (lead_on, lead_ms) = stored.unwrap_or((false, lead_in::MIN_MS));
     let lead_switch = adw::SwitchRow::builder()
         .title(gettext("Wake-up Lead-in for Bluetooth"))
         .active(lead_on)
         .build();
+    if stored.is_none() {
+        unreadable_row(&lead_switch);
+    }
     lead_switch.connect_active_notify(clone!(
         #[weak] app,
         move |row| {
@@ -719,10 +724,36 @@ fn import_question_text(question: &meditate_core::data_io::ImportQuestion) -> St
     sentences.join(" ")
 }
 
+/// A row whose stored value can't be read: it can't be changed (a step
+/// would store its stand-in value), said on the dialog once it shows.
+fn unreadable_row(row: &impl IsA<gtk::Widget>) {
+    row.set_sensitive(false);
+    let row = row.clone().upcast::<gtk::Widget>();
+    glib::idle_add_local_once(move || crate::db::show_toast(&row, gettext("Settings can't be read")));
+}
+
 #[cfg(test)]
 mod tests {
     fn source() -> String {
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/preferences.rs")).unwrap()
+    }
+
+    /// A stored value that can't be read is never stepped from its
+    /// stand-in: the daily goal and the lead-in rows can't be changed.
+    #[test]
+    fn an_unreadable_value_cannot_be_changed() {
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window, _nav) = crate::gtk_test::chooser_host();
+            *app.imp().db.lock().unwrap() = None;
+            let dialog = super::preferences_dialog(&app, None);
+            dialog.present(Some(&window));
+            for title in ["Daily goal", "Wake-up Lead-in for Bluetooth"] {
+                assert!(!crate::gtk_test::row_in(&dialog, title).is_sensitive(), "{title}");
+            }
+            dialog.close();
+        });
     }
 
     /// Holding + writes one synced change once the number rests, not
@@ -765,7 +796,7 @@ mod tests {
                 .find_map(|w| w.downcast::<gtk::Button>().ok())
                 .unwrap();
             play.emit_clicked();
-            assert_eq!(app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in_ms_from_db), Some(2000), "saved before it plays");
+            assert_eq!(app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in_ms_from_db).map(Result::unwrap), Some(2000), "saved before it plays");
             crate::sound::stop_preview();
             length.set_value(1.5);
             dialog.close();

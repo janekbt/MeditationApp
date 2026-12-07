@@ -45,8 +45,8 @@ const REMEMBERED_KEY: &str = "guided_chosen";
 /// one-off Open File pick).
 pub fn remember_guided(db: &crate::db::Database, chosen: Option<&crate::local_folder::StarredGuidedId>) -> crate::db::Result<()> {
     let key = chosen.map(|c| c.key()).unwrap_or_default();
-    // Both apps call this on every refresh of the shown file; only a change writes.
-    if db.get_sync_state(REMEMBERED_KEY, "")? == key {
+    // Nothing chosen and nothing stored: no write (a missing key is "").
+    if key.is_empty() && db.get_sync_state(REMEMBERED_KEY, "")?.is_empty() {
         return Ok(());
     }
     db.set_sync_state(REMEMBERED_KEY, &key)
@@ -55,19 +55,23 @@ pub fn remember_guided(db: &crate::db::Database, chosen: Option<&crate::local_fo
 /// The remembered file to choose at start: a library file that still
 /// exists, or a local file found in the current folder with its length
 /// read. Anything else chooses nothing.
-pub fn remembered_guided_from_db(db: &crate::db::Database) -> Option<crate::local_folder::StarredGuidedId> {
+pub fn remembered_guided_from_db(db: &crate::db::Database) -> crate::db::Result<Option<crate::local_folder::StarredGuidedId>> {
     use crate::local_folder::StarredGuidedId;
-    let key = db.get_sync_state(REMEMBERED_KEY, "").ok().filter(|k| !k.is_empty())?;
+    let key = db.get_sync_state(REMEMBERED_KEY, "")?;
+    if key.is_empty() {
+        return Ok(None);
+    }
     let id = StarredGuidedId::from_key(&key);
     let usable = match &id {
-        StarredGuidedId::Library(uuid) => crate::db::find_guided_file_by_uuid_from_db(db, uuid).ok()?.is_some(),
+        StarredGuidedId::Library(uuid) => crate::db::find_guided_file_by_uuid_from_db(db, uuid)?.is_some(),
         StarredGuidedId::Local(local) => {
-            let file = crate::db::find_local_file_from_db(db, *local).ok()??;
-            let root = crate::db::local_folder_from_db(db).ok()??;
+            let (Some(file), Some(root)) = (crate::db::find_local_file_from_db(db, *local)?, crate::db::local_folder_from_db(db)?) else {
+                return Ok(None);
+            };
             !file.missing && file.root == root && file.duration_secs.is_some()
         }
     };
-    usable.then_some(id)
+    Ok(usable.then_some(id))
 }
 
 /// The Guided file Setup shows: a library file, a Local Folder file or
@@ -219,21 +223,31 @@ impl GuidedChoice {
     }
 
     /// The file chosen last on this device, for the start.
-    pub fn restore(&mut self, db: &crate::db::Database, guided_dir: &std::path::Path) {
+    pub fn restore(&mut self, db: &crate::db::Database, guided_dir: &std::path::Path) -> crate::db::Result<()> {
         use crate::local_folder::StarredGuidedId;
-        let pick = match remembered_guided_from_db(db) {
-            Some(StarredGuidedId::Library(uuid)) => crate::db::find_guided_file_by_uuid_from_db(db, &uuid)
-                .ok()
-                .flatten()
+        let pick = match remembered_guided_from_db(db)? {
+            Some(StarredGuidedId::Library(uuid)) => crate::db::find_guided_file_by_uuid_from_db(db, &uuid)?
                 .map(|f| GuidedPick::from_library(&f, guided_dir)),
             Some(StarredGuidedId::Local(id)) => {
-                let root = crate::db::local_folder_from_db(db).ok().flatten();
-                let file = crate::db::find_local_file_from_db(db, id).ok().flatten();
-                file.and_then(|f| GuidedPick::from_local(&f, root.as_deref()))
+                let root = crate::db::local_folder_from_db(db)?;
+                crate::db::find_local_file_from_db(db, id)?.and_then(|f| GuidedPick::from_local(&f, root.as_deref()))
             }
             None => None,
         };
         self.select(pick);
+        Ok(())
+    }
+
+    /// The mode and file this device had last, read back at start: the
+    /// mode, and whether the stored choice was read whole. Only then may
+    /// a shown mode or file write over it (a failed read writes nothing).
+    /// No `guided_dir`: the file isn't read back, so not whole.
+    pub fn restore_last(&mut self, db: &crate::db::Database, guided_dir: Option<&std::path::Path>) -> crate::db::Result<(crate::db::SessionMode, bool)> {
+        // The mode first: a file is chosen only once both read.
+        let mode = crate::settings_keys::last_mode_from_db(db)?;
+        let Some(dir) = guided_dir else { return Ok((mode, false)) };
+        self.restore(db, dir)?;
+        Ok((mode, true))
     }
 
     /// Remember what is shown, for the next start (`remember_guided`).
@@ -277,6 +291,33 @@ mod tests {
     use crate::db::Database;
     use crate::local_folder::StarredGuidedId;
 
+    #[test]
+    fn a_choice_read_back_whole_may_be_remembered() {
+        let dir = std::path::Path::new("/nonexistent");
+        let db = Database::open_in_memory().unwrap();
+        crate::settings_keys::set_last_mode(&db, crate::db::SessionMode::BoxBreath).unwrap();
+        let mut choice = GuidedChoice::default();
+        assert_eq!(choice.restore_last(&db, Some(dir)).unwrap(), (crate::db::SessionMode::BoxBreath, true));
+        assert_eq!(choice.restore_last(&db, None).unwrap(), (crate::db::SessionMode::BoxBreath, false), "no folder: not whole");
+        crate::db::test_helpers::sql(&db, "ALTER TABLE sync_state RENAME TO gone");
+        assert!(choice.restore_last(&db, Some(dir)).is_err());
+        assert!(choice.pick().is_none(), "nothing chosen");
+    }
+
+    #[test]
+    fn forgetting_nothing_takes_no_lock() {
+        // Every refresh of an empty Guided row forgets "nothing": while
+        // a sync writes, that must not wait for its lock.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("g.db");
+        let app = Database::open(&path).unwrap();
+        let sync = Database::open(&path).unwrap();
+        crate::db::test_helpers::sql(&sync, "BEGIN IMMEDIATE; INSERT INTO sync_state (key, value) VALUES ('busy', '1');");
+        app.set_busy_timeout(std::time::Duration::ZERO).unwrap();
+        remember_guided(&app, None).expect("nothing to forget");
+        crate::db::test_helpers::sql(&sync, "COMMIT;");
+    }
+
     fn with_local(db: &Database, files: &[&str]) -> Vec<i64> {
         db.set_local_folder("/music").unwrap();
         db.apply_local_scan("/music", &crate::db::test_helpers::found(files)).unwrap();
@@ -289,9 +330,9 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.insert_guided_file_with_uuid("gf-1", "Body Scan", "guided/gf-1.ogg", 1200, true).unwrap();
         db.insert_guided_file_with_uuid("gf-2", "Metta", "guided/gf-2.ogg", 900, false).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), None);
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), None);
         remember_guided(&db, Some(&StarredGuidedId::Library("gf-2".into()))).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), Some(StarredGuidedId::Library("gf-2".into())));
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), Some(StarredGuidedId::Library("gf-2".into())));
     }
 
     #[test]
@@ -300,7 +341,7 @@ mod tests {
         let ids = with_local(&db, &["a.ogg", "b.ogg"]);
         db.set_local_file_duration(ids[1], 600).unwrap();
         remember_guided(&db, Some(&StarredGuidedId::Local(ids[1]))).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), Some(StarredGuidedId::Local(ids[1])));
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), Some(StarredGuidedId::Local(ids[1])));
     }
 
     #[test]
@@ -309,9 +350,9 @@ mod tests {
         db.insert_guided_file_with_uuid("gf-1", "Body Scan", "guided/gf-1.ogg", 1200, true).unwrap();
         remember_guided(&db, Some(&StarredGuidedId::Library("gf-1".into()))).unwrap();
         db.delete_guided_file("gf-1").unwrap();
-        assert_eq!(remembered_guided_from_db(&db), None);
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), None);
         remember_guided(&db, Some(&StarredGuidedId::Local(4711))).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), None, "a local row that never existed");
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), None, "a local row that never existed");
     }
 
     #[test]
@@ -322,13 +363,13 @@ mod tests {
         remember_guided(&db, Some(&StarredGuidedId::Local(ids[0]))).unwrap();
         // The next scan no longer finds a.ogg.
         db.apply_local_scan("/music", &crate::db::test_helpers::found(&["b.ogg"])).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), None, "missing");
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), None, "missing");
         let db = Database::open_in_memory().unwrap();
         let ids = with_local(&db, &["a.ogg"]);
         db.set_local_file_duration(ids[0], 600).unwrap();
         remember_guided(&db, Some(&StarredGuidedId::Local(ids[0]))).unwrap();
         db.set_local_folder("/other").unwrap();
-        assert_eq!(remembered_guided_from_db(&db), None, "another folder");
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), None, "another folder");
     }
 
     #[test]
@@ -336,7 +377,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let ids = with_local(&db, &["a.ogg"]);
         remember_guided(&db, Some(&StarredGuidedId::Local(ids[0]))).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), None);
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), None);
     }
 
     #[test]
@@ -345,7 +386,7 @@ mod tests {
         db.insert_guided_file_with_uuid("gf-1", "Body Scan", "guided/gf-1.ogg", 1200, true).unwrap();
         remember_guided(&db, Some(&StarredGuidedId::Library("gf-1".into()))).unwrap();
         remember_guided(&db, None).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), None);
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), None);
     }
 
     #[test]
@@ -354,7 +395,7 @@ mod tests {
         db.insert_guided_file_with_uuid("gf-1", "Body Scan", "guided/gf-1.ogg", 1200, true).unwrap();
         let before = db.pending_events().unwrap().len();
         remember_guided(&db, Some(&StarredGuidedId::Library("gf-1".into()))).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), Some(StarredGuidedId::Library("gf-1".into())));
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), Some(StarredGuidedId::Library("gf-1".into())));
         assert_eq!(db.pending_events().unwrap().len(), before, "nothing to sync");
     }
 
@@ -393,7 +434,7 @@ mod tests {
         assert_eq!(choice.reading().map(|r| r.name.as_str()), Some("Talk"), "shown while read");
         assert_eq!(choice.pick(), None, "nothing to start meanwhile");
         choice.remember(&db).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), Some(StarredGuidedId::Library("gf-1".into())), "the choice under it stays");
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), Some(StarredGuidedId::Library("gf-1".into())), "the choice under it stays");
         assert!(!choice.open_file_read("/tmp/other.mp3", Some(5)), "another file's result");
         assert!(choice.open_file_read("/tmp/t.mp3", Some(0)), "a file under a second is read");
         assert_eq!(choice.reading(), None);
@@ -428,7 +469,7 @@ mod tests {
         db.insert_guided_file_with_uuid("gf-1", "Body Scan", "x", 1200, true).unwrap();
         remember_guided(&db, Some(&StarredGuidedId::Library("gf-1".into()))).unwrap();
         let mut choice = GuidedChoice::default();
-        choice.restore(&db, dir);
+        choice.restore(&db, dir).unwrap();
         assert_eq!(choice.pick().map(|p| p.name.as_str()), Some("Body Scan"));
         db.rename_guided_file("gf-1", "Long Body Scan").unwrap();
         assert!(choice.follow(&db, dir));
@@ -437,7 +478,7 @@ mod tests {
         assert!(choice.follow(&db, dir));
         assert_eq!(choice.pick(), None);
         choice.remember(&db).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), None, "forgotten");
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), None, "forgotten");
         undo_delete(&db, &file).unwrap();
         assert!(choice.follow(&db, dir));
         assert_eq!(choice.pick().and_then(|p| p.uuid.as_deref()), Some("gf-1"), "selected again");
@@ -499,7 +540,7 @@ mod tests {
         choice.open_file("Clip".into(), "/tmp/clip.mp4".into());
         assert_eq!(choice.reading().map(|r| r.name.as_str()), Some("Clip"), "shown while it is read");
         choice.remember(&db).unwrap();
-        assert_eq!(remembered_guided_from_db(&db), Some(StarredGuidedId::Library("gf-1".into())), "not forgotten while it is read");
+        assert_eq!(remembered_guided_from_db(&db).unwrap(), Some(StarredGuidedId::Library("gf-1".into())), "not forgotten while it is read");
         assert!(!choice.open_file_read("/tmp/other.mp3", Some(60)), "a late result for another file");
         assert!(choice.open_file_read("/tmp/clip.mp4", None));
         assert_eq!((choice.reading(), choice.pick().map(|p| p.name.as_str())), (None, Some("Body Scan")), "the choice before comes back");

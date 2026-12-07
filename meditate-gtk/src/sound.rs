@@ -324,7 +324,7 @@ fn start(media: &gtk::MediaFile) -> Duration {
 /// noise can't play: only logged, the bell rings without it).
 fn lead_in(media: &gtk::MediaFile) -> Option<Duration> {
     let app = MeditateApplication::get()?;
-    let ms = app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).flatten()?;
+    let ms = app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).and_then(Result::ok).flatten()?;
     if !bluetooth_answer(default_output_is_bluetooth) {
         return None;
     }
@@ -442,7 +442,7 @@ fn bluetooth_answer(ask: fn() -> bool) -> bool {
 /// lead-in on, ask again whether the output is Bluetooth, off the
 /// main thread.
 pub fn refresh_bluetooth(app: &MeditateApplication) {
-    if app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).flatten().is_some() {
+    if app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).and_then(Result::ok).flatten().is_some() {
         refresh_bluetooth_with(default_output_is_bluetooth);
     }
 }
@@ -584,7 +584,7 @@ mod tests {
         // A preview still ringing (restarted by its slider) waits silent too.
         assert!(start.find("media.set_playing(false);").unwrap() < start.find("lead_in(media)").unwrap());
         let lead = fn_body(&src, "lead_in");
-        assert!(lead.contains("let ms = app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).flatten()?;"));
+        assert!(lead.contains("let ms = app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).and_then(Result::ok).flatten()?;"));
         assert!(lead.contains("if !bluetooth_answer(default_output_is_bluetooth) {"));
         // Only the current length's file stays in the cache.
         assert!(lead.contains("forget_other_lead_ins(&path);"));

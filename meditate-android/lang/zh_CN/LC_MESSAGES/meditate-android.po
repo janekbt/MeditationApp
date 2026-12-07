@@ -1362,3 +1362,9 @@ msgstr "冥想完成"
 
 msgid "Session: {0}"
 msgstr "会话：{0}"
+
+msgid "Settings can't be read"
+msgstr "无法读取设置"
+
+msgid "Settings can't be read, the session didn't start"
+msgstr "无法读取设置，会话未开始"

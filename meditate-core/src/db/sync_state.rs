@@ -16,9 +16,12 @@ impl Database {
         self.read_kv("sync_state", key, default)
     }
 
-    /// Upsert a sync-state value. Subsequent calls overwrite. Mirrors
-    /// `set_setting`'s semantics in the `sync_state` namespace.
+    /// Upsert a sync-state value. Subsequent calls overwrite; the value
+    /// already stored writes nothing (no lock), as `set_setting`.
     pub fn set_sync_state(&self, key: &str, value: &str) -> Result<()> {
+        if self.read_kv_opt("sync_state", key)?.as_deref() == Some(value) {
+            return Ok(());
+        }
         self.write_kv("sync_state", key, value)
     }
 
@@ -59,6 +62,21 @@ mod tests {
         db.set_sync_state("server_url", "https://nc.example").unwrap();
         assert_eq!(db.get_sync_state("server_url", "fallback").unwrap(),
                    "https://nc.example");
+    }
+
+    #[test]
+    fn an_unchanged_sync_state_is_not_written() {
+        // The last mode and the chosen guided file are set on every
+        // switch and refresh: the same value must not wait for a sync.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let app = Database::open(&path).unwrap();
+        app.set_sync_state("last_mode", "timer").unwrap();
+        let sync = Database::open(&path).unwrap();
+        crate::db::test_helpers::sql(&sync, "BEGIN IMMEDIATE; INSERT INTO sync_state (key, value) VALUES ('busy', '1');");
+        app.set_busy_timeout(std::time::Duration::ZERO).unwrap();
+        app.set_sync_state("last_mode", "timer").expect("the same value takes no lock");
+        crate::db::test_helpers::sql(&sync, "COMMIT;");
     }
 
     #[test]

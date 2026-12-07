@@ -13,38 +13,35 @@
 
 use crate::db::{Database, SessionMode, SignalMode};
 
+/// `mode`'s key out of a `[timer, guided, boxbreath]` triple.
+fn by_mode(mode: SessionMode, [timer, guided, boxbreath]: [&'static str; 3]) -> &'static str {
+    match mode {
+        SessionMode::Timer => timer,
+        SessionMode::Guided => guided,
+        SessionMode::BoxBreath => boxbreath,
+    }
+}
+
 /// Signal-mode override: which channels (sound / vibration / both /
 /// neither) are allowed to fire for each mode. Per-bell signal_mode
 /// AND-combines with this to decide whether a particular bell rings.
 pub fn signal_mode_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "timer_signal_mode",
-        SessionMode::Guided => "guided_signal_mode",
-        SessionMode::BoxBreath => "boxbreath_signal_mode",
-    }
+    by_mode(mode, ["timer_signal_mode", "guided_signal_mode", "boxbreath_signal_mode"])
 }
 
 /// Per-mode keep-screen-awake toggle. Each mode persists independently
 /// because their session pacing differs (Timer counts down, Box Breath
 /// runs at the user's chosen pace, Guided plays a file).
 pub fn keep_screen_awake_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "timer_keep_screen_awake",
-        SessionMode::Guided => "guided_keep_screen_awake",
-        SessionMode::BoxBreath => "boxbreath_keep_screen_awake",
-    }
+    by_mode(mode, ["timer_keep_screen_awake", "guided_keep_screen_awake", "boxbreath_keep_screen_awake"])
 }
 
 /// Per-mode Auto-Finish: a countdown saves itself at its end.
 pub fn auto_finish_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "timer_auto_finish",
-        SessionMode::Guided => "guided_auto_finish",
-        SessionMode::BoxBreath => "boxbreath_auto_finish",
-    }
+    by_mode(mode, ["timer_auto_finish", "guided_auto_finish", "boxbreath_auto_finish"])
 }
 
-pub fn auto_finish_from_db(db: &Database, mode: SessionMode) -> bool {
+pub fn auto_finish_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<bool> {
     read_bool(db, auto_finish_key_for_mode(mode), false)
 }
 
@@ -55,38 +52,22 @@ pub fn auto_finish_from_db(db: &Database, mode: SessionMode) -> bool {
 /// `end_bell_*` keys (pre-publication no-compat policy — reconfigure
 /// once per mode).
 pub fn end_bell_active_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "timer_end_bell_active",
-        SessionMode::Guided => "guided_end_bell_active",
-        SessionMode::BoxBreath => "boxbreath_end_bell_active",
-    }
+    by_mode(mode, ["timer_end_bell_active", "guided_end_bell_active", "boxbreath_end_bell_active"])
 }
 
 /// Per-mode End Bell sound uuid (see `end_bell_active_key_for_mode`).
 pub fn end_bell_sound_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "timer_end_bell_sound",
-        SessionMode::Guided => "guided_end_bell_sound",
-        SessionMode::BoxBreath => "boxbreath_end_bell_sound",
-    }
+    by_mode(mode, ["timer_end_bell_sound", "guided_end_bell_sound", "boxbreath_end_bell_sound"])
 }
 
 /// Per-mode End Bell vibration-pattern uuid.
 pub fn end_bell_pattern_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "timer_end_bell_pattern",
-        SessionMode::Guided => "guided_end_bell_pattern",
-        SessionMode::BoxBreath => "boxbreath_end_bell_pattern",
-    }
+    by_mode(mode, ["timer_end_bell_pattern", "guided_end_bell_pattern", "boxbreath_end_bell_pattern"])
 }
 
 /// Per-mode End Bell volume, in percent (`crate::bell_volume`).
 pub fn end_bell_volume_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "timer_end_bell_volume",
-        SessionMode::Guided => "guided_end_bell_volume",
-        SessionMode::BoxBreath => "boxbreath_end_bell_volume",
-    }
+    by_mode(mode, ["timer_end_bell_volume", "guided_end_bell_volume", "boxbreath_end_bell_volume"])
 }
 
 /// Starting Bell volume, in percent (`crate::bell_volume`). The
@@ -99,6 +80,13 @@ pub const STARTING_BELL_SOUND_KEY: &str = "starting_bell_sound";
 pub const STARTING_BELL_PATTERN_KEY: &str = "starting_bell_pattern";
 pub const STARTING_BELL_SIGNAL_MODE_KEY: &str = "starting_bell_signal_mode";
 
+/// The Timer's preparation silence: its switch and length in seconds.
+pub const PREPARATION_TIME_ACTIVE_KEY: &str = "preparation_time_active";
+pub const PREPARATION_TIME_SECS_KEY: &str = "preparation_time_secs";
+
+/// The Android app's accent colour choice (`""`: the system's).
+pub const ANDROID_ACCENT_KEY: &str = "android_accent";
+
 /// The Timer's interval-bell master switch.
 pub const INTERVAL_BELLS_ACTIVE_KEY: &str = "interval_bells_active";
 
@@ -107,11 +95,7 @@ pub const BOXBREATH_CUES_ACTIVE_KEY: &str = "boxbreath_cues_active";
 
 /// Per-mode End Bell type (sound / vibration / both).
 pub fn end_bell_signal_mode_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "timer_end_bell_signal_mode",
-        SessionMode::Guided => "guided_end_bell_signal_mode",
-        SessionMode::BoxBreath => "boxbreath_end_bell_signal_mode",
-    }
+    by_mode(mode, ["timer_end_bell_signal_mode", "guided_end_bell_signal_mode", "boxbreath_end_bell_signal_mode"])
 }
 
 /// Per-mode stopwatch-active toggle. Each mode has its own stopwatch
@@ -119,49 +103,31 @@ pub fn end_bell_signal_mode_key_for_mode(mode: SessionMode) -> &'static str {
 /// Guided plays without an auto-end-bell at file EOS), so they don't
 /// share a flag.
 pub fn stopwatch_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "timer_stopwatch_active",
-        SessionMode::Guided => "guided_stopwatch_active",
-        SessionMode::BoxBreath => "boxbreath_stopwatch_active",
-    }
+    by_mode(mode, ["timer_stopwatch_active", "guided_stopwatch_active", "boxbreath_stopwatch_active"])
 }
 
-/// `mode`'s Stopwatch Mode switch; off when never set or unreadable.
-pub fn stopwatch_from_db(db: &Database, mode: SessionMode) -> bool {
+/// `mode`'s Stopwatch Mode switch; off when never set.
+pub fn stopwatch_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<bool> {
     read_bool(db, stopwatch_key_for_mode(mode), false)
 }
 
 /// Per-mode "label expander on/off" toggle.
 pub fn label_active_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "label_active_timer",
-        SessionMode::BoxBreath => "label_active_breathing",
-        SessionMode::Guided => "label_active_guided",
-    }
+    by_mode(mode, ["label_active_timer", "label_active_guided", "label_active_breathing"])
 }
 
 /// Per-mode persisted-label-choice key. Stores the UUID of the label
 /// the user last picked in this mode.
 pub fn label_uuid_key_for_mode(mode: SessionMode) -> &'static str {
-    match mode {
-        SessionMode::Timer => "default_label_uuid_timer",
-        SessionMode::BoxBreath => "default_label_uuid_breathing",
-        SessionMode::Guided => "default_label_uuid_guided",
-    }
+    by_mode(mode, ["default_label_uuid_timer", "default_label_uuid_guided", "default_label_uuid_breathing"])
 }
 
 /// Default-label UUID for each mode — the seeded row a freshly opened
 /// app falls back to when no per-mode choice has been persisted yet.
 /// Resolves through the bundled UUIDs in `crate::seeds`.
 pub fn default_label_uuid_for_mode(mode: SessionMode) -> &'static str {
-    use crate::seeds::{
-        DEFAULT_BREATHING_LABEL_UUID, DEFAULT_GUIDED_LABEL_UUID, DEFAULT_TIMER_LABEL_UUID,
-    };
-    match mode {
-        SessionMode::Timer => DEFAULT_TIMER_LABEL_UUID,
-        SessionMode::BoxBreath => DEFAULT_BREATHING_LABEL_UUID,
-        SessionMode::Guided => DEFAULT_GUIDED_LABEL_UUID,
-    }
+    use crate::seeds::{DEFAULT_BREATHING_LABEL_UUID, DEFAULT_GUIDED_LABEL_UUID, DEFAULT_TIMER_LABEL_UUID};
+    by_mode(mode, [DEFAULT_TIMER_LABEL_UUID, DEFAULT_GUIDED_LABEL_UUID, DEFAULT_BREATHING_LABEL_UUID])
 }
 
 /// Settings-row boolean parse. Every boolean-valued settings row is
@@ -179,51 +145,22 @@ pub fn format_bool(b: bool) -> &'static str {
     if b { "true" } else { "false" }
 }
 
-/// Read a boolean settings row, falling back to `default` when the
-/// row is missing OR the stored value doesn't parse as `"true"`.
-/// Collapses the inline `db.get_setting(k, …) → ok → parse_bool →
-/// unwrap_or(default)` chain that recurs in every shell on every
-/// per-mode toggle, master-feature toggle, and screen-awake flag.
-/// The `default`-as-fallback-string handling stays inside the helper
-/// so callers only express their domain default.
-pub fn read_bool(db: &Database, key: &str, default: bool) -> bool {
-    try_read_bool(db, key, default).unwrap_or(default)
-}
-
-/// `read_bool` that passes a failed read on.
-pub fn try_read_bool(db: &Database, key: &str, default: bool) -> crate::db::Result<bool> {
+/// Read a boolean settings row, `default` when the row is missing; a
+/// failed read is an error (callers that want the default anyway say
+/// so with `unwrap_or`).
+pub fn read_bool(db: &Database, key: &str, default: bool) -> crate::db::Result<bool> {
     db.get_setting(key, format_bool(default)).map(|v| parse_bool(&v))
 }
 
-/// Read a string settings row, falling back to `default` when the
-/// row is missing. Sibling of `read_bool` for `String`-shaped values
-/// (sound UUIDs, vibration-pattern UUIDs, etc.).
-pub fn read_str(db: &Database, key: &str, default: &str) -> String {
-    db.get_setting(key, default).unwrap_or_else(|_| default.to_string())
-}
-
-/// Read a `SignalMode` settings row, falling back to `default` when
-/// the row is missing or carries a string that doesn't parse as one
-/// of the known variants. The `default.as_db_str()` is passed as the
-/// `get_setting` fallback so a fresh DB doesn't perturb the
-/// canonical default value at the get_setting level either.
-pub fn read_signal_mode(db: &Database, key: &str, default: SignalMode) -> SignalMode {
-    try_read_signal_mode(db, key, default).unwrap_or(default)
-}
-
-/// `read_signal_mode` that passes a failed read on.
-pub fn try_read_signal_mode(db: &Database, key: &str, default: SignalMode) -> crate::db::Result<SignalMode> {
+/// Read a `SignalMode` settings row, `default` when the row is missing
+/// or carries a string that isn't one of the known variants.
+pub fn read_signal_mode(db: &Database, key: &str, default: SignalMode) -> crate::db::Result<SignalMode> {
     Ok(SignalMode::from_db_str(&db.get_setting(key, default.as_db_str())?).unwrap_or(default))
 }
 
-/// Read a `u32` settings row, falling back to `default` when the
-/// row is missing or the stored value isn't a parseable u32.
-pub fn read_u32(db: &Database, key: &str, default: u32) -> u32 {
-    try_read_u32(db, key, default).unwrap_or(default)
-}
-
-/// `read_u32` that passes a failed read on.
-pub fn try_read_u32(db: &Database, key: &str, default: u32) -> crate::db::Result<u32> {
+/// Read a `u32` settings row, `default` when the row is missing or the
+/// stored value isn't a parseable u32.
+pub fn read_u32(db: &Database, key: &str, default: u32) -> crate::db::Result<u32> {
     db.get_setting(key, &default.to_string()).map(|v| v.parse::<u32>().unwrap_or(default))
 }
 
@@ -231,36 +168,43 @@ pub fn try_read_u32(db: &Database, key: &str, default: u32) -> crate::db::Result
 /// (sync the switch UI) and at session start (decide whether to
 /// hold the idle-inhibit cookie). Two callsites in the gtk shell
 /// today; Android will have its own pair.
-pub fn keep_screen_awake_from_db(db: &Database, mode: SessionMode) -> bool {
+pub fn keep_screen_awake_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<bool> {
     read_bool(db, keep_screen_awake_key_for_mode(mode), false)
 }
 
 /// Timer mode's countdown length, kept across launches and synced.
-pub fn timer_session_secs_from_db(db: &Database) -> u32 {
-    read_u32(db, "timer_session_secs", crate::session::TIMER_DEFAULT_SECS)
+pub const TIMER_SESSION_SECS_KEY: &str = "timer_session_secs";
+/// Box Breath's four phases and its session length.
+pub const BREATHING_KEYS: [&str; 5] = ["breathing_in", "breathing_hold_in", "breathing_out", "breathing_hold_out", "breathing_session_secs"];
+
+pub fn timer_session_secs_from_db(db: &Database) -> crate::db::Result<u32> {
+    read_u32(db, TIMER_SESSION_SECS_KEY, crate::session::TIMER_DEFAULT_SECS)
+}
+
+/// The stored length `mode` counts down: Box Breath's own, the Timer's
+/// for the others (Guided's comes from its file).
+pub fn length_secs_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<u32> {
+    match mode {
+        SessionMode::BoxBreath => breathing_from_db(db).map(|(_, secs)| secs),
+        SessionMode::Timer | SessionMode::Guided => timer_session_secs_from_db(db),
+    }
 }
 
 pub fn set_timer_session_secs(db: &Database, secs: u32) -> crate::db::Result<()> {
-    db.set_setting("timer_session_secs", &secs.to_string())
+    db.set_setting(TIMER_SESSION_SECS_KEY, &secs.to_string())
 }
 
 /// Box Breath's phase pattern and session length, clamped so a value
 /// out of range (from sync or an old version) still loads cleanly.
-pub fn breathing_from_db(db: &Database) -> (crate::breath::BreathPattern, u32) {
-    try_breathing_from_db(db).unwrap_or_else(|_| {
-        (crate::breath::BreathPattern::box_breath(), crate::session::BREATHING_DEFAULT_SECS)
-    })
-}
-
-/// `breathing_from_db` that passes a failed read on.
-pub fn try_breathing_from_db(db: &Database) -> crate::db::Result<(crate::breath::BreathPattern, u32)> {
+pub fn breathing_from_db(db: &Database) -> crate::db::Result<(crate::breath::BreathPattern, u32)> {
+    let [in_key, hold_in_key, out_key, hold_out_key, secs_key] = BREATHING_KEYS;
     let pattern = crate::breath::BreathPattern::clamp_from_raw(
-        try_read_u32(db, "breathing_in", 4)?,
-        try_read_u32(db, "breathing_hold_in", 4)?,
-        try_read_u32(db, "breathing_out", 4)?,
-        try_read_u32(db, "breathing_hold_out", 4)?,
+        read_u32(db, in_key, 4)?,
+        read_u32(db, hold_in_key, 4)?,
+        read_u32(db, out_key, 4)?,
+        read_u32(db, hold_out_key, 4)?,
     );
-    let secs = try_read_u32(db, "breathing_session_secs", crate::session::BREATHING_DEFAULT_SECS)?;
+    let secs = read_u32(db, secs_key, crate::session::BREATHING_DEFAULT_SECS)?;
     Ok((pattern, crate::breath::clamp_session_secs(secs)))
 }
 
@@ -277,13 +221,13 @@ pub fn edit_breathing(
         (crate::breath::BreathPattern::clamp_from_raw(p.in_secs, p.hold_in, p.out_secs, p.hold_out), crate::breath::clamp_session_secs(secs))
     };
     // Nothing to change: a read, no lock (a step at a limit, the same length).
-    let stored = try_breathing_from_db(db)?;
+    let stored = breathing_from_db(db)?;
     if edited(stored) == stored {
         return Ok(stored);
     }
     // Read again under the lock: a sync may have landed in between.
     let tx = db.tx()?;
-    let stored = try_breathing_from_db(db)?;
+    let stored = breathing_from_db(db)?;
     let next = edited(stored);
     if next != stored {
         set_breathing(db, next.0, next.1)?;
@@ -299,11 +243,12 @@ pub fn set_breathing(
 ) -> crate::db::Result<()> {
     // All five or none: a mixed pattern would reach every device.
     let tx = db.tx()?;
-    db.set_setting("breathing_in", &pattern.in_secs.to_string())?;
-    db.set_setting("breathing_hold_in", &pattern.hold_in.to_string())?;
-    db.set_setting("breathing_out", &pattern.out_secs.to_string())?;
-    db.set_setting("breathing_hold_out", &pattern.hold_out.to_string())?;
-    db.set_setting("breathing_session_secs", &secs.to_string())?;
+    let [in_key, hold_in_key, out_key, hold_out_key, secs_key] = BREATHING_KEYS;
+    db.set_setting(in_key, &pattern.in_secs.to_string())?;
+    db.set_setting(hold_in_key, &pattern.hold_in.to_string())?;
+    db.set_setting(out_key, &pattern.out_secs.to_string())?;
+    db.set_setting(hold_out_key, &pattern.hold_out.to_string())?;
+    db.set_setting(secs_key, &secs.to_string())?;
     tx.commit()
 }
 
@@ -313,7 +258,7 @@ pub fn set_breathing(
 /// speaker.
 pub const BELLS_AS_ALARM_KEY: &str = "bells_as_alarm";
 
-pub fn bells_as_alarm_from_db(db: &Database) -> bool {
+pub fn bells_as_alarm_from_db(db: &Database) -> crate::db::Result<bool> {
     read_bool(db, BELLS_AS_ALARM_KEY, false)
 }
 
@@ -323,17 +268,17 @@ pub const BLUETOOTH_WAKE_LEAD_IN_KEY: &str = "bluetooth_wake_lead_in";
 /// The lead-in's length in ms, 100 to 5000 in steps of 10; 100 until set.
 pub const BLUETOOTH_WAKE_LEAD_IN_MS_KEY: &str = "bluetooth_wake_lead_in_ms";
 
-pub fn bluetooth_wake_lead_in_from_db(db: &Database) -> bool {
+pub fn bluetooth_wake_lead_in_from_db(db: &Database) -> crate::db::Result<bool> {
     read_bool(db, BLUETOOTH_WAKE_LEAD_IN_KEY, false)
 }
 
-pub fn bluetooth_wake_lead_in_ms_from_db(db: &Database) -> u32 {
-    lead_in_ms(f64::from(read_u32(db, BLUETOOTH_WAKE_LEAD_IN_MS_KEY, 100)) / 1000.0)
+pub fn bluetooth_wake_lead_in_ms_from_db(db: &Database) -> crate::db::Result<u32> {
+    Ok(lead_in_ms(f64::from(read_u32(db, BLUETOOTH_WAKE_LEAD_IN_MS_KEY, 100)?) / 1000.0))
 }
 
 /// The lead-in a bell plays: its length in ms while it is on, else none.
-pub fn bluetooth_wake_lead_in(db: &Database) -> Option<u32> {
-    bluetooth_wake_lead_in_from_db(db).then(|| bluetooth_wake_lead_in_ms_from_db(db))
+pub fn bluetooth_wake_lead_in(db: &Database) -> crate::db::Result<Option<u32>> {
+    Ok(if bluetooth_wake_lead_in_from_db(db)? { Some(bluetooth_wake_lead_in_ms_from_db(db)?) } else { None })
 }
 
 /// Switch the lead-in on or off.
@@ -351,7 +296,7 @@ pub fn write_bluetooth_wake_lead_in_secs(db: &Database, secs: f64) -> crate::db:
 /// pauses and resumes, shaking it saves. Off until set.
 pub const VOID_CONTROLS_KEY: &str = "void_controls";
 
-pub fn void_controls_from_db(db: &Database) -> bool {
+pub fn void_controls_from_db(db: &Database) -> crate::db::Result<bool> {
     read_bool(db, VOID_CONTROLS_KEY, false)
 }
 
@@ -367,23 +312,25 @@ pub fn lead_in_ms(secs: f64) -> u32 {
 /// opens in it at the next start. Timer until set.
 const LAST_MODE_KEY: &str = "last_mode";
 
-pub fn last_mode_from_db(db: &Database) -> SessionMode {
-    db.get_sync_state(LAST_MODE_KEY, "")
-        .ok()
-        .and_then(|s| SessionMode::from_db_str(&s))
-        .unwrap_or(SessionMode::Timer)
+pub fn last_mode_from_db(db: &Database) -> crate::db::Result<SessionMode> {
+    Ok(SessionMode::from_db_str(&db.get_sync_state(LAST_MODE_KEY, "")?).unwrap_or(SessionMode::Timer))
 }
 
 pub fn set_last_mode(db: &Database, mode: SessionMode) -> crate::db::Result<()> {
-    // Called on every mode switch; only a change writes.
-    if db.get_sync_state(LAST_MODE_KEY, "")? == mode.as_db_str() {
-        return Ok(());
-    }
     db.set_sync_state(LAST_MODE_KEY, mode.as_db_str())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_mode_counts_down_its_own_stored_length() {
+        let db = Database::open_in_memory().unwrap();
+        set_timer_session_secs(&db, 1500).unwrap();
+        set_breathing(&db, crate::breath::BreathPattern::clamp_from_raw(4, 4, 4, 4), 900).unwrap();
+        assert_eq!(length_secs_from_db(&db, SessionMode::Timer).unwrap(), 1500);
+        assert_eq!(length_secs_from_db(&db, SessionMode::BoxBreath).unwrap(), 900);
+    }
+
     use super::*;
 
     fn setting_events(db: &Database) -> usize {
@@ -394,9 +341,9 @@ mod tests {
     fn the_last_mode_comes_back_after_a_restart() {
         let db = Database::open_in_memory().unwrap();
         set_last_mode(&db, SessionMode::BoxBreath).unwrap();
-        assert_eq!(last_mode_from_db(&db), SessionMode::BoxBreath);
+        assert_eq!(last_mode_from_db(&db).unwrap(), SessionMode::BoxBreath);
         set_last_mode(&db, SessionMode::Guided).unwrap();
-        assert_eq!(last_mode_from_db(&db), SessionMode::Guided);
+        assert_eq!(last_mode_from_db(&db).unwrap(), SessionMode::Guided);
     }
 
     #[test]
@@ -411,29 +358,29 @@ mod tests {
     #[test]
     fn the_app_opens_in_timer_with_nothing_remembered() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(last_mode_from_db(&db), SessionMode::Timer);
+        assert_eq!(last_mode_from_db(&db).unwrap(), SessionMode::Timer);
         db.set_sync_state("last_mode", "nonsense").unwrap();
-        assert_eq!(last_mode_from_db(&db), SessionMode::Timer);
+        assert_eq!(last_mode_from_db(&db).unwrap(), SessionMode::Timer);
     }
 
     #[test]
     fn void_controls_are_off_until_set() {
         let db = Database::open_in_memory().unwrap();
-        assert!(!void_controls_from_db(&db));
+        assert!(!void_controls_from_db(&db).unwrap());
         db.set_setting("void_controls", "true").unwrap();
-        assert!(void_controls_from_db(&db));
+        assert!(void_controls_from_db(&db).unwrap());
     }
 
     #[test]
     fn the_lead_in_is_off_and_a_tenth_of_a_second_until_set() {
         let db = Database::open_in_memory().unwrap();
-        assert!(!bluetooth_wake_lead_in_from_db(&db));
-        assert_eq!(bluetooth_wake_lead_in_ms_from_db(&db), 100);
-        assert_eq!(bluetooth_wake_lead_in(&db), None, "what a bell plays: nothing while off");
+        assert!(!bluetooth_wake_lead_in_from_db(&db).unwrap());
+        assert_eq!(bluetooth_wake_lead_in_ms_from_db(&db).unwrap(), 100);
+        assert_eq!(bluetooth_wake_lead_in(&db).unwrap(), None, "what a bell plays: nothing while off");
         write_bluetooth_wake_lead_in(&db, true).unwrap();
         assert_eq!(db.get_setting("bluetooth_wake_lead_in", "").unwrap(), "true");
-        assert!(bluetooth_wake_lead_in_from_db(&db));
-        assert_eq!(bluetooth_wake_lead_in(&db), Some(100));
+        assert!(bluetooth_wake_lead_in_from_db(&db).unwrap());
+        assert_eq!(bluetooth_wake_lead_in(&db).unwrap(), Some(100));
         // Both apps write the length as typed or stepped, in seconds.
         write_bluetooth_wake_lead_in_secs(&db, 1.235).unwrap();
         assert_eq!(db.get_setting("bluetooth_wake_lead_in_ms", "").unwrap(), "1240");
@@ -445,111 +392,74 @@ mod tests {
         assert_eq!(lead_in_ms(7.0), 5000);
         assert_eq!(lead_in_ms(f64::NAN), 100);
         db.set_setting("bluetooth_wake_lead_in_ms", "1230").unwrap();
-        assert_eq!(bluetooth_wake_lead_in_ms_from_db(&db), 1230);
+        assert_eq!(bluetooth_wake_lead_in_ms_from_db(&db).unwrap(), 1230);
         db.set_setting("bluetooth_wake_lead_in_ms", "9000").unwrap();
-        assert_eq!(bluetooth_wake_lead_in_ms_from_db(&db), 5000, "a synced value out of range");
+        assert_eq!(bluetooth_wake_lead_in_ms_from_db(&db).unwrap(), 5000, "a synced value out of range");
         db.set_setting("bluetooth_wake_lead_in_ms", "abc").unwrap();
-        assert_eq!(bluetooth_wake_lead_in_ms_from_db(&db), 100);
+        assert_eq!(bluetooth_wake_lead_in_ms_from_db(&db).unwrap(), 100);
         // The first attempt's key, maybe still in synced data, is not read.
         let fresh = Database::open_in_memory().unwrap();
         fresh.set_setting("bluetooth_lead_in", "true").unwrap();
-        assert!(!bluetooth_wake_lead_in_from_db(&fresh));
+        assert!(!bluetooth_wake_lead_in_from_db(&fresh).unwrap());
     }
 
     #[test]
     fn bells_play_as_an_alarm_once_turned_on() {
         let db = Database::open_in_memory().unwrap();
-        assert!(!bells_as_alarm_from_db(&db), "media until set");
+        assert!(!bells_as_alarm_from_db(&db).unwrap(), "media until set");
         db.set_setting("bells_as_alarm", "true").unwrap();
-        assert!(bells_as_alarm_from_db(&db));
+        assert!(bells_as_alarm_from_db(&db).unwrap());
         db.set_setting("bells_as_alarm", "yes please").unwrap();
-        assert!(!bells_as_alarm_from_db(&db), "text that isn't a bool is media");
+        assert!(!bells_as_alarm_from_db(&db).unwrap(), "text that isn't a bool is media");
         db.set_setting("bells_as_alarm", "false").unwrap();
-        assert!(!bells_as_alarm_from_db(&db));
-    }
-
-    /// The whole point of these dispatchers is that no two modes
-    /// share a key — otherwise the per-mode toggles would leak into
-    /// each other (e.g. a stopwatch flip in Timer would also flip the
-    /// Guided stopwatch).
-    fn assert_three_distinct(keys: [&str; 3]) {
-        assert_ne!(keys[0], keys[1], "Timer and the second mode share key");
-        assert_ne!(keys[0], keys[2], "Timer and the third mode share key");
-        assert_ne!(keys[1], keys[2], "second and third modes share key");
+        assert!(!bells_as_alarm_from_db(&db).unwrap());
     }
 
     #[test]
-    fn signal_mode_keys_are_distinct_per_mode() {
-        assert_three_distinct([
-            signal_mode_key_for_mode(SessionMode::Timer),
-            signal_mode_key_for_mode(SessionMode::Guided),
-            signal_mode_key_for_mode(SessionMode::BoxBreath),
-        ]);
-    }
-
-    #[test]
-    fn end_bell_keys_are_distinct_per_mode_and_per_field() {
-        // 15 keys total (5 fields × 3 modes) — all must be unique,
-        // and none may collide with the dead flat `end_bell_*`
-        // keys (which would silently resurrect the shared-config
-        // bug for one mode).
-        let keys: Vec<&str> = [SessionMode::Timer, SessionMode::Guided, SessionMode::BoxBreath]
+    fn every_setting_key_is_its_own() {
+        // A key two settings share would make one switch flip the other
+        // (a Timer stopwatch flipping Guided's, the end bell of one mode
+        // ringing in all); the dead flat `end_bell_*` keys stay unused.
+        let per_mode: [fn(SessionMode) -> &'static str; 10] = [
+            signal_mode_key_for_mode,
+            keep_screen_awake_key_for_mode,
+            auto_finish_key_for_mode,
+            end_bell_active_key_for_mode,
+            end_bell_sound_key_for_mode,
+            end_bell_pattern_key_for_mode,
+            end_bell_volume_key_for_mode,
+            end_bell_signal_mode_key_for_mode,
+            stopwatch_key_for_mode,
+            label_active_key_for_mode,
+        ];
+        let mut keys: Vec<&str> = [SessionMode::Timer, SessionMode::Guided, SessionMode::BoxBreath]
             .into_iter()
-            .flat_map(|m| {
-                [
-                    end_bell_active_key_for_mode(m),
-                    end_bell_sound_key_for_mode(m),
-                    end_bell_pattern_key_for_mode(m),
-                    end_bell_signal_mode_key_for_mode(m),
-                    end_bell_volume_key_for_mode(m),
-                ]
-            })
+            .flat_map(|m| per_mode.iter().map(move |f| f(m)).chain([label_uuid_key_for_mode(m)]))
             .collect();
-        let unique: std::collections::HashSet<&&str> = keys.iter().collect();
-        assert_eq!(unique.len(), 15, "every mode+field key must be unique");
-        assert!(!keys.contains(&STARTING_BELL_VOLUME_KEY));
-        for dead in ["end_bell_active", "end_bell_sound", "end_bell_pattern", "end_bell_signal_mode"] {
-            assert!(!keys.contains(&dead), "must not reuse dead flat key {dead}");
-        }
-    }
-
-    #[test]
-    fn keep_screen_awake_keys_are_distinct_per_mode() {
-        assert_three_distinct([
-            keep_screen_awake_key_for_mode(SessionMode::Timer),
-            keep_screen_awake_key_for_mode(SessionMode::Guided),
-            keep_screen_awake_key_for_mode(SessionMode::BoxBreath),
+        keys.extend([
+            STARTING_BELL_VOLUME_KEY, STARTING_BELL_ACTIVE_KEY, STARTING_BELL_SOUND_KEY, STARTING_BELL_PATTERN_KEY,
+            STARTING_BELL_SIGNAL_MODE_KEY, PREPARATION_TIME_ACTIVE_KEY, PREPARATION_TIME_SECS_KEY, ANDROID_ACCENT_KEY,
+            INTERVAL_BELLS_ACTIVE_KEY, BOXBREATH_CUES_ACTIVE_KEY, BELLS_AS_ALARM_KEY, BLUETOOTH_WAKE_LEAD_IN_KEY,
+            BLUETOOTH_WAKE_LEAD_IN_MS_KEY, VOID_CONTROLS_KEY, crate::goal::DAILY_GOAL_KEY, TIMER_SESSION_SECS_KEY,
+            crate::local_folder::LIST_VIEW_KEY, crate::local_folder::LIST_SORT_KEY,
+            crate::seeds::LABELS_SEEDED_KEY, crate::seeds::BELLS_SEEDED_KEY, crate::seeds::PRESETS_SEEDED_KEY, crate::seeds::VIBRATION_PATTERNS_SEEDED_KEY,
+            "end_bell_active", "end_bell_sound", "end_bell_pattern", "end_bell_signal_mode",
         ]);
+        keys.extend(BREATHING_KEYS);
+        let unique: std::collections::HashSet<&str> = keys.iter().copied().collect();
+        assert_eq!(unique.len(), keys.len(), "{keys:?}");
     }
 
     #[test]
     fn auto_finish_is_remembered_per_mode() {
         let db = Database::open_in_memory().unwrap();
-        assert!(!auto_finish_from_db(&db, SessionMode::Timer), "off by default");
+        assert!(!auto_finish_from_db(&db, SessionMode::Timer).unwrap(), "off by default");
         db.set_setting("timer_auto_finish", "true").unwrap();
-        assert!(auto_finish_from_db(&db, SessionMode::Timer));
-        assert!(!auto_finish_from_db(&db, SessionMode::Guided));
-        assert!(!auto_finish_from_db(&db, SessionMode::BoxBreath));
+        assert!(auto_finish_from_db(&db, SessionMode::Timer).unwrap());
+        assert!(!auto_finish_from_db(&db, SessionMode::Guided).unwrap());
+        assert!(!auto_finish_from_db(&db, SessionMode::BoxBreath).unwrap());
         let shape = crate::session::SessionShape::TimerCountdown { target_secs: 600 };
-        assert!(crate::session::SessionSettings::from_db(&db, shape).auto_finish, "a session starts with it");
-    }
-
-    #[test]
-    fn stopwatch_keys_are_distinct_per_mode() {
-        assert_three_distinct([
-            stopwatch_key_for_mode(SessionMode::Timer),
-            stopwatch_key_for_mode(SessionMode::Guided),
-            stopwatch_key_for_mode(SessionMode::BoxBreath),
-        ]);
-    }
-
-    #[test]
-    fn label_active_keys_are_distinct_per_mode() {
-        assert_three_distinct([
-            label_active_key_for_mode(SessionMode::Timer),
-            label_active_key_for_mode(SessionMode::Guided),
-            label_active_key_for_mode(SessionMode::BoxBreath),
-        ]);
+        assert!(crate::session::SessionSettings::from_db(&db, shape).unwrap().auto_finish, "a session starts with it");
     }
 
     #[test]
@@ -571,44 +481,33 @@ mod tests {
     fn stopwatch_from_db_reads_each_mode() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("guided_stopwatch_active", "true").unwrap();
-        assert!(!stopwatch_from_db(&db, SessionMode::Timer), "never set: off");
-        assert!(stopwatch_from_db(&db, SessionMode::Guided));
-        assert!(!stopwatch_from_db(&db, SessionMode::BoxBreath));
+        assert!(!stopwatch_from_db(&db, SessionMode::Timer).unwrap(), "never set: off");
+        assert!(stopwatch_from_db(&db, SessionMode::Guided).unwrap());
+        assert!(!stopwatch_from_db(&db, SessionMode::BoxBreath).unwrap());
     }
 
     #[test]
     fn read_bool_returns_default_when_key_missing() {
         let db = Database::open_in_memory().unwrap();
-        assert!(read_bool(&db, "absent", true));
-        assert!(!read_bool(&db, "absent", false));
+        assert!(read_bool(&db, "absent", true).unwrap());
+        assert!(!read_bool(&db, "absent", false).unwrap());
     }
 
     #[test]
     fn read_bool_reads_persisted_value() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("flag", "true").unwrap();
-        assert!(read_bool(&db, "flag", false));
+        assert!(read_bool(&db, "flag", false).unwrap());
         db.set_setting("flag", "false").unwrap();
-        assert!(!read_bool(&db, "flag", true));
+        assert!(!read_bool(&db, "flag", true).unwrap());
     }
 
-    #[test]
-    fn read_str_returns_default_when_key_missing() {
-        let db = Database::open_in_memory().unwrap();
-        assert_eq!(read_str(&db, "absent", "fallback"), "fallback");
-    }
 
-    #[test]
-    fn read_str_reads_persisted_value() {
-        let db = Database::open_in_memory().unwrap();
-        db.set_setting("k", "stored").unwrap();
-        assert_eq!(read_str(&db, "k", "default"), "stored");
-    }
 
     #[test]
     fn read_signal_mode_returns_default_when_key_missing() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(read_signal_mode(&db, "absent", SignalMode::Both), SignalMode::Both);
+        assert_eq!(read_signal_mode(&db, "absent", SignalMode::Both).unwrap(), SignalMode::Both);
     }
 
     #[test]
@@ -617,7 +516,7 @@ mod tests {
         // that adds variants should fall back, not panic.
         let db = Database::open_in_memory().unwrap();
         db.set_setting("k", "future_variant").unwrap();
-        assert_eq!(read_signal_mode(&db, "k", SignalMode::Sound), SignalMode::Sound);
+        assert_eq!(read_signal_mode(&db, "k", SignalMode::Sound).unwrap(), SignalMode::Sound);
     }
 
     #[test]
@@ -625,39 +524,39 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         for variant in [SignalMode::Sound, SignalMode::Vibration, SignalMode::Both] {
             db.set_setting("k", variant.as_db_str()).unwrap();
-            assert_eq!(read_signal_mode(&db, "k", SignalMode::Both), variant);
+            assert_eq!(read_signal_mode(&db, "k", SignalMode::Both).unwrap(), variant);
         }
     }
 
     #[test]
     fn read_u32_returns_default_when_key_missing() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(read_u32(&db, "absent", 600), 600);
+        assert_eq!(read_u32(&db, "absent", 600).unwrap(), 600);
     }
 
     #[test]
     fn read_u32_returns_default_on_unparseable_value() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("k", "not_a_number").unwrap();
-        assert_eq!(read_u32(&db, "k", 42), 42);
+        assert_eq!(read_u32(&db, "k", 42).unwrap(), 42);
         // Negative input doesn't parse as u32 either.
         db.set_setting("k", "-7").unwrap();
-        assert_eq!(read_u32(&db, "k", 42), 42);
+        assert_eq!(read_u32(&db, "k", 42).unwrap(), 42);
     }
 
     #[test]
     fn read_u32_reads_persisted_value() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("k", "1234").unwrap();
-        assert_eq!(read_u32(&db, "k", 0), 1234);
+        assert_eq!(read_u32(&db, "k", 0).unwrap(), 1234);
     }
 
     #[test]
     fn session_timing_defaults_when_nothing_is_stored() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(timer_session_secs_from_db(&db), crate::session::TIMER_DEFAULT_SECS);
+        assert_eq!(timer_session_secs_from_db(&db).unwrap(), crate::session::TIMER_DEFAULT_SECS);
         assert_eq!(
-            breathing_from_db(&db),
+            breathing_from_db(&db).unwrap(),
             (crate::breath::BreathPattern::box_breath(), crate::session::BREATHING_DEFAULT_SECS),
         );
     }
@@ -668,8 +567,8 @@ mod tests {
         set_timer_session_secs(&db, 1500).unwrap();
         let p = crate::breath::BreathPattern::clamp_from_raw(5, 2, 7, 0);
         set_breathing(&db, p, 900).unwrap();
-        assert_eq!(timer_session_secs_from_db(&db), 1500);
-        assert_eq!(breathing_from_db(&db), (p, 900));
+        assert_eq!(timer_session_secs_from_db(&db).unwrap(), 1500);
+        assert_eq!(breathing_from_db(&db).unwrap(), (p, 900));
         // Peers on 26.10.1 read these exact keys.
         for (k, v) in [("timer_session_secs", "1500"), ("breathing_in", "5"), ("breathing_hold_in", "2"),
             ("breathing_out", "7"), ("breathing_hold_out", "0"), ("breathing_session_secs", "900")] {
@@ -682,7 +581,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("breathing_session_secs", "5").unwrap();
         db.set_setting("breathing_in", "99").unwrap();
-        let (p, secs) = breathing_from_db(&db);
+        let (p, secs) = breathing_from_db(&db).unwrap();
         assert_eq!(secs, crate::breath::SESSION_MIN_SECS);
         assert_eq!(p, crate::breath::BreathPattern::clamp_from_raw(99, 4, 4, 4));
     }
@@ -690,45 +589,17 @@ mod tests {
     #[test]
     fn keep_screen_awake_from_db_defaults_off_for_every_mode() {
         let db = Database::open_in_memory().unwrap();
-        assert!(!keep_screen_awake_from_db(&db, SessionMode::Timer));
-        assert!(!keep_screen_awake_from_db(&db, SessionMode::Guided));
-        assert!(!keep_screen_awake_from_db(&db, SessionMode::BoxBreath));
+        assert!(!keep_screen_awake_from_db(&db, SessionMode::Timer).unwrap());
+        assert!(!keep_screen_awake_from_db(&db, SessionMode::Guided).unwrap());
+        assert!(!keep_screen_awake_from_db(&db, SessionMode::BoxBreath).unwrap());
     }
 
     #[test]
     fn keep_screen_awake_from_db_reflects_per_mode_persistence() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting(keep_screen_awake_key_for_mode(SessionMode::Timer), "true").unwrap();
-        assert!(keep_screen_awake_from_db(&db, SessionMode::Timer));
-        assert!(!keep_screen_awake_from_db(&db, SessionMode::Guided));
-    }
-
-    #[test]
-    fn label_uuid_keys_are_distinct_per_mode() {
-        assert_three_distinct([
-            label_uuid_key_for_mode(SessionMode::Timer),
-            label_uuid_key_for_mode(SessionMode::Guided),
-            label_uuid_key_for_mode(SessionMode::BoxBreath),
-        ]);
-    }
-
-    /// Different knobs must NOT share a key family — e.g. the
-    /// stopwatch and signal-mode keys for Timer must not be the same
-    /// string. Defends against a copy-paste bug that would have one
-    /// toggle silently shadow another.
-    #[test]
-    fn knob_families_do_not_collide_within_a_mode() {
-        let signal = signal_mode_key_for_mode(SessionMode::Timer);
-        let awake = keep_screen_awake_key_for_mode(SessionMode::Timer);
-        let stopwatch = stopwatch_key_for_mode(SessionMode::Timer);
-        let label_active = label_active_key_for_mode(SessionMode::Timer);
-        let label_uuid = label_uuid_key_for_mode(SessionMode::Timer);
-        let all = [signal, awake, stopwatch, label_active, label_uuid];
-        for i in 0..all.len() {
-            for j in (i + 1)..all.len() {
-                assert_ne!(all[i], all[j], "key collision within Timer mode");
-            }
-        }
+        assert!(keep_screen_awake_from_db(&db, SessionMode::Timer).unwrap());
+        assert!(!keep_screen_awake_from_db(&db, SessionMode::Guided).unwrap());
     }
 
     #[test]
@@ -821,6 +692,6 @@ mod tests {
         // in place of a pattern it couldn't read (#291).
         let db = Database::open_in_memory().unwrap();
         crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
-        assert!(try_breathing_from_db(&db).is_err());
+        assert!(breathing_from_db(&db).is_err());
     }
 }

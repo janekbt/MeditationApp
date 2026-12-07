@@ -116,6 +116,8 @@ export global Tr {
     public pure function names-unreadable() -> string { return @tr("Sounds and patterns can't be read"); }
     public pure function stats-unreadable() -> string { return @tr("Stats can't be read"); }
     public pure function preset-unreadable() -> string { return @tr("This preset can't be read"); }
+    public pure function settings-unreadable() -> string { return @tr("Settings can't be read"); }
+    public pure function session-not-started() -> string { return @tr("Settings can't be read, the session didn't start"); }
     public pure function preset-gone() -> string { return @tr("This preset no longer exists"); }
     public pure function no-audio-track() -> string { return @tr("This file has no audio track"); }
     public pure function recovered-min(n: int) -> string { return @tr("Recovered {} min session", n); }
@@ -2638,12 +2640,17 @@ export component MainWindow inherits Window {
     // page open and stores it on Set; it drives the Stats ring and
     // the heatmap threshold (core goal::compute).
     in-out property <int> prefs-goal-mins: 20;
+    // False when the stored goal can't be read: the row can't be changed
+    // (its dialog would start from a stand-in value).
+    in property <bool> prefs-goal-readable: true;
     // Bells as an alarm instead of as media (#10).
     in-out property <bool> prefs-bells-as-alarm: false;
     callback bells-as-alarm-toggled(bool);
     // The Bluetooth wake-up lead-in, its length in hundredths of a second.
     in-out property <bool> prefs-lead-in-on: false;
     in-out property <int> prefs-lead-in-hundredths: 10;
+    // False when the stored lead-in can't be read: as the goal's.
+    in property <bool> prefs-lead-in-readable: true;
     callback lead-in-toggled(bool);
     callback lead-in-length-changed(int);
     callback lead-in-test();
@@ -6940,6 +6947,7 @@ export component MainWindow inherits Window {
                 DurationRow {
                     label: @tr("Daily goal");
                     value-text: Tr.n-mins(root.prefs-goal-mins);
+                    enabled: root.prefs-goal-readable;
                     tapped => {
                         root.goal-dialog-mins = root.prefs-goal-mins;
                         root.modal = Modal.goal;
@@ -6973,10 +6981,11 @@ export component MainWindow inherits Window {
                 SwitchRow {
                     title: @tr("Wake-up Lead-in for Bluetooth");
                     checked <=> root.prefs-lead-in-on;
+                    enabled: root.prefs-lead-in-readable;
                     toggled(value) => { root.lead-in-toggled(value); }
                 }
                 RevealStepper {
-                    shown: root.prefs-lead-in-on;
+                    shown: root.prefs-lead-in-on && root.prefs-lead-in-readable;
                     label: @tr("Length (Seconds)");
                     value <=> root.prefs-lead-in-hundredths;
                     min-value: root.lead-in-min-hundredths;

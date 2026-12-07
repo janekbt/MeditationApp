@@ -597,6 +597,11 @@ impl MeditateApplication {
         self.imp().setup_dirty.replace(false)
     }
 
+    /// Setup must re-read at its next show (a load that couldn't read).
+    pub fn mark_setup_dirty(&self) {
+        self.imp().setup_dirty.set(true);
+    }
+
     /// Whether Stats must re-read; clears the mark.
     pub fn take_stats_dirty(&self) -> bool {
         self.imp().stats_dirty.replace(false)
@@ -844,7 +849,8 @@ mod tests {
     fn session_settings_come_from_core() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let timer = std::fs::read_to_string(root.join("src/timer/imp.rs")).unwrap();
-        assert_eq!(timer.matches("CoreSessionSettings::from_db(db, ").count(), 1);
+        let timer = timer.split("#[cfg(test)]\nmod tests").next().unwrap();
+        assert_eq!(timer.matches("CoreSessionSettings::start_from_db(db, ").count(), 1);
         for gone in ["signal_mode_override:", "fn build_session_bells(", "fn build_starting_bell_cue(",
                      "fn build_end_bell_cue(", "fn build_box_breath_cues(", "fn read_signal_mode_override("] {
             assert!(!timer.contains(gone), "{gone}");

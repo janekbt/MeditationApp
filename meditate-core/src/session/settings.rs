@@ -53,6 +53,22 @@ impl SessionShape {
         (shape.target_secs() != Some(0)).then_some(shape)
     }
 
+    /// The shape a Start builds from what is stored for `mode` (its
+    /// Stopwatch switch, length and breath pattern; Guided: the file's
+    /// `guided_secs`), never from a page's copy. `Ok(None)` when there is
+    /// nothing to count down; a failed read is an error.
+    pub fn from_db(db: &crate::db::Database, mode: SessionMode, guided_secs: u32) -> crate::db::Result<Option<Self>> {
+        use crate::settings_keys::{breathing_from_db, stopwatch_from_db, timer_session_secs_from_db};
+        let stopwatch = stopwatch_from_db(db, mode)?;
+        // Only Box Breath has a pattern; the others pass a stand-in `new` drops.
+        let (pattern, secs) = match mode {
+            SessionMode::BoxBreath => breathing_from_db(db)?,
+            SessionMode::Timer => (BreathPattern::box_breath(), timer_session_secs_from_db(db)?),
+            SessionMode::Guided => (BreathPattern::box_breath(), guided_secs),
+        };
+        Ok(Self::new(mode, stopwatch, secs, pattern))
+    }
+
     /// Whether Start can be tapped: Stopwatch or a length to count
     /// down; Guided a chosen file that isn't still opening (one of 0 s
     /// too, whose tap says it can't play).
@@ -150,28 +166,34 @@ impl SessionSettings {
     /// preparation (Timer only, and only with the starting bell), the
     /// interval-bell schedule, signal mode, starting and end bell, and
     /// Box Breath's phase cues. Both shells start every session with it.
-    pub fn from_db(db: &crate::db::Database, shape: SessionShape) -> Self {
+    /// A Start of `mode` as stored (`SessionShape::from_db`, then this):
+    /// `Ok(None)` when there is nothing to start.
+    pub fn start_from_db(db: &crate::db::Database, mode: SessionMode, guided_secs: u32) -> crate::db::Result<Option<Self>> {
+        SessionShape::from_db(db, mode, guided_secs)?.map(|shape| Self::from_db(db, shape)).transpose()
+    }
+
+    pub fn from_db(db: &crate::db::Database, shape: SessionShape) -> crate::db::Result<Self> {
         use crate::bells;
         let mode = shape.mode();
         let display = bells::DisplayMode::from_stopwatch_flag(shape.stopwatch_on());
         let prep_secs = if mode == SessionMode::Timer {
-            crate::format::prep_plan_from_db(db).map(|d| d.as_secs() as u32)
+            crate::format::prep_plan_from_db(db)?.map(|d| d.as_secs() as u32)
         } else {
             None
         };
         let (bells, bell_rng_seed) =
-            bells::session_bells_from_db(db, shape.target_secs().map(u64::from), mode);
-        Self {
+            bells::session_bells_from_db(db, shape.target_secs().map(u64::from), mode)?;
+        Ok(Self {
             prep_secs,
             bells,
             bell_rng_seed,
-            signal_mode_override: bells::signal_mode_override_from_db(db, mode),
-            starting_bell: bells::starting_bell_cue_from_db(db, mode),
-            end_bell: bells::end_bell_cue_from_db(db, display, mode),
-            box_breath_cues: (mode == SessionMode::BoxBreath).then(|| bells::box_breath_cues_from_db(db)),
-            auto_finish: crate::settings_keys::auto_finish_from_db(db, mode),
+            signal_mode_override: bells::signal_mode_override_from_db(db, mode)?,
+            starting_bell: bells::starting_bell_cue_from_db(db, mode)?,
+            end_bell: bells::end_bell_cue_from_db(db, display, mode)?,
+            box_breath_cues: if mode == SessionMode::BoxBreath { Some(bells::box_breath_cues_from_db(db)?) } else { None },
+            auto_finish: crate::settings_keys::auto_finish_from_db(db, mode)?,
             shape,
-        }
+        })
     }
 }
 
@@ -237,19 +259,19 @@ mod tests {
         let mode = shape.mode();
         let display = DisplayMode::from_stopwatch_flag(stopwatch_on);
         let prep_secs = matches!(mode, SessionMode::Timer)
-            .then(|| crate::format::prep_plan_from_db(db).map(|d| d.as_secs() as u32))
+            .then(|| crate::format::prep_plan_from_db(db).unwrap().map(|d| d.as_secs() as u32))
             .flatten();
         let (bells, bell_rng_seed) =
-            bells::session_bells_from_db(db, shape.target_secs().map(u64::from), mode);
+            bells::session_bells_from_db(db, shape.target_secs().map(u64::from), mode).unwrap();
         SessionSettings {
             prep_secs,
             bells,
             bell_rng_seed,
-            signal_mode_override: bells::signal_mode_override_from_db(db, mode),
-            starting_bell: bells::starting_bell_cue_from_db(db, mode),
-            end_bell: bells::end_bell_cue_from_db(db, display, mode),
-            box_breath_cues: matches!(mode, SessionMode::BoxBreath).then(|| bells::box_breath_cues_from_db(db)),
-            auto_finish: crate::settings_keys::auto_finish_from_db(db, mode),
+            signal_mode_override: bells::signal_mode_override_from_db(db, mode).unwrap(),
+            starting_bell: bells::starting_bell_cue_from_db(db, mode).unwrap(),
+            end_bell: bells::end_bell_cue_from_db(db, display, mode).unwrap(),
+            box_breath_cues: matches!(mode, SessionMode::BoxBreath).then(|| bells::box_breath_cues_from_db(db).unwrap()),
+            auto_finish: crate::settings_keys::auto_finish_from_db(db, mode).unwrap(),
             shape,
         }
     }
@@ -286,8 +308,8 @@ mod tests {
             db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::FixedFromStart, time: BellTime::new(min, TimeUnit::Min), signal_mode: signal, ..crate::db::IntervalBell::new_default() })
             .unwrap();
         }
-        assert_eq!(bells::interval_bells_count(&db), 1);
-        let settings = SessionSettings::from_db(&db, SessionShape::TimerCountdown { target_secs: 600 });
+        assert_eq!(bells::interval_bells_count(&db).unwrap(), 1);
+        let settings = SessionSettings::from_db(&db, SessionShape::TimerCountdown { target_secs: 600 }).unwrap();
         let (s, _) = crate::session::Session::start(settings, std::time::Duration::ZERO);
         let ring = s.bell_ring(std::time::Duration::ZERO);
         assert_eq!(ring.ring.map(|r| r.beads.len()), Some(1));
@@ -306,24 +328,44 @@ mod tests {
             (SessionShape::Guided { duration_secs: 900, count_up_display: false }, false),
             (SessionShape::Guided { duration_secs: 900, count_up_display: true }, true),
         ] {
-            let got = SessionSettings::from_db(&db, shape.clone());
+            let got = SessionSettings::from_db(&db, shape.clone()).unwrap();
             assert!(same(&got, &by_hand(&db, shape.clone(), stopwatch_on)), "{shape:?}");
         }
     }
 
     #[test]
+    fn a_start_takes_its_shape_from_what_is_stored() {
+        let db = Database::open_in_memory().unwrap();
+        crate::settings_keys::set_timer_session_secs(&db, 1500).unwrap();
+        assert_eq!(SessionShape::from_db(&db, SessionMode::Timer, 0).unwrap(), Some(SessionShape::TimerCountdown { target_secs: 1500 }));
+        db.set_setting(crate::settings_keys::stopwatch_key_for_mode(SessionMode::Guided), "true").unwrap();
+        assert_eq!(SessionShape::from_db(&db, SessionMode::Guided, 900).unwrap(), Some(SessionShape::Guided { duration_secs: 900, count_up_display: true }));
+        assert_eq!(SessionShape::from_db(&db, SessionMode::Guided, 0).unwrap(), None, "nothing to count down");
+        crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
+        assert!(SessionShape::from_db(&db, SessionMode::Timer, 0).is_err(), "never the page's 10 minutes");
+    }
+
+    #[test]
+    fn unreadable_settings_are_an_error_not_a_session_without_bells() {
+        let db = configured_db();
+        crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
+        let shape = SessionShape::TimerCountdown { target_secs: 600 };
+        assert!(SessionSettings::from_db(&db, shape).is_err());
+    }
+
+    #[test]
     fn from_db_gates_prep_starting_bell_and_cues_by_mode() {
         let db = configured_db();
-        let timer = SessionSettings::from_db(&db, SessionShape::TimerCountdown { target_secs: 600 });
+        let timer = SessionSettings::from_db(&db, SessionShape::TimerCountdown { target_secs: 600 }).unwrap();
         assert!(timer.prep_secs.is_some() && timer.starting_bell.is_some());
         assert!(!timer.bells.is_empty() && timer.box_breath_cues.is_none());
         let breath = SessionSettings::from_db(
             &db,
             SessionShape::BoxBreathCountdown { pattern: BreathPattern::default(), target_secs: 320 },
-        );
+        ).unwrap();
         assert!(breath.prep_secs.is_none(), "prep is Timer-only");
         assert!(breath.box_breath_cues.is_some());
-        let guided = SessionSettings::from_db(&db, SessionShape::Guided { duration_secs: 900, count_up_display: false });
+        let guided = SessionSettings::from_db(&db, SessionShape::Guided { duration_secs: 900, count_up_display: false }).unwrap();
         assert!(guided.starting_bell.is_none(), "the file is the start");
     }
 }

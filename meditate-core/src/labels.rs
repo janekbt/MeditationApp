@@ -9,7 +9,7 @@
 use crate::db::{Database, Label, SessionMode};
 use crate::settings_keys::{
     default_label_uuid_for_mode, format_bool, label_active_key_for_mode,
-    label_uuid_key_for_mode, parse_bool,
+    label_uuid_key_for_mode,
 };
 
 /// Whether the active-label master toggle is on for `mode`. Guided
@@ -21,23 +21,17 @@ use crate::settings_keys::{
 /// didn't ask for. Persisted user choice always wins on subsequent
 /// visits because `get_setting` only falls back here when the key is
 /// missing entirely.
-pub fn label_active_from_db(db: &Database, mode: SessionMode) -> bool {
-    let fallback = mode == SessionMode::Guided;
-    db.get_setting(label_active_key_for_mode(mode), format_bool(fallback))
-        .map_or(fallback, |v| parse_bool(&v))
+pub fn label_active_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<bool> {
+    crate::settings_keys::read_bool(db, label_active_key_for_mode(mode), mode == SessionMode::Guided)
 }
 
 /// Read the persisted label UUID for `mode`. `None` when the setting
 /// is missing or empty — callers fall back to `default_label_uuid_
 /// for_mode` (or, if even the seeded default row was deleted, treat
 /// the label as un-resolvable).
-pub fn label_uuid_from_db(db: &Database, mode: SessionMode) -> Option<String> {
-    let val = db.get_setting(label_uuid_key_for_mode(mode), "").ok()?;
-    if val.is_empty() {
-        None
-    } else {
-        Some(val)
-    }
+pub fn label_uuid_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<Option<String>> {
+    let val = db.get_setting(label_uuid_key_for_mode(mode), "")?;
+    Ok((!val.is_empty()).then_some(val))
 }
 
 /// Persist the master-toggle state for `mode`. Errors fall through —
@@ -61,11 +55,14 @@ pub fn set_active_for_mode(
     mode: SessionMode,
     on: bool,
 ) -> crate::db::Result<()> {
+    // Both or neither; read under the lock, so a synced label stays.
+    let tx = db.tx()?;
+    let adopt_default = on && label_uuid_from_db(db, mode)?.is_none();
     persist_active_for_mode(db, mode, on)?;
-    if on && label_uuid_from_db(db, mode).is_none() {
+    if adopt_default {
         persist_uuid_for_mode(db, mode, default_label_uuid_for_mode(mode))?;
     }
-    Ok(())
+    tx.commit()
 }
 
 /// Persist the per-mode label UUID. `set_setting` upserts.
@@ -82,22 +79,22 @@ pub fn persist_uuid_for_mode(
 /// else `None` when even the default row has been deleted by the
 /// user. `list_labels` walks happen here so callers don't repeat the
 /// "fetch list + find by uuid" pattern.
-pub fn resolve_label_for_mode(db: &Database, mode: SessionMode) -> Option<Label> {
-    let uuid = label_uuid_from_db(db, mode)
+pub fn resolve_label_for_mode(db: &Database, mode: SessionMode) -> crate::db::Result<Option<Label>> {
+    let uuid = label_uuid_from_db(db, mode)?
         .unwrap_or_else(|| default_label_uuid_for_mode(mode).to_string());
     if uuid.is_empty() {
-        return None;
+        return Ok(None);
     }
-    crate::db::list_labels_from_db(db)
-        .ok()?
-        .into_iter()
-        .find(|l| l.uuid == uuid)
+    Ok(crate::db::list_labels_from_db(db)?.into_iter().find(|l| l.uuid == uuid))
 }
 
 /// The label a session of `mode` saves with: the mode's label while
 /// its switch is on and the row still exists.
-pub fn session_label(db: &Database, mode: SessionMode) -> Option<Label> {
-    label_active_from_db(db, mode).then(|| resolve_label_for_mode(db, mode)).flatten()
+pub fn session_label(db: &Database, mode: SessionMode) -> crate::db::Result<Option<Label>> {
+    if !label_active_from_db(db, mode)? {
+        return Ok(None);
+    }
+    resolve_label_for_mode(db, mode)
 }
 
 /// Typed key for the delete-label dialog's body copy. The shell
@@ -136,41 +133,41 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let label = db.insert_label("Morning").unwrap();
         persist_uuid_for_mode(&db, SessionMode::Timer, label.uuid.as_str()).unwrap();
-        assert_eq!(session_label(&db, SessionMode::Timer), None);
+        assert_eq!(session_label(&db, SessionMode::Timer).unwrap(), None);
         persist_active_for_mode(&db, SessionMode::Timer, true).unwrap();
-        assert_eq!(session_label(&db, SessionMode::Timer).map(|l| l.id), Some(label.id));
+        assert_eq!(session_label(&db, SessionMode::Timer).unwrap().map(|l| l.id), Some(label.id));
         db.delete_label(label.id).unwrap();
-        assert_eq!(session_label(&db, SessionMode::Timer), None);
+        assert_eq!(session_label(&db, SessionMode::Timer).unwrap(), None);
     }
 
     #[test]
     fn label_active_from_db_defaults_to_off_for_timer_and_box_breath() {
         let db = Database::open_in_memory().unwrap();
-        assert!(!label_active_from_db(&db, SessionMode::Timer));
-        assert!(!label_active_from_db(&db, SessionMode::BoxBreath));
+        assert!(!label_active_from_db(&db, SessionMode::Timer).unwrap());
+        assert!(!label_active_from_db(&db, SessionMode::BoxBreath).unwrap());
     }
 
     #[test]
     fn label_active_from_db_defaults_to_on_for_guided() {
         let db = Database::open_in_memory().unwrap();
-        assert!(label_active_from_db(&db, SessionMode::Guided));
+        assert!(label_active_from_db(&db, SessionMode::Guided).unwrap());
     }
 
     #[test]
     fn label_active_from_db_reads_back_the_user_override() {
         let db = Database::open_in_memory().unwrap();
         persist_active_for_mode(&db, SessionMode::Timer, true).unwrap();
-        assert!(label_active_from_db(&db, SessionMode::Timer));
+        assert!(label_active_from_db(&db, SessionMode::Timer).unwrap());
         persist_active_for_mode(&db, SessionMode::Guided, false).unwrap();
-        assert!(!label_active_from_db(&db, SessionMode::Guided));
+        assert!(!label_active_from_db(&db, SessionMode::Guided).unwrap());
     }
 
     #[test]
     fn label_uuid_from_db_is_none_when_empty_or_missing() {
         let db = Database::open_in_memory().unwrap();
-        assert!(label_uuid_from_db(&db, SessionMode::Timer).is_none());
+        assert!(label_uuid_from_db(&db, SessionMode::Timer).unwrap().is_none());
         persist_uuid_for_mode(&db, SessionMode::Timer, "").unwrap();
-        assert!(label_uuid_from_db(&db, SessionMode::Timer).is_none());
+        assert!(label_uuid_from_db(&db, SessionMode::Timer).unwrap().is_none());
     }
 
     #[test]
@@ -178,7 +175,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         persist_uuid_for_mode(&db, SessionMode::Timer, "custom-uuid").unwrap();
         assert_eq!(
-            label_uuid_from_db(&db, SessionMode::Timer).as_deref(),
+            label_uuid_from_db(&db, SessionMode::Timer).unwrap().as_deref(),
             Some("custom-uuid"),
         );
     }
@@ -200,9 +197,9 @@ mod tests {
     fn turning_the_label_on_stores_the_modes_default_label() {
         let db = Database::open_in_memory().unwrap();
         set_active_for_mode(&db, SessionMode::Timer, true).unwrap();
-        assert!(label_active_from_db(&db, SessionMode::Timer));
+        assert!(label_active_from_db(&db, SessionMode::Timer).unwrap());
         assert_eq!(
-            label_uuid_from_db(&db, SessionMode::Timer).as_deref(),
+            label_uuid_from_db(&db, SessionMode::Timer).unwrap().as_deref(),
             Some(default_label_uuid_for_mode(SessionMode::Timer)),
         );
     }
@@ -212,15 +209,15 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         persist_uuid_for_mode(&db, SessionMode::BoxBreath, "picked").unwrap();
         set_active_for_mode(&db, SessionMode::BoxBreath, true).unwrap();
-        assert_eq!(label_uuid_from_db(&db, SessionMode::BoxBreath).as_deref(), Some("picked"));
+        assert_eq!(label_uuid_from_db(&db, SessionMode::BoxBreath).unwrap().as_deref(), Some("picked"));
     }
 
     #[test]
     fn turning_the_label_off_leaves_the_label_alone() {
         let db = Database::open_in_memory().unwrap();
         set_active_for_mode(&db, SessionMode::Guided, false).unwrap();
-        assert!(!label_active_from_db(&db, SessionMode::Guided));
-        assert_eq!(label_uuid_from_db(&db, SessionMode::Guided), None, "off adopts nothing");
+        assert!(!label_active_from_db(&db, SessionMode::Guided).unwrap());
+        assert_eq!(label_uuid_from_db(&db, SessionMode::Guided).unwrap(), None, "off adopts nothing");
     }
 
     #[test]
@@ -228,7 +225,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         for mode in [SessionMode::Timer, SessionMode::BoxBreath, SessionMode::Guided] {
             set_active_for_mode(&db, mode, true).unwrap();
-            assert_eq!(label_uuid_from_db(&db, mode).as_deref(), Some(default_label_uuid_for_mode(mode)));
+            assert_eq!(label_uuid_from_db(&db, mode).unwrap().as_deref(), Some(default_label_uuid_for_mode(mode)));
         }
     }
 

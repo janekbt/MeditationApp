@@ -467,12 +467,12 @@ mod tests {
         )
         .unwrap();
         write(&db, BellSlot::BoxBreathCue(Phase::HoldOut), BellVolume::from_percent(90.0)).unwrap();
-        assert_eq!(starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().volume.percent(), 20);
+        assert_eq!(starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().unwrap().volume.percent(), 20);
         assert_eq!(
-            end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Guided).unwrap().volume.percent(),
+            end_bell_cue_from_db(&db, DisplayMode::Countdown, SessionMode::Guided).unwrap().unwrap().volume.percent(),
             70,
         );
-        assert_eq!(box_breath_cues_from_db(&db).hold_out.unwrap().volume.percent(), 90);
+        assert_eq!(box_breath_cues_from_db(&db).unwrap().hold_out.unwrap().volume.percent(), 90);
     }
 
     #[test]

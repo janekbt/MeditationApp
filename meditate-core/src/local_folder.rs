@@ -566,11 +566,11 @@ pub fn tree_folder_name(tree: &str) -> String {
 }
 
 /// Synced `settings` keys, like the rest of the UI state.
-const LIST_VIEW_KEY: &str = "guided_local_list_view";
-const LIST_SORT_KEY: &str = "guided_local_sort";
+pub(crate) const LIST_VIEW_KEY: &str = "guided_local_list_view";
+pub(crate) const LIST_SORT_KEY: &str = "guided_local_sort";
 
 /// True when the page shows the List view instead of Folders.
-pub fn list_view_on_from_db(db: &Database) -> bool {
+pub fn list_view_on_from_db(db: &Database) -> Result<bool> {
     crate::settings_keys::read_bool(db, LIST_VIEW_KEY, false)
 }
 
@@ -578,13 +578,13 @@ pub fn set_list_view_on(db: &Database, on: bool) -> Result<()> {
     db.set_setting(LIST_VIEW_KEY, crate::settings_keys::format_bool(on))
 }
 
-pub fn list_sort_from_db(db: &Database) -> ListSort {
-    match crate::settings_keys::read_str(db, LIST_SORT_KEY, "name").as_str() {
+pub fn list_sort_from_db(db: &Database) -> Result<ListSort> {
+    Ok(match db.get_setting(LIST_SORT_KEY, "name")?.as_str() {
         "length" => ListSort::Length,
         "most_played" => ListSort::MostPlayed,
         "least_played" => ListSort::LeastPlayed,
         _ => ListSort::Name,
-    }
+    })
 }
 
 pub fn set_list_sort(db: &Database, sort: ListSort) -> Result<()> {
@@ -1671,13 +1671,13 @@ mod tests {
     #[test]
     fn view_and_sort_are_remembered() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(list_sort_from_db(&db), ListSort::Name);
-        assert!(!list_view_on_from_db(&db));
+        assert_eq!(list_sort_from_db(&db).unwrap(), ListSort::Name);
+        assert!(!list_view_on_from_db(&db).unwrap());
         set_list_sort(&db, ListSort::LeastPlayed).unwrap();
         set_list_view_on(&db, true).unwrap();
-        assert_eq!(list_sort_from_db(&db), ListSort::LeastPlayed);
-        assert!(list_view_on_from_db(&db));
+        assert_eq!(list_sort_from_db(&db).unwrap(), ListSort::LeastPlayed);
+        assert!(list_view_on_from_db(&db).unwrap());
         db.set_setting(LIST_SORT_KEY, "nonsense").unwrap();
-        assert_eq!(list_sort_from_db(&db), ListSort::Name);
+        assert_eq!(list_sort_from_db(&db).unwrap(), ListSort::Name);
     }
 }

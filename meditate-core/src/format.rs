@@ -494,30 +494,25 @@ pub fn prep_target_duration(prep_active: bool, prep_secs: u32) -> Option<Duratio
     }
 }
 
-/// Parse a settings-table preparation-time value into a clamped u32.
-///
-/// Returns `PREP_SECS_DEFAULT` for empty / non-numeric / negative input
-/// (anything `u32::from_str` rejects), and clamps in-range integers to
-/// `[PREP_SECS_MIN, PREP_SECS_MAX]`. The shell never has to think about
-/// sanitising a raw string read from the DB.
 /// Resolve the prep silence the shell should put in
-/// `SessionSettings::prep_secs` from persisted state. Reads three settings
-/// — `preparation_time_active`, `starting_bell_active`,
-/// `preparation_time_secs` — and AND-gates them through
-/// `prep_target_duration`. Returns `None` when prep is off, when the
-/// starting bell is off (silence with no bell is just waiting for
-/// nothing), or when the configured secs degenerate. Replaces the
-/// inline three-setting closure in the gtk shell's `on_start`.
-pub fn prep_plan_from_db(db: &crate::db::Database) -> Option<Duration> {
-    use crate::settings_keys::read_bool;
-    let active = read_bool(db, "preparation_time_active", false);
-    let starting = read_bool(db, crate::settings_keys::STARTING_BELL_ACTIVE_KEY, false);
-    let secs = db
-        .get_setting("preparation_time_secs", &PREP_SECS_DEFAULT.to_string())
-        .map_or(PREP_SECS_DEFAULT, |s| parse_prep_secs(&s));
-    prep_target_duration(active && starting, secs)
+/// `SessionSettings::prep_secs` from persisted state: `None` when prep
+/// is off, when the starting bell is off (silence with no bell is just
+/// waiting for nothing), or when the configured secs degenerate.
+pub fn prep_plan_from_db(db: &crate::db::Database) -> crate::db::Result<Option<Duration>> {
+    use crate::settings_keys::{read_bool, PREPARATION_TIME_ACTIVE_KEY, STARTING_BELL_ACTIVE_KEY};
+    let active = read_bool(db, PREPARATION_TIME_ACTIVE_KEY, false)? && read_bool(db, STARTING_BELL_ACTIVE_KEY, false)?;
+    Ok(prep_target_duration(active, prep_secs_from_db(db)?))
 }
 
+/// The stored preparation length, clamped (`parse_prep_secs`).
+pub fn prep_secs_from_db(db: &crate::db::Database) -> crate::db::Result<u32> {
+    let stored = db.get_setting(crate::settings_keys::PREPARATION_TIME_SECS_KEY, &PREP_SECS_DEFAULT.to_string())?;
+    Ok(parse_prep_secs(&stored))
+}
+
+/// Parse a settings-table preparation-time value into a clamped u32:
+/// `PREP_SECS_DEFAULT` for anything `u32::from_str` rejects, in-range
+/// integers clamped to `[PREP_SECS_MIN, PREP_SECS_MAX]`.
 pub fn parse_prep_secs(s: &str) -> u32 {
     s.parse::<u32>()
         .map_or(PREP_SECS_DEFAULT, |n| n.clamp(PREP_SECS_MIN, PREP_SECS_MAX))

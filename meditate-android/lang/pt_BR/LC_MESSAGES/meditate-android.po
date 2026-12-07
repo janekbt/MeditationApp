@@ -1398,3 +1398,9 @@ msgstr "Meditação concluída"
 
 msgid "Session: {0}"
 msgstr "Sessão: {0}"
+
+msgid "Settings can't be read"
+msgstr "Não é possível ler as configurações"
+
+msgid "Settings can't be read, the session didn't start"
+msgstr "Não é possível ler as configurações, a sessão não foi iniciada"

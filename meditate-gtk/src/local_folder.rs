@@ -477,6 +477,7 @@ fn fill_page(
 
         let list_on = app
             .with_db(lf::list_view_on_from_db)
+            .and_then(Result::ok)
             .unwrap_or(false);
         let toggle = adw::ToggleGroup::builder().css_classes(["round"]).build();
         toggle.add(adw::Toggle::builder().name("folders").label(gettext("Folders")).build());
@@ -498,7 +499,7 @@ fn fill_page(
         if list_on {
             let sorts = ListSort::ORDER;
             let labels = [gettext("Name"), gettext("Length"), gettext("Most played"), gettext("Least played")];
-            let sort = app.with_db(lf::list_sort_from_db).unwrap_or(ListSort::Name);
+            let sort = app.with_db(lf::list_sort_from_db).and_then(Result::ok).unwrap_or(ListSort::Name);
             let model = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
             let sort_row = adw::ComboRow::builder().title(gettext("Sort by")).model(&model).build();
             sort_row.set_selected(sorts.iter().position(|s| *s == sort).unwrap_or(0) as u32);

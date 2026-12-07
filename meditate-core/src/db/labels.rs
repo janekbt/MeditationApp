@@ -287,7 +287,7 @@ impl Database {
         // A mode whose default was the merged-away label takes the kept one.
         if let (Some(from_uuid), Some(into_uuid)) = (self.uuid_by_id("labels", from_id)?, self.uuid_by_id("labels", into_id)?) {
             for mode in [crate::SessionMode::Timer, crate::SessionMode::BoxBreath, crate::SessionMode::Guided] {
-                let current = crate::labels::label_uuid_from_db(self, mode)
+                let current = crate::labels::label_uuid_from_db(self, mode)?
                     .unwrap_or_else(|| crate::settings_keys::default_label_uuid_for_mode(mode).to_string());
                 if current == from_uuid {
                     self.set_setting(crate::settings_keys::label_uuid_key_for_mode(mode), &into_uuid)?;
@@ -1352,7 +1352,7 @@ mod tests {
         db.merge_labels(duplicate_id, base_id).unwrap();
         let base = list_labels_from_db(&db).unwrap().into_iter().find(|l| l.id == base_id).unwrap();
         assert_eq!(
-            crate::labels::label_uuid_from_db(&db, SessionMode::Guided).as_deref(),
+            crate::labels::label_uuid_from_db(&db, SessionMode::Guided).unwrap().as_deref(),
             Some(base.uuid.as_str()),
         );
     }

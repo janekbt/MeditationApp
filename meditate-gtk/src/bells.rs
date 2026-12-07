@@ -86,6 +86,15 @@ fn rebuild_list(
     rebuilder: Rebuilder,
     on_changed: impl Fn() + Clone + 'static,
 ) {
+    // A bell that can't ring (past the Timer's end, timed from the end
+    // in Stopwatch, or muted) shows off and greyed; the saved switch
+    // stays. Unreadable: the rows stay as shown (#308).
+    let read = crate::timer::setup_read(app, |db| Ok((db.list_interval_bells()?, meditate_core::bells::RingLimits::from_db(db)?)));
+    // A page built before keeps its rows; a new one still gets its
+    // Create row below.
+    if read.is_none() && !rows.borrow().is_empty() {
+        return;
+    }
     for row in rows.borrow_mut().drain(..) {
         group.remove(&row);
     }
@@ -97,11 +106,7 @@ fn rebuild_list(
     let create_row = build_create_row(app, nav_view, rebuilder.clone(), on_changed.clone());
     group.add(&create_row);
     rows.borrow_mut().push(create_row);
-
-    let bells = app
-        .with_db(super::db::Database::list_interval_bells)
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default();
+    let Some((bells, limits)) = read else { return };
 
     // Unreadable: the names stay empty, never "Missing" (#365).
     let library = library_read(app.with_db(super::db::Database::list_bell_sounds));
@@ -112,11 +117,6 @@ fn rebuild_list(
         rows.borrow_mut().push(row);
         return;
     }
-
-    // A bell that can't ring (past the Timer's end, timed from the end
-    // in Stopwatch, or muted) shows off and greyed; the saved switch
-    // stays.
-    let Some(limits) = app.with_db(meditate_core::bells::RingLimits::from_db) else { return; };
 
     for bell in bells {
         let row = build_bell_row(
@@ -917,6 +917,15 @@ mod tests {
         assert!(after.contains("sound_name(") && after.contains("pattern_name("));
         // A failure on either page must show on that page.
         assert!(list.contains("adw::ToastOverlay::new()") && edit.contains("adw::ToastOverlay::new()"));
+    }
+
+    #[test]
+    fn an_unreadable_bell_list_keeps_its_rows() {
+        // A failed read emptied Manage Bells as if every bell was gone.
+        let list = production_fn("fn rebuild_list(");
+        let read = list.find("let read = crate::timer::setup_read(app, |db| Ok((db.list_interval_bells()?, ").expect("one read of the bells and their limits, said");
+        let drain = list.find(".drain(..)").unwrap();
+        assert!(read < drain && list[read..drain].contains("if read.is_none() && !rows.borrow().is_empty() {\n        return;"), "a first build keeps its Create row: {list}");
     }
 
     #[test]

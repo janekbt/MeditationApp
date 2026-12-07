@@ -649,6 +649,11 @@ impl Session {
         }
     }
 
+    /// The shape the session started with (its pattern, its end).
+    pub fn shape(&self) -> &SessionShape {
+        &self.settings.shape
+    }
+
     /// Mode of the in-flight session. Captured at start; never
     /// changes during a session.
     pub fn mode(&self) -> SessionMode {
