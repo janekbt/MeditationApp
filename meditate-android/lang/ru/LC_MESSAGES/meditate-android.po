@@ -799,12 +799,6 @@ msgstr[2] "За {n} мин до конца"
 msgid "This label is not used by any sessions."
 msgstr "Эту метку не использует ни одна сессия."
 
-msgid "{n} session tagged with this label will be un-labelled."
-msgid_plural "{n} sessions tagged with this label will be un-labelled."
-msgstr[0] "{n} сессия с этой меткой её потеряет."
-msgstr[1] "{n} сессии с этой меткой её потеряют."
-msgstr[2] "{n} сессий с этой меткой её потеряют."
-
 msgid "New Pattern"
 msgstr "Новый шаблон"
 
@@ -1440,3 +1434,27 @@ msgstr "Не удаётся прочитать настройки"
 
 msgid "Settings can't be read, the session didn't start"
 msgstr "Не удаётся прочитать настройки, сессия не начата"
+
+msgid "{n} session will lose the label."
+msgid_plural "{n} sessions will lose the label."
+msgstr[0] "{n} сессия потеряет метку."
+msgstr[1] "{n} сессии потеряют метку."
+msgstr[2] "{n} сессий потеряют метку."
+
+msgid "{n} session and {0} will lose the label."
+msgid_plural "{n} sessions and {0} will lose the label."
+msgstr[0] "{n} сессия и {0} потеряют метку."
+msgstr[1] "{n} сессии и {0} потеряют метку."
+msgstr[2] "{n} сессий и {0} потеряют метку."
+
+msgid "{n} preset will lose the label."
+msgid_plural "{n} presets will lose the label."
+msgstr[0] "{n} пресет потеряет метку."
+msgstr[1] "{n} пресета потеряют метку."
+msgstr[2] "{n} пресетов потеряют метку."
+
+msgid "{n} preset"
+msgid_plural "{n} presets"
+msgstr[0] "{n} пресет"
+msgstr[1] "{n} пресета"
+msgstr[2] "{n} пресетов"

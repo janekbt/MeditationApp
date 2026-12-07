@@ -79,8 +79,8 @@ counted only when the outermost write commits. A write that would
 change nothing takes no lock: `Database::write_if` looks first in one
 read snapshot, and only a change opens the write, where it looks again
 so a sync's write in between is seen. Settings, every synced row's
-edit and delete, the moves, the seeds and crash recovery go through
-it; a preset apply still opens its write first (OPEN-ISSUES #499).
+edit and delete, the moves, the seeds, crash recovery and a preset
+apply (the preset against the stored setup) go through it.
 The five uuid-keyed tables with a name or none (guided files, presets,
 interval bells, vibration patterns, bell sounds) share one find,
 insert, edit and delete through the `SyncedRow` trait

@@ -25,44 +25,22 @@ pub fn label_active_from_db(db: &Database, mode: SessionMode) -> crate::db::Resu
     crate::settings_keys::read_bool(db, label_active_key_for_mode(mode), mode == SessionMode::Guided)
 }
 
-/// Read the persisted label UUID for `mode`. `None` when the setting
-/// is missing or empty — callers fall back to `default_label_uuid_
-/// for_mode` (or, if even the seeded default row was deleted, treat
-/// the label as un-resolvable).
-pub fn label_uuid_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<Option<String>> {
-    let val = db.get_setting(label_uuid_key_for_mode(mode), "")?;
-    Ok((!val.is_empty()).then_some(val))
+/// The label `mode` is on: the one picked, or the mode's default
+/// when none was. The row may have been deleted since.
+pub fn label_uuid_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<String> {
+    let picked = db.get_setting(label_uuid_key_for_mode(mode), "")?;
+    Ok(if picked.is_empty() { default_label_uuid_for_mode(mode).to_owned() } else { picked })
 }
 
-/// Persist the master-toggle state for `mode`. Errors fall through —
-/// callers usually `let _ =` since failure here only means the next
-/// launch shows the prior value; no data loss.
-pub fn persist_active_for_mode(
-    db: &Database,
-    mode: SessionMode,
-    on: bool,
-) -> crate::db::Result<()> {
-    db.set_setting(label_active_key_for_mode(mode), format_bool(on))
-}
-
-/// The user flipped the label master toggle for `mode`. Turning it
-/// on with no label picked yet also stores the mode's default label,
-/// so reads resolve cleanly and a preset saved now pins that label
-/// (its snapshot reads the stored uuid). Turning it off leaves the
-/// stored label alone, ready for the next time it's turned on.
+/// The user flipped the label master toggle for `mode`. The label
+/// behind it stays, ready for the next time it's turned on; none
+/// picked reads as the mode's default.
 pub fn set_active_for_mode(
     db: &Database,
     mode: SessionMode,
     on: bool,
 ) -> crate::db::Result<()> {
-    // Both or neither; read under the lock, so a synced label stays.
-    let tx = db.tx()?;
-    let adopt_default = on && label_uuid_from_db(db, mode)?.is_none();
-    persist_active_for_mode(db, mode, on)?;
-    if adopt_default {
-        persist_uuid_for_mode(db, mode, default_label_uuid_for_mode(mode))?;
-    }
-    tx.commit()
+    db.set_setting(label_active_key_for_mode(mode), format_bool(on))
 }
 
 /// Persist the per-mode label UUID. `set_setting` upserts.
@@ -80,11 +58,7 @@ pub fn persist_uuid_for_mode(
 /// user. `list_labels` walks happen here so callers don't repeat the
 /// "fetch list + find by uuid" pattern.
 pub fn resolve_label_for_mode(db: &Database, mode: SessionMode) -> crate::db::Result<Option<Label>> {
-    let uuid = label_uuid_from_db(db, mode)?
-        .unwrap_or_else(|| default_label_uuid_for_mode(mode).to_string());
-    if uuid.is_empty() {
-        return Ok(None);
-    }
+    let uuid = label_uuid_from_db(db, mode)?;
     Ok(crate::db::list_labels_from_db(db)?.into_iter().find(|l| l.uuid == uuid))
 }
 
@@ -97,36 +71,37 @@ pub fn session_label(db: &Database, mode: SessionMode) -> crate::db::Result<Opti
     resolve_label_for_mode(db, mode)
 }
 
-/// Typed key for the delete-label dialog's body copy. The shell
-/// maps each variant to its gettext template — "Sessions tagged
-/// '{name}': {n}" for `InUse`, "'{name}' isn't used by any saved
-/// session yet" for `Unused`. Owns the policy "do we surface the
-/// session count?" so every shell agrees.
+/// What deleting a label takes it from, for the "Delete Label?"
+/// dialog: the sessions it tags and the presets with the label on
+/// that use it. Each shell words it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteImpactKey {
-    /// The label is currently attached to one or more saved
-    /// sessions. Shell shows the count so the user knows what's
-    /// about to be untagged.
-    InUse(i64),
-    /// No saved session references the label yet.
+    InUse { sessions: usize, presets: usize },
     Unused,
 }
 
-/// Pick the typed key the shell renders in the "Delete label?"
-/// confirmation dialog. Positive count → `InUse(n)` ("12 sessions
-/// will be untagged"); zero or negative → `Unused`. Stays out of
-/// the shell so the count→variant boundary is unit-testable.
-pub fn delete_impact_key(session_count: i64) -> DeleteImpactKey {
-    if session_count > 0 {
-        DeleteImpactKey::InUse(session_count)
-    } else {
-        DeleteImpactKey::Unused
-    }
+/// The delete dialog's counts for label `id`, read together.
+pub fn delete_impact(db: &Database, id: i64) -> crate::db::Result<DeleteImpactKey> {
+    db.snapshot(|| {
+        let sessions = usize::try_from(crate::db::label_session_count_from_db(db, id)?).unwrap_or(0);
+        let presets = match crate::db::find_label_by_id_from_db(db, id)? {
+            None => 0,
+            Some(label) => crate::db::list_presets_from_db(db)?
+                .iter()
+                .filter(|p| {
+                    serde_json::from_str::<serde_json::Value>(&p.config_json)
+                        .is_ok_and(|c| crate::preset_config::shown_label(&c, p.mode) == Some(label.uuid.as_str()))
+                })
+                .count(),
+        };
+        Ok(if sessions > 0 || presets > 0 { DeleteImpactKey::InUse { sessions, presets } } else { DeleteImpactKey::Unused })
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::seeds::{DEFAULT_BREATHING_LABEL_UUID, DEFAULT_TIMER_LABEL_UUID};
 
     #[test]
     fn a_session_takes_its_label_only_when_the_switch_is_on() {
@@ -134,7 +109,7 @@ mod tests {
         let label = db.insert_label("Morning").unwrap();
         persist_uuid_for_mode(&db, SessionMode::Timer, label.uuid.as_str()).unwrap();
         assert_eq!(session_label(&db, SessionMode::Timer).unwrap(), None);
-        persist_active_for_mode(&db, SessionMode::Timer, true).unwrap();
+        set_active_for_mode(&db, SessionMode::Timer, true).unwrap();
         assert_eq!(session_label(&db, SessionMode::Timer).unwrap().map(|l| l.id), Some(label.id));
         db.delete_label(label.id).unwrap();
         assert_eq!(session_label(&db, SessionMode::Timer).unwrap(), None);
@@ -156,18 +131,20 @@ mod tests {
     #[test]
     fn label_active_from_db_reads_back_the_user_override() {
         let db = Database::open_in_memory().unwrap();
-        persist_active_for_mode(&db, SessionMode::Timer, true).unwrap();
+        set_active_for_mode(&db, SessionMode::Timer, true).unwrap();
         assert!(label_active_from_db(&db, SessionMode::Timer).unwrap());
-        persist_active_for_mode(&db, SessionMode::Guided, false).unwrap();
+        set_active_for_mode(&db, SessionMode::Guided, false).unwrap();
         assert!(!label_active_from_db(&db, SessionMode::Guided).unwrap());
     }
 
     #[test]
-    fn label_uuid_from_db_is_none_when_empty_or_missing() {
+    fn an_unpicked_label_reads_as_the_modes_default() {
         let db = Database::open_in_memory().unwrap();
-        assert!(label_uuid_from_db(&db, SessionMode::Timer).unwrap().is_none());
-        persist_uuid_for_mode(&db, SessionMode::Timer, "").unwrap();
-        assert!(label_uuid_from_db(&db, SessionMode::Timer).unwrap().is_none());
+        assert_eq!(label_uuid_from_db(&db, SessionMode::Timer).unwrap(), DEFAULT_TIMER_LABEL_UUID);
+        persist_uuid_for_mode(&db, SessionMode::BoxBreath, "").unwrap();
+        assert_eq!(label_uuid_from_db(&db, SessionMode::BoxBreath).unwrap(), DEFAULT_BREATHING_LABEL_UUID);
+        set_active_for_mode(&db, SessionMode::Guided, true).unwrap();
+        assert_eq!(label_uuid_from_db(&db, SessionMode::Guided).unwrap(), default_label_uuid_for_mode(SessionMode::Guided), "switched on, still none picked");
     }
 
     #[test]
@@ -175,33 +152,40 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         persist_uuid_for_mode(&db, SessionMode::Timer, "custom-uuid").unwrap();
         assert_eq!(
-            label_uuid_from_db(&db, SessionMode::Timer).unwrap().as_deref(),
-            Some("custom-uuid"),
+            label_uuid_from_db(&db, SessionMode::Timer).unwrap(),
+            "custom-uuid",
         );
     }
 
 
 
     #[test]
-    fn delete_impact_key_routes_at_zero_boundary() {
-        assert_eq!(delete_impact_key(0), DeleteImpactKey::Unused);
-        assert_eq!(delete_impact_key(1), DeleteImpactKey::InUse(1));
-        assert_eq!(delete_impact_key(42), DeleteImpactKey::InUse(42));
-        assert_eq!(delete_impact_key(-1), DeleteImpactKey::Unused, "no negative counts in practice");
-    }
-
-
-    // ── Turning the label on adopts the mode's default ──────────────
-
-    #[test]
-    fn turning_the_label_on_stores_the_modes_default_label() {
+    fn a_label_delete_counts_the_presets_that_lose_it() {
+        use crate::preset_config::{PresetConfig, PresetLabel, PresetTiming};
         let db = Database::open_in_memory().unwrap();
-        set_active_for_mode(&db, SessionMode::Timer, true).unwrap();
-        assert!(label_active_from_db(&db, SessionMode::Timer).unwrap());
-        assert_eq!(
-            label_uuid_from_db(&db, SessionMode::Timer).unwrap().as_deref(),
-            Some(default_label_uuid_for_mode(SessionMode::Timer)),
-        );
+        db.seed_default_labels().unwrap();
+        let walking = db.insert_label("Walking").unwrap();
+        let default = db.existing_rowid_by_uuid("labels", DEFAULT_TIMER_LABEL_UUID).unwrap().unwrap();
+        assert_eq!(delete_impact(&db, walking.id).unwrap(), DeleteImpactKey::Unused);
+        let preset = |enabled: bool, uuid: Option<&str>| PresetConfig {
+            label: PresetLabel { enabled, uuid: uuid.map(crate::db::LabelUuid::new) },
+            timing: PresetTiming::Timer { stopwatch: false, duration_secs: 600 },
+            ..PresetConfig::default()
+        }.to_json();
+        db.insert_preset("Pinned", SessionMode::Timer, &preset(true, Some(walking.uuid.as_str()))).unwrap();
+        db.insert_preset("Off", SessionMode::Timer, &preset(false, Some(walking.uuid.as_str()))).unwrap();
+        db.insert_preset("Default", SessionMode::Timer, &preset(true, None)).unwrap();
+        assert_eq!(delete_impact(&db, walking.id).unwrap(), DeleteImpactKey::InUse { sessions: 0, presets: 1 }, "switched off doesn't count");
+        assert_eq!(delete_impact(&db, default).unwrap(), DeleteImpactKey::InUse { sessions: 0, presets: 1 }, "none picked is the default");
+        // A newer version's preset this one can't read loses it too.
+        let newer = preset(true, Some(walking.uuid.as_str())).replace("\"mode\":\"timer\"", "\"mode\":\"walk\"");
+        assert!(PresetConfig::from_json(&newer).is_err(), "{newer}");
+        db.insert_preset("Newer", SessionMode::Timer, &newer).unwrap();
+        assert_eq!(delete_impact(&db, walking.id).unwrap(), DeleteImpactKey::InUse { sessions: 0, presets: 2 }, "counted as the merge carries it");
+        let mut session = crate::db::test_helpers::guided_session();
+        session.label_id = Some(walking.id);
+        db.insert_session(&session).unwrap();
+        assert_eq!(delete_impact(&db, walking.id).unwrap(), DeleteImpactKey::InUse { sessions: 1, presets: 2 });
     }
 
     #[test]
@@ -209,36 +193,16 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         persist_uuid_for_mode(&db, SessionMode::BoxBreath, "picked").unwrap();
         set_active_for_mode(&db, SessionMode::BoxBreath, true).unwrap();
-        assert_eq!(label_uuid_from_db(&db, SessionMode::BoxBreath).unwrap().as_deref(), Some("picked"));
+        assert_eq!(label_uuid_from_db(&db, SessionMode::BoxBreath).unwrap(), "picked");
     }
 
     #[test]
     fn turning_the_label_off_leaves_the_label_alone() {
         let db = Database::open_in_memory().unwrap();
+        persist_uuid_for_mode(&db, SessionMode::Guided, "picked").unwrap();
         set_active_for_mode(&db, SessionMode::Guided, false).unwrap();
         assert!(!label_active_from_db(&db, SessionMode::Guided).unwrap());
-        assert_eq!(label_uuid_from_db(&db, SessionMode::Guided).unwrap(), None, "off adopts nothing");
+        assert_eq!(label_uuid_from_db(&db, SessionMode::Guided).unwrap(), "picked");
     }
 
-    #[test]
-    fn each_mode_adopts_its_own_default() {
-        let db = Database::open_in_memory().unwrap();
-        for mode in [SessionMode::Timer, SessionMode::BoxBreath, SessionMode::Guided] {
-            set_active_for_mode(&db, mode, true).unwrap();
-            assert_eq!(label_uuid_from_db(&db, mode).unwrap().as_deref(), Some(default_label_uuid_for_mode(mode)));
-        }
-    }
-
-    #[test]
-    fn a_preset_saved_after_turning_the_label_on_pins_the_label() {
-        use crate::preset_config::{snapshot, PresetTiming};
-        let db = Database::open_in_memory().unwrap();
-        set_active_for_mode(&db, SessionMode::Timer, true).unwrap();
-        let cfg = snapshot(&db, SessionMode::Timer, PresetTiming::Timer { stopwatch: false, duration_secs: 600 }).unwrap();
-        assert!(cfg.label.enabled);
-        assert_eq!(
-            cfg.label.uuid.as_ref().map(|u| u.as_str()),
-            Some(default_label_uuid_for_mode(SessionMode::Timer)),
-        );
-    }
 }

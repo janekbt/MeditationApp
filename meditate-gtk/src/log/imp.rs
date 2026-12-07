@@ -762,7 +762,6 @@ impl LogView {
 
         // Toggle: when flipped on with no selection yet, adopt the
         // first available label so subsequent reads resolve cleanly.
-        // Mirrors `mode_default_label_uuid` on the timer Setup expander.
         {
             let selected_label_id = selected_label_id.clone();
             let labels_for_toggle = labels.clone();

@@ -496,7 +496,6 @@ mod tests {
         }
         let edit = method(&imp, "    fn edit_breathing(");
         assert!(edit.contains("settings_keys::edit_breathing(") && edit.contains("setting_saved("), "a failed read says Save failed");
-        assert!(!imp.contains("settings_keys::set_breathing("), "no write from the page's copy");
         let snapshot = method(&imp, "    fn snapshot_current_setup(");
         assert!(snapshot.contains("preset_config::current_setup(") && !snapshot.contains("breathing_pattern.get()"));
     }

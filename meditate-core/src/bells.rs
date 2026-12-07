@@ -696,31 +696,39 @@ pub struct SlotEdit {
 /// even when it equals the default, so the choice syncs; one left
 /// alone is not touched.
 pub fn edit_slot_bell(db: &Database, slot: BellSlot, edit: &SlotEdit) -> crate::db::Result<()> {
+    match slot {
+        BellSlot::BoxBreathCue(phase) => db.edit_box_breath_phase(phase, |row| edit_phase(row, edit)),
+        _ => db.set_settings(&slot_settings(slot, edit)),
+    }
+}
+
+/// The settings `edit` writes for a Starting or End slot; none for a
+/// phase, which is a row (`edit_phase`).
+pub(crate) fn slot_settings(slot: BellSlot, edit: &SlotEdit) -> Vec<(&'static str, String)> {
     let keys = match slot {
         BellSlot::Starting => starting_keys(),
         BellSlot::End(mode) => end_keys(mode),
-        BellSlot::BoxBreathCue(phase) => {
-            return db.edit_box_breath_phase(phase, |p| {
-                if let Some(on) = edit.on { p.enabled = on; }
-                if let Some(sound) = &edit.sound_uuid { p.sound_uuid = sound.clone(); }
-                if let Some(pattern) = &edit.pattern_uuid { p.pattern_uuid = pattern.clone(); }
-                if let Some(mode) = edit.signal_mode { p.signal_mode = mode; }
-                if let Some(volume) = edit.volume { p.volume = volume; }
-            });
-        }
+        BellSlot::BoxBreathCue(_) => return Vec::new(),
     };
-    let volume = edit.volume.map(|v| v.percent().to_string());
-    let pairs: Vec<(&str, &str)> = [
-        (keys.on, edit.on.map(crate::settings_keys::format_bool)),
-        (keys.sound, edit.sound_uuid.as_ref().map(|u| u.as_str())),
-        (keys.pattern, edit.pattern_uuid.as_ref().map(|u| u.as_str())),
-        (keys.signal_mode, edit.signal_mode.map(SignalMode::as_db_str)),
-        (keys.volume, volume.as_deref()),
+    [
+        (keys.on, edit.on.map(|on| crate::settings_keys::format_bool(on).to_owned())),
+        (keys.sound, edit.sound_uuid.as_ref().map(|u| u.as_str().to_owned())),
+        (keys.pattern, edit.pattern_uuid.as_ref().map(|u| u.as_str().to_owned())),
+        (keys.signal_mode, edit.signal_mode.map(|m| m.as_db_str().to_owned())),
+        (keys.volume, edit.volume.map(|v| v.percent().to_string())),
     ]
     .into_iter()
     .filter_map(|(key, value)| Some((key, value?)))
-    .collect();
-    db.set_settings(&pairs)
+    .collect()
+}
+
+/// `edit` on a Box Breath phase row.
+pub(crate) fn edit_phase(row: &mut crate::breath::BoxBreathPhase, edit: &SlotEdit) {
+    if let Some(on) = edit.on { row.enabled = on; }
+    if let Some(sound) = &edit.sound_uuid { row.sound_uuid = sound.clone(); }
+    if let Some(pattern) = &edit.pattern_uuid { row.pattern_uuid = pattern.clone(); }
+    if let Some(mode) = edit.signal_mode { row.signal_mode = mode; }
+    if let Some(volume) = edit.volume { row.volume = volume; }
 }
 
 /// Box-Breath per-phase cue config. Each phase carries its own

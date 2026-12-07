@@ -484,7 +484,7 @@ impl Database {
     /// the lock, so a save that changes nothing never waits for a sync;
     /// it runs again under the lock, so a sync's write in between is
     /// seen, never undone.
-    pub(super) fn write_if<T>(
+    pub(crate) fn write_if<T>(
         &self,
         change: impl Fn() -> Result<Option<T>>,
         write: impl FnOnce(&Tx<'_>, T) -> Result<()>,

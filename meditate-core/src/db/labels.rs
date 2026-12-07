@@ -287,8 +287,7 @@ impl Database {
         // A mode whose default was the merged-away label takes the kept one.
         if let (Some(from_uuid), Some(into_uuid)) = (self.uuid_by_id("labels", from_id)?, self.uuid_by_id("labels", into_id)?) {
             for mode in [crate::SessionMode::Timer, crate::SessionMode::BoxBreath, crate::SessionMode::Guided] {
-                let current = crate::labels::label_uuid_from_db(self, mode)?
-                    .unwrap_or_else(|| crate::settings_keys::default_label_uuid_for_mode(mode).to_string());
+                let current = crate::labels::label_uuid_from_db(self, mode)?;
                 if current == from_uuid {
                     self.set_setting(crate::settings_keys::label_uuid_key_for_mode(mode), &into_uuid)?;
                 }
@@ -1352,8 +1351,8 @@ mod tests {
         db.merge_labels(duplicate_id, base_id).unwrap();
         let base = list_labels_from_db(&db).unwrap().into_iter().find(|l| l.id == base_id).unwrap();
         assert_eq!(
-            crate::labels::label_uuid_from_db(&db, SessionMode::Guided).unwrap().as_deref(),
-            Some(base.uuid.as_str()),
+            crate::labels::label_uuid_from_db(&db, SessionMode::Guided).unwrap(),
+            base.uuid.as_str(),
         );
     }
 
@@ -1365,6 +1364,10 @@ mod tests {
         // A field a newer version wrote stays as it is.
         let config = serde_json::json!({ "label": { "enabled": true, "uuid": uuid }, "future": 7 });
         db.insert_preset_with_uuid(preset, "Calm", SessionMode::Timer, true, &config.to_string()).unwrap();
+        // The label behind a switched-off switch moves too.
+        let off = "a0000000-0000-4000-8000-00000000000b";
+        let off_config = serde_json::json!({ "label": { "enabled": false, "uuid": uuid } });
+        db.insert_preset_with_uuid(off, "Off", SessionMode::Timer, true, &off_config.to_string()).unwrap();
         db.merge_labels(duplicate_id, base_id).unwrap();
         let base = list_labels_from_db(&db).unwrap().into_iter().find(|l| l.id == base_id).unwrap();
         let peer = Database::open_in_memory().unwrap();
@@ -1374,6 +1377,8 @@ mod tests {
             let stored: serde_json::Value = serde_json::from_str(&stored.config_json).unwrap();
             assert_eq!(stored["label"]["uuid"], base.uuid.as_str());
             assert_eq!(stored["future"], 7);
+            let off: serde_json::Value = serde_json::from_str(&crate::db::find_preset_by_uuid_from_db(db, off).unwrap().unwrap().config_json).unwrap();
+            assert_eq!(off["label"]["uuid"], base.uuid.as_str());
         }
     }
 

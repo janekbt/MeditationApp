@@ -771,10 +771,6 @@ msgstr[0] "结束前 {n} 分钟"
 msgid "This label is not used by any sessions."
 msgstr "没有会话使用此标签。"
 
-msgid "{n} session tagged with this label will be un-labelled."
-msgid_plural "{n} sessions tagged with this label will be un-labelled."
-msgstr[0] "{n} 个使用此标签的会话将失去标签。"
-
 msgid "New Pattern"
 msgstr "新建模式"
 
@@ -1368,3 +1364,19 @@ msgstr "无法读取设置"
 
 msgid "Settings can't be read, the session didn't start"
 msgstr "无法读取设置，会话未开始"
+
+msgid "{n} session will lose the label."
+msgid_plural "{n} sessions will lose the label."
+msgstr[0] "{n} 个会话将失去此标签。"
+
+msgid "{n} session and {0} will lose the label."
+msgid_plural "{n} sessions and {0} will lose the label."
+msgstr[0] "{n} 个会话和{0}将失去此标签。"
+
+msgid "{n} preset will lose the label."
+msgid_plural "{n} presets will lose the label."
+msgstr[0] "{n} 个预设将失去此标签。"
+
+msgid "{n} preset"
+msgid_plural "{n} presets"
+msgstr[0] "{n} 个预设"

@@ -2987,7 +2987,6 @@ mod tests {
         let write = body("fn write_breathing(");
         assert!(write.contains("settings_keys::edit_breathing("));
         assert!(write.contains("setting_saved("), "a failed read or write says so");
-        assert!(!code.contains("settings_keys::set_breathing("), "no write from the screen's copy");
         for handler in ["ui.on_bb_adjust(", "ui.on_duration_set("] {
             let at = &code[code.find(handler).unwrap()..];
             let at = &at[..at.find("\n    }\n").unwrap()];
@@ -3236,20 +3235,6 @@ mod tests {
         // "Wait for sync" never ended.
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
         assert!(!slint.contains("Wait for sync"));
-    }
-
-    /// The label toggle goes through core's set_active_for_mode, which
-    /// adopts the mode's default label the first time it's turned on
-    /// (as on GTK), so a preset saved then pins the label.
-    #[test]
-    fn label_toggle_uses_cores_rule() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui.rs");
-        let lib = std::fs::read_to_string(path).unwrap();
-        let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
-        let write = code.find("fn write_label_active_for_mode(").unwrap();
-        let write = &code[write..write + code[write..].find("\n}\n").unwrap()];
-        assert!(write.contains("meditate_core::labels::set_active_for_mode("));
-        assert!(!write.contains("persist_active_for_mode("), "not the bare toggle write");
     }
 
     /// A picked bell file over core's 10 MB cap is refused before the
@@ -6481,6 +6466,28 @@ mod tests {
         assert!(code.contains("                                other => {\n                                    if let Some(app) = android_app() {\n                                        guided::stop(app);"), "the opened track goes on any failure");
         let slint = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/main.slint")).unwrap();
         assert!(slint.contains("@tr(\"Settings can't be read, the session didn't start\")") && slint.contains("@tr(\"Settings can't be read\")"));
+    }
+
+    #[test]
+    fn the_delete_body_names_presets_only_when_there_are_some() {
+        // One sentence, as on Linux: the presets part only when some use it.
+        let code = ui_code();
+        let body = ui_fn(&code, "fn delete_label_impact_text(");
+        assert!(body.contains("meditate_core::labels::delete_impact(db, id)"), "{body}");
+        assert!(body.contains("InUse { sessions, presets: 0 } => tr.invoke_n_sessions_lose_label(")
+            && body.contains("InUse { sessions: 0, presets } => tr.invoke_n_presets_lose_label(")
+            && body.contains("InUse { sessions, presets } => tr.invoke_n_sessions_and_presets_lose_label(")
+            && body.contains("tr.invoke_n_presets("), "{body}");
+        let slint = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/main.slint")).unwrap();
+        for words in [
+            "@tr(\"{n} session will lose the label.\" | \"{n} sessions will lose the label.\" % n)",
+            "@tr(\"{n} session and {0} will lose the label.\" | \"{n} sessions and {0} will lose the label.\" % n, presets)",
+            "@tr(\"{n} preset will lose the label.\" | \"{n} presets will lose the label.\" % n)",
+            "@tr(\"{n} preset\" | \"{n} presets\" % n)",
+        ] {
+            assert!(slint.contains(words), "{words}");
+        }
+        assert!(!slint.contains("un-labelled"), "the old sentence is gone");
     }
 
     #[test]

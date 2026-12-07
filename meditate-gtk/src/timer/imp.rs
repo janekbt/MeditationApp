@@ -594,8 +594,6 @@ impl TimerView {
                 if imp.loading.get() { return; }
                 let on = row.enables_expansion();
                 let mode = imp.current_mode();
-                // Core adopts the mode's default label the first time
-                // the toggle flips on.
                 if let Some(app) = imp.get_app() {
                     setting_saved(&this, "timer.setting", app.with_db(|db| meditate_core::labels::set_active_for_mode(db, mode, on)));
                 }

@@ -236,20 +236,20 @@ pub fn edit_breathing(
     Ok(next)
 }
 
-pub fn set_breathing(
+pub(crate) fn set_breathing(
     db: &Database,
     pattern: crate::breath::BreathPattern,
     secs: u32,
 ) -> crate::db::Result<()> {
     // All five or none: a mixed pattern would reach every device.
-    let tx = db.tx()?;
-    let [in_key, hold_in_key, out_key, hold_out_key, secs_key] = BREATHING_KEYS;
-    db.set_setting(in_key, &pattern.in_secs.to_string())?;
-    db.set_setting(hold_in_key, &pattern.hold_in.to_string())?;
-    db.set_setting(out_key, &pattern.out_secs.to_string())?;
-    db.set_setting(hold_out_key, &pattern.hold_out.to_string())?;
-    db.set_setting(secs_key, &secs.to_string())?;
-    tx.commit()
+    db.set_settings(&breathing_settings(pattern, secs))
+}
+
+/// Box Breath's pattern and session length as the settings they are
+/// stored in.
+pub(crate) fn breathing_settings(pattern: crate::breath::BreathPattern, secs: u32) -> [(&'static str, String); 5] {
+    let values = [pattern.in_secs, pattern.hold_in, pattern.out_secs, pattern.hold_out, secs];
+    std::array::from_fn(|i| (BREATHING_KEYS[i], values[i].to_string()))
 }
 
 /// Android plays every bell as an alarm instead of as media (#10): on

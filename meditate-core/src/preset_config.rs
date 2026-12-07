@@ -92,23 +92,37 @@ impl Default for PresetTiming {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct PresetLabel {
     pub enabled: bool,
-    /// `None` ⇒ apply mode default (Meditation in Timer, Box-Breathing
-    /// in Box Breath). `Some(uuid)` ⇒ pinned to a specific label.
+    /// The label; `None` only in presets of older versions, read
+    /// through `PresetConfig::label_uuid` (switched on: the mode's
+    /// default; off: the label behind the switch stays).
     pub uuid: Option<crate::db::LabelUuid>,
+}
+
+/// The label a stored preset of `mode` means (see `label_meant`), from
+/// its raw JSON so a newer version's preset counts too; `None` when it
+/// has none or a label part of an unknown shape.
+pub(crate) fn stored_label(config: &serde_json::Value, mode: SessionMode) -> Option<&str> {
+    let label = &config["label"];
+    let stored = match &label["uuid"] {
+        serde_json::Value::String(uuid) => Some(uuid.as_str()),
+        serde_json::Value::Null => None,
+        _ => return None,
+    };
+    label_meant(label["enabled"] == true, stored, mode)
+}
+
+/// The label a stored preset shows: `stored_label` while its switch
+/// is on (#211: the one behind a switched-off switch shows nowhere).
+pub(crate) fn shown_label(config: &serde_json::Value, mode: SessionMode) -> Option<&str> {
+    stored_label(config, mode).filter(|_| config["label"]["enabled"] == true)
 }
 
 /// `config_json` pinned to label `from` instead pinned to `into`,
 /// every other field kept as stored (a newer version's too); `None`
-/// when it isn't pinned to `from` or doesn't parse. A preset of `mode`
-/// with the label on and none picked means the mode's default, so it
-/// is pinned to `into` too when `from` is that default.
+/// when it isn't on `from` or doesn't parse.
 pub fn retarget_label(config_json: &str, mode: SessionMode, from: &str, into: &str) -> Option<String> {
     let mut config: serde_json::Value = serde_json::from_str(config_json).ok()?;
-    let label = &config["label"];
-    let the_default = label["enabled"] == true
-        && label["uuid"].is_null()
-        && crate::settings_keys::default_label_uuid_for_mode(mode) == from;
-    if label["uuid"] != from && !the_default {
+    if stored_label(&config, mode) != Some(from) {
         return None;
     }
     config["label"]["uuid"] = into.into();
@@ -304,7 +318,29 @@ pub struct PresetBoxBreathPhase {
     pub volume: crate::bell_volume::BellVolume,
 }
 
+/// The label a preset's label part means: the one stored or, with the
+/// switch on and none stored (saved by an older version), `mode`'s
+/// default.
+fn label_meant(enabled: bool, stored: Option<&str>, mode: SessionMode) -> Option<&str> {
+    stored.or_else(|| enabled.then(|| crate::settings_keys::default_label_uuid_for_mode(mode)))
+}
+
 impl PresetConfig {
+    /// The label this preset shows: `label_uuid` while its switch is
+    /// on (#211).
+    pub fn label_shown(&self) -> Option<&str> {
+        self.label_uuid().filter(|_| self.label.enabled)
+    }
+
+    /// The label this preset is on, `None` when it has none.
+    pub fn label_uuid(&self) -> Option<&str> {
+        let mode = match self.timing {
+            PresetTiming::Timer { .. } => SessionMode::Timer,
+            PresetTiming::BoxBreath { .. } => SessionMode::BoxBreath,
+        };
+        label_meant(self.label.enabled, self.label.uuid.as_ref().map(|u| u.as_str()), mode)
+    }
+
     /// Serialize the preset payload to the JSON blob stored verbatim
     /// in `presets.config_json`. The infallible `expect` is honest:
     /// every field shape is round-trippable, so a failure here would
@@ -522,10 +558,7 @@ pub fn active_presets(db: &Database, mode: SessionMode, starred: &[crate::db::Pr
             // Setup hides Auto-Finish while counting up.
             c.auto_finish = false;
         }
-        if !c.label.enabled {
-            // #211: the label kept behind a switched-off switch shows nowhere.
-            c.label.uuid = None;
-        }
+        c.label.uuid = c.label_shown().map(crate::db::LabelUuid::new);
         if !vis.starting_bell {
             c.starting_bell = PresetStartingBell::default();
         }
@@ -579,9 +612,7 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
 
     let label = PresetLabel {
         enabled: read_bool(db, label_active_key_for_mode(mode), false)?,
-        uuid: Some(db.get_setting(label_uuid_key_for_mode(mode), "")?)
-            .filter(|s| !s.is_empty())
-            .map(crate::db::LabelUuid::new),
+        uuid: Some(crate::db::LabelUuid::new(crate::labels::label_uuid_from_db(db, mode)?)),
     };
 
     let starting = crate::bells::slot_bell(db, BellSlot::Starting)?;
@@ -659,146 +690,166 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
 /// rows in order, so one that is missing was deleted, and waiting for
 /// it would never end; Setup shows that bell as Missing.
 ///
-/// `mode` is the *active session mode* the shell is currently
-/// showing — used to pick the per-mode setting keys. `cfg.timing` is
-/// the captured timing in the preset (which may not match `mode` if
-/// e.g. a Timer-mode user applies a Box-Breath preset).
+/// `mode` is the preset's mode, which picks the per-mode setting keys:
+/// the mode shown for a row tap or an Undo, the row's mode for a
+/// widget tap. `cfg.timing` is of that mode.
 ///
 /// All of it is stored, the length included, or nothing; the shell
 /// then reloads its Setup from the DB.
 pub fn apply(db: &Database, cfg: &PresetConfig, mode: SessionMode) -> crate::db::Result<()> {
-    let tx = db.tx()?;
-    apply_writes(db, cfg, mode)?;
-    tx.commit()
+    // Already stored (a tap on the applied preset): no write, so no
+    // wait for a sync's lock.
+    db.write_if(|| ApplyPlan::read(db, cfg, mode).map(|plan| (!plan.is_empty()).then_some(plan)), |_, plan| plan.write(db))
+        .map(drop)
 }
 
-fn apply_writes(db: &Database, cfg: &PresetConfig, mode: SessionMode) -> crate::db::Result<()> {
-    // 1. Per-mode + bell-related settings.
-    let (stopwatch_active, is_timer) = match cfg.timing {
-        PresetTiming::Timer { stopwatch, .. } => (stopwatch, true),
-        PresetTiming::BoxBreath { stopwatch, .. } => (stopwatch, false),
-    };
-    let set = |k: &str, v: &str| db.set_setting(k, v);
-    let bool_str = crate::settings_keys::format_bool;
+/// What applying a preset changes, as stored now: one set of rules
+/// for the look without the lock and the write.
+struct ApplyPlan<'a> {
+    settings: Vec<(&'static str, String)>,
+    phases: Vec<(Phase, crate::bells::SlotEdit)>,
+    library: Vec<PresetIntervalBell>,
+    switch: Vec<usize>,
+    add: Vec<&'a PresetIntervalBell>,
+}
 
-    set(label_active_key_for_mode(mode), bool_str(cfg.label.enabled))?;
-    match (cfg.label.enabled, cfg.label.uuid.as_ref()) {
-        (_, Some(luuid)) => set(label_uuid_key_for_mode(mode), luuid.as_str())?,
-        // Saved with the mode's default label: empty reads as that. A
-        // default merged away left the mode on the kept label; it stays.
-        (true, None) => {
-            let default = crate::settings_keys::default_label_uuid_for_mode(mode);
-            if db.existing_rowid_by_uuid("labels", default)?.is_some() {
-                set(label_uuid_key_for_mode(mode), "")?;
-            }
-        }
-        // Switched off: the label picked behind the switch stays.
-        (false, None) => {}
-    }
-    match cfg.timing {
-        PresetTiming::Timer { duration_secs, .. } => {
-            crate::settings_keys::set_timer_session_secs(db, duration_secs)?;
-        }
-        PresetTiming::BoxBreath { inhale_secs, hold_full_secs, exhale_secs, hold_empty_secs, duration_secs, .. } => {
-            crate::settings_keys::set_breathing(
-                db,
+impl<'a> ApplyPlan<'a> {
+    /// The per-mode and bell settings; for a Timer preset the starting
+    /// bell, preparation and interval bells; for a Box Breath preset
+    /// its phase rows. Timer presets carry the seed phases: stamping
+    /// them would wipe the user's Box Breath authoring.
+    fn read(db: &Database, cfg: &'a PresetConfig, mode: SessionMode) -> crate::db::Result<Self> {
+        use crate::settings_keys as keys;
+        let on = |b: bool| keys::format_bool(b).to_owned();
+        let mut settings = vec![(label_active_key_for_mode(mode), on(cfg.label.enabled))];
+        // None (switched off, from an older version): the label picked
+        // behind the switch stays.
+        settings.extend(cfg.label_uuid().map(|uuid| (label_uuid_key_for_mode(mode), uuid.to_owned())));
+        let stopwatch = cfg.timing.stopwatch();
+        let is_timer = matches!(cfg.timing, PresetTiming::Timer { .. });
+        match cfg.timing {
+            PresetTiming::Timer { duration_secs, .. } => settings.push((keys::TIMER_SESSION_SECS_KEY, duration_secs.to_string())),
+            PresetTiming::BoxBreath { inhale_secs, hold_full_secs, exhale_secs, hold_empty_secs, duration_secs, .. } => settings.extend(keys::breathing_settings(
                 crate::breath::BreathPattern::clamp_from_raw(inhale_secs, hold_full_secs, exhale_secs, hold_empty_secs),
                 crate::breath::clamp_session_secs(duration_secs),
-            )?;
+            )),
         }
-    }
-    if is_timer {
-        let b = &cfg.starting_bell;
-        apply_slot(db, BellSlot::Starting, b.enabled, &b.sound_uuid, &b.vibration_pattern_uuid, b.signal_mode, b.volume)?;
-        set(crate::settings_keys::PREPARATION_TIME_ACTIVE_KEY, bool_str(b.prep_time_enabled))?;
-        set(crate::settings_keys::PREPARATION_TIME_SECS_KEY, &b.prep_time_secs.to_string())?;
-        set(crate::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, bool_str(cfg.interval_bells.enabled))?;
-    }
-    let e = &cfg.end_bell;
-    apply_slot(db, BellSlot::End(mode), e.enabled, &e.sound_uuid, &e.vibration_pattern_uuid, e.signal_mode, e.volume)?;
-    set(stopwatch_key_for_mode(mode), bool_str(stopwatch_active))?;
-    set(signal_mode_key_for_mode(mode), cfg.cues_signal_mode.as_db_str())?;
-    set(
-        keep_screen_awake_key_for_mode(mode),
-        bool_str(cfg.keep_screen_awake),
-    )?;
-    set(crate::settings_keys::auto_finish_key_for_mode(mode), bool_str(cfg.auto_finish))?;
-
-    // 2. Box-breath phase rows — only when cfg is BoxBreath. Timer
-    // presets carry the seed values; stamping them on apply would
-    // wipe the user's box-breath authoring.
-    if !is_timer {
-        set(
-            crate::settings_keys::BOXBREATH_CUES_ACTIVE_KEY,
-            bool_str(cfg.box_breath_cues.master_enabled),
-        )?;
-        for p in &cfg.box_breath_cues.phases {
-            apply_slot(db, BellSlot::BoxBreathCue(p.phase), p.enabled, &p.sound_uuid, &p.pattern_uuid, p.signal_mode, p.volume)?;
+        if is_timer {
+            let b = &cfg.starting_bell;
+            settings.extend(crate::bells::slot_settings(BellSlot::Starting, &slot_edit(b.enabled, &b.sound_uuid, &b.vibration_pattern_uuid, b.signal_mode, b.volume)));
+            settings.push((keys::PREPARATION_TIME_ACTIVE_KEY, on(b.prep_time_enabled)));
+            settings.push((keys::PREPARATION_TIME_SECS_KEY, b.prep_time_secs.to_string()));
+            settings.push((keys::INTERVAL_BELLS_ACTIVE_KEY, on(cfg.interval_bells.enabled)));
+        } else {
+            settings.push((keys::BOXBREATH_CUES_ACTIVE_KEY, on(cfg.box_breath_cues.master_enabled)));
         }
-        return Ok(());
+        let e = &cfg.end_bell;
+        settings.extend(crate::bells::slot_settings(BellSlot::End(mode), &slot_edit(e.enabled, &e.sound_uuid, &e.vibration_pattern_uuid, e.signal_mode, e.volume)));
+        settings.push((stopwatch_key_for_mode(mode), on(stopwatch)));
+        settings.push((signal_mode_key_for_mode(mode), cfg.cues_signal_mode.as_db_str().to_owned()));
+        settings.push((keep_screen_awake_key_for_mode(mode), on(cfg.keep_screen_awake)));
+        settings.push((keys::auto_finish_key_for_mode(mode), on(cfg.auto_finish)));
+        let changed: Vec<String> = db.changed_settings(&settings)?.into_iter().map(|(key, _)| key.to_owned()).collect();
+        settings.retain(|(key, _)| changed.iter().any(|c| c == key));
+
+        let mut phases = Vec::new();
+        if !is_timer {
+            // Written in order, the last entry of a phase is what stays.
+            let rows = db.list_box_breath_phases()?;
+            for &phase in Phase::all() {
+                let Some(p) = cfg.box_breath_cues.phases.iter().rev().find(|p| p.phase == phase) else { continue };
+                // A phase's empty sound is written as it is, as before slots.
+                let edit = crate::bells::SlotEdit { sound_uuid: Some(p.sound_uuid.clone()), ..slot_edit(p.enabled, &p.sound_uuid, &p.pattern_uuid, p.signal_mode, p.volume) };
+                let unchanged = rows.iter().find(|row| row.phase == phase).is_some_and(|row| {
+                    let mut edited = row.clone();
+                    crate::bells::edit_phase(&mut edited, &edit);
+                    &edited == row
+                });
+                if !unchanged {
+                    phases.push((phase, edit));
+                }
+            }
+        }
+
+        let library: Vec<PresetIntervalBell> = if is_timer {
+            db.list_interval_bells()?.into_iter().map(PresetIntervalBell::from).collect()
+        } else {
+            Vec::new()
+        };
+        let (switch, add) = interval_plan(&library, if is_timer { &cfg.interval_bells.bells } else { &[] });
+        Ok(Self { settings, phases, library, switch, add })
     }
 
-    // 3. Interval bells: switch each library bell on or off and never
-    // delete one, so bells set up for other presets stay. A preset bell
-    // is its library row, or else (presets saved before bells carried
-    // their row, or rows another app version re-made) a row with the
-    // same settings. A bell the preset rings that the library lacks is
-    // added back.
-    let library: Vec<PresetIntervalBell> =
-        db.list_interval_bells()?.into_iter().map(PresetIntervalBell::from).collect();
+    fn is_empty(&self) -> bool {
+        self.settings.is_empty() && self.phases.is_empty() && self.switch.is_empty() && self.add.is_empty()
+    }
+
+    fn write(self, db: &Database) -> crate::db::Result<()> {
+        db.set_settings(&self.settings)?;
+        for (phase, edit) in &self.phases {
+            crate::bells::edit_slot_bell(db, BellSlot::BoxBreathCue(*phase), edit)?;
+        }
+        for s in self.add {
+            db.insert_interval_bell(&IntervalBell {
+                kind: s.kind,
+                time: s.time,
+                jitter: s.jitter,
+                step: s.step,
+                sound_uuid: s.sound_uuid.clone(),
+                vibration_pattern_uuid: s.vibration_pattern_uuid.clone(),
+                signal_mode: s.signal_mode,
+                volume: s.volume,
+                ..IntervalBell::new_default()
+            })?;
+        }
+        for i in self.switch {
+            db.set_interval_bell_enabled(self.library[i].uuid.as_str(), !self.library[i].enabled)?;
+        }
+        Ok(())
+    }
+}
+
+/// What `apply` does to the interval-bell library for a preset's
+/// `bells`: the library rows to switch, the bells to add. A preset
+/// bell is its library row, or else (presets saved before bells
+/// carried their row, or rows another app version re-made) a row with
+/// the same settings. A bell the preset rings that the library lacks
+/// is added back; bells set up for other presets are switched off,
+/// never deleted.
+fn interval_plan<'a>(library: &[PresetIntervalBell], bells: &'a [PresetIntervalBell]) -> (Vec<usize>, Vec<&'a PresetIntervalBell>) {
     let mut on: Vec<Option<bool>> = vec![None; library.len()];
-    for s in &cfg.interval_bells.bells {
+    let mut add = Vec::new();
+    for s in bells {
         let row = library
             .iter()
             .position(|b| !s.uuid.is_empty() && b.uuid == s.uuid)
             .or_else(|| (0..library.len()).find(|&i| on[i].is_none() && library[i].same_settings(s)));
-        if let Some(i) = row {
-            on[i] = Some(s.enabled);
-            continue;
-        }
-        if !s.enabled {
-            continue;
-        }
-        db.insert_interval_bell(&IntervalBell {
-            kind: s.kind,
-            time: s.time,
-            jitter: s.jitter,
-            step: s.step,
-            sound_uuid: s.sound_uuid.clone(),
-            vibration_pattern_uuid: s.vibration_pattern_uuid.clone(),
-            signal_mode: s.signal_mode,
-            volume: s.volume,
-            ..IntervalBell::new_default()
-        })?;
-    }
-    for (b, on) in library.iter().zip(on) {
-        if b.enabled != on.unwrap_or(false) {
-            db.set_interval_bell_enabled(b.uuid.as_str(), !b.enabled)?;
+        match row {
+            Some(i) => on[i] = Some(s.enabled),
+            None if s.enabled => add.push(s),
+            None => {}
         }
     }
-    Ok(())
+    let switch = (0..library.len()).filter(|&i| library[i].enabled != on[i].unwrap_or(false)).collect();
+    (switch, add)
 }
 
-/// A preset's bell into its slot. An empty sound is not written (the
-/// slot keeps its own); a phase's empty sound is written as it is, as
-/// before slots.
-fn apply_slot(
-    db: &Database,
-    slot: BellSlot,
+/// A preset's Starting or End bell as a slot edit. An empty sound is
+/// not written: the slot keeps its own.
+fn slot_edit(
     on: bool,
     sound: &crate::db::BellSoundUuid,
     pattern: &crate::db::VibrationPatternUuid,
     signal_mode: crate::bells::SignalMode,
     volume: crate::bell_volume::BellVolume,
-) -> crate::db::Result<()> {
-    let keep_sound = sound.is_empty() && !matches!(slot, BellSlot::BoxBreathCue(_));
-    crate::bells::edit_slot_bell(db, slot, &crate::bells::SlotEdit {
+) -> crate::bells::SlotEdit {
+    crate::bells::SlotEdit {
         on: Some(on),
-        sound_uuid: (!keep_sound).then(|| sound.clone()),
+        sound_uuid: (!sound.is_empty()).then(|| sound.clone()),
         pattern_uuid: Some(pattern.clone()),
         signal_mode: Some(signal_mode),
         volume: Some(volume),
-    })
+    }
 }
 
 /// What `edit_interval_bell` did with an edit.
@@ -1270,6 +1321,18 @@ mod tests {
         assert!(phase.enabled);
         assert_eq!(phase.signal_mode, SignalMode::Sound);
         assert_eq!(phase.sound_uuid, sound);
+    }
+
+    #[test]
+    fn a_phase_named_twice_takes_its_last_entry() {
+        // Written in order, the last entry is what stays.
+        let db = Database::open_in_memory().unwrap();
+        db.seed_box_breath_phases().unwrap();
+        let mut cfg = current_setup(&db, SessionMode::BoxBreath).unwrap();
+        let inhale = cfg.box_breath_cues.phases.iter().find(|p| p.phase == Phase::In).unwrap().clone();
+        cfg.box_breath_cues.phases.push(PresetBoxBreathPhase { sound_uuid: "other-sound".into(), ..inhale });
+        apply(&db, &cfg, SessionMode::BoxBreath).unwrap();
+        assert_eq!(db.get_box_breath_phase(Phase::In).unwrap().unwrap().sound_uuid.as_str(), "other-sound");
     }
 
     #[test]
@@ -2162,6 +2225,66 @@ mod tests {
     }
 
     #[test]
+    fn applying_the_applied_preset_takes_no_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("presets.db");
+        let app = Database::open(&path).unwrap();
+        app.insert_interval_bell(&IntervalBell::new_default()).unwrap();
+        // A ringing bell saved before bells carried their row: found by its settings.
+        let ringing = PresetIntervalBell { uuid: Default::default(), ..PresetIntervalBell::from(IntervalBell::new_default()) };
+        let cfg = PresetConfig { interval_bells: PresetIntervalBells { enabled: true, bells: vec![ringing] }, ..timer_config() };
+        apply(&app, &cfg, SessionMode::Timer).unwrap();
+        let saved = current_setup(&app, SessionMode::Timer).unwrap();
+        assert!(saved.interval_bells.bells.iter().any(|b| b.enabled), "the bell rings");
+        // Another preset's bell, switched off: no change for this one.
+        app.insert_interval_bell(&IntervalBell { enabled: false, ..IntervalBell::new_default() }).unwrap();
+        // A Box Breath preset with its phase cues, applied once.
+        crate::bells::edit_slot_bell(&app, BellSlot::BoxBreathCue(Phase::In), &crate::bells::SlotEdit { on: Some(true), ..Default::default() }).unwrap();
+        apply(&app, &current_setup(&app, SessionMode::BoxBreath).unwrap(), SessionMode::BoxBreath).unwrap();
+        let breath = current_setup(&app, SessionMode::BoxBreath).unwrap();
+        assert_eq!(breath.box_breath_cues.phases.len(), 4);
+        let events = app.pending_event_count().unwrap();
+        let sync = Database::open(&path).unwrap();
+        crate::db::test_helpers::sql(&sync, "BEGIN IMMEDIATE; INSERT INTO sync_state (key, value) VALUES ('busy', '1');");
+        app.set_busy_timeout(std::time::Duration::ZERO).unwrap();
+        apply(&app, &saved, SessionMode::Timer).expect("nothing to change takes no lock");
+        apply(&app, &cfg, SessionMode::Timer).expect("nor the same bell found by its settings");
+        apply(&app, &breath, SessionMode::BoxBreath).expect("a Box Breath preset neither");
+        crate::db::test_helpers::sql(&sync, "COMMIT;");
+        assert_eq!(app.pending_event_count().unwrap(), events, "no event");
+    }
+
+    #[test]
+    fn a_preset_that_differs_behind_a_switch_is_still_applied() {
+        let db = Database::open_in_memory().unwrap();
+        crate::labels::persist_uuid_for_mode(&db, SessionMode::Timer, "walking-uuid").unwrap();
+        let off = PresetConfig { label: PresetLabel { enabled: false, uuid: Some("sitting-uuid".into()) }, ..timer_config() };
+        apply(&db, &PresetConfig { label: PresetLabel { enabled: false, uuid: Some("walking-uuid".into()) }, ..off.clone() }, SessionMode::Timer).unwrap();
+        db.insert_preset("Off", SessionMode::Timer, &off.to_json()).unwrap();
+        assert_eq!(active(&db, SessionMode::Timer).len(), 1, "shows as active");
+        apply(&db, &off, SessionMode::Timer).unwrap();
+        assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap(), "sitting-uuid");
+    }
+
+    #[test]
+    fn a_preset_saved_on_the_default_label_holds_that_label() {
+        let db = Database::open_in_memory().unwrap();
+        crate::labels::set_active_for_mode(&db, SessionMode::Timer, true).unwrap();
+        let cfg = current_setup(&db, SessionMode::Timer).unwrap();
+        assert_eq!(cfg.label.uuid.as_ref().map(|u| u.as_str()), Some(crate::seeds::DEFAULT_TIMER_LABEL_UUID));
+    }
+
+    #[test]
+    fn a_preset_saved_with_the_label_off_puts_its_label_back() {
+        let db = Database::open_in_memory().unwrap();
+        let saved = current_setup(&db, SessionMode::Timer).unwrap();
+        crate::labels::persist_uuid_for_mode(&db, SessionMode::Timer, "walking-uuid").unwrap();
+        apply(&db, &saved, SessionMode::Timer).unwrap();
+        assert!(!crate::labels::label_active_from_db(&db, SessionMode::Timer).unwrap());
+        assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap(), crate::seeds::DEFAULT_TIMER_LABEL_UUID);
+    }
+
+    #[test]
     fn a_preset_without_a_label_picks_the_mode_default() {
         let db = Database::open_in_memory().unwrap();
         db.seed_default_labels().unwrap();
@@ -2172,7 +2295,7 @@ mod tests {
         };
         db.insert_preset("No label", SessionMode::Timer, &cfg.to_json()).unwrap();
         apply(&db, &cfg, SessionMode::Timer).unwrap();
-        assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap(), None, "the mode default");
+        assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap(), crate::seeds::DEFAULT_TIMER_LABEL_UUID, "the mode default");
         assert_eq!(active(&db, SessionMode::Timer).len(), 1, "the preset shows as active");
     }
 
@@ -2199,9 +2322,25 @@ mod tests {
     }
 
     #[test]
-    fn a_preset_from_before_a_merge_keeps_the_kept_label() {
-        // Merged before presets were carried along: the preset still
-        // means "the default", which is gone; the mode keeps "Sitting".
+    fn a_preset_on_a_deleted_default_label_applies_like_a_pinned_one() {
+        let db = Database::open_in_memory().unwrap();
+        db.seed_default_labels().unwrap();
+        let default_id = db.existing_rowid_by_uuid("labels", crate::seeds::DEFAULT_TIMER_LABEL_UUID).unwrap().unwrap();
+        db.insert_label_with_uuid("walking-uuid", "Walking").unwrap();
+        db.delete_label(default_id).unwrap();
+        crate::labels::persist_uuid_for_mode(&db, SessionMode::Timer, "walking-uuid").unwrap();
+        let cfg = PresetConfig { label: PresetLabel { enabled: true, uuid: None }, ..timer_config() };
+        db.insert_preset("Default label", SessionMode::Timer, &cfg.to_json()).unwrap();
+        apply(&db, &cfg, SessionMode::Timer).unwrap();
+        assert!(crate::labels::label_active_from_db(&db, SessionMode::Timer).unwrap());
+        assert_eq!(crate::labels::resolve_label_for_mode(&db, SessionMode::Timer).unwrap(), None, "none picked");
+        assert_eq!(active(&db, SessionMode::Timer).len(), 1, "the preset shows as active");
+    }
+
+    #[test]
+    fn a_preset_from_before_a_merge_applies_like_one_on_a_deleted_label() {
+        // It reached this device after the merge, so the merge didn't
+        // carry it along: its label, the default, is gone.
         let db = Database::open_in_memory().unwrap();
         db.seed_default_labels().unwrap();
         let default_id = db.insert_label_with_uuid(crate::seeds::DEFAULT_TIMER_LABEL_UUID, "Meditation").unwrap();
@@ -2212,7 +2351,14 @@ mod tests {
             ..timer_config()
         };
         apply(&db, &cfg, SessionMode::Timer).unwrap();
-        assert_eq!(crate::labels::resolve_label_for_mode(&db, SessionMode::Timer).unwrap().map(|l| l.name).as_deref(), Some("Sitting"));
+        assert_eq!(crate::labels::resolve_label_for_mode(&db, SessionMode::Timer).unwrap(), None, "none picked");
+    }
+
+    #[test]
+    fn a_label_of_an_unknown_shape_is_left_alone() {
+        // A newer version's label part this version doesn't know.
+        let newer = r#"{"label": {"enabled": true, "uuid": {"several": ["a", "b"]}}}"#;
+        assert_eq!(retarget_label(newer, SessionMode::Timer, crate::seeds::DEFAULT_TIMER_LABEL_UUID, "sitting-uuid"), None);
     }
 
     #[test]
@@ -2222,7 +2368,11 @@ mod tests {
         let default_id = db.insert_label_with_uuid(crate::seeds::DEFAULT_TIMER_LABEL_UUID, "Meditation").unwrap();
         let sitting = db.insert_label_with_uuid("sitting-uuid", "Sitting").unwrap();
         // Another mode's "default", and a Timer preset with the label off.
-        let breath = PresetConfig { label: PresetLabel { enabled: true, uuid: None }, ..PresetConfig::default() }.to_json();
+        let breath = PresetConfig {
+            label: PresetLabel { enabled: true, uuid: None },
+            timing: PresetTiming::BoxBreath { stopwatch: false, inhale_secs: 4, hold_full_secs: 4, exhale_secs: 4, hold_empty_secs: 4, duration_secs: 600 },
+            ..PresetConfig::default()
+        }.to_json();
         let off = PresetConfig { label: PresetLabel { enabled: false, uuid: None }, ..timer_config() }.to_json();
         db.insert_preset("Breath", SessionMode::BoxBreath, &breath).unwrap();
         db.insert_preset("Off", SessionMode::Timer, &off).unwrap();
@@ -2241,7 +2391,7 @@ mod tests {
         };
         apply(&db, &cfg, SessionMode::Timer).unwrap();
         assert_eq!(db.get_setting(label_active_key_for_mode(SessionMode::Timer), "").unwrap(), "false");
-        assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap().as_deref(), Some("walking-uuid"));
+        assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap(), "walking-uuid");
     }
     #[test]
     fn a_box_breath_preset_takes_the_stored_pattern() {

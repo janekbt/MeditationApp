@@ -447,7 +447,7 @@ pub fn preset_subtitle(config_json: &str, label_names: &std::collections::HashMa
             length(stopwatch, duration_secs),
         ],
     };
-    if let Some(name) = cfg.label.uuid.as_ref().filter(|_| cfg.label.enabled).and_then(|u| label_names.get(u.as_str())) {
+    if let Some(name) = cfg.label_shown().and_then(|u| label_names.get(u)) {
         parts.push(Label(name.clone()));
     }
     // Only bells that ring count; Box Breath rings no interval bells.
@@ -1092,15 +1092,31 @@ mod tests {
         let names = std::collections::HashMap::from([("u-1".to_string(), "Walking".to_string())]);
         let mut cfg = timer_cfg(false, 600);
         let only_time = Some(vec![PresetSubtitlePart::Minutes(10)]);
-        // A label that no longer exists, one switched off, none chosen.
+        // A label that no longer exists, one switched off.
         for label in [
             PresetLabel { enabled: true, uuid: Some("gone".into()) },
             PresetLabel { enabled: false, uuid: Some("u-1".into()) },
-            PresetLabel { enabled: true, uuid: None },
         ] {
             cfg.label = label;
             assert_eq!(preset_subtitle(&cfg_to_json(&cfg), &names), only_time);
         }
+    }
+
+    #[test]
+    fn preset_subtitle_names_the_default_label() {
+        // Saved by an older version: the label on, none picked.
+        let names = std::collections::HashMap::from([
+            (crate::seeds::DEFAULT_TIMER_LABEL_UUID.to_string(), "Meditation".to_string()),
+            (crate::seeds::DEFAULT_BREATHING_LABEL_UUID.to_string(), "Box-Breathing".to_string()),
+        ]);
+        let mut cfg = timer_cfg(false, 600);
+        cfg.label = PresetLabel { enabled: true, uuid: None };
+        assert_eq!(preset_subtitle(&cfg_to_json(&cfg), &names), Some(vec![PresetSubtitlePart::Minutes(10), PresetSubtitlePart::Label("Meditation".into())]));
+        let mut breath = box_breath_cfg(false, 600, 4, 4, 4, 4);
+        breath.label = cfg.label.clone();
+        assert_eq!(preset_subtitle(&cfg_to_json(&breath), &names).unwrap().last(), Some(&PresetSubtitlePart::Label("Box-Breathing".into())));
+        cfg.label.enabled = false;
+        assert_eq!(preset_subtitle(&cfg_to_json(&cfg), &names), Some(vec![PresetSubtitlePart::Minutes(10)]), "off shows none");
     }
 
     /// A preset counts only what rings at its length and under its signal setting.

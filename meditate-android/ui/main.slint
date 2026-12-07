@@ -256,9 +256,12 @@ export global Tr {
     public pure function conflict-count(n: int) -> string { return @tr("Merging moves {n} session and deletes the duplicate." | "Merging moves {n} sessions and deletes the duplicate." % n); }
     public pure function conflict-merge() -> string { return @tr("Merge"); }
     public pure function conflict-keep() -> string { return @tr("Keep both"); }
-    // Label-delete dialog body (delete_impact_key)
+    // Label-delete dialog body (delete_impact)
     public pure function label-unused() -> string { return @tr("This label is not used by any sessions."); }
-    public pure function n-sessions-unlabelled(n: int) -> string { return @tr("{n} session tagged with this label will be un-labelled." | "{n} sessions tagged with this label will be un-labelled." % n); }
+    public pure function n-sessions-lose-label(n: int) -> string { return @tr("{n} session will lose the label." | "{n} sessions will lose the label." % n); }
+    public pure function n-sessions-and-presets-lose-label(n: int, presets: string) -> string { return @tr("{n} session and {0} will lose the label." | "{n} sessions and {0} will lose the label." % n, presets); }
+    public pure function n-presets-lose-label(n: int) -> string { return @tr("{n} preset will lose the label." | "{n} presets will lose the label." % n); }
+    public pure function n-presets(n: int) -> string { return @tr("{n} preset" | "{n} presets" % n); }
     // Guided Local Folder (GitHub #4)
     public pure function local-folder() -> string { return @tr("Local folder"); }
     public pure function local-folder-title() -> string { return @tr("Local Folder"); }
@@ -2769,7 +2772,7 @@ export component MainWindow inherits Window {
     // show-enable-switch: true). When on, the inner Selected row
     // shows the resolved label name; when off, the row collapses
     // and Save commits the session without a label. Per-mode
-    // persistence via `meditate_core::labels::persist_active_for_mode`.
+    // persistence via `meditate_core::labels::set_active_for_mode`.
     in-out property <bool> label-active: false;
     // Resolved label name to display inside the expander when
     // `label-active` is true. Rust fills this from
@@ -2789,12 +2792,10 @@ export component MainWindow inherits Window {
     // resolved label.
     in property <[LabelItem]> label-items: [];
 
-    // Delete-label dialog state. Rust computes the impact body
-    // ("This label is not used by any sessions." vs "N sessions
-    // tagged with this label will be un-labelled: N") via
-    // `meditate_core::labels::delete_impact_key`, pushes it into
-    // `delete-label-body` before opening the dialog. Mirrors
-    // `present_delete_label_dialog` in `labels.rs:361`.
+    // Delete-label dialog state. Rust words the impact body from
+    // `meditate_core::labels::delete_impact` and pushes it into
+    // `delete-label-body` before opening the dialog, as GTK's
+    // `present_delete_label_dialog`.
     in-out property <int> delete-label-id: 0;
     in property <string> delete-label-body: "";
 
@@ -6462,12 +6463,10 @@ export component MainWindow inherits Window {
     }
 
     // ── Delete-label confirmation dialog (modal overlay) ────────
-    // Mirrors `present_delete_label_dialog` in
-    // `meditate-gtk/src/labels.rs:361`: heading + impact body +
-    // Cancel/Delete buttons (Delete styled destructive). Rust
-    // composes the body string from
-    // `meditate_core::labels::delete_impact_key` before opening,
-    // so the text correctly shows N/0 affected sessions.
+    // Mirrors GTK's `present_delete_label_dialog`: heading + impact
+    // body + Cancel/Delete buttons (Delete styled destructive). Rust
+    // words the body from `meditate_core::labels::delete_impact`
+    // before opening: the sessions and presets that lose the label.
     if root.modal == Modal.delete-label : ConfirmDialog {
         title: @tr("Delete Label?");
         body: root.delete-label-body;

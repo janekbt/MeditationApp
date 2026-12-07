@@ -76,7 +76,7 @@ Data the user typed or saved goes missing, moves, or exists twice.
 
 ## K3. Presets and multi-step writes all or nothing
 
-Done 2026-11-10 (change writes-all-or-nothing). Moved on: the session-start half of #291, the load-path defaults the review found, and an unreadable setup in the active-preset check go with #308 (P9 and P15); a deleted default label (#498) and the general "read before locking" (#499) wait for P15 below.
+Done 2026-11-10 (change writes-all-or-nothing). Moved on: the session-start half of #291, the load-path defaults the review found, and an unreadable setup in the active-preset check go with #308 (P9 and P15); a deleted default label (#498) and the general "read before locking" (#499) done in core-preset-labels (2026-12-07).
 
 ## EE. Failures nobody sees: core and Linux
 
@@ -134,26 +134,6 @@ AGENTS.md: every failure tells the user. One reporting path per app is the class
 - Where: GTK `log/imp.rs` `read_sessions` and Android `ui.rs` `load_log_page` log a failed read and show an empty page with Load more hidden, but no message ("No sessions yet"). Found in log-writes' review (2026-11-29). The label read behind the Log filter (`reload_labels`, `refresh_filter_label_items`) keeps the last labels and the filter, and only logs too (log-filter, 2026-11-29).
 - Scenario: the database is locked when the Log opens: the empty state, as if every session were gone.
 - Fix: the failure message on the Log page in both apps. Same class: #365, #527.
-
-## Bugs that wait for a refactor
-
-Each is fixed in the REFACTORING package that rewrites its code, not before (2026-11-11). Under each package, the refactor item that covers it.
-
-### P15. Core speed and smaller ones
-
-With #504:
-
-#### #498 A deleted default label leaves a "default" preset unable to pick a label
-- Where: `preset_config::apply_writes`, the `(true, None)` label arm, writes the mode default only while the default label exists.
-- Scenario: the mode's default label was deleted (not merged; a merge now carries such presets along), the user picks "Walking" and applies a preset saved with the label on and none picked: "Walking" stays, and the preset never shows as active. As before K3.
-- Fix: let a label delete do what `merge_labels` does for these presets (pin them, or switch their label off), or store presets with a real label uuid (Related: REFACTORING #504).
-
-With #501 (done in core-one-write-path, 2026-12-06, except this):
-
-#### #499 Applying a preset whose values are all stored still waits for the write lock
-- Where: `preset_config::apply` opens `tx()` (BEGIN IMMEDIATE) before its many reads and writes; every other unchanged write looks first without the lock (`Database::write_if`).
-- Scenario: the user taps the preset that is already applied while a sync holds the lock: the tap waits out busy_timeout and can say "Save failed".
-- Fix: a "would anything change" look for the whole apply (its settings, slots, phases and bell switches), or an optimistic write that takes the lock only at its first real write.
 
 ## FF. Failures nobody sees: Android
 

@@ -503,8 +503,6 @@ fn read_keep_awake_for_mode(mode: meditate_core::SessionMode) -> bool {
 }
 
 fn write_label_active_for_mode(ui: &MainWindow, mode: meditate_core::SessionMode, value: bool) {
-    // Core adopts the mode's default label the first time it's turned
-    // on, like GTK.
     setting_saved(ui, "settings.label_active", lock_db().map(|db| meditate_core::labels::set_active_for_mode(&db, mode, value)));
 }
 
@@ -2856,24 +2854,20 @@ fn check_label_conflicts(
     ui.set_modal(Modal::LabelConflict);
 }
 
-/// Body text for the Delete-Label dialog. Mirrors GTK's
-/// `present_delete_label_dialog` body composition: pluralised
-/// "N sessions will be un-labelled" when the label tags any
-/// rows, "not used by any sessions" otherwise. Routes through
-/// `meditate_core::labels::delete_impact_key` so the count→variant
-/// boundary stays in core.
+/// Body text for the Delete-Label dialog, as GTK's `delete_body`:
+/// who loses the label, the presets only when some use it.
 fn delete_label_impact_text(ui: &MainWindow, id: i64) -> Option<String> {
-    use meditate_core::labels::DeleteImpactKey;
-    let count = db_read(ui, "labels.count", |db| meditate_core::db::label_session_count_from_db(db, id))?;
-    Some(match meditate_core::labels::delete_impact_key(count) {
-        DeleteImpactKey::InUse(n) => ui
-            .global::<Tr>()
-            .invoke_n_sessions_unlabelled(n as i32)
-            .into(),
-        DeleteImpactKey::Unused => {
-            ui.global::<Tr>().invoke_label_unused().into()
-        }
-    })
+    use meditate_core::labels::DeleteImpactKey::*;
+    let impact = db_read(ui, "labels.count", |db| meditate_core::labels::delete_impact(db, id))?;
+    let tr = ui.global::<Tr>();
+    let n = |count: usize| i32::try_from(count).unwrap_or(i32::MAX);
+    Some(match impact {
+        Unused => tr.invoke_label_unused(),
+        InUse { sessions, presets: 0 } => tr.invoke_n_sessions_lose_label(n(sessions)),
+        InUse { sessions: 0, presets } => tr.invoke_n_presets_lose_label(n(presets)),
+        InUse { sessions, presets } => tr.invoke_n_sessions_and_presets_lose_label(n(sessions), tr.invoke_n_presets(n(presets))),
+    }
+    .into())
 }
 
 fn write_signal_mode_for_mode(
@@ -5112,7 +5106,7 @@ fn build_ui(startup: Startup) -> MainWindow {
 
     // Label master switch — persist the active flag per mode.
     // Mirrors GTK's `connect_enable_expansion_notify` handler
-    // (which writes via `meditate_core::labels::persist_active_for_mode`).
+    // (which writes via `meditate_core::labels::set_active_for_mode`).
     {
         let current_mode = current_mode.clone();
         let weak = ui.as_weak();
@@ -6196,7 +6190,7 @@ fn build_ui(startup: Startup) -> MainWindow {
 
     // Delete X-button tap — compose the impact body and open
     // the confirmation dialog. Mirrors the open path in GTK's
-    // `present_delete_label_dialog` (labels.rs:361-407).
+    // `present_delete_label_dialog`.
     {
         let weak = ui.as_weak();
         ui.on_delete_label_tap(move |id| {
@@ -6210,11 +6204,8 @@ fn build_ui(startup: Startup) -> MainWindow {
     }
 
     // Delete button pressed — call `db.delete_label` and
-    // refresh. `resolve_label_for_mode` falls back to the
-    // mode's seeded default UUID when the per-mode UUID setting
-    // points at a now-gone row, so deleting the currently-
-    // selected label just rolls the ExpanderRow subtitle back
-    // to the default (e.g. "Meditation" for Timer).
+    // refresh. A mode whose label was the deleted one has none
+    // picked then: its row shows the "pick one" hint.
     {
         let weak = ui.as_weak();
         let current_mode = current_mode.clone();

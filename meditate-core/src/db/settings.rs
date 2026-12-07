@@ -26,14 +26,9 @@ impl Database {
     /// Write several settings in one write: all of them or none. Only
     /// the keys whose value differs are written and sent; when none
     /// does there is no write at all (no lock).
-    pub fn set_settings(&self, pairs: &[(&str, &str)]) -> Result<()> {
+    pub fn set_settings<V: AsRef<str>>(&self, pairs: &[(&str, V)]) -> Result<()> {
         let changed = || {
-            let mut changed = Vec::new();
-            for &(key, value) in pairs {
-                if self.read_kv_opt("settings", key)?.as_deref() != Some(value) {
-                    changed.push((key, value));
-                }
-            }
+            let changed = self.changed_settings(pairs)?;
             Ok((!changed.is_empty()).then_some(changed))
         };
         self.write_if(changed, |tx, changed| {
@@ -44,6 +39,17 @@ impl Database {
             })
         })
         .map(drop)
+    }
+
+    /// The `pairs` whose value differs from the one stored.
+    pub(crate) fn changed_settings<'a, V: AsRef<str>>(&self, pairs: &'a [(&'a str, V)]) -> Result<Vec<(&'a str, &'a str)>> {
+        let mut changed = Vec::new();
+        for (key, value) in pairs {
+            if self.read_kv_opt("settings", key)?.as_deref() != Some(value.as_ref()) {
+                changed.push((*key, value.as_ref()));
+            }
+        }
+        Ok(changed)
     }
 
     /// Recompute the `settings` value for `key` from the events table.

@@ -785,11 +785,6 @@ msgstr[1] "{n} min antes del final"
 msgid "This label is not used by any sessions."
 msgstr "Ninguna sesión usa esta etiqueta."
 
-msgid "{n} session tagged with this label will be un-labelled."
-msgid_plural "{n} sessions tagged with this label will be un-labelled."
-msgstr[0] "{n} sesión con esta etiqueta la perderá."
-msgstr[1] "{n} sesiones con esta etiqueta la perderán."
-
 msgid "New Pattern"
 msgstr "Nuevo patrón"
 
@@ -1404,3 +1399,23 @@ msgstr "No se pueden leer los ajustes"
 
 msgid "Settings can't be read, the session didn't start"
 msgstr "No se pueden leer los ajustes, la sesión no se inició"
+
+msgid "{n} session will lose the label."
+msgid_plural "{n} sessions will lose the label."
+msgstr[0] "{n} sesión perderá la etiqueta."
+msgstr[1] "{n} sesiones perderán la etiqueta."
+
+msgid "{n} session and {0} will lose the label."
+msgid_plural "{n} sessions and {0} will lose the label."
+msgstr[0] "{n} sesión y {0} perderán la etiqueta."
+msgstr[1] "{n} sesiones y {0} perderán la etiqueta."
+
+msgid "{n} preset will lose the label."
+msgid_plural "{n} presets will lose the label."
+msgstr[0] "{n} preajuste perderá la etiqueta."
+msgstr[1] "{n} preajustes perderán la etiqueta."
+
+msgid "{n} preset"
+msgid_plural "{n} presets"
+msgstr[0] "{n} preajuste"
+msgstr[1] "{n} preajustes"

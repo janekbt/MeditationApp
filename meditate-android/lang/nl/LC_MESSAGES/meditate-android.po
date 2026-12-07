@@ -785,11 +785,6 @@ msgstr[1] "{n} min voor het einde"
 msgid "This label is not used by any sessions."
 msgstr "Geen enkele sessie gebruikt dit label."
 
-msgid "{n} session tagged with this label will be un-labelled."
-msgid_plural "{n} sessions tagged with this label will be un-labelled."
-msgstr[0] "{n} sessie met dit label verliest het."
-msgstr[1] "{n} sessies met dit label verliezen het."
-
 msgid "New Pattern"
 msgstr "Nieuw patroon"
 
@@ -1404,3 +1399,23 @@ msgstr "De instellingen zijn niet leesbaar"
 
 msgid "Settings can't be read, the session didn't start"
 msgstr "De instellingen zijn niet leesbaar, de sessie is niet gestart"
+
+msgid "{n} session will lose the label."
+msgid_plural "{n} sessions will lose the label."
+msgstr[0] "{n} sessie verliest het label."
+msgstr[1] "{n} sessies verliezen het label."
+
+msgid "{n} session and {0} will lose the label."
+msgid_plural "{n} sessions and {0} will lose the label."
+msgstr[0] "{n} sessie en {0} verliezen het label."
+msgstr[1] "{n} sessies en {0} verliezen het label."
+
+msgid "{n} preset will lose the label."
+msgid_plural "{n} presets will lose the label."
+msgstr[0] "{n} voorinstelling verliest het label."
+msgstr[1] "{n} voorinstellingen verliezen het label."
+
+msgid "{n} preset"
+msgid_plural "{n} presets"
+msgstr[0] "{n} voorinstelling"
+msgstr[1] "{n} voorinstellingen"

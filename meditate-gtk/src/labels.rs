@@ -185,7 +185,7 @@ fn add_delete_button(
     let app = app.clone();
     let label_id = label.id;
     delete_btn.connect_clicked(move |btn| {
-        present_delete_label_dialog(btn, &app, label_id, rebuilder.clone());
+        present_delete_label_dialog(btn.upcast_ref(), &app, label_id, rebuilder.clone());
     });
     row.add_suffix(&delete_btn);
 }
@@ -223,33 +223,41 @@ fn present_rename_label_dialog(
     });
 }
 
+/// The "Delete Label?" dialog's body: who loses the label.
+fn delete_body(impact: DeleteImpactKey) -> String {
+    let n = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+    match impact {
+        DeleteImpactKey::Unused => gettext("This label is not used by any sessions."),
+        DeleteImpactKey::InUse { sessions, presets: 0 } => {
+            ngettext("{n} session will lose the label.", "{n} sessions will lose the label.", n(sessions)).replace("{n}", &sessions.to_string())
+        }
+        DeleteImpactKey::InUse { sessions: 0, presets } => {
+            ngettext("{n} preset will lose the label.", "{n} presets will lose the label.", n(presets)).replace("{n}", &presets.to_string())
+        }
+        DeleteImpactKey::InUse { sessions, presets } => {
+            ngettext("{n} session and {presets} will lose the label.", "{n} sessions and {presets} will lose the label.", n(sessions))
+                .replace("{n}", &sessions.to_string())
+                .replace("{presets}", &ngettext("{n} preset", "{n} presets", n(presets)).replace("{n}", &presets.to_string()))
+        }
+    }
+}
+
 fn present_delete_label_dialog(
-    anchor: &gtk::Button,
+    anchor: &gtk::Widget,
     app: &MeditateApplication,
     label_id: i64,
     rebuilder: crate::Rebuilder,
 ) {
-    // Show how many sessions still point at this label so the user
-    // can decide knowingly. delete_label() un-labels each affected
-    // session (label_id → NULL); the dialog body captures that. The
-    // "is anything tagged?" decision lives in core (the dialog body
-    // strings stay shell-side at the i18n boundary).
-    let session_count = app
-        .with_db(|db| meditate_core::db::label_session_count_from_db(db, label_id))
-        .and_then(std::result::Result::ok)
-        .unwrap_or(0);
-    let body = match meditate_core::labels::delete_impact_key(session_count) {
-        DeleteImpactKey::InUse(n) => format!(
-            "{} {}.",
-            ngettext(
-                "Session tagged with this label will be un-labelled:",
-                "Sessions tagged with this label will be un-labelled:",
-                n as u32,
-            ),
-            n,
-        ),
-        DeleteImpactKey::Unused => gettext("This label is not used by any sessions."),
+    let impact = match app.with_db(|db| meditate_core::labels::delete_impact(db, label_id)) {
+        Some(Ok(impact)) => impact,
+        // Never a dialog saying 0 for counts it couldn't read.
+        failed => {
+            meditate_core::log("label.delete", &format!("counts unreadable: {:?}", failed.map(|r| r.err())));
+            crate::db::show_toast(anchor, gettext("Database unavailable"));
+            return;
+        }
     };
+    let body = delete_body(impact);
 
     let dialog = adw::AlertDialog::builder()
         .heading(gettext("Delete Label?"))
@@ -431,6 +439,34 @@ mod tests {
         let decided = after.find("decided_for_response.set(true);").unwrap();
         assert!(said < decided && after[said..decided].contains("return;"), "a failure is no decision: the dialog doesn't come back at once");
         assert!(!ask.contains("dismiss failed"), "not only logged");
+    }
+
+    #[test]
+    fn the_delete_body_names_presets_only_when_there_are_some() {
+        use meditate_core::labels::DeleteImpactKey::*;
+        assert_eq!(super::delete_body(InUse { sessions: 12, presets: 3 }), "12 sessions and 3 presets will lose the label.");
+        assert_eq!(super::delete_body(InUse { sessions: 1, presets: 1 }), "1 session and 1 preset will lose the label.");
+        assert_eq!(super::delete_body(InUse { sessions: 12, presets: 0 }), "12 sessions will lose the label.");
+        assert_eq!(super::delete_body(InUse { sessions: 0, presets: 3 }), "3 presets will lose the label.");
+        assert_eq!(super::delete_body(Unused), "This label is not used by any sessions.");
+    }
+
+    /// The counts used to read as 0 when they couldn't be read.
+    #[test]
+    fn an_unreadable_delete_count_opens_no_dialog() {
+        use adw::prelude::*;
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        crate::gtk_test::run(|| {
+            let (app, window, nav) = crate::gtk_test::chooser_host();
+            let dawn = app.with_db(|db| db.insert_label("Dawn")).unwrap().unwrap();
+            super::push_labels_chooser(&nav, &app, None, |_| {});
+            let row = crate::gtk_test::row(&nav, "Dawn");
+            *app.imp().db.lock().unwrap() = None;
+            super::present_delete_label_dialog(row.upcast_ref(), &app, dawn.id, crate::Rebuilder::default());
+            crate::gtk_test::settle();
+            assert!(window.visible_dialog().is_none(), "no dialog with made-up counts");
+            assert!(crate::db::shows_toast(&crate::db::page_overlay(&row).unwrap(), "Database unavailable"), "said");
+        });
     }
 
     /// Undo after a delete put the item at the end of its list.

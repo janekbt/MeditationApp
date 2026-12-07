@@ -192,6 +192,13 @@ pub(crate) fn first_overlay(w: &gtk::Widget) -> Option<adw::ToastOverlay> {
         .find_map(|c| c.clone().downcast().ok().or_else(|| first_overlay(&c)))
 }
 
+/// Whether `overlay` shows the plain toast `text` (`show_toast`).
+#[cfg(test)]
+pub(crate) fn shows_toast(overlay: &adw::ToastOverlay, text: &str) -> bool {
+    let key = format!("{:p}/plain:{text}", overlay.as_ptr());
+    LAST.with(|l| l.borrow().get(&key).and_then(|w| w.upgrade()).is_some())
+}
+
 fn show_on(overlay: &adw::ToastOverlay, slot: Option<&str>, toast: adw::Toast) {
     let old = slot.and_then(|slot| {
         // Per overlay: the same message on another page is another toast.
