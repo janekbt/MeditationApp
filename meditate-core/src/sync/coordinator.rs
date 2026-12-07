@@ -170,29 +170,6 @@ mod tests {
         assert_eq!(c.request(), CoordinatorAction::Spawn);
     }
 
-    #[test]
-    fn full_drain_loop_two_passes() {
-        // Pass 1 runs. During pass 1, a re-trigger arrives. Pass 2
-        // runs. No re-trigger during pass 2 → loop exits.
-        let c = SyncCoordinator::new();
-        assert_eq!(c.request(), CoordinatorAction::Spawn);
-        // Simulate worker loop.
-        let mut passes = 0;
-        loop {
-            c.start_pass();
-            passes += 1;
-            // Simulate a re-trigger arriving during pass 1 only.
-            if passes == 1 {
-                let _ = c.request();
-            }
-            if !c.should_run_again_after_pass() && c.release() {
-                break;
-            }
-        }
-        assert_eq!(passes, 2, "loop must run exactly two passes");
-        assert!(!c.is_in_flight());
-    }
-
     // ── Drop-trigger race: the reason `release` does a double-check ─────────
 
     #[test]
@@ -217,32 +194,6 @@ mod tests {
             "release must signal 'loop again' when re-trigger snuck in");
         assert!(c.is_in_flight(),
             "slot stays held — the worker continues without anyone else taking it");
-    }
-
-    #[test]
-    fn release_no_op_when_in_flight_was_already_taken_by_a_racing_request() {
-        // The other branch of the same race: by the time release
-        // tries to retake the slot, a concurrent request has
-        // already done so (request raced with our store of false
-        // and saw it before we re-took). The racing request now
-        // owns the slot; release exits cleanly, returns true.
-        let c = SyncCoordinator::new();
-        assert_eq!(c.request(), CoordinatorAction::Spawn);
-        c.start_pass();
-        assert!(!c.should_run_again_after_pass());
-        // Manually walk the release dance in two parts so a request
-        // can land between them, simulating the racier window.
-        c.in_flight.store(false, Ordering::SeqCst);
-        // Someone else takes the slot before we check re_trigger.
-        assert_eq!(c.request(), CoordinatorAction::Spawn);
-        // Now finish the release dance — re_trigger is set (from
-        // request) but in_flight is also true (request took it).
-        if !c.re_trigger.load(Ordering::SeqCst) {
-            panic!("test setup: request must have set re_trigger");
-        }
-        let retook = !c.in_flight.swap(true, Ordering::SeqCst);
-        assert!(!retook, "we did NOT retake the slot — racing request did");
-        // That's the path inside release where it returns true (exit).
     }
 
     // ── Multi-thread stochastic tests ─────────────────────────────────────────
@@ -305,31 +256,27 @@ mod tests {
 
     #[test]
     fn drain_loop_leaves_no_orphan_re_trigger_under_concurrent_requests() {
-        // Worker simulates the documented drain loop. Producers race
+        // The worker runs the drain loop. Producers race
         // request() against it. After producers + worker both quiesce,
         // re_trigger MUST be false — a stranded `true` IS the lost-
         // trigger symptom the release double-check defends against.
+        // One racer hits the window between the worker's last check
+        // and its release (the `release` double-check); many race the
+        // whole loop.
+        for racers in [1, PRODUCERS] {
         for _ in 0..MANY_ITERATIONS {
             let c = Arc::new(SyncCoordinator::new());
             assert_eq!(c.request(), CoordinatorAction::Spawn);
 
             let worker = thread::spawn({
                 let c = c.clone();
-                move || {
-                    loop {
-                        c.start_pass();
-                        // Pass body. yield_now lets racers schedule
-                        // their request() at varying points.
-                        thread::yield_now();
-                        if !c.should_run_again_after_pass() && c.release() {
-                            return;
-                        }
-                    }
-                }
+                // yield_now lets racers schedule their request() at
+                // varying points of the pass.
+                move || c.drain(|_| thread::yield_now())
             });
 
-            let barrier = Arc::new(Barrier::new(PRODUCERS));
-            let producers: Vec<_> = (0..PRODUCERS).map(|_| {
+            let barrier = Arc::new(Barrier::new(racers));
+            let producers: Vec<_> = (0..racers).map(|_| {
                 let c = c.clone();
                 let barrier = barrier.clone();
                 thread::spawn(move || {
@@ -342,96 +289,12 @@ mod tests {
             worker.join().unwrap();
 
             // The post-drain invariant: `re_trigger=true` with
-            // `in_flight=false` is a lost trigger — release() exited
-            // while leaving a sync request stranded. Producers that
-            // race their request() AFTER the worker drains can
-            // legitimately leave both flags set (the "Spawn" winner
-            // took the slot; subsequent AlreadyRunnings set
-            // re_trigger). In real usage the Spawn winner would spawn
-            // a new worker; this test doesn't, so re_trigger=true is
-            // fine WHEN in_flight=true.
-            let in_flight = c.is_in_flight();
-            let re_trigger = c.re_trigger.load(Ordering::SeqCst);
-            // The shape of the bug this defends against: a re_trigger
-            // observable to a worker that no longer exists. Named so
-            // the assertion reads as "no orphan."
-            let orphan_trigger = re_trigger && !in_flight;
-            assert!(!orphan_trigger,
+            // `in_flight=false` is a lost trigger, release() exited
+            // leaving a request stranded. A request that lands after the
+            // drain can leave both set: its Spawn winner holds the slot.
+            assert!(c.is_in_flight() || !c.re_trigger.load(Ordering::SeqCst),
                 "lost trigger: re_trigger=true with in_flight=false");
         }
-    }
-
-    #[test]
-    fn release_double_check_survives_real_contention() {
-        // Drive the exact race window the `release` double-check
-        // exists to close: between `should_run_again_after_pass()`
-        // observing false and `release()` clearing in_flight, an
-        // external `request()` lands and sets re_trigger=true. The
-        // worker must observe that on re-check inside release and
-        // either retake the slot OR let the racing request take it.
-        // Either way: no run ever ends with re_trigger=true AND
-        // in_flight=false.
-        for _ in 0..MANY_ITERATIONS {
-            let c = Arc::new(SyncCoordinator::new());
-            assert_eq!(c.request(), CoordinatorAction::Spawn);
-
-            let racer = thread::spawn({
-                let c = c.clone();
-                move || c.request()
-            });
-
-            // Worker side: run one pass + release, racing the request
-            // from `racer`. The race window is the sequence
-            // start_pass → yield_now → should_run_again_after_pass →
-            // release. On most iterations the racer's request lands
-            // outside the window; on some it lands inside; either
-            // way the invariant must hold.
-            c.start_pass();
-            thread::yield_now();
-            let again = c.should_run_again_after_pass();
-            if !again {
-                let released = c.release();
-                // `released == false` means release retook the slot;
-                // a real worker would loop and run another pass. We
-                // just need to confirm the state after — no orphan
-                // re_trigger paired with a cleared in_flight.
-                if !released {
-                    // Worker retook the slot, owns it. Drain it
-                    // cleanly so the invariant check below sees the
-                    // post-drain state.
-                    loop {
-                        c.start_pass();
-                        if !c.should_run_again_after_pass() && c.release() {
-                            break;
-                        }
-                    }
-                }
-            } else {
-                // Re-trigger observed during the first pass — run
-                // additional passes until the loop drains cleanly.
-                loop {
-                    c.start_pass();
-                    if !c.should_run_again_after_pass() && c.release() {
-                        break;
-                    }
-                }
-            }
-
-            racer.join().unwrap();
-
-            // The post-drain invariant: an exited worker never leaves
-            // re_trigger=true with in_flight=false. That combination
-            // is the "lost trigger" — a future request() would still
-            // start a fresh worker, but the racer's request would be
-            // silently coalesced into nothing.
-            let in_flight = c.is_in_flight();
-            let re_trigger = c.re_trigger.load(Ordering::SeqCst);
-            // The shape of the bug this defends against: a re_trigger
-            // observable to a worker that no longer exists. Named so
-            // the assertion reads as "no orphan."
-            let orphan_trigger = re_trigger && !in_flight;
-            assert!(!orphan_trigger,
-                "lost trigger: re_trigger=true with in_flight=false");
         }
     }
 

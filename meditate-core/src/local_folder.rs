@@ -1573,22 +1573,22 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         starred_setup(&db, &["A", "B"], &["x"]);
         assert_eq!(starred_names(&db), ["A", "B", "x"]);
-        let before = crate::db::test_helpers::sent(&db);
+        let before = crate::db::test_helpers::unsent(&db);
         db.move_starred_guided(&local(&db, "x"), 1).unwrap();
         assert_eq!(starred_names(&db), ["A", "x", "B"]);
-        assert_eq!(crate::db::test_helpers::sent(&db), before);
+        assert_eq!(crate::db::test_helpers::unsent(&db), before);
     }
 
     #[test]
     fn a_library_file_moved_past_only_local_files_writes_no_sync() {
         let db = Database::open_in_memory().unwrap();
         starred_setup(&db, &["A", "B"], &["x", "y"]);
-        let before = crate::db::test_helpers::sent(&db);
+        let before = crate::db::test_helpers::unsent(&db);
         db.move_starred_guided(&library("b"), 3).unwrap();
         assert_eq!(starred_names(&db), ["A", "x", "y", "B"]);
         db.move_starred_guided(&library("a"), 2).unwrap();
         assert_eq!(starred_names(&db), ["x", "y", "A", "B"]);
-        assert_eq!(crate::db::test_helpers::sent(&db), before);
+        assert_eq!(crate::db::test_helpers::unsent(&db), before);
     }
 
     #[test]
@@ -1598,10 +1598,10 @@ mod tests {
         starred_setup(&one, &["A", "B"], &["x"]);
         one.move_starred_guided(&local(&one, "x"), 1).unwrap();
         crate::db::test_helpers::push(&one, &two);
-        let before = crate::db::test_helpers::sent(&one);
+        let before = crate::db::test_helpers::unsent(&one);
         one.move_starred_guided(&library("b"), 0).unwrap();
         assert_eq!(starred_names(&one), ["B", "A", "x"]);
-        assert_eq!(crate::db::test_helpers::sent(&one), before + 1);
+        assert_eq!(crate::db::test_helpers::unsent(&one), before + 1);
         crate::db::test_helpers::push(&one, &two);
         assert_eq!(starred_names(&two), ["B", "A"]);
     }
@@ -1626,12 +1626,12 @@ mod tests {
         db.set_guided_file_starred("b", crate::db::StarredState::Unstarred).unwrap();
         db.move_starred_guided(&local(&db, "x"), 1).unwrap();
         assert_eq!(starred_names(&db), ["A", "x", "C"]);
-        let before = crate::db::test_helpers::sent(&db);
+        let before = crate::db::test_helpers::unsent(&db);
         db.move_guided_file("c", 0).unwrap();
         let all: Vec<String> = crate::db::list_guided_files_from_db(&db).unwrap().into_iter().map(|g| g.name).collect();
         assert_eq!(all, ["C", "A", "B"]);
         assert_eq!(starred_names(&db), ["C", "A", "x"]);
-        assert_eq!(crate::db::test_helpers::sent(&db), before + 1);
+        assert_eq!(crate::db::test_helpers::unsent(&db), before + 1);
     }
 
     #[test]
@@ -1656,11 +1656,11 @@ mod tests {
         starred_setup(&db, &["A", "B"], &["x"]);
         let StarredGuidedId::Local(x_id) = local(&db, "x") else { unreachable!() };
         let x_key = || crate::db::find_local_file_from_db(&db, x_id).unwrap().unwrap().star_key;
-        let (before, key_before) = (crate::db::test_helpers::sent(&db), x_key());
+        let (before, key_before) = (crate::db::test_helpers::unsent(&db), x_key());
         db.move_starred_guided(&library("b"), 1).unwrap();
         db.move_starred_guided(&local(&db, "x"), 2).unwrap();
         assert_eq!(starred_names(&db), ["A", "B", "x"]);
-        assert_eq!(crate::db::test_helpers::sent(&db), before);
+        assert_eq!(crate::db::test_helpers::unsent(&db), before);
         assert_eq!(x_key(), key_before);
     }
 

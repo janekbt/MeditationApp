@@ -124,20 +124,20 @@ mod tests {
     fn several_settings_land_when_only_the_last_one_changes() {
         let db = Database::open_in_memory().unwrap();
         db.set_settings(&[("a", "1"), ("b", "2")]).unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         db.set_settings(&[("a", "1"), ("b", "3")]).unwrap();
         assert_eq!(db.get_setting("b", "").unwrap(), "3");
-        assert_eq!(sent(&db), before + 1, "only the changed key is sent");
+        assert_eq!(unsent(&db), before + 1, "only the changed key is sent");
     }
 
     #[test]
     fn set_setting_appends_a_setting_changed_event() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("daily_goal_minutes", "20").unwrap();
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.kind, "setting_changed");
-        let payload = event_payload(&events[0].1);
+        assert_eq!(events[0].kind, "setting_changed");
+        let payload = event_payload(&events[0]);
         assert_eq!(payload["key"], "daily_goal_minutes");
         assert_eq!(payload["value"], "20");
     }
@@ -147,9 +147,9 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("daily_goal_minutes", "20").unwrap();
         db.set_setting("daily_goal_minutes", "30").unwrap();
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 2);
-        let last_payload = event_payload(&events[1].1);
+        let last_payload = event_payload(&events[1]);
         assert_eq!(last_payload["value"], "30");
     }
 
@@ -157,7 +157,7 @@ mod tests {
     fn set_setting_with_unicode_value_round_trips_through_payload() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("greeting", "🧘 こんにちは").unwrap();
-        let payload = event_payload(&db.pending_events().unwrap()[0].1);
+        let payload = event_payload(&events_of(&db)[0]);
         assert_eq!(payload["value"], "🧘 こんにちは");
     }
 
@@ -213,8 +213,8 @@ mod tests {
     // ── Re-saving an unchanged value ────────────────────────────────
 
     fn setting_events(db: &Database, key: &str) -> usize {
-        db.pending_events().unwrap().iter()
-            .filter(|(_, e)| e.kind == "setting_changed" && e.target_id == key)
+        events_of(db).iter()
+            .filter(|e| e.kind == "setting_changed" && e.target_id == key)
             .count()
     }
 

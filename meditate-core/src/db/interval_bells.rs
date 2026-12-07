@@ -308,14 +308,14 @@ mod tests {
     #[test]
     fn a_new_bell_with_its_volume_is_one_change() {
         let db = Database::open_in_memory().unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         let uuid = db
             .insert_interval_bell(&IntervalBell { volume: BellVolume::from_percent(80.0), ..IntervalBell::new_default() })
             .unwrap();
         let bells = db.list_interval_bells().unwrap();
         assert_eq!(bells.len(), 1);
         assert_eq!((&bells[0].uuid, bells[0].volume.percent()), (&uuid, 80));
-        assert_eq!(sent(&db) - before, 1, "one change for other devices");
+        assert_eq!(unsent(&db) - before, 1, "one change for other devices");
     }
 
     #[test]
@@ -339,10 +339,10 @@ mod tests {
         let bell = db.list_interval_bells().unwrap().into_iter().find(|b| b.uuid == id).unwrap();
         let edited = IntervalBell { time: BellTime::new(7, TimeUnit::Min), ..bell.clone() };
         db.copy_interval_bell(&bell, &edited, "b0000000-0000-4000-8000-00000000000b").unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         let again = IntervalBell { time: BellTime::new(9, TimeUnit::Min), ..bell.clone() };
         db.copy_interval_bell(&bell, &again, "b0000000-0000-4000-8000-00000000000b").unwrap();
-        assert_eq!(sent(&db), before);
+        assert_eq!(unsent(&db), before);
     }
 
     #[test]
@@ -350,10 +350,10 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let id = db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
         let bell = db.list_interval_bells().unwrap().into_iter().find(|b| b.uuid == id).unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         db.update_interval_bell(&bell).unwrap();
         db.set_interval_bell_enabled(bell.uuid.as_str(), true).unwrap();
-        assert_eq!(sent(&db), before);
+        assert_eq!(unsent(&db), before);
     }
 
     fn synth_interval_bell_insert(
@@ -367,11 +367,7 @@ mod tests {
     ) -> Event {
         Event {
             event_uuid: format!("ev-insert-{bell_uuid}-{lamport_ts}-{device}"),
-            lamport_ts,
-            device_id: device.to_string(),
-            kind: "interval_bell_insert".to_string(),
-            target_id: bell_uuid.to_string(),
-            payload: serde_json::json!({
+            ..synth_event("interval_bell_insert", bell_uuid, lamport_ts, device, serde_json::json!({
                 "uuid": bell_uuid,
                 "kind": kind.as_db_str(),
                 "minutes": minutes,
@@ -379,7 +375,7 @@ mod tests {
                 "sound_uuid": sound_uuid,
                 "enabled": true,
                 "created_iso": "2026-05-03T12:00:00Z",
-            }).to_string(),
+            }))
         }
     }
 
@@ -392,11 +388,7 @@ mod tests {
     ) -> Event {
         Event {
             event_uuid: format!("ev-update-{bell_uuid}-{lamport_ts}-{device}"),
-            lamport_ts,
-            device_id: device.to_string(),
-            kind: "interval_bell_update".to_string(),
-            target_id: bell_uuid.to_string(),
-            payload: serde_json::json!({
+            ..synth_event("interval_bell_update", bell_uuid, lamport_ts, device, serde_json::json!({
                 "uuid": bell_uuid,
                 "kind": "interval",
                 "minutes": minutes,
@@ -404,7 +396,7 @@ mod tests {
                 "sound_uuid": BUNDLED_BOWL_UUID,
                 "enabled": enabled,
                 "created_iso": "2026-05-03T12:00:00Z",
-            }).to_string(),
+            }))
         }
     }
 
@@ -415,11 +407,7 @@ mod tests {
     ) -> Event {
         Event {
             event_uuid: format!("ev-delete-{bell_uuid}-{lamport_ts}-{device}"),
-            lamport_ts,
-            device_id: device.to_string(),
-            kind: "interval_bell_delete".to_string(),
-            target_id: bell_uuid.to_string(),
-            payload: serde_json::json!({ "uuid": bell_uuid }).to_string(),
+            ..synth_event("interval_bell_delete", bell_uuid, lamport_ts, device, serde_json::json!({ "uuid": bell_uuid }))
         }
     }
 
@@ -464,13 +452,13 @@ mod tests {
     fn insert_interval_bell_emits_an_interval_bell_insert_event() {
         let db = Database::open_in_memory().unwrap();
         db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::FixedFromStart, time: BellTime::new(10, TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         let mine: Vec<_> = events
             .iter()
-            .filter(|(_, e)| e.kind == "interval_bell_insert")
+            .filter(|e| e.kind == "interval_bell_insert")
             .collect();
         assert_eq!(mine.len(), 1);
-        let payload: serde_json::Value = serde_json::from_str(&mine[0].1.payload).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&mine[0].payload).unwrap();
         assert_eq!(payload["kind"], "fixed_from_start");
         assert_eq!(payload["minutes"], 10);
         assert_eq!(payload["jitter_pct"], 0);
@@ -538,13 +526,13 @@ mod tests {
             ..original.clone()
         }).unwrap();
 
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         let updates: Vec<_> = events
             .iter()
-            .filter(|(_, e)| e.kind == "interval_bell_update")
+            .filter(|e| e.kind == "interval_bell_update")
             .collect();
         assert_eq!(updates.len(), 1);
-        let payload: serde_json::Value = serde_json::from_str(&updates[0].1.payload).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&updates[0].payload).unwrap();
         assert_eq!(payload["uuid"], original.uuid.into_string());
         assert_eq!(payload["kind"], "interval");
         assert_eq!(payload["minutes"], 9);
@@ -570,9 +558,9 @@ mod tests {
             created_iso: String::new(),
             volume: Default::default(),
         }).unwrap();
-        let updates: Vec<_> = db.pending_events().unwrap()
+        let updates: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "interval_bell_update")
+            .filter(|e| e.kind == "interval_bell_update")
             .collect();
         assert!(updates.is_empty());
     }
@@ -592,13 +580,13 @@ mod tests {
         db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(5, TimeUnit::Min), ..crate::db::IntervalBell::new_default() }).unwrap();
         let uuid = db.list_interval_bells().unwrap()[0].uuid.clone();
         db.delete_interval_bell(uuid.as_str()).unwrap();
-        let deletes: Vec<_> = db.pending_events().unwrap()
+        let deletes: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "interval_bell_delete")
+            .filter(|e| e.kind == "interval_bell_delete")
             .collect();
         assert_eq!(deletes.len(), 1);
-        assert_eq!(deletes[0].1.target_id, uuid.as_str());
-        let payload: serde_json::Value = serde_json::from_str(&deletes[0].1.payload).unwrap();
+        assert_eq!(deletes[0].target_id, uuid.as_str());
+        let payload: serde_json::Value = serde_json::from_str(&deletes[0].payload).unwrap();
         assert_eq!(payload["uuid"], uuid.into_string());
     }
 
@@ -606,9 +594,9 @@ mod tests {
     fn delete_interval_bell_unknown_uuid_is_silent_noop() {
         let db = Database::open_in_memory().unwrap();
         db.delete_interval_bell("non-existent-uuid").unwrap();
-        let deletes: Vec<_> = db.pending_events().unwrap()
+        let deletes: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "interval_bell_delete")
+            .filter(|e| e.kind == "interval_bell_delete")
             .collect();
         assert!(deletes.is_empty());
     }
@@ -637,12 +625,12 @@ mod tests {
         db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: BellTime::new(9, TimeUnit::Min), jitter: BellTime::new(162, TimeUnit::Sec), sound_uuid: crate::db::BellSoundUuid::new(BUNDLED_BELL_UUID), ..crate::db::IntervalBell::new_default() }).unwrap();
         let uuid = db.list_interval_bells().unwrap()[0].uuid.clone();
         db.set_interval_bell_enabled(uuid.as_str(), false).unwrap();
-        let updates: Vec<_> = db.pending_events().unwrap()
+        let updates: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "interval_bell_update")
+            .filter(|e| e.kind == "interval_bell_update")
             .collect();
         assert_eq!(updates.len(), 1);
-        let payload: serde_json::Value = serde_json::from_str(&updates[0].1.payload).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&updates[0].payload).unwrap();
         assert_eq!(payload["enabled"], false);
         assert_eq!(payload["minutes"], 9);
     }
@@ -729,10 +717,8 @@ mod tests {
         }).unwrap();
         let uuid = original.uuid;
 
-        let events: Vec<Event> = dev_a.pending_events().unwrap()
-            .into_iter()
-            .filter(|(_, e)| e.kind.starts_with("interval_bell_"))
-            .map(|(_, e)| e)
+        let events: Vec<Event> = events_of(&dev_a).into_iter()
+            .filter(|e| e.kind.starts_with("interval_bell_"))
             .collect();
 
         let dev_b = Database::open_in_memory().unwrap();
@@ -766,7 +752,7 @@ mod tests {
     fn a_new_bell_starts_at_the_middle_volume() {
         let db = Database::open_in_memory().unwrap();
         assert_eq!(insert_one(&db).volume, BellVolume::default());
-        let insert = db.pending_events().unwrap().into_iter().map(|(_, e)| e)
+        let insert = events_of(&db).into_iter()
             .find(|e| e.kind == "interval_bell_insert").unwrap();
         let payload: serde_json::Value = serde_json::from_str(&insert.payload).unwrap();
         assert_eq!(payload["volume"], 50);
@@ -779,7 +765,7 @@ mod tests {
         let volume = BellVolume::from_percent(30.0);
         db.update_interval_bell(&IntervalBell { volume, ..bell }).unwrap();
         assert_eq!(only_bell(&db).volume, volume);
-        let update = db.pending_events().unwrap().into_iter().map(|(_, e)| e)
+        let update = events_of(&db).into_iter()
             .find(|e| e.kind == "interval_bell_update").unwrap();
         let payload: serde_json::Value = serde_json::from_str(&update.payload).unwrap();
         assert_eq!(payload["volume"], 30);
@@ -841,7 +827,7 @@ mod tests {
         assert_eq!(times, [s(60), m(1)]);
         // And on the other device.
         let peer = Database::open_in_memory().unwrap();
-        for (_, e) in db.pending_events().unwrap() {
+        for e in events_of(&db) {
             peer.apply_event(&e).unwrap();
         }
         let times: Vec<_> = peer.list_interval_bells().unwrap().iter().map(|b| b.time).collect();
@@ -867,9 +853,9 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: s(90), jitter: s(30), step: s(5), ..crate::db::IntervalBell::new_default() })
         .unwrap();
-        let events = db.pending_events().unwrap();
-        let insert = events.iter().find(|(_, e)| e.kind == "interval_bell_insert").unwrap();
-        let payload: serde_json::Value = serde_json::from_str(&insert.1.payload).unwrap();
+        let events = events_of(&db);
+        let insert = events.iter().find(|e| e.kind == "interval_bell_insert").unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&insert.payload).unwrap();
         assert_eq!((payload["minutes"].as_u64(), payload["jitter_pct"].as_u64()), (Some(2), Some(33)));
         let (minutes, pct): (i64, i64) = db.conn
             .query_row("SELECT minutes, jitter_pct FROM interval_bells", [], |r| Ok((r.get(0)?, r.get(1)?)))

@@ -281,7 +281,7 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{test_helpers::*, Event};
+    use crate::db::test_helpers::*;
 
     const P_A: &str = "a0000000-0000-4000-8000-00000000000a";
 
@@ -292,10 +292,10 @@ mod tests {
         let phone = Database::open_in_memory().unwrap();
         exchange(&laptop, &phone);
         phone.update_preset_name(P_A, "Quiet").unwrap();
-        let before = sent(&laptop);
+        let before = unsent(&laptop);
         // The same settings, serialised in another key order.
         laptop.update_preset_config(P_A, r#"{"b":2,"a":1}"#).unwrap();
-        assert_eq!(sent(&laptop), before, "an unchanged override sends nothing");
+        assert_eq!(unsent(&laptop), before, "an unchanged override sends nothing");
         exchange(&laptop, &phone);
         for db in [&laptop, &phone] {
             assert_eq!(find_preset_by_uuid_from_db(db, P_A).unwrap().unwrap().name, "Quiet");
@@ -306,10 +306,10 @@ mod tests {
     fn starring_a_starred_preset_sends_nothing() {
         let db = Database::open_in_memory().unwrap();
         db.insert_preset_with_uuid(P_A, "Calm", SessionMode::Timer, true, "{}").unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         db.update_preset_starred(P_A, crate::db::StarredState::Starred).unwrap();
         db.update_preset_name(P_A, "Calm").unwrap();
-        assert_eq!(sent(&db), before);
+        assert_eq!(unsent(&db), before);
     }
 
     fn insert_basic_preset(db: &Database, name: &str, mode: SessionMode) -> i64 {
@@ -415,13 +415,12 @@ mod tests {
     fn insert_preset_emits_a_preset_insert_event() {
         let db = Database::open_in_memory().unwrap();
         db.insert_preset("Sitting", SessionMode::Timer, r#"{"dur":900}"#).unwrap();
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         let insert: Vec<_> = events.iter()
-            .filter(|(_, e)| e.kind == "preset_insert")
+            .filter(|e| e.kind == "preset_insert")
             .collect();
         assert_eq!(insert.len(), 1);
-        let payload: serde_json::Value =
-            serde_json::from_str(&insert[0].1.payload).unwrap();
+        let payload = event_payload(insert[0]);
         assert_eq!(payload["name"], "Sitting");
         assert_eq!(payload["mode"], "timer");
         assert_eq!(payload["is_starred"], true);
@@ -569,9 +568,9 @@ mod tests {
     fn update_preset_name_unknown_uuid_is_silent_noop() {
         let db = Database::open_in_memory().unwrap();
         db.update_preset_name("missing", "Foo").unwrap();
-        let events: Vec<_> = db.pending_events().unwrap()
+        let events: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "preset_update")
+            .filter(|e| e.kind == "preset_update")
             .collect();
         assert!(events.is_empty(), "unknown uuid emits no event");
     }
@@ -595,9 +594,9 @@ mod tests {
             "u-1", "Sitting", SessionMode::Timer, false, r#"{}"#,
         ).unwrap();
         db.update_preset_config("u-1", r#"{"x":1}"#).unwrap();
-        let updates: Vec<_> = db.pending_events().unwrap()
+        let updates: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "preset_update")
+            .filter(|e| e.kind == "preset_update")
             .collect();
         assert_eq!(updates.len(), 1);
     }
@@ -622,9 +621,9 @@ mod tests {
         ).unwrap();
         db.delete_preset("u-1").unwrap();
         assert!(find_preset_by_uuid_from_db(&db, "u-1").unwrap().is_none());
-        let tombstones: Vec<_> = db.pending_events().unwrap()
+        let tombstones: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "preset_delete")
+            .filter(|e| e.kind == "preset_delete")
             .collect();
         assert_eq!(tombstones.len(), 1);
     }
@@ -633,9 +632,9 @@ mod tests {
     fn delete_preset_unknown_uuid_emits_no_event() {
         let db = Database::open_in_memory().unwrap();
         db.delete_preset("never-existed").unwrap();
-        let tombstones: Vec<_> = db.pending_events().unwrap()
+        let tombstones: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "preset_delete")
+            .filter(|e| e.kind == "preset_delete")
             .collect();
         assert!(tombstones.is_empty());
     }
@@ -729,11 +728,8 @@ mod tests {
         dev_a.update_preset_name("u-1", "Morning Sit").unwrap();
         dev_a.update_preset_starred("u-1", crate::db::StarredState::Unstarred).unwrap();
 
-        let events: Vec<Event> = dev_a.pending_events().unwrap()
-            .into_iter().map(|(_, e)| e).collect();
-
         let dev_b = Database::open_in_memory().unwrap();
-        dev_b.replay_events(&events).unwrap();
+        push(&dev_a, &dev_b);
         let p = find_preset_by_uuid_from_db(&dev_b, "u-1").unwrap()
             .expect("device B materialised the preset from events alone");
         assert_eq!(p.name, "Morning Sit");
@@ -748,11 +744,8 @@ mod tests {
             "u-1", "Sitting", SessionMode::Timer, false, r#"{}"#,
         ).unwrap();
         dev_a.delete_preset("u-1").unwrap();
-        let events: Vec<Event> = dev_a.pending_events().unwrap()
-            .into_iter().map(|(_, e)| e).collect();
-
         let dev_b = Database::open_in_memory().unwrap();
-        dev_b.replay_events(&events).unwrap();
+        push(&dev_a, &dev_b);
         assert!(find_preset_by_uuid_from_db(&dev_b, "u-1").unwrap().is_none());
     }
 
@@ -762,9 +755,9 @@ mod tests {
     fn renaming_a_preset_to_its_own_name_writes_nothing() {
         let db = Database::open_in_memory().unwrap();
         db.insert_preset_with_uuid(SMALL, "Morning", SessionMode::Timer, false, "{}").unwrap();
-        let before = db.pending_events().unwrap().len();
+        let before = unsent(&db);
         db.update_preset_name(SMALL, "Morning").unwrap();
-        assert_eq!(db.pending_events().unwrap().len(), before);
+        assert_eq!(unsent(&db), before);
     }
 
     /// Undo after a delete put the preset at the end of its chips.
@@ -812,11 +805,11 @@ mod tests {
         timer_presets(&db, &["A"]);
         db.insert_preset_with_uuid(&crate::db::mint_uuid(), "u", SessionMode::Timer, false, "{}").unwrap();
         timer_presets(&db, &["B"]);
-        let before = db.pending_events().unwrap().len();
+        let before = unsent(&db);
         db.move_starred_preset(&uuid_of(&db, "A"), 0).unwrap();
-        assert_eq!(db.pending_events().unwrap().len(), before, "a drop on its own place writes nothing");
+        assert_eq!(unsent(&db), before, "a drop on its own place writes nothing");
         db.move_starred_preset(&uuid_of(&db, "B"), 2).unwrap();
-        assert_eq!(db.pending_events().unwrap().len(), before, "past the end of the Setup list: nothing");
+        assert_eq!(unsent(&db), before, "past the end of the Setup list: nothing");
         assert_eq!(order(&db, SessionMode::Timer), ["A", "u", "B"]);
         db.move_starred_preset(&uuid_of(&db, "B"), 0).unwrap();
         assert_eq!(starred_order(&db, SessionMode::Timer), ["B", "A"]);
@@ -860,11 +853,11 @@ mod tests {
     fn a_preset_dropped_on_its_place_writes_nothing() {
         let db = Database::open_in_memory().unwrap();
         timer_presets(&db, &["A", "B", "C"]);
-        let before = db.pending_events().unwrap().len();
+        let before = unsent(&db);
         db.move_preset(&uuid_of(&db, "B"), 1).unwrap();
         db.move_preset(&uuid_of(&db, "C"), 99).unwrap();
         db.move_preset("not-a-preset", 0).unwrap();
-        assert_eq!(db.pending_events().unwrap().len(), before);
+        assert_eq!(unsent(&db), before);
         assert_eq!(order(&db, SessionMode::Timer), ["A", "B", "C"]);
     }
 
@@ -947,17 +940,17 @@ mod tests {
         timer_presets(&db, &["A", "B", "C"]);
         for _ in 0..60 {
             let last = order(&db, SessionMode::Timer)[2].clone();
-            let before = db.pending_events().unwrap().len();
+            let before = unsent(&db);
             db.move_preset(&uuid_of(&db, &last), 1).unwrap();
-            assert_eq!(db.pending_events().unwrap().len(), before + 1);
+            assert_eq!(unsent(&db), before + 1);
             assert_eq!(order(&db, SessionMode::Timer)[1], last);
         }
         // To the top, above a preset that was itself moved there.
         for _ in 0..2 {
             let last = order(&db, SessionMode::Timer)[2].clone();
-            let before = db.pending_events().unwrap().len();
+            let before = unsent(&db);
             db.move_preset(&uuid_of(&db, &last), 0).unwrap();
-            assert_eq!(db.pending_events().unwrap().len(), before + 1);
+            assert_eq!(unsent(&db), before + 1);
             assert_eq!(order(&db, SessionMode::Timer)[0], last);
         }
     }
@@ -1005,9 +998,9 @@ mod tests {
         two.move_preset(&uuid_of(&two, "C"), 1).unwrap();
         exchange(&one, &two);
         let settled = order(&one, SessionMode::Timer);
-        let before = one.pending_events().unwrap().len();
+        let before = unsent(&one);
         one.move_preset(&uuid_of(&one, "B"), 2).unwrap();
-        assert_eq!(one.pending_events().unwrap().len(), before + 1, "{settled:?}");
+        assert_eq!(unsent(&one), before + 1, "{settled:?}");
         assert_eq!(order(&one, SessionMode::Timer)[2], "B");
     }
 
@@ -1032,9 +1025,9 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         timer_presets(&db, &["A", "B", "C"]);
         for (name, to) in [("C", 1), ("A", 2), ("B", 0)] {
-            let before = db.pending_events().unwrap().len();
+            let before = unsent(&db);
             db.move_preset(&uuid_of(&db, name), to).unwrap();
-            assert_eq!(db.pending_events().unwrap().len(), before + 1, "{name}");
+            assert_eq!(unsent(&db), before + 1, "{name}");
         }
         assert_eq!(order(&db, SessionMode::Timer), ["B", "C", "A"]);
     }
@@ -1055,10 +1048,10 @@ mod tests {
             let (from, to) = (pick(6), pick(6));
             let name = expected.remove(from);
             expected.insert(to, name.clone());
-            let before = db.pending_events().unwrap().len();
+            let before = unsent(db);
             db.move_preset(&uuid_of(db, &name), to).unwrap();
             assert_eq!(order(db, SessionMode::Timer), expected, "step {step}");
-            assert_eq!(db.pending_events().unwrap().len(), before + usize::from(from != to), "step {step}");
+            assert_eq!(unsent(db), before + usize::from(from != to), "step {step}");
             if step % 50 == 49 {
                 exchange(&devices[0], &devices[1]);
                 assert_eq!(order(&devices[0], SessionMode::Timer), order(&devices[1], SessionMode::Timer), "step {step}");
@@ -1081,9 +1074,9 @@ mod tests {
         one.move_preset(crate::seeds::DEFAULT_BOX_BREATH_4444_UUID, 1).unwrap();
         two.move_preset(crate::seeds::DEFAULT_BOX_BREATH_4780_UUID, 1).unwrap();
         exchange(&one, &two);
-        let before = one.pending_events().unwrap().len();
+        let before = unsent(&one);
         one.move_preset(&uuid_of(&one, "Q"), 2).unwrap();
-        assert_eq!(one.pending_events().unwrap().len(), before + 1);
+        assert_eq!(unsent(&one), before + 1);
         assert_eq!(order(&one, SessionMode::BoxBreath)[2], "Q");
     }
 
@@ -1102,10 +1095,10 @@ mod tests {
                 let mut expected = order(&db, SessionMode::Timer);
                 let second = expected.remove(1);
                 expected.push(second.clone());
-                let before = db.pending_events().unwrap().len();
+                let before = unsent(&db);
                 db.move_preset(&uuid_of(&db, &second), 2).unwrap();
                 assert_eq!(order(&db, SessionMode::Timer), expected);
-                assert_eq!(db.pending_events().unwrap().len(), before + 1);
+                assert_eq!(unsent(&db), before + 1);
             }
             let places: Vec<String> = list_presets_from_db(&db).unwrap().into_iter().map(|p| p.created_iso).collect();
             assert!(places.iter().all(|p| p.len() < 120), "{places:?}");

@@ -105,7 +105,7 @@ pub fn target_id_is_well_formed_for(kind: &str, target_id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{Database, Event};
+    use crate::db::{test_helpers::synth_event, Database};
 
     #[test]
     fn db_error_displays_its_cause() {
@@ -213,7 +213,6 @@ mod tests {
         // row materialises — preventing the downstream file-write
         // primitive in pull_custom_sound_files.
         let db = Database::open_in_memory().unwrap();
-        let device_id = "peer-device".to_string();
         let evil = "../../../etc/passwd";
         let payload = serde_json::json!({
             "uuid": evil,
@@ -223,15 +222,8 @@ mod tests {
             "mime_type": "audio/wav",
             "category": "general",
             "created_iso": "2026-05-11T00:00:00",
-        }).to_string();
-        let event = Event {
-            event_uuid: uuid::Uuid::new_v4().to_string(),
-            lamport_ts: 1,
-            device_id,
-            kind: "bell_sound_insert".to_string(),
-            target_id: evil.to_string(),
-            payload,
-        };
+        });
+        let event = synth_event("bell_sound_insert", evil, 1, "peer-device", payload);
         db.apply_event(&event).unwrap();
         // Event row recorded for forward-compat, but no row in the
         // bell_sounds cache — the harm is the dispatch.

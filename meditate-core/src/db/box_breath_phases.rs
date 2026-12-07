@@ -166,7 +166,7 @@ mod tests {
         sql(&db, "DELETE FROM box_breath_phases");
         db.edit_box_breath_phase(Phase::In, |_| {}).unwrap();
         assert!(db.get_box_breath_phase(Phase::In).unwrap().is_some());
-        assert_eq!(sent(&db), 0, "a seeded row is no change to send");
+        assert_eq!(unsent(&db), 0, "a seeded row is no change to send");
     }
 
     #[test]
@@ -177,7 +177,7 @@ mod tests {
         sql(&db, "DELETE FROM box_breath_phases");
         db.edit_box_breath_phase(Phase::In, |p| p.enabled = true).unwrap();
         assert!(db.get_box_breath_phase(Phase::In).unwrap().unwrap().enabled);
-        assert_eq!(sent(&db), 1, "the change goes to other devices");
+        assert_eq!(unsent(&db), 1, "the change goes to other devices");
     }
 
     #[test]
@@ -188,10 +188,10 @@ mod tests {
         let old = laptop.get_box_breath_phase(Phase::In).unwrap().unwrap();
         phone.set_box_breath_phase(Phase::In, old.enabled, old.signal_mode,
             crate::seeds::BUNDLED_GONG_UUID, old.pattern_uuid.as_str(), old.volume).unwrap();
-        let before = sent(&laptop);
+        let before = unsent(&laptop);
         laptop.set_box_breath_phase(Phase::In, old.enabled, old.signal_mode,
             old.sound_uuid.as_str(), old.pattern_uuid.as_str(), old.volume).unwrap();
-        assert_eq!(sent(&laptop), before, "an unchanged phase write sends nothing");
+        assert_eq!(unsent(&laptop), before, "an unchanged phase write sends nothing");
         exchange(&laptop, &phone);
         for db in [&laptop, &phone] {
             assert_eq!(db.get_box_breath_phase(Phase::In).unwrap().unwrap().sound_uuid.as_str(),
@@ -283,12 +283,9 @@ mod tests {
             true, SignalMode::Both, "s-uuid", "p-uuid",
             crate::bell_volume::BellVolume::default(),
         ).unwrap();
-        let events: Vec<Event> = dev_a.pending_events().unwrap()
-            .into_iter().map(|(_, e)| e).collect();
-
         let dev_b = Database::open_in_memory().unwrap();
         dev_b.seed_box_breath_phases().unwrap();
-        dev_b.replay_events(&events).unwrap();
+        push(&dev_a, &dev_b);
 
         let row = dev_b.get_box_breath_phase(Phase::Out)
             .unwrap().unwrap();
@@ -328,13 +325,13 @@ mod tests {
             true, SignalMode::Vibration, "s-uuid", "p-uuid",
             crate::bell_volume::BellVolume::default(),
         ).unwrap();
-        let updates: Vec<_> = db.pending_events().unwrap()
+        let updates: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "box_breath_phase_update")
+            .filter(|e| e.kind == "box_breath_phase_update")
             .collect();
         assert_eq!(updates.len(), 1);
         let payload: serde_json::Value =
-            serde_json::from_str(&updates[0].1.payload).unwrap();
+            serde_json::from_str(&updates[0].payload).unwrap();
         assert_eq!(payload["phase"], "out");
         assert_eq!(payload["enabled"], true);
         assert_eq!(payload["signal_mode"], "vibration");
@@ -373,7 +370,7 @@ mod tests {
         assert_eq!(phase_in(&db).volume, volume);
         let listed = db.list_box_breath_phases().unwrap();
         assert_eq!(listed.iter().find(|p| p.phase == Phase::In).unwrap().volume, volume);
-        let update = db.pending_events().unwrap().into_iter().map(|(_, e)| e)
+        let update = events_of(&db).into_iter()
             .find(|e| e.kind == "box_breath_phase_update").unwrap();
         let payload: serde_json::Value = serde_json::from_str(&update.payload).unwrap();
         assert_eq!(payload["volume"], 25);

@@ -12,7 +12,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 |:---:|---|---|---|
 | [x] | P14. GTK structure (five parts, the Timer page, the choosers, vibration, the window with Preferences, and the keychain with the small ones, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook, gtk-window-prefs and gtk-keychain-and-small-ones 2026-12-06) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
 | [x] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232; part 2a in core-sync-statements 2026-12-06: #219, #232, #494, #503, most of #221 and #223; part 2b in core-names-as-data 2026-12-06: the rest of #221, #238's reclaim item; part 2c in core-one-rebuild 2026-12-07: #223, #227, #238; part 3a in core-settings-readers 2026-12-07: #299, #502, #522, bug #308, the daily goal cap; part 3b in core-preset-labels 2026-12-07: #504, bugs #498, #499; part 3c in core-kept-items 2026-12-07: #303, #487, #289, bug #309) | #303, #487, #289 (three kept items, from P6) |  |
-| [ ] | P16. Tests | #224, #233, #240, #262, #276, #290, #304, #322, #339, #361, #380, #432 | with each package that touches them |
+| [ ] | P16. Tests (part a, core, done in core-tests 2026-12-07: #224, #233, #240, #262, #276, #290, #304) | #322, #339, #361, #380, #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
 
 ## Hardware tests after the refactoring
@@ -95,74 +95,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - core-kept-items (2026-12-07): phone, Bluetooth headphones, lead-in on (Preferences): a session with interval bells and a bell preview: every bell and the preview start after the short noise; change the length, the next bell's noise has the new length; switch the lead-in off: the next bell has none.
 
 ## Findings
-
-### Slice 1: core `db/sessions.rs`, `db/events.rs` (swept 2026-11-10 at 3c845d9)
-
-/simplify (four angles) and /code-review (high) on the whole files; every item below re-checked against the code. Ordered by gain.
-
-#### #224 Tests
-- `sessions.rs` tests: 117 `Session { ... }` literals with all fields, next to helpers `sit` (1023), `guided_named` (945), `session_on` (3294); use those with `..base`, so the next field isn't 117 edits.
-- Duplicate pairs: `update_session_unknown_id_is_noop` (2935) and 1686; `delete_session_unknown_id_is_noop` (2993) and 1734; 3126 and 1800; 3242 and 1872; the three `SessionMode` string tests (1883, 1893, 1916). Merge each pair.
-- `events.rs:901-908`: use `synth_event` from `test_helpers.rs:17`.
-
-### Slice 2: core db presets, labels, schema, `db/mod.rs`, seeds and the small db files (swept 2026-11-10 at 3c845d9)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
-
-#### #233 Tests
-- `labels.rs` tests 1130-1325: nine hand-built `Event` literals; `synth_event`/`synth_label_insert` exist (also `error.rs:206`). `presets.rs:595`: use `test_helpers::event_payload`.
-- `test_helpers.rs`: `synth_session_insert`/`_update` (320-370) and `synth_label_insert`/`_rename` (391-419) differ only in the kind; `drain_events` (163-167, 449-453) marks one id per call and commits per event; `sample_event` (472) hard-codes `DEVICE_A`'s string; `looks_like_uuid_v4` (483-496) is `Uuid::parse_str` plus a version check; the module doc (293) says `pub(super)`, `release_v26_11_0_database` is `pub(crate)`.
-- `pending_events().unwrap().into_iter().map(|(_, e)| e).collect()` 11 times in 8 files: one `events_of(db)` helper.
-- `mod.rs:770-842`: three tests copy the same `session_in_progress` INSERT; one `insert_sip` helper.
-- `presets.rs:1217, 1222, 1251, 1300`: fuzz loops call `pending_events().len()` twice per step on a log that never drains (quadratic); a `COUNT(*)` helper.
-
-### Slice 3: core db bell sounds, interval bells, vibration patterns, guided and local guided files, box breath phases, session in progress (swept 2026-11-10 at 3c845d9)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
-
-#### #240 Tests
-- `bell_sounds.rs:328-355`, `interval_bells.rs:454-518`: five `synth_*` helpers hand-build `Event`; make them wrappers over `test_helpers::synth_event`.
-- `sync/orchestrator.rs:2155-2162` (test seed) hand-writes the reverse of `BellSound::extension`'s MIME table.
-
-### Slice 4: core `sync/` (swept 2026-11-10 at 3c845d9)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
-
-#### #262 Tests
-- `orchestrator.rs`: four `impl WebDav` wrappers besides `StrictWebDav` each forward five methods to override one; `fake::Scripted` (per-verb scripts and a request log) can replace them. (The `Sync::new` helper is done: `no_dirs`.)
-- `push_on_empty_pending_uploads_zero_files_but_creates_events_dir` (1160) never checks the directory (`FakeWebDav::mkcol` is a no-op): deleting `ensure_events_dir_exists()` keeps it green.
-- `coordinator.rs`:
-  - Three tests (196, 329, 387) hand-write the drain loop instead of calling `drain`.
-  - `release_no_op_when_in_flight_was_already_taken_by_a_racing_request` (245-268) re-implements `release` inline and tests nothing.
-- `runner.rs:173, 222`: `run` and `run_broken` are near-copies.
-- `orchestrator.rs:2155-2162` is #240's MIME table.
-
-### Slice 5: core `session/` (swept 2026-11-10 at 3c845d9)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
-
-#### #276 Tests
-- `settings.rs:177-197`: `by_hand` copies `from_db` line for line, so `from_db_builds_what_the_shells_built` compares the function with itself. Delete `by_hand`, `same` and that test; `from_db_gates_prep_starting_bell_and_cues_by_mode` (239-252) checks the real rules; add one assert on `stopwatch_on()` per shape.
-- `mod.rs:1186-1265`: `timer_settings_with_prep`, `timer_countdown_settings`, `timer_stopwatch_settings` (and inline literals at 1976, 2328, 2747, 3148, 3184) spell out all nine fields; use `..Default::default()` as Android's tests do (`app.rs:619, 5010`). `timer_settings_with_prep(p)` is `timer_prep_settings(p, 600)` (16 call sites).
-- Seven near-identical `BellCue` literals (`mod.rs:1235, 2445, 2558, 2587, 2914, 2961, 2981`): one `cue(sound)` helper.
-
-### Slice 6: core bells, preset config, vibration, breath, sound, bell volume (swept 2026-11-10 at 3c845d9)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
-
-#### #290 Tests
-- `fn pct(p)` three times (`bells.rs:1641`, `preset_config.rs:1627`, `bell_volume.rs:270`): call `BellVolume::from_percent`.
-- `bells.rs`: `interval_row` (1159) is `row(kind, m, j, true)` (1341); `fixed_bell`/`interval_bell` (1010/1021) repeat one literal.
-- `preset_config.rs:1278` `sync()` repeats the pending/replay helper of the `local_folder.rs` tests (~532).
-
-### Slice 7: the rest of core: format, time, date math, insights, data io, settings keys, local folder, diag and the small modules (swept 2026-11-10 at 3c845d9)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Ordered by gain.
-
-#### #304 Tests
-- `time.rs:289-296` sleeps a real second to test `SystemTime`; delete it.
-- `seeds.rs:221-273`: four copy-pasted uuid-distinctness tests, the bell one already misses `BUNDLED_WOODBLOCK_UUID`; 281-299 compare constants with themselves; so does `format.rs:1400-1410`.
-- `timer.rs:283-293` and 310-337 test the same thing twice.
 
 ### Slice 8: gtk `timer/`, `timer_view.blp` (swept 2026-11-10 at 3c845d9)
 

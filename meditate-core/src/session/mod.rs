@@ -938,32 +938,8 @@ mod tests {
         assert_eq!(MediaStatus { bar: None, ..status(false) }.anchor(now), None);
     }
 
-    fn timer_settings_with_prep(prep_secs: u32) -> SessionSettings {
-        SessionSettings {
-            shape: SessionShape::TimerCountdown { target_secs: 600 },
-            prep_secs: Some(prep_secs),
-            bells: Vec::new(),
-            bell_rng_seed: 1,
-            signal_mode_override: SignalMode::Both,
-            starting_bell: None,
-            end_bell: None,
-            box_breath_cues: None,
-            auto_finish: false,
-        }
-    }
-
     fn timer_countdown_settings(target_secs: u32) -> SessionSettings {
-        SessionSettings {
-            shape: SessionShape::TimerCountdown { target_secs },
-            prep_secs: None,
-            bells: Vec::new(),
-            bell_rng_seed: 1,
-            signal_mode_override: SignalMode::Both,
-            starting_bell: None,
-            end_bell: None,
-            box_breath_cues: None,
-            auto_finish: false,
-        }
+        SessionSettings { shape: SessionShape::TimerCountdown { target_secs }, ..SessionSettings::default() }
     }
 
     fn timer_prep_settings(prep_secs: u32, target_secs: u32) -> SessionSettings {
@@ -973,26 +949,20 @@ mod tests {
     }
 
     fn timer_stopwatch_settings() -> SessionSettings {
-        SessionSettings {
-            shape: SessionShape::TimerStopwatch,
-            prep_secs: None,
-            bells: Vec::new(),
-            bell_rng_seed: 1,
-            signal_mode_override: SignalMode::Both,
-            starting_bell: None,
-            end_bell: None,
-            box_breath_cues: None,
-            auto_finish: false,
+        SessionSettings { shape: SessionShape::TimerStopwatch, ..SessionSettings::default() }
+    }
+
+    fn cue(sound_uuid: &str) -> BellCue {
+        BellCue {
+            sound_uuid: sound_uuid.into(),
+            vibration_pattern_uuid: "pattern".into(),
+            signal_mode: SignalMode::Sound,
+            volume: Default::default(),
         }
     }
 
     fn box_breath_settings(target_secs: Option<u32>) -> SessionSettings {
-        let cue = || crate::bells::BellCue {
-            sound_uuid: "cue-sound".into(),
-            vibration_pattern_uuid: "cue-pattern".into(),
-            signal_mode: SignalMode::Both,
-            volume: Default::default(),
-        };
+        let phase_cue = || Some(BellCue { signal_mode: SignalMode::Both, ..cue("cue-sound") });
         let pattern = BreathPattern::box_breath();
         let shape = match target_secs {
             Some(target_secs) => SessionShape::BoxBreathCountdown { pattern, target_secs },
@@ -1000,35 +970,24 @@ mod tests {
         };
         SessionSettings {
             shape,
-            prep_secs: None,
-            bells: Vec::new(),
-            bell_rng_seed: 1,
-            signal_mode_override: SignalMode::Both,
-            starting_bell: None,
-            end_bell: None,
             // Wire all four phases so phase-boundary tests see
             // phase cue emissions; the gate-disabled cases
             // get tested via their own dedicated tests.
             box_breath_cues: Some(crate::bells::BoxBreathCueConfig {
                 master_enabled: true,
-                in_phase: Some(cue()),
-                hold_in: Some(cue()),
-                out_phase: Some(cue()),
-                hold_out: Some(cue()),
+                in_phase: phase_cue(),
+                hold_in: phase_cue(),
+                out_phase: phase_cue(),
+                hold_out: phase_cue(),
             }),
-            auto_finish: false,
+            ..SessionSettings::default()
         }
     }
 
     fn fixed_bell(target_secs: u64, sound_uuid: &str) -> ActiveBell {
         use crate::bells::BellSchedule;
         ActiveBell {
-            cue: BellCue {
-                sound_uuid: sound_uuid.into(),
-                vibration_pattern_uuid: "pattern".into(),
-                signal_mode: SignalMode::Sound,
-                volume: Default::default(),
-            },
+            cue: cue(sound_uuid),
             schedule: BellSchedule::Fixed { target_secs, fired: None },
         }
     }
@@ -1036,26 +995,21 @@ mod tests {
     fn interval_bell(base_min: u32, sound_uuid: &str) -> ActiveBell {
         use crate::bells::BellSchedule;
         ActiveBell {
-            cue: BellCue {
-                sound_uuid: sound_uuid.into(),
-                vibration_pattern_uuid: "pattern".into(),
-                signal_mode: SignalMode::Sound,
-                volume: Default::default(),
-            },
+            cue: cue(sound_uuid),
             schedule: BellSchedule::every(base_min * 60, 0, 0, None, 0.5),
         }
     }
 
     #[test]
     fn start_prep_puts_session_in_prep_phase() {
-        let s = Session::start_prep(timer_settings_with_prep(30), Duration::from_secs(100));
+        let s = Session::start_prep(timer_prep_settings(30, 600), Duration::from_secs(100));
         assert_eq!(s.phase(), SessionPhase::Prep);
         assert_eq!(s.mode(), SessionMode::Timer);
     }
 
     #[test]
     fn tick_during_prep_shows_ceiling_rounded_display() {
-        let mut s = Session::start_prep(timer_settings_with_prep(30), Duration::from_secs(100));
+        let mut s = Session::start_prep(timer_prep_settings(30, 600), Duration::from_secs(100));
         // 5 s in: 25 s remaining; display "25".
         assert!(s.tick(Duration::from_secs(105)).is_empty());
         assert_eq!(s.display_secs(Duration::from_secs(105)), 25);
@@ -1069,14 +1023,14 @@ mod tests {
         // Same rule as the gtk shell's tick_prep — avoids skipping
         // a number on the very first tick that fires slightly past
         // the second boundary.
-        let mut s = Session::start_prep(timer_settings_with_prep(30), Duration::from_secs(100));
+        let mut s = Session::start_prep(timer_prep_settings(30, 600), Duration::from_secs(100));
         assert!(s.tick(Duration::from_millis(100_000 + 4_001)).is_empty());
         assert_eq!(s.display_secs(Duration::from_millis(100_000 + 4_001)), 26);
     }
 
     #[test]
     fn tick_at_prep_boundary_transitions() {
-        let mut s = Session::start_prep(timer_settings_with_prep(30), Duration::from_secs(100));
+        let mut s = Session::start_prep(timer_prep_settings(30, 600), Duration::from_secs(100));
         // Exactly at target: 30 s in → end_prep, transition to Running.
         let effects = s.tick(Duration::from_secs(130));
         assert!(effects.is_empty(), "{effects:?}");
@@ -1088,7 +1042,7 @@ mod tests {
         // App backgrounded for several seconds during prep; the
         // first tick after wake catches up. It transitions once;
         // subsequent ticks are then in Running.
-        let mut s = Session::start_prep(timer_settings_with_prep(30), Duration::from_secs(100));
+        let mut s = Session::start_prep(timer_prep_settings(30, 600), Duration::from_secs(100));
         let effects = s.tick(Duration::from_secs(135));
         assert!(effects.is_empty(), "{effects:?}");
         assert_eq!(s.phase(), SessionPhase::Running);
@@ -1102,7 +1056,7 @@ mod tests {
 
     #[test]
     fn elapsed_during_prep_counts_from_start() {
-        let s = Session::start_prep(timer_settings_with_prep(30), Duration::from_secs(100));
+        let s = Session::start_prep(timer_prep_settings(30, 600), Duration::from_secs(100));
         assert_eq!(s.elapsed(Duration::from_secs(105)), Duration::from_secs(5));
         assert_eq!(s.elapsed(Duration::from_secs(125)), Duration::from_secs(25));
     }
@@ -1114,7 +1068,7 @@ mod tests {
         // stages will read this for the running display; the
         // re-anchor matters because the user's "session length"
         // excludes the prep silence.
-        let mut s = Session::start_prep(timer_settings_with_prep(30), Duration::from_secs(100));
+        let mut s = Session::start_prep(timer_prep_settings(30, 600), Duration::from_secs(100));
         let _ = s.tick(Duration::from_secs(130)); // transitions
         // 5 s after the transition → elapsed = 5 (not 35).
         assert_eq!(s.elapsed(Duration::from_secs(135)), Duration::from_secs(5));
@@ -1440,7 +1394,7 @@ mod tests {
     fn bells_do_not_fire_during_prep() {
         // Bells are loaded at session construction but mustn't fire
         // during the prep silence — only when Running starts.
-        let mut settings = timer_settings_with_prep(30);
+        let mut settings = timer_prep_settings(30, 600);
         settings.bells = vec![fixed_bell(5, "early")]; // would fire if checked during prep
         let mut s = Session::start_prep(settings, Duration::from_secs(100));
         let effects = s.tick(Duration::from_secs(110));
@@ -1571,7 +1525,7 @@ mod tests {
 
     #[test]
     fn pause_during_prep_works() {
-        let mut s = Session::start_prep(timer_settings_with_prep(30), Duration::from_secs(100));
+        let mut s = Session::start_prep(timer_prep_settings(30, 600), Duration::from_secs(100));
         let _ = s.pause(Duration::from_secs(105)); // 5 s into prep
         s.resume(Duration::from_secs(200));
         // Active prep elapsed is 5 s — first tick after resume
@@ -1619,7 +1573,7 @@ mod tests {
         // re-anchor at Prep→Running matters — Running's elapsed
         // counts from the transition moment, not from prep start.
         let mut s = Session::start_prep(
-            timer_settings_with_prep(30), // prep=30s, target=600s
+            timer_prep_settings(30, 600), // prep=30s, target=600s
             Duration::from_secs(100),
         );
         // Prep tick at 5 s in: display 25 remaining.
@@ -1638,7 +1592,7 @@ mod tests {
     #[test]
     fn prep_remaining_secs_during_prep_returns_ceiling_remaining() {
         let s = Session::start_prep(
-            timer_settings_with_prep(30),
+            timer_prep_settings(30, 600),
             Duration::from_secs(100),
         );
         // 12 s into prep: 18 s remaining.
@@ -1648,7 +1602,7 @@ mod tests {
     #[test]
     fn prep_remaining_secs_ceils_subsecond_remainder() {
         let s = Session::start_prep(
-            timer_settings_with_prep(30),
+            timer_prep_settings(30, 600),
             Duration::from_secs(100),
         );
         // 12.4 s elapsed → 17.6 s remaining → ceil to 18.
@@ -1669,7 +1623,7 @@ mod tests {
     #[test]
     fn display_secs_during_prep_matches_prep_remaining() {
         let s = Session::start_prep(
-            timer_settings_with_prep(30),
+            timer_prep_settings(30, 600),
             Duration::from_secs(100),
         );
         // 12 s in → 18 s remaining (same as prep_remaining_secs).
@@ -2103,7 +2057,7 @@ mod tests {
     #[test]
     fn enter_overtime_during_prep_is_a_noop() {
         let mut s = Session::start_prep(
-            timer_settings_with_prep(30),
+            timer_prep_settings(30, 600),
             Duration::from_secs(100),
         );
         let effects = s.enter_overtime(Duration::ZERO);
@@ -2130,21 +2084,12 @@ mod tests {
     // to remember (Android once forgot it: no starting bell without
     // prep).
 
-    fn starting_cue() -> crate::bells::BellCue {
-        crate::bells::BellCue {
-            sound_uuid: "start-sound".into(),
-            vibration_pattern_uuid: "start-pattern".into(),
-            signal_mode: SignalMode::Sound,
-            volume: Default::default(),
-        }
-    }
-
     fn the_starting_bell() -> Effect {
-        Effect::Fire { channel: FireChannel::Starting, phase: None, cue: starting_cue() }
+        Effect::Fire { channel: FireChannel::Starting, phase: None, cue: cue("start-sound") }
     }
 
     fn with_starting_bell(mut settings: SessionSettings) -> SessionSettings {
-        settings.starting_bell = Some(starting_cue());
+        settings.starting_bell = Some(cue("start-sound"));
         settings
     }
 
@@ -2237,9 +2182,9 @@ mod tests {
     #[test]
     fn the_cues_toggle_shapes_the_starting_bell_at_start() {
         let mut settings = with_starting_bell(timer_countdown_settings(600));
-        settings.starting_bell = Some(crate::bells::BellCue {
+        settings.starting_bell = Some(BellCue {
             signal_mode: SignalMode::Both,
-            ..starting_cue()
+            ..cue("start-sound")
         });
         settings.signal_mode_override = SignalMode::Vibration;
         let (_, effects) = Session::start(settings, Duration::from_secs(100));
@@ -2248,7 +2193,7 @@ mod tests {
             vec![Effect::Fire {
                 channel: FireChannel::Starting,
                 phase: None,
-                cue: crate::bells::BellCue { signal_mode: SignalMode::Vibration, ..starting_cue() },
+                cue: BellCue { signal_mode: SignalMode::Vibration, ..cue("start-sound") },
             }],
         );
     }
@@ -2265,10 +2210,10 @@ mod tests {
 
     // ── Each effect carries its bell's volume ─────────────────────
 
-    fn cue_at(percent: f64) -> crate::bells::BellCue {
-        crate::bells::BellCue {
+    fn cue_at(percent: f64) -> BellCue {
+        BellCue {
             volume: crate::bell_volume::BellVolume::from_percent(percent),
-            ..starting_cue()
+            ..cue("start-sound")
         }
     }
 
@@ -2588,12 +2533,7 @@ mod tests {
     fn an_interval_bell_due_at_the_end_gives_way_to_the_end_bell() {
         let mut settings = timer_countdown_settings(600);
         settings.bells = vec![interval_bell(5, "ding")];
-        settings.end_bell = Some(crate::bells::BellCue {
-            sound_uuid: "end".into(),
-            vibration_pattern_uuid: "pattern".into(),
-            signal_mode: SignalMode::Sound,
-            volume: Default::default(),
-        });
+        settings.end_bell = Some(cue("end"));
         let t0 = Duration::from_secs(100);
         let mut s = Session::start_running(settings, t0);
         assert!(s.tick(t0 + Duration::from_secs(300)).iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })));
@@ -2635,15 +2575,9 @@ mod tests {
     /// the starting bell on waking, minutes late, then the end bell.
     #[test]
     fn a_suspend_past_the_end_during_prep_rings_only_the_end_bell() {
-        let cue = || crate::bells::BellCue {
-            sound_uuid: "bell".into(),
-            vibration_pattern_uuid: "pattern".into(),
-            signal_mode: SignalMode::Sound,
-            volume: Default::default(),
-        };
         let mut settings = timer_prep_settings(30, 600);
-        settings.starting_bell = Some(cue());
-        settings.end_bell = Some(cue());
+        settings.starting_bell = Some(cue("bell"));
+        settings.end_bell = Some(cue("bell"));
         let t0 = Duration::from_secs(100);
         let mut s = Session::start_prep(settings, t0);
         let _ = s.tick(t0 + Duration::from_secs(5));
@@ -2655,15 +2589,9 @@ mod tests {
 
     #[test]
     fn a_suspend_past_the_end_during_prep_rings_no_interval_bell() {
-        let cue = || crate::bells::BellCue {
-            sound_uuid: "bell".into(),
-            vibration_pattern_uuid: "pattern".into(),
-            signal_mode: SignalMode::Sound,
-            volume: Default::default(),
-        };
         let mut settings = timer_prep_settings(30, 60);
-        settings.starting_bell = Some(cue());
-        settings.end_bell = Some(cue());
+        settings.starting_bell = Some(cue("bell"));
+        settings.end_bell = Some(cue("bell"));
         settings.bells = vec![interval_bell(1, "interval")];
         let t0 = Duration::from_secs(100);
         let mut s = Session::start_prep(settings, t0);
@@ -2930,8 +2858,8 @@ mod tests {
         ten.cue.signal_mode = SignalMode::Both;
         let settings = SessionSettings {
             bells: vec![ten],
-            starting_bell: Some(starting_cue()),
-            end_bell: Some(starting_cue()),
+            starting_bell: Some(cue("start-sound")),
+            end_bell: Some(cue("start-sound")),
             signal_mode_override: SignalMode::Vibration,
             ..timer_countdown_settings(1800)
         };
@@ -2949,8 +2877,8 @@ mod tests {
     fn a_starting_bell_skipped_by_a_suspend_is_not_counted() {
         let settings = SessionSettings {
             bells: vec![fixed_bell(30, "half")],
-            starting_bell: Some(starting_cue()),
-            end_bell: Some(starting_cue()),
+            starting_bell: Some(cue("start-sound")),
+            end_bell: Some(cue("start-sound")),
             ..timer_prep_settings(30, 60)
         };
         let (mut s, _) = Session::start(settings, Duration::ZERO);

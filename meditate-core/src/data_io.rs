@@ -485,6 +485,7 @@ fn meditation_assistant_secs(s: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::test_helpers::timer_session;
     use crate::time::unix_to_local_iso;
     use std::io::Write;
 
@@ -644,14 +645,9 @@ mod tests {
 
     fn row(start_unix: i64, duration_secs: u32, mode: SessionMode, note: Option<&str>, label: Option<usize>) -> (Session, Option<usize>) {
         let session = Session {
-            start_iso: unix_to_local_iso(start_unix),
-            duration_secs,
-            label_id: None,
             notes: note.map(str::to_string),
             mode,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
+            ..timer_session(unix_to_local_iso(start_unix), duration_secs)
         };
         (session, label)
     }
@@ -712,25 +708,14 @@ mod tests {
         let morning = db.insert_label("Morning").unwrap().id;
         let originals = [
             Session {
-                start_iso: unix_to_local_iso(1_712_000_000),
-                duration_secs: 600,
-                mode: SessionMode::Timer,
                 label_id: Some(morning),
-                // Commas and a quote to exercise CSV escaping on the note column.
                 notes: Some("first sit, \"nice\" focus".to_string()),
-                uuid: crate::db::SessionUuid::new(""),
                 guided_file_uuid: Some("6f1c6a54-3d8e-4c2a-9b1e-2f7d8a9c0b1d".into()),
-                guided_file_name: None,
+                ..timer_session(unix_to_local_iso(1_712_000_000), 600)
             },
             Session {
-                start_iso: unix_to_local_iso(1_712_086_400),
-                duration_secs: 1200,
                 mode: SessionMode::BoxBreath,
-                label_id: None,
-                notes: None,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
+                ..timer_session(unix_to_local_iso(1_712_086_400), 1200)
             },
         ];
         for s in &originals {

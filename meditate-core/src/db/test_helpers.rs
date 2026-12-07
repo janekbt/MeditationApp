@@ -4,25 +4,30 @@
 //! out-of-order replay scenarios; the shared device + session uuid
 //! constants keep cross-entity tests stable.
 //!
-//! All `pub(super)` — visible to db/* submodules' test code, never
-//! to the wider crate.
+//! Most helpers are `pub(super)` (db/* tests only); those other
+//! modules' tests use too are `pub(crate)`.
 
 #![cfg(test)]
 
 use super::{Database, Event, SessionMode};
 
-/// A 23 min guided session with no file, for the tests to fill in.
-pub(crate) fn guided_session() -> super::Session {
+/// A Timer session with no label, note or file.
+pub(crate) fn timer_session(start_iso: impl Into<String>, duration_secs: u32) -> super::Session {
     super::Session {
-        start_iso: "2026-10-12T07:00:00".into(),
-        duration_secs: 1380,
+        start_iso: start_iso.into(),
+        duration_secs,
         label_id: None,
         notes: None,
-        mode: SessionMode::Guided,
+        mode: SessionMode::Timer,
         uuid: super::SessionUuid::new(""),
         guided_file_uuid: None,
         guided_file_name: None,
     }
+}
+
+/// A 23 min guided session with no file, for the tests to fill in.
+pub(crate) fn guided_session() -> super::Session {
+    super::Session { mode: SessionMode::Guided, ..timer_session("2026-10-12T07:00:00", 1380) }
 }
 
 /// Each session's start with its label's uuid, sorted.
@@ -36,14 +41,18 @@ pub(crate) fn session_labels(db: &Database) -> Vec<(String, String)> {
 }
 
 /// How many events `db` has authored and not yet pushed (pulled events count as on the server).
-pub(crate) fn sent(db: &Database) -> usize {
+pub(crate) fn unsent(db: &Database) -> usize {
     db.pending_event_count().unwrap()
+}
+
+/// The events `db` has not pushed yet, oldest first.
+pub(crate) fn events_of(db: &Database) -> Vec<Event> {
+    db.pending_events().unwrap().into_iter().map(|(_, e)| e).collect()
 }
 
 /// `to` applies every event `from` has not pushed yet.
 pub(crate) fn push(from: &Database, to: &Database) {
-    let events: Vec<Event> = from.pending_events().unwrap().into_iter().map(|(_, e)| e).collect();
-    to.replay_events(&events).unwrap();
+    to.replay_events(&events_of(from)).unwrap();
 }
 
 /// Two devices sync both ways: each applies the other's events.
@@ -98,6 +107,7 @@ pub(super) fn synth_session_insert(
     )
 }
 
+/// `synth_session_insert`'s payload as a `session_update`.
 pub(super) fn synth_session_update(
     session_uuid: &str,
     lamport_ts: i64,
@@ -108,20 +118,8 @@ pub(super) fn synth_session_update(
     notes: Option<&str>,
     mode: SessionMode,
 ) -> Event {
-    synth_event(
-        "session_update",
-        session_uuid,
-        lamport_ts,
-        device_id,
-        serde_json::json!({
-            "uuid": session_uuid,
-            "start_iso": start_iso,
-            "duration_secs": duration_secs,
-            "label_uuid": label_uuid,
-            "notes": notes,
-            "mode": mode.as_db_str(),
-        }),
-    )
+    let insert = synth_session_insert(session_uuid, lamport_ts, device_id, start_iso, duration_secs, label_uuid, notes, mode);
+    Event { kind: "session_update".into(), ..insert }
 }
 
 pub(super) fn synth_session_delete(
@@ -143,34 +141,12 @@ pub(super) const DEVICE_B: &str = "00000000-0000-4000-8000-bbbbbbbbbbbb";
 pub(super) const SESSION_X: &str = "11111111-1111-4111-8111-111111111111";
 pub(super) const LABEL_X: &str = "22222222-2222-4222-8222-222222222222";
 
-pub(super) fn synth_label_insert(
-    label_uuid: &str,
-    lamport_ts: i64,
-    device: &str,
-    name: &str,
-) -> Event {
-    synth_event(
-        "label_insert",
-        label_uuid,
-        lamport_ts,
-        device,
-        serde_json::json!({ "uuid": label_uuid, "name": name }),
-    )
+pub(super) fn synth_label_insert(label_uuid: &str, lamport_ts: i64, device: &str, name: &str) -> Event {
+    synth_event("label_insert", label_uuid, lamport_ts, device, serde_json::json!({ "uuid": label_uuid, "name": name }))
 }
 
-pub(super) fn synth_label_rename(
-    label_uuid: &str,
-    lamport_ts: i64,
-    device: &str,
-    name: &str,
-) -> Event {
-    synth_event(
-        "label_rename",
-        label_uuid,
-        lamport_ts,
-        device,
-        serde_json::json!({ "uuid": label_uuid, "name": name }),
-    )
+pub(super) fn synth_label_rename(label_uuid: &str, lamport_ts: i64, device: &str, name: &str) -> Event {
+    Event { kind: "label_rename".into(), ..synth_label_insert(label_uuid, lamport_ts, device, name) }
 }
 
 pub(super) fn synth_label_delete(label_uuid: &str, lamport_ts: i64, device: &str) -> Event {
@@ -201,10 +177,9 @@ pub(super) fn synth_setting_changed(
 /// Mark every pending event synced. Many event-emission tests need
 /// to "reset the event log" between assertions — emit something,
 /// drain, emit again, observe the second emission in isolation.
-pub(super) fn drain_events(db: &Database) {
-    for (id, _) in db.pending_events().unwrap() {
-        db.mark_events_synced(&[id]).unwrap();
-    }
+pub(crate) fn drain_events(db: &Database) {
+    let ids: Vec<i64> = db.pending_events().unwrap().into_iter().map(|(id, _)| id).collect();
+    db.mark_events_synced(&ids).unwrap();
 }
 
 /// Parse an event's JSON payload into a generic `serde_json::Value`
@@ -224,7 +199,7 @@ pub(super) fn sample_event(seed: i64) -> Event {
     Event {
         event_uuid: format!("00000000-0000-4000-8000-{seed:012x}"),
         lamport_ts: seed,
-        device_id: "00000000-0000-4000-8000-aaaaaaaaaaaa".to_string(),
+        device_id: DEVICE_A.to_string(),
         kind: "session_insert".to_string(),
         target_id: session_uuid.clone(),
         payload: format!("{{\"uuid\":\"{session_uuid}\",\"seed\":{seed}}}"),
@@ -236,17 +211,8 @@ pub(super) fn sample_event(seed: i64) -> Event {
 /// looks like the output of `Uuid::new_v4()` rather than (say) a
 /// timestamp string or counter.
 pub(super) fn looks_like_uuid_v4(s: &str) -> bool {
-    if s.len() != 36 { return false; }
-    let bytes = s.as_bytes();
-    if bytes[8] != b'-' || bytes[13] != b'-' || bytes[18] != b'-' || bytes[23] != b'-' {
-        return false;
-    }
-    if bytes[14] != b'4' { return false; }                 // version
-    if !matches!(bytes[19], b'8' | b'9' | b'a' | b'b') {  // variant
-        return false;
-    }
-    bytes.iter().enumerate().all(|(i, c)| {
-        matches!(i, 8 | 13 | 18 | 23) || c.is_ascii_hexdigit()
+    uuid::Uuid::parse_str(s).is_ok_and(|u| {
+        u.get_version_num() == 4 && u.get_variant() == uuid::Variant::RFC4122 && u.to_string() == s
     })
 }
 

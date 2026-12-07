@@ -239,7 +239,7 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{test_helpers::*, Event};
+    use crate::db::test_helpers::*;
     use crate::test_macros::assert_matches;
 
     const PAT: &str = "c0000000-0000-4000-8000-00000000000c";
@@ -251,9 +251,9 @@ mod tests {
         let phone = Database::open_in_memory().unwrap();
         exchange(&laptop, &phone);
         phone.update_vibration_pattern(PAT, "Wave", 2000, &[0.3, 0.9], ChartKind::Bar).unwrap();
-        let before = sent(&laptop);
+        let before = unsent(&laptop);
         laptop.update_vibration_pattern(PAT, "Wave", 1000, &[0.3, 0.6], ChartKind::Line).unwrap();
-        assert_eq!(sent(&laptop), before, "an unchanged save sends nothing");
+        assert_eq!(unsent(&laptop), before, "an unchanged save sends nothing");
         exchange(&laptop, &phone);
         for db in [&laptop, &phone] {
             let p = find_vibration_pattern_by_uuid_from_db(db, PAT).unwrap().unwrap();
@@ -283,7 +283,7 @@ mod tests {
         drain_events(&db);
         // The editor saves the points it read back.
         db.update_vibration_pattern(PAT, "Tide", 1200, &stored.intensities, ChartKind::Line).unwrap();
-        let events: Vec<Event> = db.pending_events().unwrap().into_iter().map(|(_, e)| e).collect();
+        let events = events_of(&db);
         assert_eq!(event_payload(&events[0])["intensities_json"], "[0.0,0.4,1.0]");
     }
 
@@ -292,21 +292,21 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.insert_vibration_pattern_with_uuid(PAT, "Wave", 1000, &[0.3, 0.6], ChartKind::Line, false).unwrap();
         let other = db.insert_vibration_pattern("Tide", 1000, &[0.3, 0.6], ChartKind::Line, false).unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         assert_matches!(db.update_vibration_pattern(&other, "WAVE", 1000, &[0.3, 0.6], ChartKind::Line), Err(DbError::DuplicateVibrationPattern(_)));
-        assert_eq!(sent(&db), before);
+        assert_eq!(unsent(&db), before);
     }
 
     #[test]
     fn saving_an_unchanged_pattern_reports_no_change() {
         let db = Database::open_in_memory().unwrap();
         db.insert_vibration_pattern_with_uuid(PAT, "Wave", 1000, &[0.3, 0.6], ChartKind::Line, false).unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         // The editor resamples: a point may come back a hair off.
         assert!(!db.update_vibration_pattern(PAT, "Wave", 1000, &[0.300_000_1, 0.6], ChartKind::Line).unwrap());
-        assert_eq!(sent(&db), before);
+        assert_eq!(unsent(&db), before);
         assert!(db.update_vibration_pattern(PAT, "Wave", 1000, &[0.4, 0.6], ChartKind::Line).unwrap());
-        assert_eq!(sent(&db), before + 1);
+        assert_eq!(unsent(&db), before + 1);
     }
 
     #[test]
@@ -480,9 +480,9 @@ mod tests {
         db.update_vibration_pattern(
             "never-existed", "anything", 1000, &[0.0, 1.0], ChartKind::Line,
         ).unwrap();
-        let updates: Vec<_> = db.pending_events().unwrap()
+        let updates: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "vibration_pattern_update")
+            .filter(|e| e.kind == "vibration_pattern_update")
             .collect();
         assert!(updates.is_empty());
     }
@@ -514,9 +514,9 @@ mod tests {
         db.delete_vibration_pattern(&uuid_str).unwrap();
         assert!(list_vibration_patterns_from_db(&db).unwrap().is_empty());
         assert!(find_vibration_pattern_by_uuid_from_db(&db, &uuid_str).unwrap().is_none());
-        let deletes: Vec<_> = db.pending_events().unwrap()
+        let deletes: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "vibration_pattern_delete")
+            .filter(|e| e.kind == "vibration_pattern_delete")
             .collect();
         assert_eq!(deletes.len(), 1);
     }
@@ -525,9 +525,9 @@ mod tests {
     fn delete_vibration_pattern_unknown_uuid_is_silent_noop() {
         let db = Database::open_in_memory().unwrap();
         db.delete_vibration_pattern("never-existed").unwrap();
-        let deletes: Vec<_> = db.pending_events().unwrap()
+        let deletes: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "vibration_pattern_delete")
+            .filter(|e| e.kind == "vibration_pattern_delete")
             .collect();
         assert!(deletes.is_empty());
     }
@@ -670,11 +670,8 @@ mod tests {
             "vp-1", "Slow Wave", 3000, &[0.0, 0.3, 0.6, 0.3, 0.0],
             ChartKind::Bar,
         ).unwrap();
-        let events: Vec<Event> = dev_a.pending_events().unwrap()
-            .into_iter().map(|(_, e)| e).collect();
-
         let dev_b = Database::open_in_memory().unwrap();
-        dev_b.replay_events(&events).unwrap();
+        push(&dev_a, &dev_b);
         let rows = list_vibration_patterns_from_db(&dev_b).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "Slow Wave");

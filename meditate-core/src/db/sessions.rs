@@ -694,9 +694,7 @@ mod tests {
         phone.update_session(id, &edited).unwrap();
 
         let laptop = Database::open_in_memory().unwrap();
-        for (_, event) in phone.pending_events().unwrap() {
-            laptop.apply_event(&event).unwrap();
-        }
+        push(&phone, &laptop);
         let rows = list_sessions_from_db(&laptop).unwrap();
         assert_eq!(rows[0].1.guided_file_name.as_deref(), Some("Body Scan"));
         assert_eq!(rows[0].1.notes.as_deref(), Some("calm"));
@@ -740,11 +738,11 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let id = db.insert_session(&guided_named("Body Scan")).unwrap();
         let (_, stored) = list_sessions_from_db(&db).unwrap().remove(0);
-        let before = sent(&db);
+        let before = unsent(&db);
         // A note of only spaces is saved as none, so it is no change either.
         db.update_session(id, &Session { notes: Some("  ".into()), ..stored.clone() }).unwrap();
         db.update_session(id, &stored).unwrap();
-        assert_eq!(sent(&db), before);
+        assert_eq!(unsent(&db), before);
     }
 
     #[test]
@@ -1154,7 +1152,7 @@ mod tests {
         );
         let event_uuid = event.event_uuid.clone();
         db.apply_event(&event).unwrap();
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
         assert!(db.all_events().unwrap().iter().any(|e| e.event_uuid == event_uuid),
             "applied event must appear in events table");
     }
@@ -1211,19 +1209,10 @@ mod tests {
     #[test]
     fn insert_session_appends_exactly_one_session_insert_event() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        let events = db.pending_events().unwrap();
+        db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 1, "one insert must produce exactly one event");
-        assert_eq!(events[0].1.kind, "session_insert");
+        assert_eq!(events[0].kind, "session_insert");
     }
 
     #[test]
@@ -1231,19 +1220,10 @@ mod tests {
         // The event's session uuid must match the row's uuid — that's
         // how peers cross-reference events to materialized rows.
         let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         let row_uuid = list_sessions_from_db(&db).unwrap()[0].1.uuid.clone();
-        let events = db.pending_events().unwrap();
-        let payload = event_payload(&events[0].1);
+        let events = events_of(&db);
+        let payload = event_payload(&events[0]);
         assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.into_string()));
     }
 
@@ -1255,16 +1235,11 @@ mod tests {
         // when the session does have a label.
         let db = Database::open_in_memory().unwrap();
         db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 1234,
-            label_id: None,
             notes: Some("note text".to_string()),
             mode: SessionMode::BoxBreath,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
+            ..timer_session("2026-04-30T10:00:00", 1234)
         }).unwrap();
-        let payload = event_payload(&db.pending_events().unwrap()[0].1);
+        let payload = event_payload(&events_of(&db)[0]);
         assert_eq!(payload["start_iso"], "2026-04-30T10:00:00");
         assert_eq!(payload["duration_secs"], 1234);
         assert_eq!(payload["notes"], "note text");
@@ -1284,20 +1259,9 @@ mod tests {
         let label_uuid = crate::db::list_labels_from_db(&db).unwrap()[0].uuid.clone();
         // insert_label also emits an event — drain it before the session
         // insert so we can assert on a single event below.
-        for (id, _) in db.pending_events().unwrap() {
-            db.mark_events_synced(&[id]).unwrap();
-        }
-        db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: Some(label_id),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        let payload = event_payload(&db.pending_events().unwrap()[0].1);
+        drain_events(&db);
+        db.insert_session(&Session { label_id: Some(label_id), ..timer_session("2026-04-30T10:00:00", 600) }).unwrap();
+        let payload = event_payload(&events_of(&db)[0]);
         assert_eq!(payload["label_uuid"], serde_json::Value::String(label_uuid.into_string()));
     }
 
@@ -1307,17 +1271,8 @@ mod tests {
         // not an empty string, which would lose the "no notes" vs "empty
         // notes" distinction on a peer that re-applies the event.
         let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        let payload = event_payload(&db.pending_events().unwrap()[0].1);
+        db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
+        let payload = event_payload(&events_of(&db)[0]);
         assert_eq!(payload["notes"], serde_json::Value::Null);
     }
 
@@ -1325,18 +1280,9 @@ mod tests {
     fn session_insert_event_carries_this_devices_id() {
         let db = Database::open_in_memory().unwrap();
         let device_id = db.device_id().to_string();
-        db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        let events = db.pending_events().unwrap();
-        assert_eq!(events[0].1.device_id, device_id,
+        db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
+        let events = events_of(&db);
+        assert_eq!(events[0].device_id, device_id,
             "event must be attributed to the authoring device");
     }
 
@@ -1347,20 +1293,11 @@ mod tests {
         // event's own ts must equal that bumped value.
         let db = Database::open_in_memory().unwrap();
         assert_eq!(db.lamport_clock().unwrap(), 0);
-        db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         let lamport = db.lamport_clock().unwrap();
         assert!(lamport >= 1, "lamport must advance past zero");
-        let events = db.pending_events().unwrap();
-        assert_eq!(events[0].1.lamport_ts, lamport,
+        let events = events_of(&db);
+        assert_eq!(events[0].lamport_ts, lamport,
             "event ts must equal the post-bump clock value");
     }
 
@@ -1368,22 +1305,13 @@ mod tests {
     fn two_inserts_produce_two_distinct_events_in_lamport_order() {
         let db = Database::open_in_memory().unwrap();
         for i in 0..2 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-3{i}T10:00:00"),
-                duration_secs: 600,
-                label_id: None,
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-04-3{i}T10:00:00"), 600)).unwrap();
         }
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 2);
-        assert!(events[0].1.lamport_ts < events[1].1.lamport_ts,
+        assert!(events[0].lamport_ts < events[1].lamport_ts,
             "events must be sorted ASC by lamport_ts");
-        assert_ne!(events[0].1.event_uuid, events[1].1.event_uuid);
+        assert_ne!(events[0].event_uuid, events[1].event_uuid);
     }
 
     // ── A3.2: update_session and delete_sessions emit events ──────────────────
@@ -1391,31 +1319,13 @@ mod tests {
     #[test]
     fn update_session_appends_a_session_update_event() {
         let db = Database::open_in_memory().unwrap();
-        let id = db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let id = db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         drain_events(&db);
 
-        db.update_session(id, &Session {
-            start_iso: "2026-05-01T11:00:00".to_string(),
-            duration_secs: 1800,
-            label_id: None,
-            notes: Some("revised".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        let events = db.pending_events().unwrap();
+        db.update_session(id, &Session { notes: Some("revised".to_string()), ..timer_session("2026-05-01T11:00:00", 1800) }).unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.kind, "session_update");
+        assert_eq!(events[0].kind, "session_update");
     }
 
     #[test]
@@ -1425,59 +1335,23 @@ mod tests {
         // time. The event must reference that same uuid so peers can
         // locate the row to update.
         let db = Database::open_in_memory().unwrap();
-        let id = db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let id = db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         let original_uuid = list_sessions_from_db(&db).unwrap()[0].1.uuid.clone();
         drain_events(&db);
 
-        db.update_session(id, &Session {
-            start_iso: "2026-05-01T11:00:00".to_string(),
-            duration_secs: 1800,
-            label_id: None,
-            notes: Some("revised".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        let payload = event_payload(&db.pending_events().unwrap()[0].1);
+        db.update_session(id, &Session { notes: Some("revised".to_string()), ..timer_session("2026-05-01T11:00:00", 1800) }).unwrap();
+        let payload = event_payload(&events_of(&db)[0]);
         assert_eq!(payload["uuid"], serde_json::Value::String(original_uuid.into_string()));
     }
 
     #[test]
     fn session_update_event_payload_reflects_the_new_field_values() {
         let db = Database::open_in_memory().unwrap();
-        let id = db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let id = db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         drain_events(&db);
 
-        db.update_session(id, &Session {
-            start_iso: "2026-05-01T11:00:00".to_string(),
-            duration_secs: 1800,
-            label_id: None,
-            notes: Some("revised".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        let payload = event_payload(&db.pending_events().unwrap()[0].1);
+        db.update_session(id, &Session { notes: Some("revised".to_string()), ..timer_session("2026-05-01T11:00:00", 1800) }).unwrap();
+        let payload = event_payload(&events_of(&db)[0]);
         assert_eq!(payload["start_iso"], "2026-05-01T11:00:00");
         assert_eq!(payload["duration_secs"], 1800);
         assert_eq!(payload["notes"], "revised");
@@ -1491,77 +1365,45 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let label_id = db.insert_label("Evening").unwrap().id;
         let label_uuid = crate::db::list_labels_from_db(&db).unwrap()[0].uuid.clone();
-        let id = db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let id = db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         drain_events(&db);
 
-        db.update_session(id, &Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: Some(label_id),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        let payload = event_payload(&db.pending_events().unwrap()[0].1);
+        db.update_session(id, &Session { label_id: Some(label_id), ..timer_session("2026-04-30T10:00:00", 600) }).unwrap();
+        let payload = event_payload(&events_of(&db)[0]);
         assert_eq!(payload["label_uuid"], serde_json::Value::String(label_uuid.into_string()));
     }
 
     #[test]
     fn update_session_unknown_id_emits_no_event() {
-        // Defensive: an UPDATE that affects zero rows must NOT log a
-        // ghost event referencing a uuid we don't know. Otherwise peers
-        // would receive an update for a session they've never seen.
+        // An UPDATE that affects zero rows is silent: the stored row
+        // stays, and no ghost event names a uuid peers never saw.
         let db = Database::open_in_memory().unwrap();
+        let id = db.insert_session(&timer_session("2026-04-27T10:00:00Z", 600)).unwrap();
         drain_events(&db);
-        db.update_session(9999, &Session {
-            start_iso: "2026-05-01T11:00:00".to_string(),
-            duration_secs: 1800,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        assert!(db.pending_events().unwrap().is_empty(),
+        db.update_session(id + 999, &timer_session("2099-01-01T00:00:00Z", 9999)).unwrap();
+        assert_eq!(unsent(&db), 0,
             "no-match update must produce no event");
+        let rows = list_sessions_from_db(&db).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1.duration_secs, 600);
+        assert_eq!(rows[0].1.start_iso, "2026-04-27T10:00:00Z");
     }
 
     #[test]
     fn delete_session_appends_a_session_delete_event() {
         let db = Database::open_in_memory().unwrap();
-        let id = db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let id = db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         let row_uuid = list_sessions_from_db(&db).unwrap()[0].1.uuid.clone();
         drain_events(&db);
 
         db.delete_sessions(&[id]).unwrap();
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.kind, "session_delete");
+        assert_eq!(events[0].kind, "session_delete");
 
         // Payload is just the uuid — peers don't need any other field
         // since the tombstone semantics is "drop the row by this id".
-        let payload = event_payload(&events[0].1);
+        let payload = event_payload(&events[0]);
         assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.into_string()));
     }
 
@@ -1641,35 +1483,28 @@ mod tests {
     #[test]
     fn delete_session_unknown_id_emits_no_event() {
         let db = Database::open_in_memory().unwrap();
+        let id = db.insert_session(&timer_session("2026-04-27T10:00:00Z", 600)).unwrap();
         drain_events(&db);
-        db.delete_sessions(&[9999]).unwrap();
-        assert!(db.pending_events().unwrap().is_empty(),
+        db.delete_sessions(&[id + 999]).unwrap();
+        assert_eq!(unsent(&db), 0,
             "no-match delete must produce no event");
+        assert_eq!(count_sessions_from_db(&db).unwrap(), 1, "the stored row stays");
     }
 
     #[test]
     fn deleting_a_session_by_its_uuid_sends_one_tombstone() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         let uuid = list_sessions_from_db(&db).unwrap()[0].1.uuid.clone();
         drain_events(&db);
 
         db.delete_session_by_uuid(uuid.as_str()).unwrap();
 
         assert!(list_sessions_from_db(&db).unwrap().is_empty());
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.kind, "session_delete");
-        assert_eq!(events[0].1.target_id, uuid.as_str());
+        assert_eq!(events[0].kind, "session_delete");
+        assert_eq!(events[0].target_id, uuid.as_str());
     }
 
     #[test]
@@ -1677,7 +1512,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         drain_events(&db);
         db.delete_session_by_uuid("00000000-0000-4000-8000-000000000000").unwrap();
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     // ── A3.3: bulk operations emit one event per row ─────────────────────────
@@ -1692,21 +1527,12 @@ mod tests {
         // the cross-device replay model has no concept of "bulk insert",
         // every row is independent. So N inputs must yield N events.
         let db = Database::open_in_memory().unwrap();
-        let to_insert: Vec<Session> = (0..3).map(|i| Session {
-            start_iso: format!("2026-04-3{i}T10:00:00"),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).collect();
+        let to_insert: Vec<Session> = (0..3).map(|i| timer_session(format!("2026-04-3{i}T10:00:00"), 600)).collect();
         import(&db, &to_insert).unwrap();
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 3,
             "three input rows must yield three events");
-        for (_, e) in &events {
+        for e in &events {
             assert_eq!(e.kind, "session_insert");
         }
     }
@@ -1717,25 +1543,14 @@ mod tests {
         // uuid — the set must be equal. Otherwise a peer would receive
         // events for rows we don't have, or skip rows we do.
         let db = Database::open_in_memory().unwrap();
-        let to_insert: Vec<Session> = (0..3).map(|i| Session {
-            start_iso: format!("2026-04-3{i}T10:00:00"),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).collect();
+        let to_insert: Vec<Session> = (0..3).map(|i| timer_session(format!("2026-04-3{i}T10:00:00"), 600)).collect();
         import(&db, &to_insert).unwrap();
         let row_uuids: std::collections::HashSet<String> = list_sessions_from_db(&db)
             .unwrap()
             .iter().map(|(_, s)| s.uuid.to_string()).collect();
-        let event_uuids: std::collections::HashSet<String> = db
-            .pending_events()
-            .unwrap()
+        let event_uuids: std::collections::HashSet<String> = events_of(&db)
             .iter()
-            .map(|(_, e)| event_payload(e)["uuid"].as_str().unwrap().to_string())
+            .map(|e| event_payload(e)["uuid"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(row_uuids, event_uuids,
             "every stored row must have a matching event, and vice versa");
@@ -1747,19 +1562,10 @@ mod tests {
         // op, each row gets its own ts so peers can apply them in a
         // consistent order across devices.
         let db = Database::open_in_memory().unwrap();
-        let to_insert: Vec<Session> = (0..3).map(|i| Session {
-            start_iso: format!("2026-04-3{i}T10:00:00"),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).collect();
+        let to_insert: Vec<Session> = (0..3).map(|i| timer_session(format!("2026-04-3{i}T10:00:00"), 600)).collect();
         import(&db, &to_insert).unwrap();
-        let timestamps: Vec<i64> = db.pending_events().unwrap()
-            .iter().map(|(_, e)| e.lamport_ts).collect();
+        let timestamps: Vec<i64> = events_of(&db)
+            .iter().map(|e| e.lamport_ts).collect();
         let mut sorted = timestamps.clone();
         sorted.sort();
         sorted.dedup();
@@ -1773,16 +1579,7 @@ mod tests {
     fn delete_all_sessions_emits_one_delete_event_per_existing_row() {
         let db = Database::open_in_memory().unwrap();
         for i in 0..3 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-3{i}T10:00:00"),
-                duration_secs: 600,
-                label_id: None,
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-04-3{i}T10:00:00"), 600)).unwrap();
         }
         let row_uuids: std::collections::HashSet<String> = list_sessions_from_db(&db)
             .unwrap()
@@ -1792,14 +1589,14 @@ mod tests {
         let removed = db.delete_all_sessions().unwrap();
         assert_eq!(removed, 3);
 
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 3,
             "delete_all must emit one delete event per row that was present");
-        for (_, e) in &events {
+        for e in &events {
             assert_eq!(e.kind, "session_delete");
         }
         let event_uuids: std::collections::HashSet<String> = events.iter()
-            .map(|(_, e)| event_payload(e)["uuid"].as_str().unwrap().to_string())
+            .map(|e| event_payload(e)["uuid"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(row_uuids, event_uuids,
             "every previously-present row must show up in a tombstone event");
@@ -1809,28 +1606,22 @@ mod tests {
     fn delete_all_sessions_on_empty_database_emits_no_events() {
         let db = Database::open_in_memory().unwrap();
         drain_events(&db);
-        let removed = db.delete_all_sessions().unwrap();
-        assert_eq!(removed, 0);
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(db.delete_all_sessions().unwrap(), 0, "nothing to delete is not an error");
+        assert_eq!(unsent(&db), 0);
+        assert_eq!(count_sessions_from_db(&db).unwrap(), 0);
     }
 
     // ── SessionMode serialization ─────────────────────────────────────────────
 
     #[test]
-    fn session_mode_as_db_str_returns_canonical_strings() {
+    fn session_mode_db_strings_are_canonical_and_round_trip() {
         // These are the values that go into the sessions.mode column AND
         // the CSV mode column — pinning them so a refactor that quietly
         // changes one (e.g. 'box_breath' → 'breath') gets caught.
-        assert_eq!(SessionMode::Timer.as_db_str(), "timer");
-        assert_eq!(SessionMode::BoxBreath.as_db_str(), "box_breath");
-        assert_eq!(SessionMode::Guided.as_db_str(), "guided");
-    }
-
-    #[test]
-    fn session_mode_from_db_str_parses_canonical_strings() {
-        assert_eq!(SessionMode::from_db_str("timer"), Some(SessionMode::Timer));
-        assert_eq!(SessionMode::from_db_str("box_breath"), Some(SessionMode::BoxBreath));
-        assert_eq!(SessionMode::from_db_str("guided"), Some(SessionMode::Guided));
+        for (mode, text) in [(SessionMode::Timer, "timer"), (SessionMode::BoxBreath, "box_breath"), (SessionMode::Guided, "guided")] {
+            assert_eq!(mode.as_db_str(), text);
+            assert_eq!(SessionMode::from_db_str(text), Some(mode));
+        }
     }
 
     #[test]
@@ -1847,13 +1638,6 @@ mod tests {
         assert_eq!(SessionMode::from_db_str("box-breath"), None); // dash, not underscore
         assert_eq!(SessionMode::from_db_str("Guided"), None);     // case-sensitive
         assert_eq!(SessionMode::from_db_str("garbage"), None);
-    }
-
-    #[test]
-    fn session_mode_db_str_round_trip() {
-        for &mode in &[SessionMode::Timer, SessionMode::BoxBreath, SessionMode::Guided] {
-            assert_eq!(SessionMode::from_db_str(mode.as_db_str()), Some(mode));
-        }
     }
 
     // ── label_totals_seconds (name, secs, count) ─────────────────────────────
@@ -1876,40 +1660,12 @@ mod tests {
         let _unused = db.insert_label("Unused").unwrap().id;
 
         // Morning: 2 sessions, 900s total.
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T07:00:00".to_string(),
-            duration_secs: 600, label_id: Some(morning), notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-28T07:00:00".to_string(),
-            duration_secs: 300, label_id: Some(morning), notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&Session { label_id: Some(morning), ..timer_session("2026-04-27T07:00:00", 600) }).unwrap();
+        db.insert_session(&Session { label_id: Some(morning), ..timer_session("2026-04-28T07:00:00", 300) }).unwrap();
         // Evening: 1 session, 1200s total — larger total, should sort first.
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T20:00:00".to_string(),
-            duration_secs: 1200, label_id: Some(evening), notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&Session { label_id: Some(evening), ..timer_session("2026-04-27T20:00:00", 1200) }).unwrap();
         // Unlabeled session — must NOT appear.
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T12:00:00".to_string(),
-            duration_secs: 500, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-27T12:00:00", 500)).unwrap();
 
         let got = label_totals_seconds_from_db(&db).unwrap();
         assert_eq!(got.len(), 2,
@@ -1924,22 +1680,8 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let zebra = db.insert_label("Zebra").unwrap().id;
         let alpha = db.insert_label("alpha").unwrap().id;
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T12:00:00".to_string(),
-            duration_secs: 600, label_id: Some(zebra), notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-28T12:00:00".to_string(),
-            duration_secs: 600, label_id: Some(alpha), notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&Session { label_id: Some(zebra), ..timer_session("2026-04-27T12:00:00", 600) }).unwrap();
+        db.insert_session(&Session { label_id: Some(alpha), ..timer_session("2026-04-28T12:00:00", 600) }).unwrap();
         let got = label_totals_seconds_from_db(&db).unwrap();
         // 'alpha' (lowercase) sorts before 'Zebra' under NOCASE collation.
         assert_eq!(got[0].0, "alpha");
@@ -1954,22 +1696,8 @@ mod tests {
         let lid = db.insert_label("Morning").unwrap().id;
         // 90s + 45s = 135s — would round to 2 minutes (=120s) under
         // the minutes-then-converted approach.
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00".to_string(),
-            duration_secs: 90, label_id: Some(lid), notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-28T10:00:00".to_string(),
-            duration_secs: 45, label_id: Some(lid), notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&Session { label_id: Some(lid), ..timer_session("2026-04-27T10:00:00", 90) }).unwrap();
+        db.insert_session(&Session { label_id: Some(lid), ..timer_session("2026-04-28T10:00:00", 45) }).unwrap();
         let got = label_totals_seconds_from_db(&db).unwrap();
         assert_eq!(got[0], ("Morning".to_string(), 135, 2));
     }
@@ -1987,14 +1715,7 @@ mod tests {
         // Boundaries: morning < 12 (00:00–11:59), afternoon 12–17,
         // evening ≥ 18 (18:00–23:59). Pin every boundary explicitly.
         let db = Database::open_in_memory().unwrap();
-        let make = |hh: u32, mm: u32| Session {
-            start_iso: format!("2026-04-27T{hh:02}:{mm:02}:00"),
-            duration_secs: 600, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let make = |hh: u32, mm: u32| timer_session(format!("2026-04-27T{hh:02}:{mm:02}:00"), 600);
         // Morning (5 sessions, hours 0, 6, 11:00, 11:59).
         db.insert_session(&make(0, 0)).unwrap();
         db.insert_session(&make(6, 30)).unwrap();
@@ -2022,14 +1743,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let hours = [3u32, 7, 11, 12, 13, 17, 18, 22];
         for &h in &hours {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-27T{h:02}:00:00"),
-                duration_secs: 600, label_id: None, notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-04-27T{h:02}:00:00"), 600)).unwrap();
         }
         let (m, a, e) = hour_buckets_from_db(&db).unwrap();
         assert_eq!(m + a + e, hours.len() as i64);
@@ -2052,33 +1766,12 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         // Three sessions in 2026-04, two in 2026-03, one in 2025-12.
         for d in 1..=3 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-{d:02}T10:00:00"),
-                duration_secs: 600, label_id: None, notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-04-{d:02}T10:00:00"), 600)).unwrap();
         }
         for d in 5..=6 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-03-{d:02}T10:00:00"),
-                duration_secs: 600, label_id: None, notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-03-{d:02}T10:00:00"), 600)).unwrap();
         }
-        db.insert_session(&Session {
-            start_iso: "2025-12-25T10:00:00".to_string(),
-            duration_secs: 600, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2025-12-25T10:00:00", 600)).unwrap();
 
         let got = active_months_from_db(&db).unwrap();
         // Three distinct months, newest first.
@@ -2089,22 +1782,8 @@ mod tests {
     fn active_months_orders_correctly_across_year_boundary() {
         // 2025-12 must sort BEFORE 2026-01 in newest-first ordering.
         let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-01-15T10:00:00".to_string(),
-            duration_secs: 600, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.insert_session(&Session {
-            start_iso: "2025-12-15T10:00:00".to_string(),
-            duration_secs: 600, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-01-15T10:00:00", 600)).unwrap();
+        db.insert_session(&timer_session("2025-12-15T10:00:00", 600)).unwrap();
         let got = active_months_from_db(&db).unwrap();
         assert_eq!(got, vec![(2026, 1), (2025, 12)]);
     }
@@ -2126,40 +1805,12 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         // Two sessions on day 5, one on day 12, one on day 28.
         for hr in 9..=10 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-05T{hr:02}:00:00"),
-                duration_secs: 600, label_id: None, notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-04-05T{hr:02}:00:00"), 600)).unwrap();
         }
-        db.insert_session(&Session {
-            start_iso: "2026-04-12T10:00:00".to_string(),
-            duration_secs: 600, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-28T10:00:00".to_string(),
-            duration_secs: 600, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-12T10:00:00", 600)).unwrap();
+        db.insert_session(&timer_session("2026-04-28T10:00:00", 600)).unwrap();
         // A session in March — must NOT appear in April's days.
-        db.insert_session(&Session {
-            start_iso: "2026-03-15T10:00:00".to_string(),
-            duration_secs: 600, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-03-15T10:00:00", 600)).unwrap();
 
         let got = active_days_in_month_from_db(&db, 2026, 4).unwrap();
         assert_eq!(got, vec![5u32, 12, 28]);
@@ -2170,23 +1821,9 @@ mod tests {
         // The 'next month' boundary in code must roll to next-year-Jan
         // for December queries.
         let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-12-31T23:00:00".to_string(),
-            duration_secs: 600, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-12-31T23:00:00", 600)).unwrap();
         // Jan 1 next year — must NOT contribute.
-        db.insert_session(&Session {
-            start_iso: "2027-01-01T00:30:00".to_string(),
-            duration_secs: 600, label_id: None, notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2027-01-01T00:30:00", 600)).unwrap();
         let got = active_days_in_month_from_db(&db, 2026, 12).unwrap();
         assert_eq!(got, vec![31u32]);
     }
@@ -2202,16 +1839,7 @@ mod tests {
     #[test]
     fn get_longest_session_returns_only_session_for_single_row_db() {
         let db = Database::open_in_memory().unwrap();
-        let mut session = Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let mut session = timer_session("2026-04-27T10:00:00Z", 600);
         let id = db.insert_session(&session).unwrap();
         let (got_id, got) = get_longest_session_from_db(&db).unwrap().unwrap();
         assert!(looks_like_uuid_v4(got.uuid.as_str()),
@@ -2227,40 +1855,13 @@ mod tests {
         // intact (not just the duration).
         let db = Database::open_in_memory().unwrap();
         for &secs in &[300u32, 600, 900, 1200, 450] {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-2{secs}T10:00:00Z"),
-                duration_secs: secs,
-                label_id: None,
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-04-2{secs}T10:00:00Z"), secs)).unwrap();
         }
-        let mut longest_session = Session {
-            start_iso: "2026-04-30T20:00:00Z".to_string(),
-            duration_secs: 3600,
-            label_id: None,
-            notes: Some("the long one".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let mut longest_session = Session { notes: Some("the long one".to_string()), ..timer_session("2026-04-30T20:00:00Z", 3600) };
         let longest_id = db.insert_session(&longest_session).unwrap();
         // Add one more shorter after — the order of insertion must not
         // affect which row wins.
-        db.insert_session(&Session {
-            start_iso: "2026-05-01T10:00:00Z".to_string(),
-            duration_secs: 700,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-05-01T10:00:00Z", 700)).unwrap();
 
         let (got_id, got) = get_longest_session_from_db(&db).unwrap().unwrap();
         assert!(looks_like_uuid_v4(got.uuid.as_str()));
@@ -2276,16 +1877,7 @@ mod tests {
         // every session, ordered start_iso DESC (newest first), to match
         // the log feed UX.
         let db = Database::open_in_memory().unwrap();
-        let make = |iso: &str| Session {
-            start_iso: iso.to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let make = |iso: &str| timer_session(iso, 600);
         let _id_old = db.insert_session(&make("2026-04-25T10:00:00Z")).unwrap();
         let _id_new = db.insert_session(&make("2026-04-27T10:00:00Z")).unwrap();
         let _id_mid = db.insert_session(&make("2026-04-26T10:00:00Z")).unwrap();
@@ -2313,16 +1905,7 @@ mod tests {
         // so the newest N are returned.
         let db = Database::open_in_memory().unwrap();
         for d in 20..28 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-{d:02}T10:00:00Z"),
-                duration_secs: 600,
-                label_id: None,
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-04-{d:02}T10:00:00Z"), 600)).unwrap();
         }
         let rows = query_sessions_from_db(&db, &SessionFilter {
             limit: Some(3), ..Default::default()
@@ -2342,16 +1925,7 @@ mod tests {
         // is offset = (p-1)*s, limit = s.
         let db = Database::open_in_memory().unwrap();
         for d in 20..28 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-{d:02}T10:00:00Z"),
-                duration_secs: 600,
-                label_id: None,
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-04-{d:02}T10:00:00Z"), 600)).unwrap();
         }
         // Page 2 of size 3: skip 3, take 3.
         let rows = query_sessions_from_db(&db, &SessionFilter {
@@ -2371,16 +1945,7 @@ mod tests {
     fn query_sessions_offset_past_total_returns_empty() {
         // Asking for a page past the end is not an error.
         let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-27T10:00:00Z", 600)).unwrap();
         let rows = query_sessions_from_db(&db, &SessionFilter {
             offset: Some(100),
             ..Default::default()
@@ -2395,38 +1960,10 @@ mod tests {
         let morning = db.insert_label("Morning").unwrap().id;
         let evening = db.insert_label("Evening").unwrap().id;
         // 2 Morning, 1 Evening, 1 unlabeled.
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600, label_id: Some(morning),
-            notes: None, mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T11:00:00Z".to_string(),
-            duration_secs: 600, label_id: Some(morning),
-            notes: None, mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T19:00:00Z".to_string(),
-            duration_secs: 600, label_id: Some(evening),
-            notes: None, mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T20:00:00Z".to_string(),
-            duration_secs: 600, label_id: None,
-            notes: None, mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&Session { label_id: Some(morning), ..timer_session("2026-04-27T10:00:00Z", 600) }).unwrap();
+        db.insert_session(&Session { label_id: Some(morning), ..timer_session("2026-04-27T11:00:00Z", 600) }).unwrap();
+        db.insert_session(&Session { label_id: Some(evening), ..timer_session("2026-04-27T19:00:00Z", 600) }).unwrap();
+        db.insert_session(&timer_session("2026-04-27T20:00:00Z", 600)).unwrap();
 
         let rows = query_sessions_from_db(&db, &SessionFilter {
             label_id: Some(morning), ..Default::default()
@@ -2443,34 +1980,11 @@ mod tests {
         // Both None (NULL in DB) and Some("") must be excluded.
         let db = Database::open_in_memory().unwrap();
         // With note.
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600, label_id: None,
-            notes: Some("kept focus".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&Session { notes: Some("kept focus".to_string()), ..timer_session("2026-04-27T10:00:00Z", 600) }).unwrap();
         // Without note (None).
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T11:00:00Z".to_string(),
-            duration_secs: 600, label_id: None,
-            notes: None, mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-27T11:00:00Z", 600)).unwrap();
         // Empty-string note — also excluded.
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T12:00:00Z".to_string(),
-            duration_secs: 600, label_id: None,
-            notes: Some("".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&Session { notes: Some("".to_string()), ..timer_session("2026-04-27T12:00:00Z", 600) }).unwrap();
 
         let rows = query_sessions_from_db(&db, &SessionFilter {
             only_with_notes: true, ..Default::default()
@@ -2486,33 +2000,14 @@ mod tests {
         let morning = db.insert_label("Morning").unwrap().id;
         // Morning + note → kept.
         db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600, label_id: Some(morning),
+            label_id: Some(morning),
             notes: Some("yes".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
+            ..timer_session("2026-04-27T10:00:00Z", 600)
         }).unwrap();
         // Morning, no note → dropped (notes filter).
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T11:00:00Z".to_string(),
-            duration_secs: 600, label_id: Some(morning),
-            notes: None, mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&Session { label_id: Some(morning), ..timer_session("2026-04-27T11:00:00Z", 600) }).unwrap();
         // No label, with note → dropped (label filter).
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T12:00:00Z".to_string(),
-            duration_secs: 600, label_id: None,
-            notes: Some("orphan".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&Session { notes: Some("orphan".to_string()), ..timer_session("2026-04-27T12:00:00Z", 600) }).unwrap();
 
         let rows = query_sessions_from_db(&db, &SessionFilter {
             label_id: Some(morning),
@@ -2528,14 +2023,7 @@ mod tests {
         // Walking pages of size N covers every row exactly once.
         let db = Database::open_in_memory().unwrap();
         for d in 1..=10 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-{d:02}T10:00:00Z"),
-                duration_secs: 600, label_id: None,
-                notes: None, mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-04-{d:02}T10:00:00Z"), 600)).unwrap();
         }
         let mut seen: Vec<i64> = Vec::new();
         let mut offset = 0u32;
@@ -2566,16 +2054,7 @@ mod tests {
     #[test]
     fn insert_session_increases_count() {
         let db = Database::open_in_memory().unwrap();
-        let session = Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let session = timer_session("2026-04-27T10:00:00Z", 600);
         db.insert_session(&session).unwrap();
         assert_eq!(count_sessions_from_db(&db).unwrap(), 1);
     }
@@ -2586,16 +2065,7 @@ mod tests {
         // mode='guided'. The schema's CHECK clause must accept it
         // alongside 'timer' and 'box_breath' or insert fails.
         let db = Database::open_in_memory().unwrap();
-        let session = Session {
-            start_iso: "2026-05-05T20:30:00Z".to_string(),
-            duration_secs: 1200,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Guided,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let session = Session { mode: SessionMode::Guided, ..timer_session("2026-05-05T20:30:00Z", 1200) };
         db.insert_session(&session).unwrap();
         assert_eq!(count_sessions_from_db(&db).unwrap(), 1);
     }
@@ -2608,14 +2078,9 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let file_uuid = "deadbeef-1234-5678-9abc-def012345678";
         let session = Session {
-            start_iso: "2026-05-05T20:30:00Z".to_string(),
-            duration_secs: 1200,
-            label_id: None,
-            notes: None,
             mode: SessionMode::Guided,
-            uuid: crate::db::SessionUuid::new(""),
             guided_file_uuid: Some(file_uuid.into()),
-            guided_file_name: None,
+            ..timer_session("2026-05-05T20:30:00Z", 1200)
         };
         db.insert_session(&session).unwrap();
         let rows = query_sessions_from_db(&db, &SessionFilter::default()).unwrap();
@@ -2628,16 +2093,7 @@ mod tests {
         // Transient one-off guided sessions don't reference a
         // library-stored file; the column must accept NULL.
         let db = Database::open_in_memory().unwrap();
-        let session = Session {
-            start_iso: "2026-05-05T21:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Guided,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let session = Session { mode: SessionMode::Guided, ..timer_session("2026-05-05T21:00:00Z", 600) };
         db.insert_session(&session).unwrap();
         let rows = query_sessions_from_db(&db, &SessionFilter::default()).unwrap();
         assert_eq!(rows.len(), 1);
@@ -2649,26 +2105,8 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.insert_label("Morning").unwrap();
         let morning = crate::db::find_label_by_name_from_db(&db, "Morning").unwrap().unwrap();
-        let mut labeled = Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: Some(morning),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
-        let unlabeled = Session {
-            start_iso: "2026-04-27T19:00:00Z".to_string(),
-            duration_secs: 300,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::BoxBreath,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let mut labeled = Session { label_id: Some(morning), ..timer_session("2026-04-27T10:00:00Z", 600) };
+        let unlabeled = Session { mode: SessionMode::BoxBreath, ..timer_session("2026-04-27T19:00:00Z", 300) };
         let labeled_id = db.insert_session(&labeled).unwrap();
         db.insert_session(&unlabeled).unwrap();
         let rows = list_sessions_for_label_from_db(&db, morning).unwrap();
@@ -2682,14 +2120,9 @@ mod tests {
     fn list_sessions_round_trips_inserted_session() {
         let db = Database::open_in_memory().unwrap();
         let mut session = Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: None,
             notes: Some("felt clear today".to_string()),
             mode: SessionMode::BoxBreath,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
+            ..timer_session("2026-04-27T10:00:00Z", 600)
         };
         let id = db.insert_session(&session).unwrap();
         let rows = list_sessions_from_db(&db).unwrap();
@@ -2708,16 +2141,7 @@ mod tests {
         // for update / delete. Ids are SQLite AUTOINCREMENT, so they
         // increase strictly and start at 1 on a fresh DB.
         let db = Database::open_in_memory().unwrap();
-        let make = |start: &str| Session {
-            start_iso: start.to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let make = |start: &str| timer_session(start, 600);
         let id1 = db.insert_session(&make("2026-04-27T10:00:00Z")).unwrap();
         let id2 = db.insert_session(&make("2026-04-27T11:00:00Z")).unwrap();
         let id3 = db.insert_session(&make("2026-04-27T12:00:00Z")).unwrap();
@@ -2735,41 +2159,19 @@ mod tests {
         // overwrites the row, identified by id. The other rows stay
         // untouched.
         let db = Database::open_in_memory().unwrap();
-        let original = Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: Some("first take".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let original = Session { notes: Some("first take".to_string()), ..timer_session("2026-04-27T10:00:00Z", 600) };
         let id = db.insert_session(&original).unwrap();
 
         // Insert a sibling that must remain untouched.
-        let other_id = db.insert_session(&Session {
-            start_iso: "2026-04-27T11:00:00Z".to_string(),
-            duration_secs: 300,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let other_id = db.insert_session(&timer_session("2026-04-27T11:00:00Z", 300)).unwrap();
 
         db.insert_label("Evening").unwrap();
         let evening = crate::db::find_label_by_name_from_db(&db, "Evening").unwrap().unwrap();
         let mut updated = Session {
-            start_iso: "2026-04-28T19:00:00Z".to_string(),
-            duration_secs: 1500,
             label_id: Some(evening),
             notes: Some("after dinner".to_string()),
             mode: SessionMode::BoxBreath,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
+            ..timer_session("2026-04-28T19:00:00Z", 1500)
         };
         db.update_session(id, &updated).unwrap();
 
@@ -2800,76 +2202,21 @@ mod tests {
         db.insert_label("Morning").unwrap();
         let morning = crate::db::find_label_by_name_from_db(&db, "Morning").unwrap().unwrap();
         let id = db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
             label_id: Some(morning),
             notes: Some("had a label".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
+            ..timer_session("2026-04-27T10:00:00Z", 600)
         }).unwrap();
-        db.update_session(id, &Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.update_session(id, &timer_session("2026-04-27T10:00:00Z", 600)).unwrap();
         let row = &list_sessions_from_db(&db).unwrap()[0].1;
         assert_eq!(row.label_id, None);
         assert_eq!(row.notes, None);
     }
 
     #[test]
-    fn update_session_unknown_id_is_noop() {
-        // Updating a non-existent row is silent — matches SQLite's
-        // UPDATE-by-id behaviour. The DB stays unchanged.
-        let db = Database::open_in_memory().unwrap();
-        let id = db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.update_session(id + 999, &Session {
-            start_iso: "2099-01-01T00:00:00Z".to_string(),
-            duration_secs: 9999,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        // Original row is intact.
-        let rows = list_sessions_from_db(&db).unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].1.duration_secs, 600);
-        assert_eq!(rows[0].1.start_iso, "2026-04-27T10:00:00Z");
-    }
-
-    #[test]
     fn delete_session_removes_only_the_addressed_row() {
         // Delete addresses one row by id; siblings are untouched.
         let db = Database::open_in_memory().unwrap();
-        let make = |start: &str| Session {
-            start_iso: start.to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let make = |start: &str| timer_session(start, 600);
         let id1 = db.insert_session(&make("2026-04-27T10:00:00Z")).unwrap();
         let id2 = db.insert_session(&make("2026-04-27T11:00:00Z")).unwrap();
         let id3 = db.insert_session(&make("2026-04-27T12:00:00Z")).unwrap();
@@ -2883,41 +2230,13 @@ mod tests {
     }
 
     #[test]
-    fn delete_session_unknown_id_is_noop() {
-        // Matches SQLite DELETE semantics: missing id is silent.
-        let db = Database::open_in_memory().unwrap();
-        let id = db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        db.delete_sessions(&[id + 999]).unwrap();
-        // Original row still there.
-        assert_eq!(count_sessions_from_db(&db).unwrap(), 1);
-    }
-
-    #[test]
     fn delete_session_does_not_remove_referenced_label() {
         // Labels survive their sessions — the FK is set-null on the
         // sessions side, not cascade-delete on the labels side.
         let db = Database::open_in_memory().unwrap();
         db.insert_label("Morning").unwrap();
         let morning = crate::db::find_label_by_name_from_db(&db, "Morning").unwrap().unwrap();
-        let id = db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: Some(morning),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let id = db.insert_session(&Session { label_id: Some(morning), ..timer_session("2026-04-27T10:00:00Z", 600) }).unwrap();
 
         db.delete_sessions(&[id]).unwrap();
 
@@ -2956,34 +2275,15 @@ mod tests {
 
         let to_insert = vec![
             Session {
-                start_iso: "2026-04-27T10:00:00Z".to_string(),
-                duration_secs: 600,
                 label_id: Some(morning),
                 notes: Some("first".to_string()),
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
+                ..timer_session("2026-04-27T10:00:00Z", 600)
             },
+            timer_session("2026-04-27T11:00:00Z", 1200),
             Session {
-                start_iso: "2026-04-27T11:00:00Z".to_string(),
-                duration_secs: 1200,
-                label_id: None,
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            },
-            Session {
-                start_iso: "2026-04-27T12:00:00Z".to_string(),
-                duration_secs: 300,
                 label_id: Some(morning),
-                notes: None,
                 mode: SessionMode::BoxBreath,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
+                ..timer_session("2026-04-27T12:00:00Z", 300)
             },
         ];
 
@@ -3026,7 +2326,7 @@ mod tests {
         let n = import(&db, &[]).unwrap();
         assert_eq!(n, 0);
         assert_eq!(count_sessions_from_db(&db).unwrap(), 0);
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     #[test]
@@ -3037,16 +2337,7 @@ mod tests {
         db.insert_label("Morning").unwrap();
         let morning = crate::db::find_label_by_name_from_db(&db, "Morning").unwrap().unwrap();
         for i in 0..3 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-2{i}T10:00:00Z"),
-                duration_secs: 600,
-                label_id: Some(morning),
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&Session { label_id: Some(morning), ..timer_session(format!("2026-04-2{i}T10:00:00Z"), 600) }).unwrap();
         }
         assert_eq!(count_sessions_from_db(&db).unwrap(), 3);
 
@@ -3062,41 +2353,15 @@ mod tests {
     }
 
     #[test]
-    fn delete_all_sessions_on_empty_db_returns_zero() {
-        // Idempotent: nothing to delete is not an error.
-        let db = Database::open_in_memory().unwrap();
-        assert_eq!(db.delete_all_sessions().unwrap(), 0);
-        assert_eq!(count_sessions_from_db(&db).unwrap(), 0);
-    }
-
-    #[test]
     fn list_sessions_for_label_returns_id_per_row() {
         // Filtered list must also carry ids — same contract.
         let db = Database::open_in_memory().unwrap();
         db.insert_label("Morning").unwrap();
         let morning = crate::db::find_label_by_name_from_db(&db, "Morning").unwrap().unwrap();
-        let mut labeled = Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: Some(morning),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let mut labeled = Session { label_id: Some(morning), ..timer_session("2026-04-27T10:00:00Z", 600) };
         let id = db.insert_session(&labeled).unwrap();
         // Insert a second, unlabeled session — must not appear.
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T11:00:00Z".to_string(),
-            duration_secs: 300,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-27T11:00:00Z", 300)).unwrap();
         let rows = list_sessions_for_label_from_db(&db, morning).unwrap();
         assert_eq!(rows.len(), 1, "only the labeled session must be returned");
         assert!(looks_like_uuid_v4(rows[0].1.uuid.as_str()));
@@ -3115,16 +2380,7 @@ mod tests {
     }
 
     fn session_on(day: &str) -> Session {
-        Session {
-            start_iso: format!("{day}T10:00:00Z"),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }
+        timer_session(format!("{day}T10:00:00Z"), 600)
     }
 
     #[test]
@@ -3410,16 +2666,7 @@ mod tests {
     #[test]
     fn inserted_session_has_a_uuid_in_query_results() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-                        uuid: crate::db::SessionUuid::new(""),  // ignored — DB assigns
-                        guided_file_uuid: None,
-                        guided_file_name: None,
-        })
+        db.insert_session(&timer_session("2026-04-27T10:00:00", 600))
         .unwrap();
         let rows = list_sessions_from_db(&db).unwrap();
         assert_eq!(rows.len(), 1);
@@ -3430,16 +2677,7 @@ mod tests {
     fn two_inserted_sessions_get_distinct_uuids() {
         let db = Database::open_in_memory().unwrap();
         for i in 0..2 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-2{}T10:00:00", 7 + i),
-                duration_secs: 600,
-                label_id: None,
-                notes: None,
-                mode: SessionMode::Timer,
-                                uuid: crate::db::SessionUuid::new(""),
-                                guided_file_uuid: None,
-                                guided_file_name: None,
-            })
+            db.insert_session(&timer_session(format!("2026-04-2{}T10:00:00", 7 + i), 600))
             .unwrap();
         }
         let rows = list_sessions_from_db(&db).unwrap();
@@ -3451,16 +2689,7 @@ mod tests {
     #[test]
     fn inserted_session_uuid_is_v4_shaped() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-                        uuid: crate::db::SessionUuid::new(""),
-                        guided_file_uuid: None,
-                        guided_file_name: None,
-        })
+        db.insert_session(&timer_session("2026-04-27T10:00:00", 600))
         .unwrap();
         let uuid = &list_sessions_from_db(&db).unwrap()[0].1.uuid;
         assert!(looks_like_uuid_v4(uuid.as_str()),
@@ -3475,16 +2704,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let bogus: crate::db::SessionUuid = "00000000-0000-4000-8000-000000000000".into();
         for i in 0..2 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-2{}T10:00:00", 7 + i),
-                duration_secs: 600,
-                label_id: None,
-                notes: None,
-                mode: SessionMode::Timer,
-                                uuid: bogus.clone(),
-                                guided_file_uuid: None,
-                                guided_file_name: None,
-            })
+            db.insert_session(&Session { uuid: bogus.clone(), ..timer_session(format!("2026-04-2{}T10:00:00", 7 + i), 600) })
             .unwrap();
         }
         let rows = list_sessions_from_db(&db).unwrap();
@@ -3497,16 +2717,7 @@ mod tests {
     #[test]
     fn a_whitespace_only_note_is_stored_as_no_note_on_every_write() {
         let db = Database::open_in_memory().unwrap();
-        let with_note = |start: &str, note: &str| Session {
-            start_iso: start.into(),
-            duration_secs: 60,
-            label_id: None,
-            notes: Some(note.into()),
-            mode: SessionMode::Timer,
-            uuid: super::super::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let with_note = |start: &str, note: &str| Session { notes: Some(note.into()), ..timer_session(start, 60) };
         db.insert_session(&with_note("2026-10-01T08:00:00", "  ")).unwrap();
         import(&db, &[with_note("2026-10-02T08:00:00", "\t\n")]).unwrap();
         let kept = db.insert_session(&with_note("2026-10-03T08:00:00", " typed ")).unwrap();
@@ -3532,23 +2743,14 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let label = db.insert_label("Yoga").unwrap().id;
         db.delete_label(label).unwrap();
-        let mut session = crate::db::Session {
-            start_iso: "2026-10-10T08:00:00".into(),
-            duration_secs: 600,
-            label_id: Some(label),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        };
+        let mut session = crate::db::Session { label_id: Some(label), ..timer_session("2026-10-10T08:00:00", 600) };
         let id = db.insert_session(&session).unwrap();
         session.notes = Some("calm".into());
         db.update_session(id, &session).unwrap();
         let (_, saved) = &list_sessions_from_db(&db).unwrap()[0];
         assert_eq!((saved.label_id, saved.notes.as_deref()), (None, Some("calm")));
-        assert!(db.pending_events().unwrap().iter()
-            .filter(|(_, e)| e.kind.starts_with("session_"))
-            .all(|(_, e)| e.payload.contains(r#""label_uuid":null"#)));
+        assert!(events_of(&db).iter()
+            .filter(|e| e.kind.starts_with("session_"))
+            .all(|e| e.payload.contains(r#""label_uuid":null"#)));
     }
 }

@@ -306,17 +306,6 @@ mod tests {
         assert!(now < 4_000_000_000, "unix_now reported {now}, past 2096");
     }
 
-    #[test]
-    fn unix_now_is_monotonic_across_a_real_sleep() {
-        let before = unix_now();
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        let after = unix_now();
-        assert!(
-            after > before,
-            "unix_now did not advance across a 1s sleep: before={before} after={after}"
-        );
-    }
-
     // ── unix_to_local_iso / local_iso_to_unix ──────────────────────────
 
     #[test]

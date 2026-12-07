@@ -52,10 +52,11 @@ impl LocalChangeWatch {
 
 #[cfg(test)]
 mod tests {
+    use crate::db::test_helpers::events_of;
     use super::*;
     use crate::db::{
         BellSoundCategory, Phase, ChartKind, Database, IntervalBellKind, Session,
-        SessionInProgress, SessionMode, SessionUuid, SignalMode, StarredState,
+        SessionInProgress, SessionMode, SignalMode, StarredState,
     };
     use crate::seeds::{BUNDLED_BELL_UUID, BUNDLED_PATTERN_PULSE_UUID};
 
@@ -77,16 +78,7 @@ mod tests {
     }
 
     fn session(start_iso: &str) -> Session {
-        Session {
-            start_iso: start_iso.into(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }
+        crate::db::test_helpers::timer_session(start_iso, 600)
     }
 
     #[test]
@@ -144,9 +136,9 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let mut watch = LocalChangeWatch::new(db.local_changes());
         let mut check = |what: &str, op: &dyn Fn(&Database)| {
-            let before = crate::db::test_helpers::sent(&db);
+            let before = crate::db::test_helpers::unsent(&db);
             op(&db);
-            let grew = crate::db::test_helpers::sent(&db) > before;
+            let grew = crate::db::test_helpers::unsent(&db) > before;
             assert!(grew, "{what} should record a sync event");
             assert!(watch.take_new(), "{what} was not seen as a local change");
         };
@@ -228,7 +220,7 @@ mod tests {
         crate::db::list_labels_from_db(&db).unwrap();
         db.get_setting("daily_goal", "20").unwrap();
         db.list_interval_bells().unwrap();
-        db.pending_events().unwrap();
+        events_of(&db);
         assert!(!watch.take_new());
     }
 

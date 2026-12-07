@@ -163,6 +163,7 @@ pub(crate) const NON_AUDIO_SEEDS: [(&str, SeedStep); 4] = [
 
 #[cfg(test)]
 mod tests {
+    use crate::db::test_helpers::{events_of, unsent};
     use crate::db::{ChartKind, Database, SessionMode};
     use crate::preset_config::{PresetConfig, PresetTiming};
     use crate::seeds::{
@@ -211,7 +212,7 @@ mod tests {
         assert!(db.seed_bell_sounds_with_paths(TEST_BELL_SOUNDS).is_err());
         assert!(db.list_bell_sounds().unwrap().is_empty());
         assert_eq!(db.get_setting(crate::seeds::BELLS_SEEDED_KEY, "0").unwrap(), "0");
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     // ── Default labels ─────────────────────────────────────────────────
@@ -225,12 +226,12 @@ mod tests {
         db.seed_bell_sounds_with_paths(&[(KANSHO, "Kanshō", "kansho.ogg", "audio/ogg")]).unwrap();
         db.conn.execute("UPDATE bell_sounds SET name = 'Kanshō'", []).unwrap();
         db.set_sync_state(crate::db::events::LAST_APPLIED_EVENT_ID_KEY, "0").unwrap();
-        let before = crate::db::test_helpers::sent(&db);
+        let before = crate::db::test_helpers::unsent(&db);
         let crate::db::Database { conn, .. } = db;
         let db = Database::init(conn).unwrap();
         let name = |db: &Database| db.list_bell_sounds().unwrap()[0].name.clone();
         assert_eq!(name(&db), "Kansho");
-        assert_eq!(crate::db::test_helpers::sent(&db), before, "nothing is sent");
+        assert_eq!(crate::db::test_helpers::unsent(&db), before, "nothing is sent");
         let phone = Database::open_in_memory().unwrap();
         crate::db::test_helpers::exchange(&db, &phone);
         assert_eq!(name(&phone), "Kansho");
@@ -245,16 +246,16 @@ mod tests {
         let crate::db::Database { conn, .. } = db;
         let db = Database::init(conn).unwrap();
         assert_eq!(db.list_bell_sounds().unwrap()[0].name, "Kansho");
-        assert_eq!(crate::db::test_helpers::sent(&db), 0);
+        assert_eq!(crate::db::test_helpers::unsent(&db), 0);
     }
 
     #[test]
     fn typing_kansho_with_its_macron_sends_nothing() {
         let db = Database::open_in_memory().unwrap();
         db.seed_bell_sounds_with_paths(&[(KANSHO, "Kansho", "kansho.ogg", "audio/ogg")]).unwrap();
-        let before = crate::db::test_helpers::sent(&db);
+        let before = crate::db::test_helpers::unsent(&db);
         db.rename_bell_sound(KANSHO, "Kanshō").unwrap();
-        assert_eq!(crate::db::test_helpers::sent(&db), before);
+        assert_eq!(crate::db::test_helpers::unsent(&db), before);
         assert_eq!(db.list_bell_sounds().unwrap()[0].name, "Kansho");
     }
 
@@ -511,20 +512,16 @@ mod tests {
         // don't need a redundant insert.
         let db = Database::open_in_memory().unwrap();
         db.seed_bell_sounds_with_paths(TEST_BELL_SOUNDS).unwrap();
-        let after_first: Vec<_> = db
-            .pending_events()
-            .unwrap()
+        let after_first: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "bell_sound_insert")
+            .filter(|e| e.kind == "bell_sound_insert")
             .collect();
         assert_eq!(after_first.len(), TEST_BELL_SOUNDS.len());
 
         db.seed_bell_sounds_with_paths(TEST_BELL_SOUNDS).unwrap();
-        let after_second: Vec<_> = db
-            .pending_events()
-            .unwrap()
+        let after_second: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "bell_sound_insert")
+            .filter(|e| e.kind == "bell_sound_insert")
             .collect();
         assert_eq!(
             after_second.len(),
@@ -551,13 +548,13 @@ mod tests {
         let db2 = Database::open(&path).unwrap();
         db2.seed_bell_sounds_with_paths(TEST_BELL_SOUNDS).unwrap();
         db2.seed_all_non_audio().unwrap();
-        let pending = db2.pending_events().unwrap();
+        let pending = events_of(&db2);
         let bell_count = pending.iter()
-            .filter(|(_, e)| e.kind == "bell_sound_insert").count();
+            .filter(|e| e.kind == "bell_sound_insert").count();
         let label_count = pending.iter()
-            .filter(|(_, e)| e.kind == "label_insert").count();
+            .filter(|e| e.kind == "label_insert").count();
         let preset_count = pending.iter()
-            .filter(|(_, e)| e.kind == "preset_insert").count();
+            .filter(|e| e.kind == "preset_insert").count();
         assert_eq!(bell_count, TEST_BELL_SOUNDS.len(),
             "no extra bell_sound_insert events on reopen");
         assert_eq!(label_count, DEFAULT_LABELS.len(),

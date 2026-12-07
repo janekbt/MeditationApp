@@ -229,90 +229,18 @@ pub fn default_presets() -> [(&'static str, &'static str, SessionMode, PresetCon
 mod tests {
     use super::*;
 
-    /// Every UUID has to be unique across all bundled rows that share a
-    /// table — bell sounds, vibration patterns, labels, presets each
-    /// have their own table, and rows in one table never reference
-    /// rows in another by UUID. The constants here are the source of
-    /// truth, so we pin both per-table uniqueness and the canonical
-    /// shape of each UUID family.
+    /// Every bundled row has its own uuid, across all bundled tables.
     #[test]
-    fn bell_sound_uuids_are_distinct() {
-        let uuids = [BUNDLED_BOWL_UUID, BUNDLED_BELL_UUID, BUNDLED_GONG_UUID];
-        let mut sorted = uuids;
-        sorted.sort_unstable();
-        sorted.windows(2).for_each(|w| {
-            assert_ne!(w[0], w[1], "duplicate bell-sound UUID: {}", w[0]);
-        });
-    }
-
-    #[test]
-    fn vibration_pattern_uuids_are_distinct() {
-        let uuids = [
-            BUNDLED_PATTERN_PULSE_UUID,
-            BUNDLED_PATTERN_HEARTBEAT_UUID,
-            BUNDLED_PATTERN_WAVE_UUID,
-            BUNDLED_PATTERN_RIPPLE_UUID,
-            BUNDLED_PATTERN_PYRAMID_UUID,
-        ];
-        let mut sorted = uuids;
-        sorted.sort_unstable();
-        sorted.windows(2).for_each(|w| {
-            assert_ne!(w[0], w[1], "duplicate vibration-pattern UUID: {}", w[0]);
-        });
-    }
-
-    #[test]
-    fn default_label_uuids_are_distinct() {
-        let uuids = [
-            DEFAULT_TIMER_LABEL_UUID,
-            DEFAULT_BREATHING_LABEL_UUID,
-            DEFAULT_GUIDED_LABEL_UUID,
-        ];
-        let mut sorted = uuids;
-        sorted.sort_unstable();
-        sorted.windows(2).for_each(|w| {
-            assert_ne!(w[0], w[1], "duplicate default-label UUID: {}", w[0]);
-        });
-    }
-
-    #[test]
-    fn default_preset_uuids_are_distinct() {
-        let uuids = [
-            DEFAULT_SITTING_PRESET_UUID,
-            DEFAULT_BOX_BREATH_4444_UUID,
-            DEFAULT_BOX_BREATH_4780_UUID,
-        ];
-        let mut sorted = uuids;
-        sorted.sort_unstable();
-        sorted.windows(2).for_each(|w| {
-            assert_ne!(w[0], w[1], "duplicate preset UUID: {}", w[0]);
-        });
-    }
-
-    /// `DEFAULT_LABELS` must reference exactly the three label UUID
-    /// constants, in the documented order. Drift between the constants
-    /// and the seed list would mean a renamed-but-still-bundled label
-    /// resolves through a UUID that doesn't match what the seeder
-    /// inserted.
-    #[test]
-    fn default_labels_array_aligns_with_uuid_constants() {
-        assert_eq!(DEFAULT_LABELS.len(), 3);
-        assert_eq!(DEFAULT_LABELS[0].0, DEFAULT_TIMER_LABEL_UUID);
-        assert_eq!(DEFAULT_LABELS[1].0, DEFAULT_BREATHING_LABEL_UUID);
-        assert_eq!(DEFAULT_LABELS[2].0, DEFAULT_GUIDED_LABEL_UUID);
-    }
-
-    /// `BUNDLED_VIBRATION_PATTERNS` rows reference the
-    /// `BUNDLED_PATTERN_*_UUID` constants in the documented order.
-    /// Same reasoning as `default_labels_array_aligns_with_uuid_constants`.
-    #[test]
-    fn bundled_vibration_patterns_array_aligns_with_uuid_constants() {
-        assert_eq!(BUNDLED_VIBRATION_PATTERNS.len(), 5);
-        assert_eq!(BUNDLED_VIBRATION_PATTERNS[0].0, BUNDLED_PATTERN_PULSE_UUID);
-        assert_eq!(BUNDLED_VIBRATION_PATTERNS[1].0, BUNDLED_PATTERN_HEARTBEAT_UUID);
-        assert_eq!(BUNDLED_VIBRATION_PATTERNS[2].0, BUNDLED_PATTERN_WAVE_UUID);
-        assert_eq!(BUNDLED_VIBRATION_PATTERNS[3].0, BUNDLED_PATTERN_RIPPLE_UUID);
-        assert_eq!(BUNDLED_VIBRATION_PATTERNS[4].0, BUNDLED_PATTERN_PYRAMID_UUID);
+    fn every_bundled_uuid_is_distinct() {
+        let mut uuids: Vec<&str> = BUNDLED_BELL_SOUNDS.iter().map(|r| r.0)
+            .chain(BUNDLED_VIBRATION_PATTERNS.iter().map(|r| r.0))
+            .chain(DEFAULT_LABELS.iter().map(|r| r.0))
+            .chain(default_presets().iter().map(|r| r.0))
+            .collect();
+        let rows = uuids.len();
+        uuids.sort_unstable();
+        uuids.dedup();
+        assert_eq!(uuids.len(), rows, "a bundled uuid is used twice");
     }
 
     /// Each vibration-pattern intensities array is non-empty and

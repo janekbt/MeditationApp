@@ -240,10 +240,6 @@ mod tests {
         curve.db[(step - curve.first) as usize] - curve.db.last().unwrap()
     }
 
-    fn pct(p: f64) -> BellVolume {
-        BellVolume::from_percent(p)
-    }
-
     fn gain_db(level: &AlarmLevel, step: usize) -> f64 {
         db(f64::from(level.gains[step]))
     }
@@ -254,14 +250,14 @@ mod tests {
         // almost all of it below step 2: by the curve alone 50 % would be
         // step 2.
         let flat = AlarmCurve::from_report(1, 7, &[-1.2, -0.1, -0.08, -0.06, -0.04, -0.02, 0.0]);
-        let steps: Vec<i32> = [0.0, 50.0, 100.0].map(|p| pct(p).alarm_level(&flat).step).to_vec();
+        let steps: Vec<i32> = [0.0, 50.0, 100.0].map(|p| BellVolume::from_percent(p).alarm_level(&flat).step).to_vec();
         assert_eq!(steps, [1, 4, 7]);
     }
 
     #[test]
     fn a_volume_between_two_steps_is_trimmed_by_the_gain() {
         let curve = AlarmCurve::from_report(1, 5, &[-40.0, -30.0, -20.0, -10.0, 0.0]);
-        let level = pct(40.0).alarm_level(&curve);
+        let level = BellVolume::from_percent(40.0).alarm_level(&curve);
         assert_eq!(level.step, 3);
         assert!((gain_db(&level, 3) - -4.0).abs() < 1e-4, "{level:?}");
         assert_eq!(level.gains.len(), 6, "one gain per stream step 0..=5");
@@ -270,7 +266,7 @@ mod tests {
     #[test]
     fn the_curve_can_only_raise_the_step() {
         let steep = AlarmCurve::from_report(1, 5, &[-60.0, -55.0, -50.0, -20.0, 0.0]);
-        let level = pct(25.0).alarm_level(&steep);
+        let level = BellVolume::from_percent(25.0).alarm_level(&steep);
         assert_eq!(level.step, 4);
         assert!((gain_db(&level, 4) - -25.0).abs() < 1e-4, "{level:?}");
     }
@@ -278,8 +274,8 @@ mod tests {
     #[test]
     fn a_quieter_bell_keeps_its_level_under_a_louder_one() {
         let curve = AlarmCurve::from_report(1, 5, &[-40.0, -30.0, -20.0, -10.0, 0.0]);
-        let quiet = pct(40.0).alarm_level(&curve);
-        let loud = pct(100.0).alarm_level(&curve);
+        let quiet = BellVolume::from_percent(40.0).alarm_level(&curve);
+        let loud = BellVolume::from_percent(100.0).alarm_level(&curve);
         assert_eq!(loud.step, 5);
         assert!((gain_db(&quiet, 5) - -24.0).abs() < 1e-4, "{quiet:?}");
         // Below its own step the gain can't make up the difference.
@@ -301,7 +297,7 @@ mod tests {
         // Step 0 mutes: a curve reported from 0 starts at step 1.
         let from_zero = AlarmCurve::from_report(0, 5, &[f32::NEG_INFINITY, -40.0, -30.0, -20.0, -10.0, 0.0]);
         assert_eq!(from_zero, even);
-        assert_eq!(pct(0.0).alarm_level(&from_zero).step, 1);
+        assert_eq!(BellVolume::from_percent(0.0).alarm_level(&from_zero).step, 1);
     }
 
     #[test]
@@ -309,14 +305,14 @@ mod tests {
         // Media steps 0..=15, -60 dB to 0 dB evenly.
         let report: Vec<f32> = (0..=15).map(|s| -60.0 + 4.0 * s as f32).collect();
         let curve = AlarmCurve::headphones(0, 15, &report);
-        assert_eq!(pct(0.0).alarm_level(&curve).step, 1);
-        assert_eq!(pct(50.0).alarm_level(&curve).step, 6);
-        assert_eq!(pct(100.0).alarm_level(&curve).step, 10);
+        assert_eq!(BellVolume::from_percent(0.0).alarm_level(&curve).step, 1);
+        assert_eq!(BellVolume::from_percent(50.0).alarm_level(&curve).step, 6);
+        assert_eq!(BellVolume::from_percent(100.0).alarm_level(&curve).step, 10);
         assert!(all_steps().all(|v| v.alarm_level(&curve).step <= 10));
         // Android's limit is index 10 whatever the step count: a device
         // with 30 media steps still warns above 10.
         let fine = AlarmCurve::headphones(0, 30, &[]);
-        assert_eq!(pct(100.0).alarm_level(&fine).step, 10);
+        assert_eq!(BellVolume::from_percent(100.0).alarm_level(&fine).step, 10);
     }
 
     #[test]

@@ -325,6 +325,8 @@ pub fn set_last_mode(db: &Database, mode: SessionMode) -> crate::db::Result<()> 
 
 #[cfg(test)]
 mod tests {
+    use crate::db::test_helpers::events_of;
+
     #[test]
     fn each_mode_counts_down_its_own_stored_length() {
         let db = Database::open_in_memory().unwrap();
@@ -337,7 +339,7 @@ mod tests {
     use super::*;
 
     fn setting_events(db: &Database) -> usize {
-        db.pending_events().unwrap().into_iter().filter(|(_, e)| e.kind == "setting_changed").count()
+        events_of(db).into_iter().filter(|e| e.kind == "setting_changed").count()
     }
 
     #[test]
@@ -636,15 +638,15 @@ mod tests {
         use crate::breath::{BreathPattern, Phase};
         let db = Database::open_in_memory().unwrap();
         set_breathing(&db, BreathPattern::clamp_from_raw(5, 7, 8, 0), 600).unwrap();
-        let before = crate::db::test_helpers::sent(&db);
+        let before = crate::db::test_helpers::unsent(&db);
         let stored = edit_breathing(&db, |p, _| *p = p.adjusted(Phase::In, 1).unwrap()).unwrap();
         assert_eq!(stored, (BreathPattern { in_secs: 6, hold_in: 7, out_secs: 8, hold_out: 0 }, 600));
         assert_eq!(db.get_setting("breathing_in", "").unwrap(), "6");
         assert_eq!(db.get_setting("breathing_hold_in", "").unwrap(), "7");
-        assert_eq!(crate::db::test_helpers::sent(&db), before + 1, "only the inhale goes out");
+        assert_eq!(crate::db::test_helpers::unsent(&db), before + 1, "only the inhale goes out");
         // The same length again writes nothing.
         edit_breathing(&db, |_, secs| *secs = 600).unwrap();
-        assert_eq!(crate::db::test_helpers::sent(&db), before + 1);
+        assert_eq!(crate::db::test_helpers::unsent(&db), before + 1);
         // A length below the minimum is stored as the minimum.
         assert_eq!(edit_breathing(&db, |_, secs| *secs = 0).unwrap().1, 60);
         assert_eq!(db.get_setting("breathing_session_secs", "").unwrap(), "60");
@@ -673,20 +675,20 @@ mod tests {
     fn a_breath_edit_that_cannot_read_writes_nothing() {
         let db = Database::open_in_memory().unwrap();
         set_breathing(&db, crate::breath::BreathPattern::clamp_from_raw(5, 7, 8, 0), 600).unwrap();
-        let before = crate::db::test_helpers::sent(&db);
+        let before = crate::db::test_helpers::unsent(&db);
         crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
         assert!(edit_breathing(&db, |p, secs| { p.in_secs = 9; *secs = 900; }).is_err());
         crate::db::test_helpers::sql(&db, "ALTER TABLE gone RENAME TO settings");
         assert_eq!(db.get_setting("breathing_in", "").unwrap(), "5");
         assert_eq!(db.get_setting("breathing_session_secs", "").unwrap(), "600");
-        assert_eq!(crate::db::test_helpers::sent(&db), before, "nothing goes to other devices");
+        assert_eq!(crate::db::test_helpers::unsent(&db), before, "nothing goes to other devices");
     }
 
     #[test]
     fn a_breath_pattern_that_fails_halfway_stores_nothing() {
         let db = Database::open_in_memory().unwrap();
         set_breathing(&db, crate::breath::BreathPattern::clamp_from_raw(4, 4, 4, 4), 300).unwrap();
-        let before = crate::db::test_helpers::sent(&db);
+        let before = crate::db::test_helpers::unsent(&db);
         crate::db::test_helpers::sql(&db,
             "CREATE TEMP TRIGGER full BEFORE UPDATE ON settings WHEN NEW.key = 'breathing_hold_out'
              BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
@@ -695,7 +697,7 @@ mod tests {
         for (key, old) in [("breathing_in", "4"), ("breathing_hold_in", "4"), ("breathing_out", "4"), ("breathing_hold_out", "4"), ("breathing_session_secs", "300")] {
             assert_eq!(db.get_setting(key, "unset").unwrap(), old, "{key}");
         }
-        assert_eq!(crate::db::test_helpers::sent(&db), before, "nothing goes to other devices");
+        assert_eq!(crate::db::test_helpers::unsent(&db), before, "nothing goes to other devices");
     }
     #[test]
     fn an_unreadable_breath_pattern_is_an_error_not_the_default() {

@@ -1081,15 +1081,7 @@ mod tests {
     use super::*;
 
     fn fixed_bell(target_secs: u64) -> ActiveBell {
-        ActiveBell {
-            cue: BellCue {
-                sound_uuid: "sound-uuid".into(),
-                vibration_pattern_uuid: "pattern-uuid".into(),
-                signal_mode: SignalMode::Sound,
-                volume: Default::default(),
-            },
-            schedule: BellSchedule::Fixed { target_secs, fired: None },
-        }
+        active(BellSchedule::Fixed { target_secs, fired: None })
     }
 
     /// An interval bell every `base_min` minutes ± `jitter_pct` % of it.
@@ -1098,15 +1090,11 @@ mod tests {
         if let BellSchedule::Interval { next_ring_secs: next, .. } = &mut schedule {
             *next = next_ring_secs;
         }
-        ActiveBell {
-            cue: BellCue {
-                sound_uuid: "sound-uuid".into(),
-                vibration_pattern_uuid: "pattern-uuid".into(),
-                signal_mode: SignalMode::Sound,
-                volume: Default::default(),
-            },
-            schedule,
-        }
+        active(schedule)
+    }
+
+    fn active(schedule: BellSchedule) -> ActiveBell {
+        ActiveBell { cue: BellCue { signal_mode: SignalMode::Sound, ..cue("sound-uuid") }, schedule }
     }
 
     /// RNG fixture that returns a fixed value and counts how many times
@@ -1233,26 +1221,9 @@ mod tests {
 
     // ── bell_title_key + label lookups ────────────────────────────────
 
-    fn interval_row(kind: IntervalBellKind, minutes: u32, jitter_pct: u32) -> IntervalBell {
-        IntervalBell {
-            id: 0,
-            uuid: "row".into(),
-            kind,
-            time: BellTime::new(minutes, TimeUnit::Min),
-            jitter: BellTime::from_secs(minutes * 60 * jitter_pct / 100),
-            step: BellTime::ZERO,
-            sound_uuid: "s".into(),
-            vibration_pattern_uuid: "p".into(),
-            signal_mode: SignalMode::Sound,
-            enabled: true,
-            created_iso: "1970-01-01T00:00:00".into(),
-            volume: Default::default(),
-        }
-    }
-
     #[test]
     fn bell_title_key_interval_no_jitter() {
-        let key = bell_title_key(&interval_row(IntervalBellKind::Interval, 5, 0));
+        let key = bell_title_key(&row(IntervalBellKind::Interval, 5, 0, true));
         assert_eq!(
             key,
             BellTitleKey::Every { time: BellTime::new(5, TimeUnit::Min), jitter: None, step: None }
@@ -1261,7 +1232,7 @@ mod tests {
 
     #[test]
     fn bell_title_key_interval_with_jitter() {
-        let key = bell_title_key(&interval_row(IntervalBellKind::Interval, 10, 20));
+        let key = bell_title_key(&row(IntervalBellKind::Interval, 10, 20, true));
         assert_eq!(
             key,
             BellTitleKey::Every {
@@ -1274,13 +1245,13 @@ mod tests {
 
     #[test]
     fn bell_title_key_fixed_from_start() {
-        let key = bell_title_key(&interval_row(IntervalBellKind::FixedFromStart, 7, 0));
+        let key = bell_title_key(&row(IntervalBellKind::FixedFromStart, 7, 0, true));
         assert_eq!(key, BellTitleKey::At { time: BellTime::new(7, TimeUnit::Min) });
     }
 
     #[test]
     fn bell_title_key_fixed_from_end() {
-        let key = bell_title_key(&interval_row(IntervalBellKind::FixedFromEnd, 3, 0));
+        let key = bell_title_key(&row(IntervalBellKind::FixedFromEnd, 3, 0, true));
         assert_eq!(key, BellTitleKey::BeforeEnd { time: BellTime::new(3, TimeUnit::Min) });
     }
 
@@ -1529,10 +1500,9 @@ mod tests {
             let bell = SlotBell {
                 on: true,
                 cue: BellCue {
-                    sound_uuid: "s1".into(),
                     vibration_pattern_uuid: "p1".into(),
-                    signal_mode: SignalMode::Both,
                     volume: crate::bell_volume::BellVolume::from_percent(80.0),
+                    ..cue("s1")
                 },
             };
             let edit = SlotEdit {
@@ -1829,10 +1799,6 @@ mod tests {
     use crate::bell_volume::BellVolume;
     use crate::settings_keys::{end_bell_volume_key_for_mode, STARTING_BELL_VOLUME_KEY};
 
-    fn pct(p: f64) -> BellVolume {
-        BellVolume::from_percent(p)
-    }
-
     #[test]
     fn the_starting_bell_cue_carries_its_volume() {
         let db = Database::open_in_memory().unwrap();
@@ -1841,7 +1807,7 @@ mod tests {
         assert_eq!(cue.volume, BellVolume::default(), "unset is the middle");
         db.set_setting(STARTING_BELL_VOLUME_KEY, "30").unwrap();
         let cue = starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().unwrap();
-        assert_eq!(cue.volume, pct(30.0));
+        assert_eq!(cue.volume, BellVolume::from_percent(30.0));
     }
 
     #[test]
@@ -1850,8 +1816,8 @@ mod tests {
         db.set_setting(end_bell_volume_key_for_mode(SessionMode::Timer), "20").unwrap();
         db.set_setting(end_bell_volume_key_for_mode(SessionMode::Guided), "80").unwrap();
         let volume = |mode| end_bell_cue_from_db(&db, DisplayMode::Countdown, mode).unwrap().unwrap().volume;
-        assert_eq!(volume(SessionMode::Timer), pct(20.0));
-        assert_eq!(volume(SessionMode::Guided), pct(80.0));
+        assert_eq!(volume(SessionMode::Timer), BellVolume::from_percent(20.0));
+        assert_eq!(volume(SessionMode::Guided), BellVolume::from_percent(80.0));
         assert_eq!(volume(SessionMode::BoxBreath), BellVolume::default());
     }
 
@@ -1874,13 +1840,13 @@ mod tests {
         for (phase, volume) in [(Phase::In, 40.0), (Phase::Out, 90.0)] {
             db.set_box_breath_phase(
                 phase, true, SignalMode::Sound, BUNDLED_BOWL_UUID,
-                BUNDLED_PATTERN_PULSE_UUID, pct(volume),
+                BUNDLED_PATTERN_PULSE_UUID, BellVolume::from_percent(volume),
             )
             .unwrap();
         }
         let cues = box_breath_cues_from_db(&db).unwrap();
-        assert_eq!(cues.in_phase.unwrap().volume, pct(40.0));
-        assert_eq!(cues.out_phase.unwrap().volume, pct(90.0));
+        assert_eq!(cues.in_phase.unwrap().volume, BellVolume::from_percent(40.0));
+        assert_eq!(cues.out_phase.unwrap().volume, BellVolume::from_percent(90.0));
     }
 
     #[test]
@@ -1892,11 +1858,11 @@ mod tests {
             .unwrap();
         }
         let rows = db.list_interval_bells().unwrap();
-        db.update_interval_bell(&IntervalBell { volume: pct(15.0), ..rows[1].clone() }).unwrap();
+        db.update_interval_bell(&IntervalBell { volume: BellVolume::from_percent(15.0), ..rows[1].clone() }).unwrap();
         let (bells, _) =
             session_bells_from_db(&db, Some(600), SessionMode::Timer).unwrap();
         let volumes: Vec<BellVolume> = bells.iter().map(|b| b.cue.volume).collect();
-        assert_eq!(volumes, vec![BellVolume::default(), pct(15.0)]);
+        assert_eq!(volumes, vec![BellVolume::default(), BellVolume::from_percent(15.0)]);
     }
 
     // ── Timer-only bells ───────────────────────────────────────────

@@ -203,6 +203,7 @@ pub fn prepare_wipe_local_recovery(db: &Database) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::test_helpers::{drain_events, unsent};
     use crate::db::Known;
 
     fn fresh() -> Database {
@@ -250,8 +251,8 @@ mod tests {
         let db = fresh();
         db.insert_label("focus").unwrap();
         adopt_account(&db, "https://old.example/", "u").unwrap();
-        let events: Vec<i64> = db.pending_events().unwrap().iter().map(|(id, _)| *id).collect();
-        db.mark_events_synced(&events).unwrap();
+        let events = unsent(&db);
+        drain_events(&db);
         db.record_known_remote(Known::Files, "from-old-server").unwrap();
 
         // Saving only writes the account: the pass does the reset.
@@ -260,7 +261,7 @@ mod tests {
 
         adopt_account(&db, "https://new.example/", "u").unwrap();
         assert!(db.known_remote(Known::Files).unwrap().is_empty());
-        assert_eq!(db.pending_events().unwrap().len(), events.len());
+        assert_eq!(unsent(&db), events);
 
         // The next pass for the same account leaves its work alone.
         db.record_known_remote(Known::Files, "on-new-server").unwrap();
@@ -296,7 +297,7 @@ mod tests {
         for url in ["https://cloud.example.org/remote.php/dav/files/u/", "HTTPS://CLOUD.example.org/remote.php/dav/files/u//"] {
             adopt_account(&db, url, "u").unwrap();
             assert_eq!(db.known_remote(Known::Files).unwrap().len(), 1, "{url}");
-            assert!(db.pending_events().unwrap().is_empty(), "{url}: nothing goes up again");
+            assert_eq!(unsent(&db), 0, "{url}: nothing goes up again");
         }
         assert_eq!(
             db.get_sync_state(KEY_TRACKED_ACCOUNT, "").unwrap(),
@@ -313,7 +314,7 @@ mod tests {
             synced_label_known_as(&db, "a");
             adopt_account(&db, other, "u").unwrap();
             assert!(db.known_remote(Known::Files).unwrap().is_empty(), "{other}");
-            assert_eq!(db.pending_events().unwrap().len(), 1, "{other}: everything goes up again");
+            assert_eq!(unsent(&db), 1, "{other}: everything goes up again");
         }
     }
 
@@ -344,8 +345,7 @@ mod tests {
 
     fn synced_label_known_as(db: &Database, batch: &str) {
         db.insert_label("focus").unwrap();
-        let ids: Vec<i64> = db.pending_events().unwrap().iter().map(|(id, _)| *id).collect();
-        db.mark_events_synced(&ids).unwrap();
+        drain_events(db);
         db.record_known_remote(Known::Files, batch).unwrap();
     }
 
@@ -358,11 +358,11 @@ mod tests {
         cut_the_flagging(&db);
         assert!(prepare_push_local_recovery(&db).is_err());
         assert_eq!(db.known_remote(Known::Files).unwrap().len(), 1, "nothing forgotten");
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
         assert_eq!(last_failure(&db).unwrap(), Some(LastFailure::RemoteDataLost), "the recovery still waits");
         crate::db::test_helpers::sql(&db, "DROP TRIGGER cut;");
         prepare_push_local_recovery(&db).unwrap();
-        assert_eq!(db.pending_events().unwrap().len(), 1, "trying again uploads every session");
+        assert_eq!(unsent(&db), 1, "trying again uploads every session");
     }
 
     #[test]
@@ -376,7 +376,7 @@ mod tests {
         crate::db::test_helpers::sql(&db, "DROP TRIGGER cut;");
         adopt_account(&db, "https://new.example/", "u").unwrap();
         assert!(db.known_remote(Known::Files).unwrap().is_empty());
-        assert_eq!(db.pending_events().unwrap().len(), 1, "the next sync does the whole reset");
+        assert_eq!(unsent(&db), 1, "the next sync does the whole reset");
     }
 
     /// Installs from before the marker: the trackers belong to the
@@ -385,12 +385,11 @@ mod tests {
     fn the_first_pass_adopts_the_current_account_as_it_is() {
         let db = fresh();
         db.insert_label("focus").unwrap();
-        let events: Vec<i64> = db.pending_events().unwrap().iter().map(|(id, _)| *id).collect();
-        db.mark_events_synced(&events).unwrap();
+        drain_events(&db);
         db.record_known_remote(Known::Files, "a").unwrap();
         adopt_account(&db, "https://nc.example/", "alice").unwrap();
         assert_eq!(db.known_remote(Known::Files).unwrap().len(), 1);
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     #[test]
@@ -431,12 +430,11 @@ mod tests {
         // Authoring a label emits a `label_insert` event.
         db.insert_label("focus").unwrap();
         db.insert_label("calm").unwrap();
-        let ids: Vec<i64> = db.pending_events().unwrap().into_iter().map(|(id, _)| id).collect();
-        assert_eq!(ids.len(), 2, "sanity: each label emits one event");
-        db.mark_events_synced(&ids).unwrap();
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 2, "sanity: each label emits one event");
+        drain_events(&db);
+        assert_eq!(unsent(&db), 0);
         prepare_push_local_recovery(&db).unwrap();
-        assert_eq!(db.pending_events().unwrap().len(), 2,
+        assert_eq!(unsent(&db), 2,
             "recovery must put every synced event back up for upload");
     }
 
@@ -474,12 +472,12 @@ mod tests {
     fn prepare_wipe_local_recovery_clears_user_content() {
         let db = fresh();
         db.insert_label("focus").unwrap();
-        let pending_before = db.pending_events().unwrap().len();
+        let pending_before = unsent(&db);
         assert!(pending_before > 0,
             "sanity: authoring a label must create a pending event");
         prepare_wipe_local_recovery(&db).unwrap();
         assert_eq!(crate::db::list_labels_from_db(&db).unwrap().len(), 0);
-        assert_eq!(db.pending_events().unwrap().len(), 0);
+        assert_eq!(unsent(&db), 0);
     }
 
     #[test]

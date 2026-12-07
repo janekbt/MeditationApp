@@ -733,16 +733,7 @@ mod tests {
         for uuid in ["b", "a"] {
             db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: crate::bells::BellTime::new(5, crate::bells::TimeUnit::Min), sound_uuid: crate::db::BellSoundUuid::new(""), vibration_pattern_uuid: crate::db::VibrationPatternUuid::new(""), ..crate::db::IntervalBell::new_default() }).unwrap();
             db.conn.execute("UPDATE interval_bells SET uuid = ?1 WHERE uuid NOT IN ('a', 'b')", [uuid]).unwrap();
-            db.insert_session(&Session {
-                start_iso: "2026-01-01T08:00:00".into(),
-                duration_secs: 60,
-                label_id: None,
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            })
+            db.insert_session(&test_helpers::timer_session("2026-01-01T08:00:00", 60))
             .unwrap();
             db.conn.execute("UPDATE sessions SET uuid = ?1 WHERE uuid NOT IN ('a', 'b')", [uuid]).unwrap();
         }
@@ -1158,6 +1149,16 @@ mod tests {
             "session_in_progress is empty on a fresh DB");
     }
 
+    /// A bare `session_in_progress` row with `id` and `mode`.
+    fn insert_sip(db: &Database, id: i64, mode: &str) -> rusqlite::Result<usize> {
+        db.conn.execute(
+            "INSERT INTO session_in_progress
+                (id, start_iso, accumulated_secs, mode, mode_payload, label_id, guided_file_uuid)
+             VALUES (?1, '2026-05-13T10:00:00', 0, ?2, '{}', NULL, NULL)",
+            rusqlite::params![id, mode],
+        )
+    }
+
     #[test]
     fn session_in_progress_rejects_id_not_equal_to_one() {
         // The CHECK constraint enforces single-row semantics: the
@@ -1166,20 +1167,7 @@ mod tests {
         // SQLite error) so a buggy caller can't accidentally
         // accumulate ghost rows.
         let db = Database::open_in_memory().unwrap();
-        let res = db.conn.execute(
-            "INSERT INTO session_in_progress
-                (id, start_iso, accumulated_secs, mode, mode_payload, label_id, guided_file_uuid)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            rusqlite::params![
-                2_i64,
-                "2026-05-13T10:00:00",
-                0_i64,
-                "timer",
-                "{}",
-                None::<i64>,
-                None::<String>,
-            ],
-        );
+        let res = insert_sip(&db, 2, "timer");
         assert_matches!(
             res,
             Err(rusqlite::Error::SqliteFailure(err, _))
@@ -1193,20 +1181,7 @@ mod tests {
         // the shell will issue. UPSERT on the id=1 PK keeps the row
         // singleton; this test exercises the bare INSERT path.
         let db = Database::open_in_memory().unwrap();
-        db.conn.execute(
-            "INSERT INTO session_in_progress
-                (id, start_iso, accumulated_secs, mode, mode_payload, label_id, guided_file_uuid)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            rusqlite::params![
-                1_i64,
-                "2026-05-13T10:00:00",
-                60_i64,
-                "timer",
-                "{}",
-                None::<i64>,
-                None::<String>,
-            ],
-        ).expect("legitimate single-row write succeeds");
+        insert_sip(&db, 1, "timer").expect("legitimate single-row write succeeds");
         let count: i64 = db.conn
             .query_row("SELECT COUNT(*) FROM session_in_progress", [], |r| r.get(0))
             .unwrap();
@@ -1219,20 +1194,7 @@ mod tests {
         // — only the three known mode strings are accepted. Verifies
         // the actual CHECK error specifically, not any failure.
         let db = Database::open_in_memory().unwrap();
-        let res = db.conn.execute(
-            "INSERT INTO session_in_progress
-                (id, start_iso, accumulated_secs, mode, mode_payload, label_id, guided_file_uuid)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            rusqlite::params![
-                1_i64,
-                "2026-05-13T10:00:00",
-                0_i64,
-                "stopwatch",
-                "{}",
-                None::<i64>,
-                None::<String>,
-            ],
-        );
+        let res = insert_sip(&db, 1, "stopwatch");
         assert_matches!(
             res,
             Err(rusqlite::Error::SqliteFailure(err, _))
@@ -1296,7 +1258,7 @@ mod tests {
 
     #[test]
     fn an_unchanged_save_does_not_wait_for_a_sync() {
-        use crate::db::{test_helpers::sent, BellSoundCategory, StarredState};
+        use crate::db::{test_helpers::unsent, BellSoundCategory, StarredState};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("unchanged.db");
         let db = Database::open(&path).unwrap();
@@ -1314,7 +1276,7 @@ mod tests {
         crate::bells::edit_slot_bell(&db, crate::bell_volume::BellSlot::Starting, &louder).unwrap();
         let session = db.insert_session(&test_helpers::guided_session()).unwrap();
         let stored_session = sessions::session_by_id(&db, session).unwrap().unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         db.set_busy_timeout(Duration::ZERO).unwrap();
         let _sync = hold_write(&path);
         let saves: [(&str, Result<()>); 16] = [
@@ -1338,17 +1300,17 @@ mod tests {
         for (what, saved) in saves {
             assert!(saved.is_ok(), "an unchanged {what} save waited for the lock: {saved:?}");
         }
-        assert_eq!(sent(&db), before);
+        assert_eq!(unsent(&db), before);
     }
 
     #[test]
     fn a_changed_setting_waits_for_a_sync() {
-        use crate::db::test_helpers::sent;
+        use crate::db::test_helpers::unsent;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("changed.db");
         let db = Database::open(&path).unwrap();
         db.set_setting("k", "v").unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         let sync = hold_write(&path);
         let commit = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
@@ -1357,7 +1319,7 @@ mod tests {
         db.set_setting("k", "w").expect("the save waits for the sync instead of failing");
         commit.join().unwrap();
         assert_eq!(kv(&db, "k").as_deref(), Some("w"));
-        assert_eq!(sent(&db), before + 1);
+        assert_eq!(unsent(&db), before + 1);
     }
 
     #[test]

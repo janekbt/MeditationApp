@@ -278,34 +278,37 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::Event;
+    use crate::db::{test_helpers::{events_of, unsent, synth_event}, Event};
 
     fn synth_bell_sound_insert(uuid: &str, lamport_ts: i64, device: &str, name: &str) -> Event {
         Event {
             event_uuid: format!("bs-insert-{uuid}-{lamport_ts}-{device}"),
-            lamport_ts,
-            device_id: device.to_string(),
-            kind: "bell_sound_insert".to_string(),
-            target_id: uuid.to_string(),
-            payload: serde_json::json!({
+            ..synth_event("bell_sound_insert", uuid, lamport_ts, device, serde_json::json!({
                 "uuid": uuid,
                 "name": name,
                 "file_path": format!("/path/{name}.wav"),
                 "is_bundled": false,
                 "mime_type": "audio/wav",
                 "created_iso": "2026-05-03T00:00:00Z",
-            }).to_string(),
+            }))
         }
     }
 
     fn synth_bell_sound_delete(uuid: &str, lamport_ts: i64, device: &str) -> Event {
         Event {
             event_uuid: format!("bs-del-{uuid}-{lamport_ts}-{device}"),
-            lamport_ts,
-            device_id: device.to_string(),
-            kind: "bell_sound_delete".to_string(),
-            target_id: uuid.to_string(),
-            payload: serde_json::json!({ "uuid": uuid }).to_string(),
+            ..synth_event("bell_sound_delete", uuid, lamport_ts, device, serde_json::json!({ "uuid": uuid }))
+        }
+    }
+
+    #[test]
+    fn each_audio_type_is_stored_under_its_extension() {
+        for (mime, ext) in [
+            ("audio/ogg", "ogg"), ("audio/mpeg", "mp3"), ("audio/opus", "opus"),
+            ("audio/flac", "flac"), ("audio/mp4", "m4a"), ("audio/wav", "wav"), ("audio/x-unknown", "wav"),
+        ] {
+            let sound = new_sound("", "", "", false, mime, BellSoundCategory::General);
+            assert_eq!(sound.extension(), ext, "{mime}");
         }
     }
 
@@ -434,9 +437,9 @@ mod tests {
         ).unwrap();
         assert_eq!(r1, r2);
         assert_eq!(db.list_bell_sounds().unwrap().len(), 1);
-        let inserts: Vec<_> = db.pending_events().unwrap()
+        let inserts: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "bell_sound_insert")
+            .filter(|e| e.kind == "bell_sound_insert")
             .collect();
         assert_eq!(inserts.len(), 1);
     }
@@ -491,13 +494,13 @@ mod tests {
     fn insert_bell_sound_emits_a_bell_sound_insert_event() {
         let db = Database::open_in_memory().unwrap();
         db.insert_bell_sound("Zen Bell", "/path/zen.wav", true, "audio/wav", BellSoundCategory::General).unwrap();
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         let inserts: Vec<_> = events
             .iter()
-            .filter(|(_, e)| e.kind == "bell_sound_insert")
+            .filter(|e| e.kind == "bell_sound_insert")
             .collect();
         assert_eq!(inserts.len(), 1);
-        let payload: serde_json::Value = serde_json::from_str(&inserts[0].1.payload).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&inserts[0].payload).unwrap();
         assert_eq!(payload["name"], "Zen Bell");
         assert_eq!(payload["file_path"], "/path/zen.wav");
         assert_eq!(payload["is_bundled"], true);
@@ -531,12 +534,12 @@ mod tests {
         let uuid = db.list_bell_sounds().unwrap()[0].uuid.clone();
         db.rename_bell_sound(uuid.as_str(), "Singing Bowl").unwrap();
         assert_eq!(db.list_bell_sounds().unwrap()[0].name, "Singing Bowl");
-        let updates: Vec<_> = db.pending_events().unwrap()
+        let updates: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "bell_sound_update")
+            .filter(|e| e.kind == "bell_sound_update")
             .collect();
         assert_eq!(updates.len(), 1);
-        let payload: serde_json::Value = serde_json::from_str(&updates[0].1.payload).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&updates[0].payload).unwrap();
         assert_eq!(payload["name"], "Singing Bowl");
         assert_eq!(payload["uuid"], uuid.into_string());
         assert_eq!(payload["file_path"], "/p/bowl.wav");
@@ -548,9 +551,9 @@ mod tests {
     fn rename_bell_sound_unknown_uuid_is_silent_noop() {
         let db = Database::open_in_memory().unwrap();
         db.rename_bell_sound("non-existent", "Bowl").unwrap();
-        let updates: Vec<_> = db.pending_events().unwrap()
+        let updates: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "bell_sound_update")
+            .filter(|e| e.kind == "bell_sound_update")
             .collect();
         assert!(updates.is_empty());
     }
@@ -562,21 +565,21 @@ mod tests {
         let uuid = db.list_bell_sounds().unwrap()[0].uuid.clone();
         db.delete_bell_sound(uuid.as_str()).unwrap();
         assert!(db.list_bell_sounds().unwrap().is_empty());
-        let deletes: Vec<_> = db.pending_events().unwrap()
+        let deletes: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "bell_sound_delete")
+            .filter(|e| e.kind == "bell_sound_delete")
             .collect();
         assert_eq!(deletes.len(), 1);
-        assert_eq!(deletes[0].1.target_id, uuid);
+        assert_eq!(deletes[0].target_id, uuid);
     }
 
     #[test]
     fn delete_bell_sound_unknown_uuid_is_silent_noop() {
         let db = Database::open_in_memory().unwrap();
         db.delete_bell_sound("non-existent").unwrap();
-        let deletes: Vec<_> = db.pending_events().unwrap()
+        let deletes: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "bell_sound_delete")
+            .filter(|e| e.kind == "bell_sound_delete")
             .collect();
         assert!(deletes.is_empty());
     }
@@ -614,10 +617,8 @@ mod tests {
         let uuid = dev_a.list_bell_sounds().unwrap()[0].uuid.clone();
         dev_a.rename_bell_sound(uuid.as_str(), "Singing Bowl").unwrap();
 
-        let events: Vec<Event> = dev_a.pending_events().unwrap()
-            .into_iter()
-            .filter(|(_, e)| e.kind.starts_with("bell_sound_"))
-            .map(|(_, e)| e)
+        let events: Vec<Event> = events_of(&dev_a).into_iter()
+            .filter(|e| e.kind.starts_with("bell_sound_"))
             .collect();
 
         let dev_b = Database::open_in_memory().unwrap();
@@ -635,8 +636,8 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let uuid = "11111111-0000-4000-8000-000000000001";
         db.insert_bell_sound_with_uuid(uuid, "Gong", "/p/g.ogg", false, "audio/ogg", BellSoundCategory::General).unwrap();
-        let before = db.pending_events().unwrap().len();
+        let before = unsent(&db);
         db.rename_bell_sound(uuid, "Gong").unwrap();
-        assert_eq!(db.pending_events().unwrap().len(), before);
+        assert_eq!(unsent(&db), before);
     }
 }

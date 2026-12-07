@@ -900,7 +900,8 @@ fn parse_batch_uuid_from_filename(name: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{BellSoundCategory, Refresh, Session, SessionMode};
+    use crate::db::test_helpers::{events_of, timer_session, unsent};
+    use crate::db::{BellSoundCategory, Refresh};
     use crate::sync::fake::{FakeWebDav, Scripted, BELL, GUIDE};
     use crate::sync::webdav::WebDavResult;
     use crate::test_macros::assert_matches;
@@ -922,16 +923,7 @@ mod tests {
     }
 
     fn insert_session(db: &Database, start_iso: &str, secs: u32) -> i64 {
-        db.insert_session(&Session {
-            start_iso: start_iso.into(),
-            duration_secs: secs,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap()
+        db.insert_session(&timer_session(start_iso, secs)).unwrap()
     }
 
     // ── Filename parser ──────────────────────────────────────────────────
@@ -979,15 +971,14 @@ mod tests {
         // push runs with zero pending events. It must still MKCOL the
         // events collection so the Meditate folder visibly appears on
         // the user's Nextcloud.
-        let (db, fs) = setup();
-        let sync = no_dirs(&db, &fs);
-        let stats = sync.push().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let server = Scripted::puts(|_| None);
+        let stats = no_dirs(&db, &server).push().unwrap();
         assert_eq!(stats.pushed, 0,
             "no pending events → zero files uploaded");
-        assert!(
-            fs.list_collection("/Meditate/events/").unwrap().is_empty(),
-            "no event files created on empty pending",
-        );
+        let requests = server.take_requests();
+        assert!(requests.contains(&"MKCOL Meditate/events".to_string()), "{requests:?}");
+        assert!(!requests.iter().any(|r| r.starts_with("PUT")), "no event files created on empty pending");
     }
 
     #[test]
@@ -1035,8 +1026,8 @@ mod tests {
         insert_session(&db, "first",  100);
         insert_session(&db, "second", 200);
         insert_session(&db, "third",  300);
-        let pending = db.pending_events().unwrap();
-        let min_lamport = pending.iter().map(|(_, e)| e.lamport_ts).min().unwrap();
+        let pending = events_of(&db);
+        let min_lamport = pending.iter().map(|e| e.lamport_ts).min().unwrap();
 
         no_dirs(&db, &fs).push().unwrap();
         let listing = fs.list_collection("/Meditate/events/").unwrap();
@@ -1059,7 +1050,7 @@ mod tests {
         let (db, fs) = setup();
         insert_session(&db, "2026-04-30T10:00:00", 600);
         no_dirs(&db, &fs).push().unwrap();
-        assert!(db.pending_events().unwrap().is_empty(),
+        assert_eq!(unsent(&db), 0,
             "successful push must clear the pending queue");
         let count_after_first = fs.file_count();
         let stats = no_dirs(&db, &fs).push().unwrap();
@@ -1091,8 +1082,7 @@ mod tests {
         // the contract.
         let (db, fs) = setup();
         insert_session(&db, "2026-04-30T10:00:00", 600);
-        let original_events: Vec<Event> = db.pending_events().unwrap()
-            .into_iter().map(|(_, e)| e).collect();
+        let original_events = events_of(&db);
 
         no_dirs(&db, &fs).push().unwrap();
         let listing = fs.list_collection("/Meditate/events/").unwrap();
@@ -1184,8 +1174,7 @@ mod tests {
         // but per-event dedup must skip the duplicate.
         let (db_peer, fs) = setup();
         insert_session(&db_peer, "shared", 100);
-        let original_event = db_peer.pending_events().unwrap()
-            .into_iter().map(|(_, e)| e).next().unwrap();
+        let original_event = events_of(&db_peer).into_iter().next().unwrap();
         no_dirs(&db_peer, &fs).push().unwrap();
 
         let (db_us, _) = setup();
@@ -1240,8 +1229,8 @@ mod tests {
         let (db_peer, fs) = setup();
         for _ in 0..20 { db_peer.bump_lamport_clock().unwrap(); }
         insert_session(&db_peer, "peer-session", 100);
-        let peer_lamport = db_peer.pending_events().unwrap()
-            .iter().map(|(_, e)| e.lamport_ts).max().unwrap();
+        let peer_lamport = events_of(&db_peer)
+            .iter().map(|e| e.lamport_ts).max().unwrap();
         no_dirs(&db_peer, &fs).push().unwrap();
 
         let (db_us, _) = setup();
@@ -1365,11 +1354,11 @@ mod tests {
         let (us_db, _) = setup();
         no_dirs(&us_db, &fs).sync().unwrap();
         insert_session(&us_db, "ours", 200);
-        let our_event_lamport = us_db.pending_events().unwrap()
+        let our_event_lamport = events_of(&us_db)
             .iter()
-            .find(|(_, e)| e.kind == "session_insert"
+            .find(|e| e.kind == "session_insert"
                        && e.device_id == us_db.device_id())
-            .map(|(_, e)| e.lamport_ts)
+            .map(|e| e.lamport_ts)
             .unwrap();
         assert!(our_event_lamport > peer_max_lamport,
             "post-sync local event at lamport {our_event_lamport} must exceed peer's max {peer_max_lamport}");
@@ -1486,12 +1475,12 @@ mod tests {
         let (db, fs) = setup();
         let (sounds, guided) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         insert_session(&db, "2026-01-01T08:00:00", 100);
-        let bell = seed_custom_bell_sound(&db, sounds.path(), "Gong", b"RIFF", "wav");
+        let bell = seed_custom_bell_sound(&db, sounds.path(), "Gong", b"RIFF", "audio/wav");
         db.insert_guided_file_with_uuid(GUIDE, "Body scan", "/x/b.ogg", 600, false).unwrap();
         std::fs::write(guided.path().join(format!("{GUIDE}.ogg")), b"OggS").unwrap();
         let sync = Sync::new(&db, &fs, "Meditate", sounds.path().into(), guided.path().into());
         sync.sync().unwrap();
-        assert!(db.pending_events().unwrap().is_empty(), "sanity: the first sync uploaded everything");
+        assert_eq!(unsent(&db), 0, "sanity: the first sync uploaded everything");
         for path in fs.paths() {
             fs.delete(&path).unwrap();
         }
@@ -1540,7 +1529,7 @@ mod tests {
         assert_matches!(no_dirs(&db, &w).sync(), Err(SyncError::InvalidEvent(_)));
         let requests = w.take_requests();
         assert!(!requests.iter().any(|r| r.starts_with("MKCOL")), "{requests:?}");
-        assert!(db.pending_events().unwrap().is_empty(), "the session still went up");
+        assert_eq!(unsent(&db), 0, "the session still went up");
     }
 
     #[test]
@@ -1596,7 +1585,7 @@ mod tests {
         db.wipe_known_remote(Known::Files).unwrap();
         no_dirs(&db, &fs).sync().unwrap();
         assert_eq!(fs.list_collection("Meditate/events").unwrap().len(), 1);
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     #[test]
@@ -1628,7 +1617,7 @@ mod tests {
         no_dirs(&db, &fs).sync().unwrap();
         // Author a new pending event AFTER the successful sync.
         insert_session(&db, "second", 200);
-        let pending_before = db.pending_events().unwrap().len();
+        let pending_before = unsent(&db);
         let known_before = db.known_remote(Known::Files).unwrap();
 
         // Wipe remote.
@@ -1637,7 +1626,7 @@ mod tests {
         }
 
         let _ = no_dirs(&db, &fs).sync().unwrap_err();
-        let pending_after = db.pending_events().unwrap().len();
+        let pending_after = unsent(&db);
         let known_after = db.known_remote(Known::Files).unwrap();
         assert_eq!(pending_after, pending_before,
             "RemoteDataLost must not flip the pending flag on any event");
@@ -1674,7 +1663,7 @@ mod tests {
         assert_eq!(stats.pushed, 2700);
         assert_eq!(fs.list_collection("/Meditate/events/").unwrap().len(), 1,
             "bulk import must produce exactly one remote file");
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     #[test]
@@ -1708,7 +1697,7 @@ mod tests {
         // No events get marked synced after a failure (we didn't reach
         // the post-PUT mark step). Pending stays full so the next sync
         // retries the whole batch.
-        assert_eq!(db.pending_events().unwrap().len(), 5);
+        assert_eq!(unsent(&db), 5);
     }
 
     /// The bell sound BELL and the guided file GUIDE, both on this device.
@@ -1861,7 +1850,7 @@ mod tests {
             let server = StrictWebDav { exists, ..StrictWebDav::new() };
             for round in 0..2 {
                 insert_session(&db, &format!("2026-01-0{}T08:00:00+00:00", round + 1), 60);
-                seed_custom_bell_sound(&db, sounds.path(), &format!("Gong {round}"), b"RIFF", "wav");
+                seed_custom_bell_sound(&db, sounds.path(), &format!("Gong {round}"), b"RIFF", "audio/wav");
                 let guide = uuid::Uuid::new_v4().to_string();
                 db.insert_guided_file_with_uuid(&guide, &format!("Talk {round}"), "/x/t.ogg", 600, false).unwrap();
                 std::fs::write(guided.path().join(format!("{guide}.ogg")), b"OggS").unwrap();
@@ -1882,7 +1871,7 @@ mod tests {
         let mut uuids = Vec::new();
         for round in 0..2 {
             insert_session(&db, &format!("2026-01-0{}T08:00:00+00:00", round + 1), 60);
-            uuids.push(seed_custom_bell_sound(&db, sounds.path(), &format!("Gong {round}"), b"RIFF", "wav") + ".wav");
+            uuids.push(seed_custom_bell_sound(&db, sounds.path(), &format!("Gong {round}"), b"RIFF", "audio/wav") + ".wav");
             let guide = uuid::Uuid::new_v4().to_string();
             db.insert_guided_file_with_uuid(&guide, &format!("Talk {round}"), "/x/t.ogg", 600, false).unwrap();
             std::fs::write(guided.path().join(format!("{guide}.ogg")), b"OggS").unwrap();
@@ -1967,7 +1956,7 @@ mod tests {
         let server = LandsThenTimesOut(fs.clone());
         no_dirs(&db, &server).push().unwrap_err();
         assert!(!fs.paths().iter().any(|p| p.ends_with(".tmp")), "left behind: {:?}", fs.paths());
-        assert_eq!(db.pending_events().unwrap().len(), 1);
+        assert_eq!(unsent(&db), 1);
     }
 
     /// A peer compacting a batch between our listing and our GET failed
@@ -1996,7 +1985,7 @@ mod tests {
         let server = ListsAGhost(fs.clone());
         no_dirs(&db_b, &server).sync().unwrap();
         assert_eq!(crate::db::list_sessions_from_db(&db_b).unwrap().len(), 2);
-        assert!(db_b.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db_b), 0);
         assert!(!db_b.known_remote(Known::Files).unwrap().contains("ghost"));
     }
 
@@ -2009,25 +1998,11 @@ mod tests {
         sounds_dir: &std::path::Path,
         name: &str,
         body: &[u8],
-        ext: &str,
+        mime: &str,
     ) -> String {
         let uuid = uuid::Uuid::new_v4().to_string();
-        let mime = match ext {
-            "ogg" => "audio/ogg",
-            "mp3" => "audio/mpeg",
-            "opus" => "audio/opus",
-            "flac" => "audio/flac",
-            "m4a" => "audio/mp4",
-            _ => "audio/wav",
-        };
-        db.insert_bell_sound_with_uuid(
-            &uuid,
-            name,
-            &format!("/some/source/path/{uuid}.{ext}"),
-            false,
-            mime,
-            BellSoundCategory::General,
-        ).unwrap();
+        db.insert_bell_sound_with_uuid(&uuid, name, "/some/source/path", false, mime, BellSoundCategory::General).unwrap();
+        let ext = db.find_bell_sound(&uuid).unwrap().unwrap().extension();
         std::fs::create_dir_all(sounds_dir).unwrap();
         std::fs::write(sounds_dir.join(format!("{uuid}.{ext}")), body).unwrap();
         uuid
@@ -2037,7 +2012,7 @@ mod tests {
     fn push_uploads_local_only_custom_sound_file() {
         let (db, fs) = setup();
         let tmp = tempfile::tempdir().unwrap();
-        let uuid = seed_custom_bell_sound(&db, tmp.path(), "Custom A", b"AUDIO", "ogg");
+        let uuid = seed_custom_bell_sound(&db, tmp.path(), "Custom A", b"AUDIO", "audio/ogg");
 
         let sync = Sync::new(&db, &fs, "Meditate", tmp.path().to_path_buf(), tmp.path().to_path_buf());
         sync.push().unwrap();
@@ -2058,7 +2033,7 @@ mod tests {
     fn push_skips_already_known_remote_sounds() {
         let (db, fs) = setup();
         let tmp = tempfile::tempdir().unwrap();
-        let uuid = seed_custom_bell_sound(&db, tmp.path(), "Already up", b"AUDIO", "wav");
+        let uuid = seed_custom_bell_sound(&db, tmp.path(), "Already up", b"AUDIO", "audio/wav");
         // Pretend a previous sync already uploaded it.
         db.record_known_remote(Known::Sounds, &uuid).unwrap();
 
@@ -2138,7 +2113,7 @@ mod tests {
         // the audio file and saves it to the canonical local path.
         let (db_src, fs) = setup();
         let tmp_src = tempfile::tempdir().unwrap();
-        let uuid = seed_custom_bell_sound(&db_src, tmp_src.path(), "Custom A", b"AUDIO", "wav");
+        let uuid = seed_custom_bell_sound(&db_src, tmp_src.path(), "Custom A", b"AUDIO", "audio/wav");
         Sync::new(&db_src, &fs, "Meditate", tmp_src.path().to_path_buf(), tmp_src.path().to_path_buf())
             .push().unwrap();
 
@@ -2169,7 +2144,7 @@ mod tests {
         // and neither may follow the source device's stored path.
         let (db_src, fs) = setup();
         let tmp_src = tempfile::tempdir().unwrap();
-        let uuid = seed_custom_bell_sound(&db_src, tmp_src.path(), "Custom A", b"AUDIO", "wav");
+        let uuid = seed_custom_bell_sound(&db_src, tmp_src.path(), "Custom A", b"AUDIO", "audio/wav");
         Sync::new(&db_src, &fs, "Meditate", tmp_src.path().to_path_buf(), tmp_src.path().to_path_buf())
             .push().unwrap();
         let db_peer = Database::open_in_memory().unwrap();
@@ -2289,7 +2264,7 @@ mod tests {
         // is not fetched again.
         let (db_src, fs) = setup();
         let tmp_src = tempfile::tempdir().unwrap();
-        let uuid = seed_custom_bell_sound(&db_src, tmp_src.path(), "Custom", b"AUDIO", "wav");
+        let uuid = seed_custom_bell_sound(&db_src, tmp_src.path(), "Custom", b"AUDIO", "audio/wav");
         Sync::new(&db_src, &fs, "Meditate", tmp_src.path().to_path_buf(), tmp_src.path().to_path_buf())
             .push().unwrap();
 
@@ -2310,7 +2285,7 @@ mod tests {
         // audio on every other device.
         let (db_a, fs) = setup();
         let (a_sounds, a_guided) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let bell = seed_custom_bell_sound(&db_a, a_sounds.path(), "Mine", b"AUDIO", "wav");
+        let bell = seed_custom_bell_sound(&db_a, a_sounds.path(), "Mine", b"AUDIO", "audio/wav");
         let guided = uuid::Uuid::new_v4().to_string();
         db_a.insert_guided_file_with_uuid(&guided, "Guide", "/elsewhere/g.ogg", 60, false).unwrap();
         std::fs::write(a_guided.path().join(format!("{guided}.ogg")), b"OGG").unwrap();
@@ -2425,7 +2400,7 @@ mod tests {
         let err = sync_in(&db, &failing, &dirs).sync().unwrap_err();
         assert_matches!(err, SyncError::WebDav(WebDavError::Server { status: 500, .. }));
         assert_eq!(std::fs::read(dirs.1.path().join(format!("{GUIDE}.ogg"))).unwrap(), b"OggS", "the guided file behind it");
-        assert!(db.pending_events().unwrap().is_empty(), "the session went up");
+        assert_eq!(unsent(&db), 0, "the session went up");
         crate::sync::uploads::start_sync(&db).unwrap();
         sync_in(&db, &fs, &dirs).sync().unwrap();
         assert_eq!(std::fs::read(dirs.0.path().join(format!("{BELL}.wav"))).unwrap(), b"RIFF", "the next sync downloads it");
@@ -2525,7 +2500,7 @@ mod tests {
             let err = sync_in(&db, &dropping, &dirs).sync().unwrap_err();
             assert_eq!(err.to_string(), SyncError::from(gone).to_string());
             assert_eq!(dropping.audio_gets(), 1, "the guided file behind it is not requested");
-            assert!(db.pending_events().unwrap().is_empty(), "the session went up");
+            assert_eq!(unsent(&db), 0, "the session went up");
             assert!(listed(&db).is_empty() && db.upload_failure(BELL).unwrap().is_none(), "not counted against the sound");
         }
         // After a server error on the sound, the guided file loses the connection.
@@ -2541,7 +2516,7 @@ mod tests {
         .on(&fs);
         let err = sync_in(&db, &server, &dirs).sync().unwrap_err();
         assert_matches!(err, SyncError::WebDav(WebDavError::Network(_))); // the runner retries it soon
-        assert!(db.pending_events().unwrap().is_empty(), "the session went up");
+        assert_eq!(unsent(&db), 0, "the session went up");
     }
 
     #[test]
@@ -2610,7 +2585,7 @@ mod tests {
         // file on the remote, so the peer can pull both.
         let (db, fs) = setup();
         let tmp = tempfile::tempdir().unwrap();
-        let uuid = seed_custom_bell_sound(&db, tmp.path(), "Custom A", b"AUDIO", "wav");
+        let uuid = seed_custom_bell_sound(&db, tmp.path(), "Custom A", b"AUDIO", "audio/wav");
 
         // Full sync = pull THEN push, just like `sync`.
         Sync::new(&db, &fs, "Meditate", tmp.path().to_path_buf(), tmp.path().to_path_buf())
@@ -2636,7 +2611,7 @@ mod tests {
         let (db, fs) = setup();
         let tmp = tempfile::tempdir().unwrap();
         insert_session(&db, "2026-05-04T08:00:00", 600);
-        let uuid = seed_custom_bell_sound(&db, tmp.path(), "Custom", b"AUDIO", "wav");
+        let uuid = seed_custom_bell_sound(&db, tmp.path(), "Custom", b"AUDIO", "audio/wav");
 
         Sync::new(&db, &fs, "Meditate", tmp.path().to_path_buf(), tmp.path().to_path_buf())
             .push().unwrap();
@@ -3030,7 +3005,7 @@ mod tests {
     ) -> (Database, tempfile::TempDir, tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         let db_a = Database::open_in_memory().unwrap();
         let (a_sounds, a_guided) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let bell = seed_custom_bell_sound(&db_a, a_sounds.path(), "Mine", b"AUDIO", "wav");
+        let bell = seed_custom_bell_sound(&db_a, a_sounds.path(), "Mine", b"AUDIO", "audio/wav");
         let guided = uuid::Uuid::new_v4().to_string();
         db_a.insert_guided_file_with_uuid(&guided, "Guide", "/elsewhere/g.ogg", 60, false).unwrap();
         std::fs::write(a_guided.path().join(format!("{guided}.ogg")), b"OGG").unwrap();
@@ -3110,20 +3085,6 @@ mod tests {
     fn a_failed_manifest_read_is_a_sync_error_not_remote_data_lost() {
         // A timeout on compacted.json said "not vouched", which raised
         // the remote-data-lost dialog and its destructive Wipe Local.
-        struct ManifestGetFails<'a>(&'a FakeWebDav);
-        impl WebDav for ManifestGetFails<'_> {
-            fn list_collection(&self, p: &str) -> WebDavResult<Vec<String>> { self.0.list_collection(p) }
-            fn get_to(&self, p: &str, max_bytes: u64, out: &mut dyn std::io::Write) -> WebDavResult<std::io::Result<()>> {
-                if p.ends_with("compacted.json") {
-                    return Err(WebDavError::Network("timed out".into()));
-                }
-                self.0.get_to(p, max_bytes, out)
-            }
-            fn put(&self, p: &str, b: &[u8]) -> WebDavResult<()> { self.0.put(p, b) }
-            fn mkcol(&self, p: &str) -> WebDavResult<()> { self.0.mkcol(p) }
-            fn delete(&self, p: &str) -> WebDavResult<()> { self.0.delete(p) }
-            fn move_to(&self, from: &str, to: &str) -> WebDavResult<()> { self.0.move_to(from, to) }
-        }
         let (db_a, fs) = setup();
         push_n_batches(&db_a, &fs, COMPACT_THRESHOLD + 1);
         let db_b = Database::open_in_memory().unwrap();
@@ -3133,7 +3094,7 @@ mod tests {
             .sync().unwrap();
         assert_eq!(events_listing(&fs).len(), 1, "compaction ran");
 
-        let flaky = ManifestGetFails(&fs);
+        let flaky = Scripted::gets(|p| p.ends_with("compacted.json").then(|| WebDavError::Network("timed out".into()))).on(&fs);
         let err = no_dirs(&db_b, &flaky)
             .pull().unwrap_err();
 
@@ -3146,7 +3107,7 @@ mod tests {
         // (version skew). This device's own sessions must still upload.
         let (db_a, fs) = setup();
         insert_session(&db_a, "2026-10-09T07:00:00", 600);
-        let (_, mut ev) = db_a.pending_events().unwrap().remove(0);
+        let mut ev = events_of(&db_a).remove(0);
         ev.payload = ev.payload.replace("\"timer\"", "\"a_future_mode\"");
         fs.put("/Meditate/events/00000000000001__peer.json", &serde_json::to_vec(&[ev]).unwrap()).unwrap();
 
@@ -3156,7 +3117,7 @@ mod tests {
             .sync().unwrap_err();
 
         assert_matches!(err, SyncError::Db(_));
-        assert!(db_b.pending_events().unwrap().is_empty(), "B's own session still uploads");
+        assert_eq!(unsent(&db_b), 0, "B's own session still uploads");
     }
 
     /// A device whose guided folder can't be created, with a guided
@@ -3197,7 +3158,7 @@ mod tests {
         let err = Sync::new(&db, &fs, "Meditate", blocked.path().into(), blocked.path().join("guided"))
             .sync().unwrap_err();
         assert_matches!(err, SyncError::LocalFile(_));
-        assert!(db.pending_events().unwrap().is_empty(), "this device's session still uploads");
+        assert_eq!(unsent(&db), 0, "this device's session still uploads");
         assert!(db.upload_failures().unwrap().is_empty(), "a folder that can't be made counts against no file");
     }
 

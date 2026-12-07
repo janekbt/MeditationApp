@@ -889,14 +889,7 @@ mod tests {
         // that knows it can pick it up on cache-schema replay) but
         // doesn't mutate any cache row.
         let db = Database::open_in_memory().unwrap();
-        let event = Event {
-            event_uuid: "00000000-0000-0000-0000-000000000099".into(),
-            lamport_ts: 1,
-            device_id: DEVICE_A.into(),
-            kind: "session_archive".into(),
-            target_id: SESSION_X.into(),
-            payload: "{}".into(),
-        };
+        let event = synth_event("session_archive", SESSION_X, 1, DEVICE_A, serde_json::json!({}));
         db.apply_event(&event).unwrap();
         // Row landed in events table.
         let events = db.all_events().unwrap();
@@ -1161,16 +1154,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.append_event(&sample_event(1)).unwrap();
         db.insert_label("focus").unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".into(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: crate::bells::BellTime::new(5, crate::bells::TimeUnit::Min), ..crate::db::IntervalBell::new_default() }).unwrap();
         db.insert_bell_sound("Custom", "/p/c.wav", false, "audio/wav", BellSoundCategory::General).unwrap();
         db.insert_preset("Sitting", SessionMode::Timer, r#"{}"#).unwrap();
@@ -1446,16 +1430,7 @@ mod tests {
         db.append_event(&sample_event(1)).unwrap();
         db.wipe_local_event_log().unwrap();
 
-        db.insert_session(&Session {
-            start_iso: "2026-04-30T11:00:00".into(),
-            duration_secs: 300,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-30T11:00:00", 300)).unwrap();
         assert_eq!(crate::db::list_sessions_from_db(&db).unwrap().len(), 1);
         assert!(!db.pending_events().unwrap().is_empty(),
             "the new authoring must produce a pending event");
@@ -1499,16 +1474,7 @@ mod tests {
     #[test]
     fn session_insert_event_target_id_is_the_session_uuid() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         let row_uuid = crate::db::list_sessions_from_db(&db).unwrap()[0].1.uuid.clone();
         let events = db.pending_events().unwrap();
         assert_eq!(events[0].1.target_id, row_uuid);
@@ -1517,16 +1483,7 @@ mod tests {
     #[test]
     fn session_delete_event_target_id_is_the_session_uuid() {
         let db = Database::open_in_memory().unwrap();
-        let id = db.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let id = db.insert_session(&timer_session("2026-04-30T10:00:00", 600)).unwrap();
         let row_uuid = crate::db::list_sessions_from_db(&db).unwrap()[0].1.uuid.clone();
         drain_events(&db);
         db.delete_sessions(&[id]).unwrap();
@@ -1640,25 +1597,14 @@ mod tests {
         let device_a = Database::open_in_memory().unwrap();
         let device_b = Database::open_in_memory().unwrap();
 
-        device_a.insert_session(&Session {
-            start_iso: "2026-04-30T10:00:00".to_string(),
-            duration_secs: 600, label_id: None, notes: Some("from A".to_string()),
-            mode: SessionMode::Timer, uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        device_a.insert_session(&Session { notes: Some("from A".to_string()), ..timer_session("2026-04-30T10:00:00", 600) }).unwrap();
         device_b.insert_session(&Session {
-            start_iso: "2026-04-30T18:00:00".to_string(),
-            duration_secs: 1200, label_id: None, notes: Some("from B".to_string()),
-            mode: SessionMode::Timer, uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
+            notes: Some("from B".to_string()),
+            ..timer_session("2026-04-30T18:00:00", 1200)
         }).unwrap();
 
-        let events_a: Vec<Event> = device_a.pending_events().unwrap()
-            .into_iter().map(|(_, e)| e).collect();
-        let events_b: Vec<Event> = device_b.pending_events().unwrap()
-            .into_iter().map(|(_, e)| e).collect();
+        let events_a = events_of(&device_a);
+        let events_b = events_of(&device_b);
 
         device_a.replay_events(&events_b).unwrap();
         device_b.replay_events(&events_a).unwrap();
@@ -1687,16 +1633,9 @@ mod tests {
         let device_a = Database::open_in_memory().unwrap();
         let device_b = Database::open_in_memory().unwrap();
         for i in 0..3 {
-            device_a.insert_session(&Session {
-                start_iso: format!("2026-04-3{i}T10:00:00"),
-                duration_secs: 600, label_id: None, notes: None,
-                mode: SessionMode::Timer, uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            device_a.insert_session(&timer_session(format!("2026-04-3{i}T10:00:00"), 600)).unwrap();
         }
-        let events: Vec<Event> = device_a.pending_events().unwrap()
-            .into_iter().map(|(_, e)| e).collect();
+        let events = events_of(&device_a);
         device_b.replay_events(&events).unwrap();
         let after_first = crate::db::list_sessions_from_db(&device_b).unwrap();
         device_b.replay_events(&events).unwrap();
@@ -1819,20 +1758,9 @@ mod tests {
             "remote", 100, None, None, SessionMode::Timer,
         )).unwrap();
         // Now author a local session. Its event must have lamport > 20.
-        db.insert_session(&Session {
-            start_iso: "local".into(),
-            duration_secs: 200,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        let local_event = db.pending_events().unwrap()
-            .into_iter()
-            .find(|(_, e)| e.kind == "session_insert" && e.device_id == db.device_id())
-            .map(|(_, e)| e)
+        db.insert_session(&timer_session("local", 200)).unwrap();
+        let local_event = events_of(&db).into_iter()
+            .find(|e| e.kind == "session_insert" && e.device_id == db.device_id())
             .expect("local session_insert must be in pending events");
         assert!(local_event.lamport_ts > 20,
             "local event at lamport {} must order strictly after observed remote at 20",

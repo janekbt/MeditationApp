@@ -327,7 +327,7 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{test_helpers::*, Event, Session, SessionMode};
+    use crate::db::{test_helpers::*, Session, SessionMode};
 
     fn places_by_name(db: &Database) -> Vec<(String, usize)> {
         let places = label_color_places_from_db(db).unwrap();
@@ -391,10 +391,7 @@ mod tests {
         laptop.insert_label("Evening").unwrap();
         let phone = Database::open_in_memory().unwrap();
         phone.insert_label("Walking").unwrap();
-        let from_laptop = laptop.all_events().unwrap();
-        let from_phone = phone.all_events().unwrap();
-        laptop.replay_events(&from_phone).unwrap();
-        phone.replay_events(&from_laptop).unwrap();
+        exchange(&laptop, &phone);
         let want: [(String, usize); 3] = [("Walking".into(), 0), ("Morning".into(), 1), ("Evening".into(), 2)];
         assert_eq!(places_by_name(&laptop), want);
         assert_eq!(places_by_name(&phone), want);
@@ -407,10 +404,7 @@ mod tests {
         a.insert_label("Morning").unwrap();
         a.insert_label("Evening").unwrap();
         b.insert_label("Walking").unwrap();
-        let from_a = a.all_events().unwrap();
-        let from_b = b.all_events().unwrap();
-        a.replay_events(&from_b).unwrap();
-        b.replay_events(&from_a).unwrap();
+        exchange(&a, &b);
         let on_a = places_by_name(&a);
         let mut seen: Vec<usize> = on_a.iter().map(|(_, p)| *p).collect();
         seen.sort();
@@ -458,10 +452,10 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let walking = db.insert_label("Walking").unwrap();
         let other = db.insert_label("Sitting").unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         assert!(matches!(db.insert_label("walking"), Err(DbError::DuplicateLabel(_))));
         assert!(matches!(db.update_label(other.id, "WALKING"), Err(DbError::DuplicateLabel(_))));
-        assert_eq!(sent(&db), before, "a refused name sends nothing");
+        assert_eq!(unsent(&db), before, "a refused name sends nothing");
         db.update_label(walking.id, "walking").unwrap();
         assert_eq!(find_label_by_id_from_db(&db, walking.id).unwrap().unwrap().name, "walking");
     }
@@ -529,37 +523,13 @@ mod tests {
         let evening = db.insert_label("Evening").unwrap().id;
         for i in 0..3 {
             db.insert_session(&Session {
-                start_iso: format!("2026-04-2{i}T10:00:00Z"),
-                duration_secs: 600,
                 label_id: Some(morning),
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
+                ..timer_session(format!("2026-04-2{i}T10:00:00Z"), 600)
             }).unwrap();
         }
-        db.insert_session(&Session {
-            start_iso: "2026-04-27T19:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: Some(evening),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        db.insert_session(&Session { label_id: Some(evening), ..timer_session("2026-04-27T19:00:00Z", 600) }).unwrap();
         for i in 0..2 {
-            db.insert_session(&Session {
-                start_iso: format!("2026-04-2{i}T20:00:00Z"),
-                duration_secs: 300,
-                label_id: None,
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
-            }).unwrap();
+            db.insert_session(&timer_session(format!("2026-04-2{i}T20:00:00Z"), 300)).unwrap();
         }
         assert_eq!(label_session_count_from_db(&db, morning).unwrap(), 3);
         assert_eq!(label_session_count_from_db(&db, evening).unwrap(), 1);
@@ -599,35 +569,12 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let morning = db.insert_label("Morning").unwrap().id;
         let labeled_id = db.insert_session(&Session {
-            start_iso: "2026-04-27T10:00:00Z".to_string(),
-            duration_secs: 600,
             label_id: Some(morning),
             notes: Some("first sit".to_string()),
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
+            ..timer_session("2026-04-27T10:00:00Z", 600)
         }).unwrap();
-        let labeled_id2 = db.insert_session(&Session {
-            start_iso: "2026-04-27T11:00:00Z".to_string(),
-            duration_secs: 1200,
-            label_id: Some(morning),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
-        let unlabeled_id = db.insert_session(&Session {
-            start_iso: "2026-04-27T12:00:00Z".to_string(),
-            duration_secs: 300,
-            label_id: None,
-            notes: None,
-            mode: SessionMode::BoxBreath,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let labeled_id2 = db.insert_session(&Session { label_id: Some(morning), ..timer_session("2026-04-27T11:00:00Z", 1200) }).unwrap();
+        let unlabeled_id = db.insert_session(&Session { mode: SessionMode::BoxBreath, ..timer_session("2026-04-27T12:00:00Z", 300) }).unwrap();
 
         db.delete_label(morning).unwrap();
 
@@ -646,16 +593,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let morning = db.insert_label("Morning").unwrap().id;
         let evening = db.insert_label("Evening").unwrap().id;
-        let evening_id = db.insert_session(&Session {
-            start_iso: "2026-04-27T19:00:00Z".to_string(),
-            duration_secs: 600,
-            label_id: Some(evening),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let evening_id = db.insert_session(&Session { label_id: Some(evening), ..timer_session("2026-04-27T19:00:00Z", 600) }).unwrap();
         db.delete_label(morning).unwrap();
         let row = &crate::db::list_sessions_from_db(&db).unwrap()[0];
         assert_eq!(row.0, evening_id);
@@ -855,9 +793,9 @@ mod tests {
     fn insert_label_appends_a_label_insert_event() {
         let db = Database::open_in_memory().unwrap();
         db.insert_label("Morning").unwrap();
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.kind, "label_insert");
+        assert_eq!(events[0].kind, "label_insert");
     }
 
     #[test]
@@ -865,7 +803,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.insert_label("Morning").unwrap();
         let row_uuid = list_labels_from_db(&db).unwrap()[0].uuid.clone();
-        let payload = event_payload(&db.pending_events().unwrap()[0].1);
+        let payload = event_payload(&events_of(&db)[0]);
         assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.into_string()));
         assert_eq!(payload["name"], "Morning");
     }
@@ -877,7 +815,7 @@ mod tests {
         drain_events(&db);
         let result = db.insert_label("Morning");
         assert!(result.is_err());
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     #[test]
@@ -887,10 +825,10 @@ mod tests {
         let row_uuid = list_labels_from_db(&db).unwrap()[0].uuid.clone();
         drain_events(&db);
         db.update_label(id, "Sunrise").unwrap();
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.kind, "label_rename");
-        let payload = event_payload(&events[0].1);
+        assert_eq!(events[0].kind, "label_rename");
+        let payload = event_payload(&events[0]);
         assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.into_string()));
         assert_eq!(payload["name"], "Sunrise");
     }
@@ -900,7 +838,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         drain_events(&db);
         db.update_label(9999, "Whatever").unwrap();
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     #[test]
@@ -911,7 +849,7 @@ mod tests {
         drain_events(&db);
         let result = db.update_label(evening_id, "Morning");
         assert!(result.is_err());
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     #[test]
@@ -921,10 +859,10 @@ mod tests {
         let row_uuid = list_labels_from_db(&db).unwrap()[0].uuid.clone();
         drain_events(&db);
         db.delete_label(id).unwrap();
-        let events = db.pending_events().unwrap();
+        let events = events_of(&db);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.kind, "label_delete");
-        let payload = event_payload(&events[0].1);
+        assert_eq!(events[0].kind, "label_delete");
+        let payload = event_payload(&events[0]);
         assert_eq!(payload["uuid"], serde_json::Value::String(row_uuid.into_string()));
     }
 
@@ -933,7 +871,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         drain_events(&db);
         db.delete_label(9999).unwrap();
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     #[test]
@@ -1102,14 +1040,7 @@ mod tests {
         // Fixed uuids: the larger one is the duplicate.
         let base_id = db.insert_label_with_uuid("00000000-1111-4222-8333-444455556666", name).unwrap();
         let peer_uuid = "aabbccdd-1111-4222-8333-444455556666";
-        db.apply_event(&Event {
-            event_uuid: "e-conflict-1".into(),
-            lamport_ts: 900,
-            device_id: "peer".into(),
-            kind: "label_insert".into(),
-            target_id: peer_uuid.into(),
-            payload: format!(r#"{{"name":"{name}"}}"#),
-        }).unwrap();
+        db.apply_event(&synth_event("label_insert", peer_uuid, 900, "peer", serde_json::json!({ "name": name }))).unwrap();
         let duplicate = crate::db::labels::list_labels_from_db(db)
             .unwrap()
             .into_iter()
@@ -1164,9 +1095,9 @@ mod tests {
         let names: Vec<String> = list_labels_from_db(&db).unwrap().into_iter().map(|l| l.name).collect();
         assert_eq!(names, ["Walking", "Walking"]);
         assert_eq!(session_labels(&db), on_days(&[SMALL, LARGE]));
-        let sent: Vec<serde_json::Value> = db.pending_events().unwrap().into_iter()
-            .filter(|(_, e)| e.kind == "label_insert").map(|(_, e)| event_payload(&e)["name"].clone()).collect();
-        assert_eq!(sent, ["Walking", "Walking"]);
+        let names: Vec<serde_json::Value> = events_of(&db).into_iter()
+            .filter(|e| e.kind == "label_insert").map(|e| event_payload(&e)["name"].clone()).collect();
+        assert_eq!(names, ["Walking", "Walking"]);
     }
 
     #[test]
@@ -1271,14 +1202,8 @@ mod tests {
         let (base_id, duplicate_id, _) = make_conflict(&db, "Gehmeditation");
         for i in 0..3 {
             let sid = db.insert_session(&Session {
-                start_iso: format!("2026-07-0{}T08:00:00", i + 1),
-                duration_secs: 600,
                 label_id: Some(duplicate_id),
-                notes: None,
-                mode: SessionMode::Timer,
-                uuid: crate::db::SessionUuid::new(""),
-                guided_file_uuid: None,
-                guided_file_name: None,
+                ..timer_session(format!("2026-07-0{}T08:00:00", i + 1), 600)
             }).unwrap();
             assert!(sid > 0);
         }
@@ -1294,16 +1219,7 @@ mod tests {
     fn merge_is_evented_and_a_peer_converges() {
         let db = Database::open_in_memory().unwrap();
         let (base_id, duplicate_id, _) = make_conflict(&db, "Gehmeditation");
-        let sid = db.insert_session(&Session {
-            start_iso: "2026-07-01T08:00:00".into(),
-            duration_secs: 600,
-            label_id: Some(duplicate_id),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        let sid = db.insert_session(&Session { label_id: Some(duplicate_id), ..timer_session("2026-07-01T08:00:00", 600) }).unwrap();
         assert!(sid > 0);
         db.merge_labels(duplicate_id, base_id).unwrap();
 
@@ -1388,11 +1304,11 @@ mod tests {
     fn renaming_a_label_to_its_own_name_writes_nothing() {
         let db = Database::open_in_memory().unwrap();
         let id = db.insert_label("Yoga").unwrap().id;
-        let before = db.pending_events().unwrap().len();
+        let before = unsent(&db);
         db.update_label(id, "Yoga").unwrap();
-        assert_eq!(db.pending_events().unwrap().len(), before);
+        assert_eq!(unsent(&db), before);
         db.update_label(id, "yoga").unwrap();
-        assert_eq!(db.pending_events().unwrap().len(), before + 1, "a case change still saves");
+        assert_eq!(unsent(&db), before + 1, "a case change still saves");
     }
 
     /// Laptop deletes a label while the phone renames it, later: the
@@ -1406,16 +1322,7 @@ mod tests {
         };
         let (laptop, phone) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
         let yoga = laptop.insert_label("Yoga").unwrap().id;
-        laptop.insert_session(&Session {
-            start_iso: "2026-10-10T08:00:00".into(),
-            duration_secs: 600,
-            label_id: Some(yoga),
-            notes: None,
-            mode: SessionMode::Timer,
-            uuid: crate::db::SessionUuid::new(""),
-            guided_file_uuid: None,
-            guided_file_name: None,
-        }).unwrap();
+        laptop.insert_session(&Session { label_id: Some(yoga), ..timer_session("2026-10-10T08:00:00", 600) }).unwrap();
         sync(&laptop);
         sync(&phone);
 

@@ -288,6 +288,7 @@ pub fn drop_deleted(file: &crate::db::GuidedFile) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::test_helpers::unsent;
     use crate::db::Database;
     use crate::local_folder::StarredGuidedId;
 
@@ -393,10 +394,10 @@ mod tests {
     fn the_chosen_file_stays_on_its_device() {
         let db = Database::open_in_memory().unwrap();
         db.insert_guided_file_with_uuid("gf-1", "Body Scan", "guided/gf-1.ogg", 1200, true).unwrap();
-        let before = db.pending_events().unwrap().len();
+        let before = unsent(&db);
         remember_guided(&db, Some(&StarredGuidedId::Library("gf-1".into()))).unwrap();
         assert_eq!(remembered_guided_from_db(&db).unwrap(), Some(StarredGuidedId::Library("gf-1".into())));
-        assert_eq!(db.pending_events().unwrap().len(), before, "nothing to sync");
+        assert_eq!(unsent(&db), before, "nothing to sync");
     }
 
     #[test]

@@ -210,7 +210,7 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{test_helpers::*, Event};
+    use crate::db::test_helpers::*;
     use crate::test_macros::assert_matches;
 
     /// A restore that fails for another reason than a name clash (a
@@ -246,19 +246,19 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.insert_guided_file_with_uuid("e0000000-0000-4000-8000-00000000000e", "Body Scan", "a.ogg", 600, false).unwrap();
         db.insert_guided_file_with_uuid("f0000000-0000-4000-8000-00000000000f", "Metta", "b.ogg", 600, false).unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         assert_matches!(db.rename_guided_file("f0000000-0000-4000-8000-00000000000f", "body scan"),
             Err(DbError::DuplicateGuidedFile(_)));
-        assert_eq!(sent(&db), before);
+        assert_eq!(unsent(&db), before);
     }
 
     #[test]
     fn starring_a_starred_guided_file_sends_nothing() {
         let db = Database::open_in_memory().unwrap();
         db.insert_guided_file_with_uuid("e0000000-0000-4000-8000-00000000000e", "Body Scan", "a.ogg", 600, true).unwrap();
-        let before = sent(&db);
+        let before = unsent(&db);
         db.set_guided_file_starred("e0000000-0000-4000-8000-00000000000e", crate::db::StarredState::Starred).unwrap();
-        assert_eq!(sent(&db), before);
+        assert_eq!(unsent(&db), before);
     }
 
     #[test]
@@ -430,9 +430,9 @@ mod tests {
     fn rename_guided_file_unknown_uuid_is_silent_noop() {
         let db = Database::open_in_memory().unwrap();
         db.rename_guided_file("never-existed", "anything").unwrap();
-        let renames: Vec<_> = db.pending_events().unwrap()
+        let renames: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "guided_file_update")
+            .filter(|e| e.kind == "guided_file_update")
             .collect();
         assert!(renames.is_empty());
     }
@@ -472,9 +472,9 @@ mod tests {
         assert!(list_guided_files_from_db(&db).unwrap()[0].is_starred);
         db.set_guided_file_starred("gf-1", crate::db::StarredState::Unstarred).unwrap();
         assert!(!list_guided_files_from_db(&db).unwrap()[0].is_starred);
-        let updates: Vec<_> = db.pending_events().unwrap()
+        let updates: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind == "guided_file_update")
+            .filter(|e| e.kind == "guided_file_update")
             .collect();
         assert_eq!(updates.len(), 2);
     }
@@ -483,9 +483,9 @@ mod tests {
     fn set_guided_file_starred_unknown_uuid_is_silent_noop() {
         let db = Database::open_in_memory().unwrap();
         db.set_guided_file_starred("never-existed", crate::db::StarredState::Starred).unwrap();
-        let events: Vec<_> = db.pending_events().unwrap()
+        let events: Vec<_> = events_of(&db)
             .into_iter()
-            .filter(|(_, e)| e.kind.starts_with("guided_file"))
+            .filter(|e| e.kind.starts_with("guided_file"))
             .collect();
         assert!(events.is_empty());
     }
@@ -639,11 +639,8 @@ mod tests {
             "gf-1", "Body Scan", "guided/gf-1.ogg", 1200, true,
         ).unwrap();
         dev_a.set_guided_file_starred("gf-1", crate::db::StarredState::Unstarred).unwrap();
-        let events: Vec<Event> = dev_a.pending_events().unwrap()
-            .into_iter().map(|(_, e)| e).collect();
-
         let dev_b = Database::open_in_memory().unwrap();
-        dev_b.replay_events(&events).unwrap();
+        push(&dev_a, &dev_b);
         let rows = list_guided_files_from_db(&dev_b).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "Body Scan");
@@ -656,9 +653,9 @@ mod tests {
     fn renaming_a_guided_file_to_its_own_name_writes_nothing() {
         let db = Database::open_in_memory().unwrap();
         db.insert_guided_file_with_uuid(SMALL, "Body Scan", "/p/b.ogg", 600, false).unwrap();
-        let before = db.pending_events().unwrap().len();
+        let before = unsent(&db);
         db.rename_guided_file(SMALL, "Body Scan").unwrap();
-        assert_eq!(db.pending_events().unwrap().len(), before);
+        assert_eq!(unsent(&db), before);
     }
 
     #[test]

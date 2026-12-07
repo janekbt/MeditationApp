@@ -930,6 +930,7 @@ fn rung_by_a_preset(db: &Database, bell: &IntervalBell, library: &[IntervalBell]
 
 #[cfg(test)]
 mod tests {
+    use crate::db::test_helpers::events_of;
     use super::*;
     use crate::bells::SignalMode;
     use crate::seeds::{BUNDLED_BOWL_UUID, BUNDLED_PATTERN_PULSE_UUID};
@@ -1500,7 +1501,7 @@ mod tests {
         let bells = db.list_interval_bells().unwrap();
         assert_eq!(bells.len(), 1);
         assert_eq!(bells[0].volume.percent(), 80);
-        let bell_events = db.pending_events().unwrap().into_iter().filter(|(_, e)| e.target_id == bells[0].uuid.as_str()).count();
+        let bell_events = events_of(&db).into_iter().filter(|e| e.target_id == bells[0].uuid.as_str()).count();
         assert_eq!(bell_events, 1, "the bell is one change");
     }
 
@@ -1822,10 +1823,6 @@ mod tests {
 
     use crate::bell_volume::BellVolume;
 
-    fn pct(p: f64) -> BellVolume {
-        BellVolume::from_percent(p)
-    }
-
     /// A Timer preset with distinct volumes on every bell, plus a
     /// Box Breath preset with distinct volumes on each phase cue.
     fn presets_with_volumes(sound: &str, pattern: &str) -> (PresetConfig, PresetConfig) {
@@ -1834,8 +1831,8 @@ mod tests {
             sound,
             pattern,
         );
-        timer.starting_bell.volume = pct(15.0);
-        timer.end_bell.volume = pct(85.0);
+        timer.starting_bell.volume = BellVolume::from_percent(15.0);
+        timer.end_bell.volume = BellVolume::from_percent(85.0);
         let bell = |minutes, volume| PresetIntervalBell {
             kind: crate::db::IntervalBellKind::Interval,
             time: BellTime::new(minutes, TimeUnit::Min),
@@ -1845,7 +1842,7 @@ mod tests {
             enabled: true,
             signal_mode: crate::bells::SignalMode::Sound,
             vibration_pattern_uuid: pattern.into(),
-            volume: pct(volume),
+            volume: BellVolume::from_percent(volume),
             uuid: Default::default(),
         };
         timer.interval_bells = PresetIntervalBells {
@@ -1858,7 +1855,7 @@ mod tests {
             signal_mode: crate::bells::SignalMode::Sound,
             sound_uuid: sound.into(),
             pattern_uuid: pattern.into(),
-            volume: pct(volume),
+            volume: BellVolume::from_percent(volume),
         };
         let box_breath = PresetConfig {
             timing: PresetTiming::BoxBreath {
@@ -1869,7 +1866,7 @@ mod tests {
                 hold_empty_secs: 4,
                 duration_secs: 600,
             },
-            end_bell: PresetEndBell { volume: pct(35.0), ..timer.end_bell.clone() },
+            end_bell: PresetEndBell { volume: BellVolume::from_percent(35.0), ..timer.end_bell.clone() },
             box_breath_cues: PresetBoxBreathCues {
                 master_enabled: true,
                 phases: vec![
@@ -1892,20 +1889,20 @@ mod tests {
         apply(&db, &box_breath, SessionMode::BoxBreath).unwrap();
 
         let starting = crate::bells::starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().unwrap();
-        assert_eq!(starting.volume, pct(15.0));
+        assert_eq!(starting.volume, BellVolume::from_percent(15.0));
         let end = |mode| {
             crate::bells::end_bell_cue_from_db(&db, crate::bells::DisplayMode::Countdown, mode).unwrap()
                 .unwrap()
                 .volume
         };
-        assert_eq!(end(SessionMode::Timer), pct(85.0));
-        assert_eq!(end(SessionMode::BoxBreath), pct(35.0));
+        assert_eq!(end(SessionMode::Timer), BellVolume::from_percent(85.0));
+        assert_eq!(end(SessionMode::BoxBreath), BellVolume::from_percent(35.0));
         let bells: Vec<BellVolume> =
             db.list_interval_bells().unwrap().iter().map(|b| b.volume).collect();
-        assert_eq!(bells, vec![pct(25.0), pct(70.0)]);
+        assert_eq!(bells, vec![BellVolume::from_percent(25.0), BellVolume::from_percent(70.0)]);
         let phases: Vec<BellVolume> =
             db.list_box_breath_phases().unwrap().iter().map(|p| p.volume).collect();
-        assert_eq!(phases, vec![pct(10.0), pct(30.0), pct(60.0), pct(90.0)]);
+        assert_eq!(phases, [10.0, 30.0, 60.0, 90.0].map(BellVolume::from_percent));
     }
 
     #[test]
@@ -1917,7 +1914,7 @@ mod tests {
         apply(&db, &timer, SessionMode::Timer).unwrap();
         let rows = db.list_interval_bells().unwrap();
         assert!(!rows[1].enabled);
-        assert_eq!(rows[1].volume, pct(70.0));
+        assert_eq!(rows[1].volume, BellVolume::from_percent(70.0));
     }
 
     #[test]
@@ -1926,17 +1923,17 @@ mod tests {
         let (timer, box_breath) = presets_with_volumes(&sound, &pattern);
         apply(&db, &timer, SessionMode::Timer).unwrap();
         let saved = snapshot(&db, SessionMode::Timer, timer.timing.clone()).unwrap();
-        assert_eq!(saved.starting_bell.volume, pct(15.0));
-        assert_eq!(saved.end_bell.volume, pct(85.0));
+        assert_eq!(saved.starting_bell.volume, BellVolume::from_percent(15.0));
+        assert_eq!(saved.end_bell.volume, BellVolume::from_percent(85.0));
         let bells: Vec<BellVolume> = saved.interval_bells.bells.iter().map(|b| b.volume).collect();
-        assert_eq!(bells, vec![pct(25.0), pct(70.0)]);
+        assert_eq!(bells, vec![BellVolume::from_percent(25.0), BellVolume::from_percent(70.0)]);
 
         apply(&db, &box_breath, SessionMode::BoxBreath).unwrap();
         let saved = snapshot(&db, SessionMode::BoxBreath, box_breath.timing.clone()).unwrap();
-        assert_eq!(saved.end_bell.volume, pct(35.0));
+        assert_eq!(saved.end_bell.volume, BellVolume::from_percent(35.0));
         let phases: Vec<BellVolume> =
             saved.box_breath_cues.phases.iter().map(|p| p.volume).collect();
-        assert_eq!(phases, vec![pct(10.0), pct(30.0), pct(60.0), pct(90.0)]);
+        assert_eq!(phases, [10.0, 30.0, 60.0, 90.0].map(BellVolume::from_percent));
     }
 
     #[test]
@@ -2181,7 +2178,7 @@ mod tests {
     #[test]
     fn a_preset_that_fails_halfway_stores_nothing() {
         let db = Database::open_in_memory().unwrap();
-        let before = crate::db::test_helpers::sent(&db);
+        let before = crate::db::test_helpers::unsent(&db);
         crate::db::test_helpers::sql(&db,
             "CREATE TEMP TRIGGER full BEFORE INSERT ON interval_bells
              WHEN (SELECT COUNT(*) FROM interval_bells) >= 1
@@ -2196,7 +2193,7 @@ mod tests {
         assert_eq!(db.get_setting("interval_bells_active", "unset").unwrap(), "unset");
         assert_eq!(db.get_setting(label_uuid_key_for_mode(SessionMode::Timer), "unset").unwrap(), "unset");
         assert_eq!(db.get_setting("timer_session_secs", "unset").unwrap(), "unset");
-        assert_eq!(crate::db::test_helpers::sent(&db), before, "nothing goes to other devices");
+        assert_eq!(crate::db::test_helpers::unsent(&db), before, "nothing goes to other devices");
     }
 
     #[test]

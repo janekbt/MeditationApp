@@ -156,7 +156,8 @@ mod tests {
         assert_eq!(left, vec![format!("{CUSTOM_UUID}.ogg.part"), format!("{CUSTOM_UUID}x.wav"), "other.wav".to_string()]);
         remove_sound_files(&dir.path().join("missing"), CUSTOM_UUID);
     }
-    use crate::db::{BellSoundCategory, Database, Event};
+    use crate::db::test_helpers::events_of;
+    use crate::db::{BellSoundCategory, Database};
     use crate::seeds::{BUNDLED_BELL_UUID, BUNDLED_BOWL_UUID};
     use std::path::{Path, PathBuf};
 
@@ -290,10 +291,6 @@ mod tests {
 
     // ── the sync case end to end ────────────────────────────────────
 
-    fn events(db: &Database) -> Vec<Event> {
-        db.pending_events().unwrap().into_iter().map(|(_, e)| e).collect()
-    }
-
     fn bowl(db: &Database) -> crate::db::BellSound {
         db.list_bell_sounds().unwrap().into_iter().find(|b| b.uuid == BUNDLED_BOWL_UUID).unwrap()
     }
@@ -316,7 +313,7 @@ mod tests {
                 BUNDLED_BOWL_UUID, "Bowl", "/phone/sounds/bowl.ogg", "audio/ogg",
             )])
             .unwrap();
-        let (from_desktop, from_phone) = (events(&desktop), events(&phone));
+        let (from_desktop, from_phone) = (events_of(&desktop), events_of(&phone));
         desktop.replay_events(&from_phone).unwrap();
         phone.replay_events(&from_desktop).unwrap();
         assert_eq!(bowl(&desktop).file_path, bowl(&phone).file_path, "sync converged on one path");
@@ -345,7 +342,7 @@ mod tests {
             )
             .unwrap();
         let phone = Database::open_in_memory().unwrap();
-        phone.replay_events(&events(&laptop)).unwrap();
+        phone.replay_events(&events_of(&laptop)).unwrap();
         let synced = phone
             .list_bell_sounds()
             .unwrap()

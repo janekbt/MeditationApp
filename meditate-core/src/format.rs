@@ -463,6 +463,7 @@ pub fn preset_subtitle(config_json: &str, label_names: &std::collections::HashMa
 pub const PREP_SECS_MIN: u32 = 5;
 pub const PREP_SECS_MAX: u32 = 300;
 pub const PREP_SECS_DEFAULT: u32 = 30;
+const _: () = assert!(PREP_SECS_MIN <= PREP_SECS_DEFAULT && PREP_SECS_DEFAULT <= PREP_SECS_MAX);
 
 /// Resolve the prep silence the shell should put in
 /// `SessionSettings::prep_secs` from persisted state: `None` when prep
@@ -1350,19 +1351,6 @@ mod tests {
     // Settings-table values for the Preparation-Time SpinRow round-trip
     // through this helper so the shell never has to think about garbage,
     // empty strings, or out-of-range values from a future hand-edit.
-
-    #[test]
-    fn parse_prep_secs_constants_have_expected_shape() {
-        // Min / max bound a "settle in" silence — long enough to feel
-        // intentional, short enough not to feel like a frozen UI.
-        assert_eq!(PREP_SECS_MIN, 5);
-        assert_eq!(PREP_SECS_MAX, 300);
-        assert_eq!(PREP_SECS_DEFAULT, 30);
-        // Default must lie in the allowed range. const block so the
-        // check fires at compile time — a future edit that breaks the
-        // invariant fails to build, not at test-run time.
-        const { assert!(PREP_SECS_MIN <= PREP_SECS_DEFAULT && PREP_SECS_DEFAULT <= PREP_SECS_MAX); }
-    }
 
     #[test]
     fn parse_prep_secs_passes_through_in_range() {

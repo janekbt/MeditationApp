@@ -259,6 +259,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
+    use crate::db::test_helpers::{events_of, unsent};
     use super::*;
 
     /// The snapshot of the session that began at 10:00:00.
@@ -387,9 +388,9 @@ mod tests {
         // and the data-shape contract (one event per completed
         // session, not many).
         let db = Database::open_in_memory().unwrap();
-        let before = db.pending_events().unwrap().len();
+        let before = unsent(&db);
         db.set_session_in_progress(&sample(60)).unwrap();
-        let after = db.pending_events().unwrap().len();
+        let after = unsent(&db);
         assert_eq!(before, after,
             "set_session_in_progress must not append to events");
     }
@@ -401,9 +402,9 @@ mod tests {
         // "track last-seen-at") cannot accidentally start emitting.
         let db = Database::open_in_memory().unwrap();
         db.set_session_in_progress(&sample(60)).unwrap();
-        let before = db.pending_events().unwrap().len();
+        let before = unsent(&db);
         let _ = db.get_session_in_progress().unwrap();
-        let after = db.pending_events().unwrap().len();
+        let after = unsent(&db);
         assert_eq!(before, after,
             "get_session_in_progress must not append to events");
     }
@@ -412,9 +413,9 @@ mod tests {
     fn clear_does_not_emit_a_sync_event() {
         let db = Database::open_in_memory().unwrap();
         db.set_session_in_progress(&sample(60)).unwrap();
-        let before = db.pending_events().unwrap().len();
+        let before = unsent(&db);
         db.clear_session_in_progress("2026-05-13T10:00:00").unwrap();
-        let after = db.pending_events().unwrap().len();
+        let after = unsent(&db);
         assert_eq!(before, after,
             "clear_session_in_progress must not append to events");
     }
@@ -426,13 +427,13 @@ mod tests {
         // three per-op tests above so a future caller that bundles
         // operations under a wrapper still can't sneak emissions in.
         let db = Database::open_in_memory().unwrap();
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
         db.set_session_in_progress(&sample(60)).unwrap();
         let _ = db.get_session_in_progress().unwrap();
         db.set_session_in_progress(&sample(120)).unwrap();
         let _ = db.get_session_in_progress().unwrap();
         db.clear_session_in_progress("2026-05-13T10:00:00").unwrap();
-        assert!(db.pending_events().unwrap().is_empty(),
+        assert_eq!(unsent(&db), 0,
             "no event must be emitted across the full lifecycle");
     }
 
@@ -445,7 +446,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let result = db.finalize_session_in_progress().unwrap();
         assert_eq!(result, None);
-        assert!(db.pending_events().unwrap().is_empty(),
+        assert_eq!(unsent(&db), 0,
             "finalize-on-empty must not emit anything");
     }
 
@@ -459,7 +460,7 @@ mod tests {
         assert_eq!(db.finalize_session_in_progress().unwrap(), None);
         assert_eq!(db.get_session_in_progress().unwrap(), None, "the snapshot is gone");
         assert_eq!(crate::db::count_sessions_from_db(&db).unwrap(), 0);
-        assert!(db.pending_events().unwrap().is_empty());
+        assert_eq!(unsent(&db), 0);
     }
 
     #[test]
@@ -490,7 +491,7 @@ mod tests {
             label_id: None,
             guided_file_uuid: None,
         }).unwrap();
-        let pending_before = db.pending_events().unwrap().len();
+        let pending_before = unsent(&db);
 
         let finalized = db.finalize_session_in_progress().unwrap()
             .expect("finalize returns Some for an in-flight session");
@@ -514,10 +515,10 @@ mod tests {
         assert_eq!(saved.label_id, None);
 
         // Exactly one session_insert event was emitted.
-        let pending_after = db.pending_events().unwrap().len();
+        let pending_after = unsent(&db);
         assert_eq!(pending_after, pending_before + 1,
             "finalize emits exactly one event");
-        let event = db.pending_events().unwrap().pop().unwrap().1;
+        let event = events_of(&db).pop().unwrap();
         assert_eq!(event.kind, "session_insert");
         assert_eq!(event.target_id, finalized.session_uuid);
     }
@@ -548,7 +549,7 @@ mod tests {
         }).unwrap();
 
         let finalized = db.finalize_session_in_progress().unwrap().unwrap();
-        let event = db.pending_events().unwrap().pop().unwrap().1;
+        let event = events_of(&db).pop().unwrap();
         let payload: serde_json::Value = serde_json::from_str(&event.payload).unwrap();
         assert_eq!(
             payload["label_uuid"].as_str(),
@@ -577,7 +578,7 @@ mod tests {
 
         db.finalize_session_in_progress().unwrap().unwrap();
 
-        let event = db.pending_events().unwrap().pop().unwrap().1;
+        let event = events_of(&db).pop().unwrap();
         let payload: serde_json::Value = serde_json::from_str(&event.payload).unwrap();
         assert_eq!(
             payload["guided_file_uuid"].as_str(),
@@ -706,7 +707,7 @@ mod tests {
         db.hold_ended_session(&sample(300)).unwrap();
         db.set_session_in_progress(&sample(60)).unwrap();
         db.hold_ended_session(&sample(0)).unwrap();
-        assert!(db.pending_events().unwrap().is_empty(),
+        assert_eq!(unsent(&db), 0,
             "holding or dropping the snapshot must not append to events");
     }
 
