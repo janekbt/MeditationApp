@@ -41,8 +41,9 @@ Do these BEFORE bumping, so fixes land in the release:
   show no "Repository problems" section (a source that moved). The
   `gnome-NN` container is in `flatpak.yml` twice; move both.
 - **cargo-sources.json:** the Flatpak build runs cargo offline, so
-  every crates.io package in `Cargo.lock` must be listed — CI fails
-  ~10 minutes in otherwise. Check what changed since the last
+  every crates.io package in `Cargo.lock` must be listed; CI's
+  "Validate metadata" job fails otherwise. Regenerate it in the same
+  commit as any `Cargo.lock` change. Check what changed since the last
   regeneration:
 
       git diff $(git log -1 --format=%H -- build-aux/cargo-sources.json) -- Cargo.lock
@@ -293,8 +294,9 @@ follows steps 1–4 above, with these differences:
 - The mode-chip row clips long labels — keep chip translations
   compact ("Resp. cuadrada", "Кв. дыхание"), full names belong to
   the running view.
-- A stale `cargo-sources.json` or a moved meson path fails CI ~10
-  minutes in; the pre-release sweep exists because of both.
+- A moved meson path fails CI ~10 minutes in, a stale
+  `cargo-sources.json` fails "Validate metadata" at once; the
+  pre-release sweep exists because of both.
 - gradle builds: gate on exit code, never on grepping the log.
 - The release keystore is the app's identity and has no backup but
   Janek's: losing `~/.config/meditate-android/` means no further

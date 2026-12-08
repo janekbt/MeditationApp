@@ -36,6 +36,14 @@ jobs:
           tmp=$(mktemp -d)
           cp meditate-gtk/data/io.github.janekbt.Meditate.desktop.in "$tmp/io.github.janekbt.Meditate.desktop"
           desktop-file-validate "$tmp/io.github.janekbt.Meditate.desktop"
+      - name: cargo-sources.json lists every crate in Cargo.lock
+        # The Flatpak builds run cargo offline from it; RELEASE.md says how to regenerate.
+        shell: python3 {0}
+        run: |
+          import json, re
+          lock = {f"{n}-{v}" for n, v in re.findall(r'name = "(.+)"\nversion = "(.+)"\nsource = "registry', open("Cargo.lock").read())}
+          vendored = {e["dest"].split("/")[2] for e in json.load(open("build-aux/cargo-sources.json")) if e.get("type") == "archive"}
+          assert lock == vendored, f"regenerate build-aux/cargo-sources.json: missing {sorted(lock - vendored)}, extra {sorted(vendored - lock)}"
 
   # Unit tests + lints for the two crates that build on a plain
   # runner. The GTK shell needs GTK 4.18 (ubuntu-latest ships

@@ -23,10 +23,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: renovatebot/github-action@a63d9a7bc606f7336fd20b47f2f32259a35e6213 # v46.3.9
+      - uses: renovatebot/github-action@ebcbb513d07ead4d9c0c2139064301db05e84a3e # v46.3.15
         with:
           configurationFile: .github/renovate-config.json5
-          renovate-version: 44.171.1
+          renovate-version: 44.264.1
           token: ${{ secrets.GITHUB_TOKEN }}
           additional-env-list: LOG_FILE
         env:
