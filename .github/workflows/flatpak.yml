@@ -79,7 +79,7 @@ jobs:
           targets: aarch64-linux-android
       - name: Install pinned NDK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "platforms;android-34" "build-tools;35.0.0"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-34" "build-tools;35.0.0"
       - name: Generate the standard debug keystore
         # A fresh runner has never run an Android debug build, so
         # ~/.android/debug.keystore (which the release signing shim
@@ -93,7 +93,7 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000
       - name: Build APK
         env:
-          ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/27.2.12479018
+          ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/30.0.16248370
         run: cd meditate-android/android && ./gradlew :app:assembleRelease
       - name: Upload artifact
         uses: actions/upload-artifact@v7

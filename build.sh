@@ -161,7 +161,7 @@ build_android() {
     log "target: Android APK ($MODE)"
     # The Rust build scripts link with the host's cc; setup-android.sh
     # needs unzip and curl and downloads everything else (JDK 17, SDK,
-    # NDK r27, Gradle, kotlinc) with pinned versions, idempotently.
+    # NDK r30, Gradle, kotlinc) with pinned versions, idempotently.
     if ! { command -v cc && command -v unzip && command -v curl; } >/dev/null; then
         case "$PM" in
             apt)    install_pkgs build-essential unzip curl ca-certificates ;;
@@ -175,8 +175,11 @@ build_android() {
     command -v rustup >/dev/null \
         || die "the Android target needs rustup (distro cargo can't add cross targets) — https://rustup.rs"
     ENV_SH="$HOME/.config/meditate-android/env.sh"
+    # An env.sh from an older pin points at the old NDK: set up again.
+    local ndk
+    ndk="$(sed -n 's/^PINNED_NDK="\([^"]*\)".*/\1/p' build-aux/setup-android.sh)"
     if [[ -r "$ENV_SH" ]] && . "$ENV_SH" 2>/dev/null \
-        && [[ -d "${ANDROID_NDK_ROOT:-/nonexistent}" ]]; then
+        && [[ -d "${ANDROID_NDK_ROOT:-/nonexistent}" && "$ANDROID_NDK_ROOT" == */"$ndk" ]]; then
         log "Android toolchain present (env.sh) — skipping bootstrap"
     else
         log "bootstrapping the Android toolchain and JDK 17 (one-time, ~3 GiB download) …"

@@ -243,7 +243,10 @@ package in github.com/flatpark/flatpark first.
   fdroiddata. `build-aux/fdroid-metadata-draft.yml` is the
   initial-submission draft and is not kept current.) If a recipe change is ever
   needed, fdroiddata build entries must pin the FULL commit hash,
-  never the tag name (maintainer rule).
+  never the tag name (maintainer rule). A release that changes a pin the
+  recipe repeats (`ndk:`, the Rust version, the JDK) needs that MR: the
+  bot copies the last build entry, so its old pin would rebuild a
+  different APK. Merge it with the tag, our APK live first.
 - The metainfo release notes are what the About dialog shows.
 
 ## 6. Afterwards

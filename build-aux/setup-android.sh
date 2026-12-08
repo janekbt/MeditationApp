@@ -58,7 +58,7 @@ PINNED_BUILD_TOOLS="35.0.0"
 # no longer matches F-Droid's rebuild.
 PINNED_REPRO_PLATFORM="34"
 PINNED_REPRO_BUILD_TOOLS="31.0.0"
-PINNED_NDK="27.2.12479018"               # NDK r27c (LTS track)
+PINNED_NDK="30.0.16248370"               # NDK r30: Slint 1.19's prebuilt Skia needs its libc++
 RUST_ANDROID_TARGETS=(
     "aarch64-linux-android"     # most real devices
     "armv7-linux-androideabi"   # older 32-bit ARM, still common in F-Droid bug reports

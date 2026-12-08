@@ -84,7 +84,6 @@ methods! {
     STORE_PASSWORD = KEYCHAIN "storePassword" "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z";
     READ_PASSWORD = KEYCHAIN "readPassword" "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
     SET_KEEP_AWAKE = SCREEN "setKeepAwake" "(Landroid/app/Activity;Z)V";
-    MATCH_SYSTEM_BARS = SCREEN "matchSystemBars" "(Landroid/app/Activity;Z)V";
     SYSTEM_COLORS = SCREEN "systemColors" "(Landroid/content/Context;[Ljava/lang/String;)[I";
     WIDGET_REFRESH = WIDGET "refresh" "(Landroid/content/Context;)V";
     SERVICE_START = SERVICE "start" "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V";

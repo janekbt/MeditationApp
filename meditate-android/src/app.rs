@@ -1117,7 +1117,7 @@ mod log_feed_tests {
         // The compiler's test (i-slint-compiler object_tree.rs): a ListView
         // with content-* (Flickable's) and visible-* lengths.
         assert!(slint.contains("component ListView inherits Flickable {\n    out property <length> visible-width: self.width;\n    out property <length> visible-height: self.height;\n}"));
-        assert!(!slint.contains("ListView,\n} from \"@material\""), "Material 1.0's ListView is not virtualized");
+        assert!(!slint.contains("ListView,\n} from \"@material\""), "Material's ListView adds a scroll bar");
         // One empty state; the filter picks its texts.
         assert_eq!(slint.matches("if !root.log-shows-list").count(), 1);
         assert!(slint.contains("root.filter-has-active ? @tr(\"No Matching Sessions\") : @tr(\"No Sessions Yet\")"));
@@ -1483,6 +1483,15 @@ mod tests {
         assert!(slint.contains("running: root.running-page && (root.session-page || root.bells-page || root.interval-bells-page);\n        triggered => { root.close-pages(); }"));
     }
     use super::RunButton as R;
+
+    #[test]
+    fn the_material_text_field_keeps_our_edits() {
+        // Slint can't run on the host; a Material refresh must re-apply these.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let field = std::fs::read_to_string(root.join("material-1.0/ui/components/text_field.slint")).unwrap();
+        assert!(field.contains("in property <string> font_family <=> input.font_family;"), "the password field's mask-dot font");
+        assert!(field.contains("accessible-placeholder-text: root.text == \"\" ? placeholder_text : \"\";"), "the placeholder only while empty");
+    }
 
     #[test]
     fn picking_a_year_keeps_the_day_and_month_and_every_year_is_reachable() {
@@ -7186,11 +7195,14 @@ mod tests {
     #[test]
     fn the_window_background_is_the_surface_role() {
         // Without its own background the window shows Slint's fixed
-        // #fafafa behind every page that doesn't paint one (Timer).
+        // #fafafa behind every page that doesn't paint one.
         let layout = slint_code();
         let window = &layout[layout.find("export component MainWindow inherits Window {").unwrap()..];
         let own = &window[..window.find("\n\n").unwrap()];
-        assert!(own.contains("    background: MaterialPalette.surface;"), "{own}");
+        // Slint picks the system bar symbols from it: black under the session screen (#15),
+        // so the Timer page paints its own surface during the slide.
+        assert!(layout.contains("    setup-page := Rectangle {\n        visible: root.nav-page == 0;\n        background: MaterialPalette.surface;"));
+        assert!(own.contains("    background: root.screen-offset > root.width / 2 && root.nav-page == 0 ? running-canvas.background : MaterialPalette.surface;"), "{own}");
     }
 
     fn res(path: &str) -> String {

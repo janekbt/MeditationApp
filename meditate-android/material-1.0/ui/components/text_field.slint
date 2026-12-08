@@ -10,7 +10,8 @@ import { IconButton } from "./icon_button.slint";
 import { Icon } from "./icon.slint";
 
 export component TextField {
-    in property <string> label;
+    in property <string> label: placeholder_text;
+    // Deprecated: this property was unintentionally made public. Use `label` instead.
     in property <string> placeholder_text;
     in property <string> supporting_text;
     in property <bool> has_error;
@@ -18,17 +19,13 @@ export component TextField {
     in property <image> trailing_icon;
     in property <bool> enabled: true;
     in property <bool> read_only <=> input.read_only;
-    // LOCAL PATCH (meditate-android): forward the inner TextInput's
-    // input-type + font-family so callers can request
-    // `InputType.password` masking and point the field at the
-    // bundled mask-dot font (FP5's Roboto lacks U+25CF; Slint does
-    // no per-glyph fallback). Upstream Slint has both properties;
-    // the catalog component just doesn't expose them. Re-apply
-    // these two lines if material-1.0 is ever refreshed.
-    in property <InputType> input_type <=> input.input_type;
-    in property <string> font_family <=> input.font_family;
     out property <bool> has_focus: input.has_focus;
     in_out property <string> text <=> input.text;
+    in property <InputType> input-type <=> input.input-type;
+    // LOCAL PATCH (meditate-android): the bundled mask-dot font for
+    // password fields (FP5's Roboto lacks U+25CF; Slint does no per-glyph
+    // fallback). Re-apply when material-1.0 is refreshed.
+    in property <string> font_family <=> input.font_family;
 
     callback leading_icon_clicked();
     callback trailing_icon_clicked();
@@ -90,7 +87,6 @@ export component TextField {
                             font_weight: MaterialTypography.body_large.font_weight;
                             text_cursor_width: MaterialStyleMetrics.size_3;
                             vertical_alignment: bottom;
-                            single_line: true;
                             color: MaterialPalette.on_surface;
                             selection_background_color: MaterialPalette.primary.with_alpha(0.5);
                             selection_foreground_color: self.color;
@@ -181,8 +177,8 @@ export component TextField {
         }
     }
 
-    public function set_selection_offsets(start: int, end: int) {
-        input.set_selection_offsets(start, end);
+    public function set_selection_offsets(anchor: int, focus: int) {
+        input.set_selection_offsets(anchor, focus);
     }
 
     public function select_all() {

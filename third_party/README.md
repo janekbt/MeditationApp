@@ -1,54 +1,61 @@
 # third_party
 
-## i-slint-backend-android-activity
+Copies of the crates.io releases `i-slint-backend-android-activity 1.19.1`
+and `i-slint-core 1.19.1` with four fixes merged into Slint's master after
+1.19 branched (2026-11-06), cherry-picked unchanged:
 
-A copy of the crates.io release `i-slint-backend-android-activity 1.18.1`
-with three fixes, as merged upstream into Slint's master:
-
-- **The cursor follows the keyboard** (slint-ui/slint#14205, merge 5b528c1).
-  Gboard moves the cursor with `InputConnection.setSelection()`, for example
-  when sliding over the space bar; upstream only reported text replacements.
-  `SlintEditable.updateSelection()` and the `setSelection()` override in
-  `java/SlintAndroidJavaHelper.java`, `callback_update_selection` in
-  `javahelper.rs` (through `TextInput::set_selection_offsets`). Master
-  refactored the Java file since 1.18.1, so this is a hand port: 1.18.1
-  keeps `mPreeditStart`/`mPreeditEnd`, and `hadPreedit` is read from them
-  where master has a `mHasPreedit` field.
-- **The cut/copy/paste bar sits next to the selection** (#14206, merge
-  d5a600a). `onGetContentRect()` hands Android view coordinates instead of
-  window coordinates; the old `top < 0` workaround is gone.
-- **A long press selects by words** (#14208, merge 7cb5f71). The long-press
-  timer in `androidwindowadapter.rs` calls
-  `TextInput::select_word_on_long_press` (see i-slint-core).
+- **The keyboard's composing word stays in the text** (slint-ui/slint#14216,
+  merge 14feba7). No more flicker in the accent colour and no word that
+  changes by itself (Meditate #210, GitHub #23). Backend only.
+- **A magnifier while dragging a text handle** (#14827, merge e1a6c39).
+  Backend, plus core `input.rs`/`window.rs` (the cursor stops blinking
+  while the lens shows).
+- **A double tap on a touch screen is a double click** (#14830, merge
+  9d363cf), so it selects a word. Core `input.rs` and `window.rs`.
+- **A tap on the cursor handle shows the text menu** (#14843, merge
+  d600063). Backend only.
 
 The Java helper is compiled into the APK (the crate's `build.rs` runs
 javac and d8), so a change here is a change to the shipped app: run the
-repro probe after touching it.
-
-## i-slint-core
-
-A copy of the crates.io release `i-slint-core 1.18.1` with, in
-`items/text.rs`, the core parts of the same merges:
-
-- `TextInput::select_word_on_long_press()` (#14208): a held long press
-  switches to word drag mode as a double click does; a held double or
-  triple press keeps its selection; nothing is selected at a line break or
-  behind the end of the text.
-- `set_selection_offsets()` keeps the cursor visible while it moves (#14205).
-
-`diff -r` against the registry copies shows only these. Both crates are
-compiled into the APK: run the repro probe after touching either.
+repro probe after touching either crate. `diff -r` against the registry
+copies shows only these fixes (`androidwindowadapter.rs`, `javahelper.rs`,
+`java/SlintAndroidJavaHelper.java`; core `input.rs`, `window.rs`).
 
 Delete these directories and the `[patch.crates-io]` entries in the
-workspace `Cargo.toml` once a Slint release carries all three fixes; both
+workspace `Cargo.toml` once a Slint release carries all four fixes; both
 crates must stay on the same version (the backend pins `=x.y.z` on core).
 
 ### Refreshing after a Slint upgrade
 
     for c in i-slint-backend-android-activity i-slint-core; do
+        rm -rf third_party/$c
         cp -r ~/.cargo/registry/src/*/$c-<version> third_party/$c
         rm -f third_party/$c/.cargo-checksum.json third_party/$c/.cargo-ok third_party/$c/Cargo.lock
     done
 
-then reapply whichever fix the release doesn't have yet, and regenerate
-`build-aux/cargo-sources.json`.
+then reapply whichever fix the release doesn't have yet (in a Slint
+checkout: cherry-pick the merges onto the release tag, then `git diff
+<tag> -- internal/core internal/backends/android-activity` applied with
+`patch -p1` inside each copy), and regenerate `build-aux/cargo-sources.json`.
+
+## meditate-android/material-1.0
+
+Slint's Material library from Slint 1.19.1 (`ui-libraries/material/src`),
+with these changes; `diff -r` against that shows only these four files:
+
+- `ui/components/time_picker.slint`: open pull request slint-ui/slint#14853
+  at its head 0545cccb2 (the dial follows a drag, snaps and animates on
+  lift, a minute tap snaps to 5).
+- `ui/components/date_picker.slint`: the year list comes from
+  `DatePickerAdapter.year_list` (this year back to 2000), picking a year
+  keeps the day and month, the year grid's row count rounds up, and the
+  arrow icon turns around its centre.
+- `ui/components/drop_down_menu.slint`: redraws its text on new items and
+  at start.
+- `ui/components/text_field.slint`: `font_family` for the mask-dot
+  password font; the placeholder is announced only while the field is
+  empty.
+
+To refresh: copy the new release's `ui-libraries/material/src` over it and
+re-apply these; replace #14853 with the release's own time picker once it
+is merged and released.

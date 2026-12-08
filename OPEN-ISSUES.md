@@ -19,7 +19,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [x] | EE. Failures nobody sees: core and Linux | #347, #366, #247, #344, #365, #556, #559, #525, #527, #545 (done in failures-say-the-fix 2026-12-08; #489 was already fixed; #251 is covered by #556) | the user thinks it worked |
 | [x] | FF. Failures nobody sees: Android | #560 dropped 2026-12-08 (done: #409, #551, #552 in android-tick-loop) | the user thinks it worked |
-| [ ] | GG. Android Edit Session (waits for Slint: #473 an upstream fix, later; #549 the Slint bump: maintainer, 2026-12-08) | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
+| [ ] | GG. Android Edit Session (waits for Slint: #473 an upstream fix, later; #549 the Slint bump: maintainer, 2026-12-08) | #473, #549's text-entry rest, #561 (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
 | [ ] | W. Sync that stops on one bad item | #164, #172, #173, #188, #192 | one bad file or event blocks sync |
@@ -32,7 +32,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | MM. Linux small ones | #350 (waits for libadwaita 1.8) (done: #348, #492 in gtk-window-prefs; #393, #529 in gtk-keychain-and-small-ones) | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
 | [ ] | X. Release pipeline (ask first) | #168, #169, #201, #209 | builds that aren't what F-Droid or users get |
-| [ ] | Y2. Slint text fields (upstream) | #196, #198, #210 | a long press that selects nothing, a key that does nothing |
+| [ ] | Y2. Slint text fields (upstream) | #196, #198 (done: #210 in slint-1-19) | a long press that selects nothing, a key that does nothing |
 | [ ] | AA. Library major versions (Android ones: ask first) | #204-#208 | crates stuck on an old major get no more fixes |
 
 ---
@@ -80,8 +80,13 @@ Done. #409, #551, #552 done 2026-12-06 (change android-tick-loop, with P13 part 
 One screen, one device test.
 
 ### #473 With the 12-hour clock, an edited session time is always saved as AM
-- `time-popup` passes `use_24_hour_format: root.clock-24h` (5336) and reads `get_current_time()`, whose PM conversion runs only in keyboard mode (`material-1.0/ui/components/time_picker.slint:592-603`); a dial pick of 2 with PM saves 02:30, and 12 gives noon. The Material bug of the parked Slint AM/PM work. Also from the same swapped branches (Slint master and 1.19.1 alike): in keyboard mode the typed time is dropped and the old one saved, with the 24-hour clock too; and a PM time opens with AM shown. The period is private to the popup, so Meditate can't convert at the call site.
+- `time-popup` passes `use_24_hour_format: root.clock-24h` (5336) and reads `get_current_time()`, whose PM conversion runs only in keyboard mode (`material-1.0/ui/components/time_picker.slint:684-698`); a dial pick of 2 with PM saves 02:30, and 12 gives noon. The Material bug of the parked Slint AM/PM work. Also from the same swapped branches (Slint master and 1.19.1 alike): in keyboard mode the typed time is dropped and the old one saved, with the 24-hour clock too; and a PM time opens with AM shown. The period is private to the popup, so Meditate can't convert at the call site.
 - Decided 2026-12-08 (maintainer): fixed upstream in Slint's Material time picker (the parked AM/PM work), then taken with a Slint update; not now.
+
+### #561 An invalid typed date in Edit Session saves the session at "now"
+- Where: Material's `DatePickerPopup` sends `accepted(get_current_date())` on OK without checking `ok_enabled()` (`material-1.0/ui/components/date_picker.slint:496, 518`); with unparsable text in its keyboard mode that date is 0/0/0. Edit Session takes it (`main.slint` `date-popup`), and Save (`ui.rs` near 6506, "the pickers don't produce one") falls back to the current time.
+- Problem: open Edit Session, the date picker, the pencil, type 13/45/2026, OK, Save: the session's start becomes now and the old start is lost without a word. Same before Slint 1.19 (the old call read the same function). Found in slint-1-19's review, 2026-12-08.
+- Fix: ignore an `accepted` date whose month is 0 (the picker stays open), or upstream: OK disabled while `!ok_enabled()`.
 
 ### #549 Back in a picker's text entry sends the app away
 - Since editors (2026-12-05) Back with Edit Session's date or time picker open closes the picker: the picker gives the focus back to the window when shown, and the window's Back closes an open one (`is-open`). Left: in the time picker's keyboard mode or the date picker's typed date the focus sits in the popup's own field; Slint passes Back only up to the popup (`StopAtPopups`), nothing there takes it, and Android closes the app (the edit is lost). Also while a picker is open a hardware keyboard no longer reaches its controls (the focus is on the window). Fix: a Slint pull request so Back closes the top popup as Escape does (decided by Janek, a separate step after editors), then drop the workaround's second `let-go()`.
@@ -172,7 +177,7 @@ Z (#147, small touch targets) is part of this package.
 - Fix: keep it focusable and fix the focus restore where the dialog closes.
 
 ### #476 TalkBack reads nothing inside the Android app
-- Every icon button, star, switch, accent swatch and picking row carries a name and a default action since shared-rows (2026-12-04), but Slint's Android backend passes no accessibility to Android: `third_party/i-slint-backend-android-activity` (1.18.1) has no accessibility code, so TalkBack sees one opaque surface. Fix upstream (Slint's Android accessibility bridge) and update; `third_party/` is protected. The names set in editors for Custom Time's fields (#517) reach TalkBack only then.
+- Every icon button, star, switch, accent swatch and picking row carries a name and a default action since shared-rows (2026-12-04), but Slint's Android backend passes no accessibility to Android: `third_party/i-slint-backend-android-activity` (1.19.1) has no accessibility code, so TalkBack sees one opaque surface. Fix upstream (Slint's Android accessibility bridge) and update; `third_party/` is protected. The names set in editors for Custom Time's fields (#517) reach TalkBack only then.
 
 ### #511 Linux: a two-finger swipe doesn't close the interval bell's sound chooser
 - Found by the maintainer, 2026-11-11 (laptop test of one-database-type-linux; there before it): a two-finger swipe right on the touchpad closes the sound chooser everywhere except when it was opened from an interval bell's edit page (`bells.rs` `push_edit_page`, chooser via `sounds.rs` `push_sounds_chooser`).
@@ -212,14 +217,14 @@ Z (#147, small touch targets) is part of this package.
 - Fix: pin each `uses:` to a commit SHA and each image to `@sha256:`; in attach-flatpaks, pick a run that has both artifacts.
 
 ### #201 Android: targets API 34, and the native library isn't built for 16 KB pages
-- Where: `meditate-android/android/app/build.gradle` (`compileSdk 34`, `targetSdk 34`, `ndkVersion '27.2.12479018'`); the platform 34 pin in `rust-build.sh`.
-- Problem: Google Play takes new apps only at the current target level (35, probably 36 by now) and with native code aligned for 16 KB memory pages, which NDK 27 doesn't do by default. F-Droid doesn't require either yet, but a stale target makes Android treat the app as legacy and makes a later Play listing a build-environment change first.
-- Fix: check Google's current required level, raise compileSdk/targetSdk to it, and build for 16 KB pages (NDK 28, or `-z max-page-size=16384` for the Rust library). Re-test on the phone what the new target changes (notifications, the foreground service, exact timing), then run the repro probe and update the pins. Build environment: ask first. Raised while weighing a Play Store listing, 2026-11-02.
+- Where: `meditate-android/android/app/build.gradle` (`compileSdk 34`, `targetSdk 34`); the platform 34 pin in `rust-build.sh`.
+- Problem: Google Play takes new apps only at the current target level (35, probably 36 by now) and with native code aligned for 16 KB memory pages (done since NDK r30, slint-1-19, 2026-12-08: the library's LOAD segments are 16 KB aligned). F-Droid doesn't require either yet, but a stale target makes Android treat the app as legacy and makes a later Play listing a build-environment change first.
+- Fix: check Google's current required level, raise compileSdk/targetSdk to it. Re-test on the phone what the new target changes (notifications, the foreground service, exact timing), then run the repro probe and update the pins. Build environment: ask first. Raised while weighing a Play Store listing, 2026-11-02.
 - Same change could end the JDK 17 pin: it exists because the d8 from build-tools 31.0.0 (F-Droid's buildserver) rejects classes from a newer javac, and AGP 7.3 stops at JDK 17. A newer AGP brings its own pinned d8, so both sides match again; needs a fdroiddata MR to the recipe (newer JDK) landing with that release.
 
 ### #209 The pinned toolchain is behind, and two crates wait for it
 - Where: `rust-toolchain.toml`, `build-aux/setup-android.sh` (`PINNED_NDK`, `PINNED_GRADLE`, `PINNED_KOTLIN`), `meditate-android/android/build.gradle` (Kotlin plugin), the Gradle wrapper, the CI APK's own JDK 21 and NDK (`.github/workflows/flatpak.yml:73-81`, and its JDK rule in `.github/renovate-config.json5`); F-Droid's recipe pins Rust and the NDK as well.
-- Problem: the update list (#21) shows newer Rust, NDK patches (r27d), Gradle and Kotlin; AGP and NDK 28 are #201. Two crates are held in `Cargo.lock` for them: kstring 2.0.2 (2.0.5 needs Rust 1.96) and cc 1.2.60 (it compiles the APK's C code; only F-Droid's own rebuild can show that a newer one keeps the bytes).
+- Problem: the update list (#21) shows newer Rust, Gradle and Kotlin; AGP is #201. The NDK went to r30 with Slint 1.19 (slint-1-19, 2026-12-08): the next release's fdroiddata MR adds its build entry with `ndk: r30` (and the full commit hash) and lands with the tag, our APK live first; with the old `ndk: r27c` copied by the bot, F-Droid's rebuild differs and fails to load. Two crates are held in `Cargo.lock` for them: kstring 2.0.2 (2.0.5 needs Rust 1.96) and cc 1.2.60 (it compiles the APK's C code; only F-Droid's own rebuild can show that a newer one keeps the bytes).
 - Fix: one toolchain step at a time, each with the repro probe, and a fdroiddata MR that changes the recipe in the same release; then lift the two holds (`cargo update -p kstring -p cc`). Until then a bare `cargo update` moves them too: re-hold both with `--precise` afterwards. For kstring, `rust-version = "1.95"` on the workspace crates (meditate-gtk says 1.92) with Cargo's `incompatible-rust-versions = "fallback"` would hold it and any later crate by itself. Build environment: ask first. Found with the first update list, 2026-11-03.
 
 ## Y2. Slint text fields (upstream)
@@ -233,11 +238,6 @@ Z (#147, small touch targets) is part of this package.
 - Where: Slint's Android backend, not our code. It maps `KEYCODE_MOVE_HOME` to Home (`androidwindowadapter.rs` `map_key_code`), so the cause is unknown.
 - Problem: in Gboard's text editing panel, the |< key left the cursor where it was in a Slint text field; the arrow keys and Select worked. Seen once in the material gallery on the API 35 emulator (2026-10-19), while testing Slint PR #14205; not reproduced, not tried in Meditate or on the FP5.
 - Fix: first reproduce it (with and without Select), log which key event or `setSelection` arrives, then fix or report upstream.
-
-### #210 Android: the word under the cursor flickers in the accent colour and changes by itself (GitHub #23)
-- Where: Slint's Android backend, not our code. `callback_update_text` (`third_party/i-slint-backend-android-activity/javahelper.rs`) turns the keyboard's composing region into a TextInput preedit: it shows as a selection and moves the cursor to the word's end, the keyboard re-composes, and the loop repeats; Gboard may then insert a suggestion.
-- Problem: tapping into a field (sync server URL, session note) highlights a word, flickers and can change it without any typing. Reported in GitHub #23 with a video.
-- Fix: upstream in Slint PR #14216 (merged 2026-11-07, after 1.18.1). Decided 2026-11-07 to wait for the release that carries it, then update Slint (see `third_party/README.md`), test on the FP5 and close GitHub #23. A local minimal port (always commit the whole text, drop the preedit branch) was weighed and not taken.
 
 ## AA. Library major versions (Android ones: ask first)
 

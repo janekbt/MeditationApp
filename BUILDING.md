@@ -21,7 +21,7 @@ x86_64) and run from the repository root unless a `cd` says otherwise.
 > `meditate-android/android/rust-build.sh`, the Gradle files under
 > `meditate-android/android/`, `meditate-android/build.rs`, `third_party/`,
 > `rust-toolchain.toml`, `Cargo.lock`, and the pins they reference (JDK 17,
-> build-tools 31.0.0, platform 34, NDK r27c). Workarounds for local builds
+> build-tools 31.0.0, platform 34, NDK r30). Workarounds for local builds
 > belong on the command line, never in those files.
 
 ## Prerequisites
@@ -92,8 +92,8 @@ build-aux/setup-android.sh
 ```
 
 Idempotent. It downloads the JDK when needed, the pinned Android command-line tools, SDK
-platforms 34 and 35, build-tools 31.0.0 and 35.0.0, NDK r27c
-(27.2.12479018), platform-tools (adb), Gradle 8.5 and kotlinc into
+platforms 34 and 35, build-tools 31.0.0 and 35.0.0, NDK r30
+(30.0.16248370), platform-tools (adb), Gradle 8.5 and kotlinc into
 `~/Android`, adds the aarch64, armv7 and x86_64 Android targets to the
 pinned toolchain, and writes `~/.config/meditate-android/env.sh` (with
 `JAVA_HOME` = JDK 17 unless one is already set) plus a line in `~/.bashrc`
@@ -355,8 +355,8 @@ git push origin HEAD:fresh-build             # before that, then delete the bran
 "Dependency Dashboard" issue: every newer version of a crate, the Rust
 toolchain, the Gradle plugins and wrapper, the pins in
 `build-aux/setup-android.sh`, the GNOME runtime, blueprint-compiler and the
-GitHub Actions. The NDK shows as `PINNED_NDK` writes it (r27d =
-27.3.13750724, from its release notes), the JDK only as 17.x, and the
+GitHub Actions. The NDK shows as `PINNED_NDK` writes it (r30 =
+30.0.16248370, from its release notes), the JDK only as 17.x, and the
 CI APK's `setup-java` JDK only as 21.x (Gradle 8.5's limit). Its settings
 are in `.github/renovate-config.json5`. It only reads: no branch, no pull request,
 and its boxes do nothing. A run that aborts on an unreachable source turns

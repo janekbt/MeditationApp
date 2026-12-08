@@ -420,9 +420,8 @@ component RowText inherits VerticalLayout {
 }
 
 // The compiler builds only the rows on screen of a `for` inside an
-// element named ListView with these lengths; Material 1.0's ListView
-// lacks the `content-*` ones Slint 1.18 asks for, and a bare Flickable
-// shows no scroll bar, as the Log always had.
+// element named ListView with these lengths. Ours, not Material's: a
+// bare Flickable shows no scroll bar, as the Log always had.
 component ListView inherits Flickable {
     out property <length> visible-width: self.width;
     out property <length> visible-height: self.height;
@@ -2472,12 +2471,6 @@ export enum Page {
 }
 
 export component MainWindow inherits Window {
-    // Dark system bar symbols over a light page (#15); the session
-    // screen is black in both themes; flip halfway through its slide.
-    // Rust hands it to Android.
-    out property <bool> light-bars: Palette.color-scheme != ColorScheme.dark && !(root.screen-offset > root.width / 2 && root.nav-page == 0);
-    callback system-bars-changed(bool);
-    changed light-bars => { root.system-bars-changed(self.light-bars); }
     // Feed KeyboardArea: the room above the keyboard (#11).
     function feed-keyboard() {
         KeyboardArea.bottom = root.height - root.virtual-keyboard-size.height;
@@ -2501,7 +2494,9 @@ export component MainWindow inherits Window {
     }
     in-out property <Modal> modal;
     title: @tr("Meditate");
-    background: MaterialPalette.surface;
+    // Slint picks the system bar symbols from this (#15): the session
+    // screen is black in both themes; flip halfway through its slide.
+    background: root.screen-offset > root.width / 2 && root.nav-page == 0 ? running-canvas.background : MaterialPalette.surface;
 
     in property <string> remaining-text: "00:10";
     in property <string> duration-text: "00:10";
@@ -3423,13 +3418,7 @@ export component MainWindow inherits Window {
     // through the label ids the sheet shows, reloads page 0 when
     // the filter changed, and closes the sheet.
     in property <[MenuItem]> filter-label-items: [];
-    // Defaults to -1 (not 0) so the first Rust-driven
-    // `refresh_filter_label_items` — which sets the real active
-    // index (0 = "All labels") — is always a genuine value
-    // *change*. DropDownMenu only refreshes its displayed text
-    // from inside `changed current_index`, so a -1 → 0 first
-    // sync is what makes "All labels" actually render on the
-    // very first open.
+    // -1 until Rust's first `refresh_filter_label_items` sets it (0 = "All labels").
     in-out property <int> filter-label-index: -1;
     // Resolved label rowid the paginator filters on (0 = "All
     // labels" / no filter). Rust maps the picked dropdown index
@@ -3583,9 +3572,11 @@ export component MainWindow inherits Window {
     // Permanent base layer at x=0. Running slides over the top on
     // Start and off on Stop; Done slides over the top from x=0 to
     // x=width on Save / Discard. Setup itself never moves and
-    // never hides — it just gets covered.
-    Rectangle {
+    // never hides — it just gets covered. Its own surface: the window's
+    // turns black halfway through the session screen's slide.
+    setup-page := Rectangle {
         visible: root.nav-page == 0;
+        background: MaterialPalette.surface;
         x: 0;
         width: parent.width;
         height: parent.height;
@@ -4969,13 +4960,7 @@ export component MainWindow inherits Window {
         title: @tr("Select session date");
         date: root.edit-start-date;
         accepted(date) => {
-            // Material's DatePickerPopup emits `accepted(root.date)`
-            // — the *input* property, not the user's picked
-            // `current_date` (catalog bug at
-            // `date_picker.slint:495`). Read the real selection
-            // via `get_current_date()` instead, mirroring how the
-            // TimePickerPopup below uses `get_current_time()`.
-            root.edit-start-date = date-popup.get-current-date();
+            root.edit-start-date = date;
             date-popup.close();
         }
         canceled => { date-popup.close(); }
@@ -4999,19 +4984,7 @@ export component MainWindow inherits Window {
     // Modal overlay over the Log feed. Has Notes SwitchRow +
     // Label DropDownMenu; same scrim-tap-dismiss + card-tap-stop
     // pattern as the other modal dialogs.
-    //
-    // NB: gated by `visible:` rather than `if:` (unlike the
-    // sibling dialogs). Material's `DropDownMenu` keeps its
-    // displayed text in a private `text_field.text` that's only
-    // refreshed from inside its own `changed current_index`
-    // handler — there's no `in` text/selection setter. An
-    // `if`-gated sheet rebuilds the DropDownMenu on every open,
-    // and a freshly-constructed instance whose bound
-    // `current-index` already equals the active value never
-    // fires `changed`, so it renders blank. Keeping the subtree
-    // alive (just hidden) preserves the dropdown's display
-    // state across opens. `visible: false` elements don't render
-    // or receive input, so the scrim still behaves modally.
+    // Gated by `visible:`, kept alive across opens; hidden, it takes no input.
     DialogFrame {
         visible: root.filter-sheet-open;
         title: @tr("Filter Sessions");

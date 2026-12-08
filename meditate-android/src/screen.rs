@@ -3,8 +3,7 @@
 //! window's `FLAG_KEEP_SCREEN_ON` through `MeditateScreen`. Driven from the
 //! session lifecycle in `on_state_changed`: on when a session
 //! starts in a mode whose `*_keep_screen_awake` setting is true,
-//! off on every session-end path. Also sets the system bar symbol
-//! colour that `MainWindow.light-bars` asks for (#15).
+//! off on every session-end path.
 
 #![cfg(target_os = "android")]
 
@@ -17,12 +16,6 @@ use crate::kotlin;
 /// without it.
 pub fn set_keep_awake(app: &AndroidApp, on: bool) {
     call::<()>(app, &kotlin::SET_KEEP_AWAKE, &[Arg::Ctx, Arg::Bool(on)]);
-}
-
-/// Dark bar symbols over a light page, light ones over a dark one (#15).
-/// Best-effort like `set_keep_awake`: a failure keeps today's bars.
-pub fn match_system_bars(app: &AndroidApp, light: bool) {
-    call::<()>(app, &kotlin::MATCH_SYSTEM_BARS, &[Arg::Ctx, Arg::Bool(light)]);
 }
 
 /// Close the app's screen (the database error page's Quit).

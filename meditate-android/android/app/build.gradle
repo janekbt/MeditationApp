@@ -36,7 +36,7 @@ android {
     // while F-Droid's was stripped, leaving an 8-byte difference in
     // .shstrtab that failed their verification. Same version rust-build.sh
     // compiles against.
-    ndkVersion '27.2.12479018'
+    ndkVersion '30.0.16248370'
     defaultConfig {
         applicationId 'io.github.janekbt.Meditate'
         minSdk 26
