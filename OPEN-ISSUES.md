@@ -19,7 +19,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [x] | EE. Failures nobody sees: core and Linux | #347, #366, #247, #344, #365, #556, #559, #525, #527, #545 (done in failures-say-the-fix 2026-12-08; #489 was already fixed; #251 is covered by #556) | the user thinks it worked |
 | [x] | FF. Failures nobody sees: Android | #560 dropped 2026-12-08 (done: #409, #551, #552 in android-tick-loop) | the user thinks it worked |
-| [ ] | GG. Android Edit Session | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
+| [ ] | GG. Android Edit Session (waits for Slint: #473 an upstream fix, later; #549 the Slint bump: maintainer, 2026-12-08) | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
 | [ ] | W. Sync that stops on one bad item | #164, #172, #173, #188, #192 | one bad file or event blocks sync |
@@ -43,7 +43,6 @@ Answer these once; each batch waits only for its own.
 - #387 (DD): when the Linux keyring can't be opened, keep the file fallback (and how to protect it), or refuse and ask the user?
 - #452 (T): may a widget row be cut (as the Log card note is after two lines, #434), or must it show in full?
 - #436 (T): should pt-PT get the pt_BR translation, and zh-Hant/zh-TW the zh_CN one, or stay English?
-- #473 (GG): fix the 12-hour AM/PM at Meditate's call site now, or wait for the Slint AM/PM fix upstream (parked)?
 - #164 (W): should a newer peer's unknown value keep blocking the pull on purpose, or be skipped and kept for a later build?
 - REFACTORING #197: plain show/hide without the slide? #171: `synchronous=FULL` around Save and Edit?
 - Protected build files (ask first): REFACTORING #167 and #175, the bundled bell OGGs as Gradle assets instead of compiled in (left from REFACTORING #440), batches X and AA.
@@ -81,7 +80,8 @@ Done. #409, #551, #552 done 2026-12-06 (change android-tick-loop, with P13 part 
 One screen, one device test.
 
 ### #473 With the 12-hour clock, an edited session time is always saved as AM
-- `time-popup` passes `use_24_hour_format: root.clock-24h` (5336) and reads `get_current_time()`, whose PM conversion runs only in keyboard mode (`material-1.0/ui/components/time_picker.slint:592-603`); a dial pick of 2 with PM saves 02:30, and 12 gives noon. The Material bug of the parked Slint AM/PM work. `material-1.0` is protected: convert at the call site, or fix it upstream and update.
+- `time-popup` passes `use_24_hour_format: root.clock-24h` (5336) and reads `get_current_time()`, whose PM conversion runs only in keyboard mode (`material-1.0/ui/components/time_picker.slint:592-603`); a dial pick of 2 with PM saves 02:30, and 12 gives noon. The Material bug of the parked Slint AM/PM work. Also from the same swapped branches (Slint master and 1.19.1 alike): in keyboard mode the typed time is dropped and the old one saved, with the 24-hour clock too; and a PM time opens with AM shown. The period is private to the popup, so Meditate can't convert at the call site.
+- Decided 2026-12-08 (maintainer): fixed upstream in Slint's Material time picker (the parked AM/PM work), then taken with a Slint update; not now.
 
 ### #549 Back in a picker's text entry sends the app away
 - Since editors (2026-12-05) Back with Edit Session's date or time picker open closes the picker: the picker gives the focus back to the window when shown, and the window's Back closes an open one (`is-open`). Left: in the time picker's keyboard mode or the date picker's typed date the focus sits in the popup's own field; Slint passes Back only up to the popup (`StopAtPopups`), nothing there takes it, and Android closes the app (the edit is lost). Also while a picker is open a hardware keyboard no longer reaches its controls (the focus is on the window). Fix: a Slint pull request so Back closes the top popup as Escape does (decided by Janek, a separate step after editors), then drop the workaround's second `let-go()`.
