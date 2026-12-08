@@ -19,7 +19,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [x] | EE. Failures nobody sees: core and Linux | #347, #366, #247, #344, #365, #556, #559, #525, #527, #545 (done in failures-say-the-fix 2026-12-08; #489 was already fixed; #251 is covered by #556) | the user thinks it worked |
 | [x] | FF. Failures nobody sees: Android | #560 dropped 2026-12-08 (done: #409, #551, #552 in android-tick-loop) | the user thinks it worked |
-| [ ] | GG. Android Edit Session (waits for Slint: #473 an upstream fix, later; #549 the Slint bump: maintainer, 2026-12-08) | #473, #549's text-entry rest, #561 (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
+| [ ] | GG. Android Edit Session (#549 waits for Slint: maintainer, 2026-12-08) | #549's text-entry rest, #561 (done: #472 in page-stack; #478, #549's touch half in editors; #473 in time-picker-12-hour; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
 | [ ] | W. Sync that stops on one bad item | #164, #172, #173, #188, #192 | one bad file or event blocks sync |
@@ -78,10 +78,6 @@ Done. #409, #551, #552 done 2026-12-06 (change android-tick-loop, with P13 part 
 ## GG. Android Edit Session
 
 One screen, one device test.
-
-### #473 With the 12-hour clock, an edited session time is always saved as AM
-- `time-popup` passes `use_24_hour_format: root.clock-24h` (5336) and reads `get_current_time()`, whose PM conversion runs only in keyboard mode (`material-1.0/ui/components/time_picker.slint:684-698`); a dial pick of 2 with PM saves 02:30, and 12 gives noon. The Material bug of the parked Slint AM/PM work. Also from the same swapped branches (Slint master and 1.19.1 alike): in keyboard mode the typed time is dropped and the old one saved, with the 24-hour clock too; and a PM time opens with AM shown. The period is private to the popup, so Meditate can't convert at the call site.
-- Decided 2026-12-08 (maintainer): fixed upstream in Slint's Material time picker (the parked AM/PM work), then taken with a Slint update; not now.
 
 ### #561 An invalid typed date in Edit Session saves the session at "now"
 - Where: Material's `DatePickerPopup` sends `accepted(get_current_date())` on OK without checking `ok_enabled()` (`material-1.0/ui/components/date_picker.slint:496, 518`); with unparsable text in its keyboard mode that date is 0/0/0. Edit Session takes it (`main.slint` `date-popup`), and Save (`ui.rs` near 6506, "the pickers don't produce one") falls back to the current time.

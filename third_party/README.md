@@ -43,9 +43,14 @@ checkout: cherry-pick the merges onto the release tag, then `git diff
 Slint's Material library from Slint 1.19.1 (`ui-libraries/material/src`),
 with these changes; `diff -r` against that shows only these four files:
 
-- `ui/components/time_picker.slint`: open pull request slint-ui/slint#14853
+- `ui/components/time_picker.slint`: open pull requests slint-ui/slint#14853
   at its head 0545cccb2 (the dial follows a drag, snaps and animates on
-  lift, a minute tap snaps to 5).
+  lift, a minute tap snaps to 5) and #15417 at 5d90cff5e on top (AM/PM
+  kept with the 12-hour clock, the typed time returned). One overlap: the
+  dial items are radio buttons, checked on `index == root.current_index`.
+  Proof after a refresh: both PRs' tests (`tests/cases/input/material_time_picker.slint`,
+  with its 12-hour hour field reading "12" and "3", and
+  `material_time_picker_12_hour.slint`) pass against this file.
 - `ui/components/date_picker.slint`: the year list comes from
   `DatePickerAdapter.year_list` (this year back to 2000), picking a year
   keeps the day and month, the year grid's row count rounds up, and the
@@ -57,5 +62,5 @@ with these changes; `diff -r` against that shows only these four files:
   empty.
 
 To refresh: copy the new release's `ui-libraries/material/src` over it and
-re-apply these; replace #14853 with the release's own time picker once it
-is merged and released.
+re-apply these; replace #14853 and #15417 with the release's own time picker once
+both are merged and released.
