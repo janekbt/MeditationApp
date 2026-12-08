@@ -18,7 +18,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | DD. The sync password (later, with the password topic: maintainer, 2026-12-08) | #451, #387 (done: #497 in vibration-one-rulebook; #558 already fixed, pinned by `save_then_close_at_once`) | what the user typed goes missing or lies in a file |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [x] | EE. Failures nobody sees: core and Linux | #347, #366, #247, #344, #365, #556, #559, #525, #527, #545 (done in failures-say-the-fix 2026-12-08; #489 was already fixed; #251 is covered by #556) | the user thinks it worked |
-| [ ] | FF. Failures nobody sees: Android | #560 (done: #409, #551, #552 in android-tick-loop) | the user thinks it worked |
+| [x] | FF. Failures nobody sees: Android | #560 dropped 2026-12-08 (done: #409, #551, #552 in android-tick-loop) | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
 | [x] | Q. Sync efficiency | #92, #100 | wasted network, disk and rebuilds |
@@ -74,13 +74,7 @@ Done 2026-12-08 (change failures-say-the-fix), with the rule that every failure 
 
 ## FF. Failures nobody sees: Android
 
-The Android half of EE. #409, #551, #552 done 2026-12-06 (change android-tick-loop, with P13 part 3).
-
-### #560 Android's label chooser empties or loses its tick on a failed read, silently
-- Where: `ui.rs` `list_labels_with_selection` (`unwrap_or_default`) builds the chooser's list, and `setup_label_tick` (the open chooser's tick after a refresh) turn a failed read into an empty list or no tick. Found in core-settings-readers' review (2026-12-07); as before that change.
-- Scenario: the Labels chooser is open for Setup and a sync's refresh or the list read fails: the list empties or the tick goes, and nothing says so.
-- Fix: read the list and the tick in one read that says it and keeps the rows (as Setup's reads do since core-settings-readers).
-- The list half is done (failures-say-the-fix, 2026-12-08: a failed list read keeps the rows, says so, and a closed chooser doesn't open); the tick after a refresh (`setup_label_tick`) is left.
+Done. #409, #551, #552 done 2026-12-06 (change android-tick-loop, with P13 part 3). #560's list half done in failures-say-the-fix; its rest (the open label chooser's tick after a sync refresh whose read fails) dropped 2026-12-08 by the maintainer: it needs an open chooser, a sync and a failed read at once, and loses nothing (the next opening reads again).
 
 ## GG. Android Edit Session
 
