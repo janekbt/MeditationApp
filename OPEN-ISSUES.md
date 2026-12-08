@@ -15,7 +15,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 
 | Done | Batch | Items | Why this place |
 |:---:|---|---|---|
-| [ ] | DD. Passwords and edits lost or doubled | #488, #451, #387, #557, #558 (done: #497 in vibration-one-rulebook) | what the user typed or saved goes missing |
+| [ ] | DD. The sync password (later, with the password topic: maintainer, 2026-12-08) | #451, #387 (done: #497 in vibration-one-rulebook; #558 already fixed, pinned by `save_then_close_at_once`) | what the user typed goes missing or lies in a file |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365, #556, #559 | the user thinks it worked |
 | [ ] | FF. Failures nobody sees: Android | #560 (done: #409, #551, #552 in android-tick-loop) | the user thinks it worked |
@@ -51,17 +51,9 @@ Answer these once; each batch waits only for its own.
 
 ---
 
-## DD. Passwords and edits lost or doubled
+## DD. The sync password
 
-Data the user typed or saved goes missing, moves, or exists twice.
-
-### #557 A pattern edit saved after a sync deleted the pattern is lost without a word
-- Where: core `save_vibration_pattern` (`db/vibration_patterns.rs`): an unknown uuid writes nothing and returns "no change"; both editors close the page.
-- Scenario: the pattern is open in the laptop's editor, the phone deletes it, a sync runs; Save on the laptop closes the page, the edit is gone, nothing is said.
-- Fix: a typed "gone" outcome from core and a message in both apps (or save it as a new pattern: the maintainer decides). From the reviews of vibration-one-rulebook (2026-12-06).
-
-### #488 Editing a Log entry on Android can move its start to now
-- The edit page seeds date and time with `Local.timestamp_opt(..).single().unwrap_or_else(Local::now)` (`android ui.rs:8718-8721`); for a start in the hour that repeats when clocks go back, `single()` is None, the fields show now, and Save rebuilds the start from the fields (8818-8830), so changing only the note moves the session to today and syncs it. GTK seeds with `glib::DateTime::from_unix_local`. Fix: keep the stored start unless date or time was changed; seed with `earliest()`.
+The sync password goes missing or lands in a file. Waits for the password topic as one change (maintainer, 2026-12-08).
 
 ### #451 A crash while saving the sync password loses it
 - `MeditateKeychain.storePassword` truncates and rewrites `sync_secret.json` in place (55-58); `MeditateDropFile.write` already writes a temp file and renames. A full disk or a kill mid-write leaves an unreadable file, sync stops and the user must enter the password again.
@@ -71,9 +63,6 @@ Data the user typed or saved goes missing, moves, or exists twice.
 - Scenario: the Secret Service starts slowly after login and the user saves sync settings in that moment: the app password is stored in a file that anyone with the user's files can decrypt, from then on, with no notice. Against the "never a password in a plain file" rule.
 - Also on Phosh (PureOS, Flatpak): the portal is there but gives an empty key, so the same file backend is used every time (`is_weak_key`, keychain.rs). Janek 2026-12-08: later, its own change.
 - Fix (maintainer decision): drop the fallback and tell the user the keyring isn't reachable (retry later), or at least ask before using it and move back to the keyring once it opens.
-
-### #558 Plausible: the crash snapshot can come back after Save, and the session is recovered twice
-- Plausible, narrow window (sweep, slice 8): after Save commits (which deletes the snapshot), the 60 s heartbeat (gtk `timer/imp.rs:2912`) or closing the window (`save_snapshot_now`) can write the snapshot again before the continuation runs `reset_mode` and cancels the heartbeat; the next start then recovers the same session a second time. Fix: cancel the heartbeat and skip snapshot writes while `saving` is set.
 
 ## K3. Presets and multi-step writes all or nothing
 
@@ -396,6 +385,8 @@ Findings of the 2026-11-10 sweep that turned out wrong, or that the maintainer c
 - Cases that need two devices editing at the same time before a sync (maintainer, 2026-11-10: one person uses one device at a time; fix such cases only when almost free, never with a new sync field):
   - A label merge rewrites the presets pinned to the merged-away label as full rows, so a preset edit made on another device before the merge syncs can be lost, or that preset can point at the deleted label again (#243's fix, change writes-keep-peer-edits).
   - A Log entry whose start is stored in another text form (a space instead of "T") counts as changed on an unchanged save.
+  - #557, a vibration pattern edit saved after a sync deleted the pattern writes nothing and says nothing (maintainer, 2026-12-08).
+- #488, editing a Log entry that started in the repeated hour of the autumn clock change moves its start an hour earlier when only the note changes (both apps rebuild the start from the fields; the seeding itself is exact). Nobody meditates in that hour (maintainer, 2026-12-08).
 - Two connections minting two device ids (`device.rs:14-31`): the startup seeds mint the row before any sync connection exists.
 - Presets' name check without `COLLATE NOCASE` (`presets.rs:129`): the column itself is `COLLATE NOCASE` (`schema.rs:192`).
 - "Box Breath's first cue is lost when the first phase is short": `In` is at least 1 s and Box Breath ticks every 200 ms in both apps.
