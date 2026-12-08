@@ -310,7 +310,7 @@ mod gtk_test {
         use gtk::prelude::*;
         let button = gtk::Button::new();
         crate::preview_button::preview_button_for(&button, id, "Preview".into(), preview, || {
-            crate::preview_button::RevertWhen::After(std::time::Duration::from_secs(60))
+            Ok(crate::preview_button::RevertWhen::After(std::time::Duration::from_secs(60)))
         });
         button.emit_clicked();
         button

@@ -599,12 +599,13 @@ fn populate_preset_chooser(
 
 /// The widget's rows, Timer, Guided, Box Breath: each mode's starred
 /// presets, for Guided the Starred Files rows as Setup shows them.
-/// Reuses `preset_subtitle` so a widget row reads like its Setup row. Empty when the DB is unopened or nothing is
-/// starred; the widget then shows its empty state.
-fn widget_rows(ui: &MainWindow) -> Vec<widget::WidgetRow> {
+/// Reuses `preset_subtitle` so a widget row reads like its Setup row.
+/// Empty when nothing is starred (the widget shows its empty state);
+/// `None` (said) when the starred files can't be read.
+fn widget_rows(ui: &MainWindow) -> Option<Vec<widget::WidgetRow>> {
     use meditate_core::SessionMode;
-    let files = starred_file_items(ui);
-    widget::order_rows(|mode| match mode {
+    let files = starred_file_items(ui)?;
+    Some(widget::order_rows(|mode| match mode {
         // A starred file that can't start now (not found, no length) waits in Starred Files.
         SessionMode::Guided => files
             .iter()
@@ -622,7 +623,7 @@ fn widget_rows(ui: &MainWindow) -> Vec<widget::WidgetRow> {
             .into_iter()
             .map(|p| widget::WidgetRow { launch: p.uuid.into(), name: p.name.into(), subtitle: p.subtitle.into() })
             .collect(),
-    })
+    }))
 }
 
 /// Rebuild + push the widget projection. Call after every change
@@ -632,8 +633,9 @@ fn widget_rows(ui: &MainWindow) -> Vec<widget::WidgetRow> {
 /// queries, and `widget::publish` writes and redraws only when the
 /// rows changed. No-op when no widget is installed.
 fn refresh_widget(ui: &MainWindow) {
-    if let Some(app) = android_app() {
-        widget::publish(app, widget_rows(ui));
+    // Unreadable (said): the widget keeps its rows.
+    if let (Some(app), Some(rows)) = (android_app(), widget_rows(ui)) {
+        widget::publish(app, rows);
     }
 }
 
@@ -758,7 +760,7 @@ fn try_widget_deep_link(
         Tap::ShowSession => show_timer_tab(ui),
         Tap::Guided(id) => start_guided_from_widget(ui, &id),
         Tap::PresetGone => show_notice(ui, tr.invoke_preset_gone(), None, 4),
-        Tap::PresetUnreadable => show_notice(ui, tr.invoke_preset_unreadable(), None, 4),
+        Tap::PresetUnreadable => show_failure(ui, tr.invoke_preset_unreadable()),
         // Applied first: one that can't be (unreadable, not saved) says
         // why itself and leaves what the user has open.
         Tap::Start(preset) => {
@@ -794,7 +796,7 @@ fn start_guided_from_widget(ui: &MainWindow, id: &meditate_core::local_folder::S
     // Gone since the widget was drawn: said, and what the user has open stays.
     if let meditate_core::local_folder::StarredGuidedId::Library(uuid) = id
         && guided_file_by_uuid(uuid).is_none() {
-        show_notice(ui, ui.global::<Tr>().invoke_file_not_found(), None, 4);
+        show_failure(ui, ui.global::<Tr>().invoke_file_not_found());
         return;
     }
     // The Starred Files tap: it selects the file, or says why it can't
@@ -867,8 +869,9 @@ fn audio_file_error_text(
             ui.global::<Tr>().invoke_no_audio_track()
         }
         meditate_core::sound::AudioFileError::TooLargeToSync => ui.global::<Tr>().invoke_too_large_to_sync(),
-        meditate_core::sound::AudioFileError::Cancelled | meditate_core::sound::AudioFileError::TooSlow | meditate_core::sound::AudioFileError::Other(_) => {
-            ui.global::<Tr>().invoke_import_failed()
+        meditate_core::sound::AudioFileError::TooSlow => ui.global::<Tr>().invoke_file_too_slow(),
+        meditate_core::sound::AudioFileError::Cancelled | meditate_core::sound::AudioFileError::Other(_) => {
+            ui.global::<Tr>().invoke_audio_import_failed()
         }
     }
 }
@@ -973,7 +976,7 @@ fn name_saved(ui: &MainWindow, tag: &str, result: Option<Result<(), meditate_cor
         None => {
             if !matches!(result, Some(Ok(()))) {
                 meditate_core::log(tag, &format!("failed with no dialog open: {result:?}"));
-                show_notice(ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
+                show_failure(ui, ui.global::<Tr>().invoke_save_failed());
             }
             true
         }
@@ -1027,20 +1030,21 @@ fn finish_import(
 /// duration. The Slint side shows a dim empty-state row when the
 /// model is empty.
 fn refresh_guided_files(ui: &MainWindow) {
-    app::put_rows(ui.get_guided_files(), starred_file_items(ui), |m| ui.set_guided_files(m));
+    // Unreadable (said): the rows stay as shown.
+    if let Some(items) = starred_file_items(ui) {
+        app::put_rows(ui.get_guided_files(), items, |m| ui.set_guided_files(m));
+    }
     // The widget lists the same rows.
     refresh_widget(ui);
 }
 
-/// The Starred Files rows, as Setup and the widget show them.
-fn starred_file_items(ui: &MainWindow) -> Vec<GuidedFileItem> {
+/// The Starred Files rows, as Setup and the widget show them; `None`
+/// (said) when they can't be read.
+fn starred_file_items(ui: &MainWindow) -> Option<Vec<GuidedFileItem>> {
     use meditate_core::local_folder::StarredGuided;
-    let starred = {
-        let Some(db) = lock_db() else { return Vec::new(); };
-        meditate_core::local_folder::starred_guided_from_db(&db).unwrap_or_default()
-    };
+    let starred = db_read(ui, "guided.starred", meditate_core::local_folder::starred_guided_from_db)?;
     let tr = ui.global::<Tr>();
-    starred
+    Some(starred
         .into_iter()
         .map(|entry| match entry {
             StarredGuided::Library(f) => guided_file_item(f),
@@ -1060,7 +1064,7 @@ fn starred_file_items(ui: &MainWindow) -> Vec<GuidedFileItem> {
                 }
             }
         })
-        .collect()
+        .collect())
 }
 
 /// Map a core `GuidedFile` row to the Slint list item (shared by
@@ -1083,11 +1087,9 @@ fn guided_file_item(
 /// Push EVERY guided file (starred + not) into the Manage Files
 /// chooser. Mirrors GTK's `rebuild_chooser_rows`.
 fn refresh_guided_manage(ui: &MainWindow) {
-    let items: Vec<GuidedFileItem> = {
-        let Some(db) = lock_db() else { return; };
-        meditate_core::db::list_guided_files_from_db(&db)
-            .unwrap_or_default()
-    }
+    // Unreadable (said): the rows stay as shown.
+    let Some(files) = db_read(ui, "guided.list", meditate_core::db::list_guided_files_from_db) else { return; };
+    let items: Vec<GuidedFileItem> = files
     .into_iter()
     .map(guided_file_item)
     .collect();
@@ -1126,9 +1128,8 @@ fn local_root() -> Option<String> {
     meditate_core::db::local_folder_from_db(&db).ok().flatten()
 }
 
-fn local_files(root: &str) -> Vec<meditate_core::db::LocalGuidedFile> {
-    let Some(db) = lock_db() else { return Vec::new() };
-    meditate_core::db::list_local_files_from_db(&db, root).unwrap_or_default()
+fn local_files(ui: &MainWindow, root: &str) -> Option<Vec<meditate_core::db::LocalGuidedFile>> {
+    db_read(ui, "local.files", |db| meditate_core::db::list_local_files_from_db(db, root))
 }
 
 /// A Local Folder write; a failure says "Save failed" (these write
@@ -1149,7 +1150,7 @@ fn local_save<T, E: std::fmt::Debug>(
             LOCAL_JOB.with_borrow_mut(|j| j.write_failed());
             // Once no other notice shows: a quiet walk's failure at start
             // must not take a recovered session's Undo away.
-            show_notice_when_free(ui.global::<Tr>().invoke_save_failed(), Duration::ZERO, 4, |_| true);
+            show_notice_when_free(ui.global::<Tr>().invoke_save_failed(), FAILURE_SECS);
             None
         }
     }
@@ -1193,13 +1194,12 @@ fn report_local_scan(ui: &MainWindow) {
         return;
     }
     let tr = ui.global::<Tr>();
-    let text = match lock_db().and_then(|db| LOCAL_JOB.with_borrow_mut(|j| j.settle(&db))) {
-        Some(ScanReport::Refreshed) => tr.invoke_folder_refreshed(),
-        Some(ScanReport::Unreadable { files, folders }) => tr.invoke_n_unreadable(files as i32, folders as i32),
-        Some(ScanReport::Unreachable) => tr.invoke_folder_not_reachable(),
+    match lock_db().and_then(|db| LOCAL_JOB.with_borrow_mut(|j| j.settle(&db))) {
+        Some(ScanReport::Refreshed) => show_notice_when_free(tr.invoke_folder_refreshed(), 4),
+        Some(ScanReport::Unreadable { files, folders }) => show_notice_when_free(tr.invoke_n_unreadable(files as i32, folders as i32), FAILURE_SECS),
+        Some(ScanReport::Unreachable) => show_notice_when_free(tr.invoke_folder_not_reachable(), FAILURE_SECS),
         None => return,
     };
-    show_notice_when_free(text, Duration::ZERO, 4, |_| true);
 }
 
 /// Hand every waiting length to Kotlin. When the reading can't
@@ -1217,7 +1217,7 @@ fn read_local_lengths(ui: &MainWindow) {
         }
         j.write_failed();
     });
-    show_notice(ui, ui.global::<Tr>().invoke_couldnt_read_audio(), None, 4);
+    show_failure(ui, ui.global::<Tr>().invoke_couldnt_read_audio());
 }
 
 /// Make Local Folder file `id` the current Guided file; whether it did.
@@ -1227,7 +1227,7 @@ fn select_local_file(ui: &MainWindow, guided_sel: &RefCell<GuidedChoice>, id: i6
     let Some(found) = db_read(ui, "guided.local", |db| meditate_core::db::find_local_file_from_db(db, id)) else { return false; };
     let Some(pick) = found.and_then(|file| GuidedPick::from_local(&file, local_root().as_deref())) else {
         // Never over an Undo offer, as the read failure.
-        show_notice_when_free(ui.global::<Tr>().invoke_file_not_found(), Duration::ZERO, 4, |_| true);
+        show_notice_when_free(ui.global::<Tr>().invoke_file_not_found(), FAILURE_SECS);
         return false;
     };
     guided_sel.borrow_mut().select(Some(pick));
@@ -1238,14 +1238,16 @@ fn select_local_file(ui: &MainWindow, guided_sel: &RefCell<GuidedChoice>, id: i6
 /// Redraw the Local Folder page for its open level.
 fn refresh_local_page(ui: &MainWindow) {
     use meditate_core::local_folder::{self as lf, FolderRow, ListSort};
-    let Some(root) = local_root() else {
+    // Unreadable (said): the page stays as shown.
+    let Some(root) = db_read(ui, "local.root", meditate_core::db::local_folder_from_db) else { return };
+    let Some(root) = root else {
         ui.set_local_has_folder(false);
         return;
     };
     let tr = ui.global::<Tr>();
     let dir = LOCAL_DIR.with_borrow(Clone::clone);
     let (unreachable, busy, percent) = LOCAL_JOB.with_borrow(|j| (j.unreachable(), j.busy(), j.percent()));
-    let files = local_files(&root);
+    let Some(files) = local_files(ui, &root) else { return };
     ui.set_local_has_folder(true);
     ui.set_local_unreachable(unreachable);
     ui.set_local_top(dir.is_empty());
@@ -1355,7 +1357,7 @@ fn poll_import_result(
             meditate_core::log(tag, &format!("import failed: {e:?}"));
             NAME_DIALOG.set(None);
             close_modal(ui, Modal::Name);
-            show_notice(ui, audio_file_error_text(ui, &e), None, 4);
+            show_failure(ui, audio_file_error_text(ui, &e));
         }
     }
 }
@@ -1396,17 +1398,16 @@ fn poll_drop_files(
         None => {}
     }
     if let Some(text) = pick_error {
-        show_notice(ui, text, None, 4);
+        show_failure(ui, text);
     }
     if let Some(res) = guided::take_export_result(app) {
-        let text = match res {
-            Ok(()) => tr.invoke_exported(),
+        match res {
+            Ok(()) => show_notice(ui, tr.invoke_exported(), None, 4),
             Err(e) => {
                 meditate_core::log("data.export", &format!("copy failed: {e:?}"));
-                tr.invoke_export_failed()
+                show_failure(ui, tr.invoke_export_failed());
             }
-        };
-        show_notice(ui, text, None, 4);
+        }
     }
     // A CSV import: read it whole, ask when lines can't be read, then
     // write it in one go, like GTK's main-loop import.
@@ -1425,7 +1426,7 @@ fn poll_drop_files(
         match read {
             Err(e) => {
                 meditate_core::log("data.import", &format!("FAILED: {e}"));
-                show_notice(ui, tr.invoke_import_failed(), None, 4);
+                show_failure(ui, tr.invoke_import_failed());
             }
             Ok(parsed) => match parsed.question() {
                 None => write_import(ui, &parsed),
@@ -1586,7 +1587,7 @@ fn apply_preset_json(
         Ok(cfg) => cfg,
         Err(e) => {
             meditate_core::log("preset.apply", &format!("unreadable: {e}"));
-            show_notice(ui, ui.global::<Tr>().invoke_preset_unreadable(), None, 4);
+            show_failure(ui, ui.global::<Tr>().invoke_preset_unreadable());
             return false;
         }
     };
@@ -1621,8 +1622,10 @@ fn snapshot_setup(ui: &MainWindow, mode: meditate_core::SessionMode) -> Option<m
 /// flagged on `current_id`'s row) into the Slint window. Used
 /// on every chooser open + after a CRUD action so the user
 /// sees the post-change state.
-fn refresh_chooser_items(ui: &MainWindow, current_id: Option<i64>) {
-    let items: Vec<LabelItem> = list_labels_with_selection(current_id)
+/// False (said) when the labels can't be read: the rows stay.
+fn refresh_chooser_items(ui: &MainWindow, current_id: Option<i64>) -> bool {
+    let Some(labels) = list_labels_with_selection(ui, current_id) else { return false };
+    let items: Vec<LabelItem> = labels
         .into_iter()
         .map(|(id, name, selected)| LabelItem {
             id: id as i32,
@@ -1631,6 +1634,7 @@ fn refresh_chooser_items(ui: &MainWindow, current_id: Option<i64>) {
         })
         .collect();
     app::put_rows(ui.get_label_items(), items, |m| ui.set_label_items(m));
+    true
 }
 
 /// Pull the active mode's resolved label name out of the DB and
@@ -1703,7 +1707,7 @@ fn failure_reason_text(ui: &MainWindow, key: meditate_core::sync::indicator::Syn
         SyncFailureKey::LocalDatabase => tr.invoke_reason_database(),
         SyncFailureKey::LocalFile => tr.invoke_reason_local_file(),
         SyncFailureKey::NotWebDavRoot => tr.invoke_conn_not_webdav(),
-        SyncFailureKey::Keyring => tr.invoke_reason_keyring(),
+        SyncFailureKey::Keyring => tr.invoke_keystore_read_failed(),
     }
     .to_string()
 }
@@ -1882,7 +1886,7 @@ fn show_stats(ui: &MainWindow, page: meditate_core::insights::StatsPage, shown: 
 }
 
 /// `read` on the database at the current time. A failure or no database leaves
-/// the page as it is and says "Stats can't be read" while Stats shows;
+/// the page as it is and says the read text while Stats shows;
 /// entering Stats refreshes, so one off screen is said on arrival.
 fn stats_read<T>(ui: &MainWindow, read: impl FnOnce(&meditate_core::Database, i64) -> meditate_core::db::Result<T>) -> Option<T> {
     match lock_db().map(|db| read(&db, meditate_core::time::unix_now())) {
@@ -1890,26 +1894,11 @@ fn stats_read<T>(ui: &MainWindow, read: impl FnOnce(&meditate_core::Database, i6
         failed => {
             meditate_core::log("stats.read", &format!("failed: {:?}", failed.map(|r| r.err())));
             if ui.get_nav_page() == 1 {
-                say_unreadable(ui, ui.global::<Tr>().invoke_stats_unreadable(), stats_still_unreadable);
+                // Entering Stats reads again.
+                say_unreadable(ui);
             }
             None
         }
-    }
-}
-
-/// Whether the waiting "Stats can't be read" is still due: not once the
-/// user left Stats, and a read that passes by now fills the page instead.
-fn stats_still_unreadable(ui: &MainWindow) -> bool {
-    if ui.get_nav_page() != 1 {
-        return false; // entering Stats reads again
-    }
-    let shown = ui.get_stat_chart_period();
-    match lock_db().map(|db| stats_page(&db, meditate_core::time::unix_now(), shown)) {
-        Some(Ok(page)) => {
-            show_stats(ui, page, shown);
-            false
-        }
-        _ => true,
     }
 }
 
@@ -2236,13 +2225,9 @@ fn bb_phase(index: i32) -> Option<meditate_core::breath::Phase> {
 /// carries the local rowid (id), display name, and a `selected`
 /// flag that mirrors `current_id`. Returned as a plain Vec the
 /// caller wraps in a `slint::VecModel`.
-fn list_labels_with_selection(current_id: Option<i64>) -> Vec<(i64, String, bool)> {
-    let Some(db) = lock_db() else { return Vec::new(); };
-    meditate_core::db::list_labels_from_db(&db)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|l| (l.id, l.name, Some(l.id) == current_id))
-        .collect()
+fn list_labels_with_selection(ui: &MainWindow, current_id: Option<i64>) -> Option<Vec<(i64, String, bool)>> {
+    let labels = db_read(ui, "labels.list", meditate_core::db::list_labels_from_db)?;
+    Some(labels.into_iter().map(|l| (l.id, l.name, Some(l.id) == current_id)).collect())
 }
 
 /// The label with local id `id` (`Some(None)`: gone); `None` when the
@@ -2251,30 +2236,19 @@ fn find_label(ui: &MainWindow, id: i64) -> Option<Option<meditate_core::db::Labe
     db_read(ui, "labels.find", |db| meditate_core::db::find_label_by_id_from_db(db, id))
 }
 
-/// A read whose failure is logged and says "Database unavailable" once
-/// the snackbar is free; `None` then.
+/// A read whose failure is logged and says the read text once the
+/// snackbar is free (one notice at a time, as the names, #547); `None`
+/// then.
 fn db_read<T, E: std::fmt::Debug>(ui: &MainWindow, tag: &str, read: impl FnOnce(&meditate_core::Database) -> Result<T, E>) -> Option<T> {
-    read_saying(ui, tag, ui.global::<Tr>().invoke_db_unavailable(), read)
-}
-
-/// `read`, or `text` once and the failure logged.
-fn read_saying<T, E: std::fmt::Debug>(
-    ui: &MainWindow,
-    tag: &str,
-    text: slint::SharedString,
-    read: impl FnOnce(&meditate_core::Database) -> Result<T, E>,
-) -> Option<T> {
     match lock_db().map(|db| read(&db)) {
         Some(Ok(value)) => Some(value),
         failed => {
-            // One notice at a time, logged with it, as the names (#547).
-            if say_unreadable(ui, text, |_| true) {
-                let why = match failed {
-                    Some(Err(e)) => format!("{e:?}"),
-                    _ => "no database".to_string(),
-                };
-                meditate_core::log(tag, &format!("read FAILED: {why}"));
-            }
+            let why = match failed {
+                Some(Err(e)) => format!("{e:?}"),
+                _ => "no database".to_string(),
+            };
+            meditate_core::log(tag, &format!("read FAILED: {why}"));
+            say_unreadable(ui);
             None
         }
     }
@@ -2286,13 +2260,14 @@ fn write_label_uuid_for_mode(ui: &MainWindow, mode: meditate_core::SessionMode, 
 
 /// Fetch `limit` sessions from `offset` and whether older ones
 /// follow (Load more); a failed read is an empty page (#545).
-fn load_log_page(offset: u32, limit: u32, filter: meditate_core::db::LogFilter) -> (Vec<(i64, meditate_core::db::Session)>, bool) {
+/// One page of the Log; `None` (said) when it can't be read, and the
+/// feed stays as shown (#545).
+fn load_log_page(ui: &MainWindow, offset: u32, limit: u32, filter: meditate_core::db::LogFilter) -> Option<(Vec<(i64, meditate_core::db::Session)>, bool)> {
     let filter = filter.page(offset);
-    match lock_db().map(|db| meditate_core::db::log_page_from_db(&db, &filter, limit)) {
-        Some(Ok(page)) => page,
-        Some(Err(err)) => { meditate_core::log("log.read", &format!("failed: {err:?}")); (Vec::new(), false) }
-        None => { meditate_core::log("log.read", "failed: no database"); (Vec::new(), false) }
-    }
+    let page = db_read(ui, "log.read", |db| meditate_core::db::log_page_from_db(db, &filter, limit));
+    // Nothing read yet: no "No sessions yet" either.
+    ui.set_log_unread(page.is_none() && LOG_LOADED.with_borrow(Vec::is_empty));
+    page
 }
 
 thread_local! {
@@ -2387,7 +2362,7 @@ fn reload_log_feed(ui: &MainWindow, rows: u32) {
     let mut filter = log_filter(ui);
     FILTER_LABEL_IDS.with(|shown| filter.reconcile(&shown.borrow()));
     ui.set_filter_label_id(filter.label_id.unwrap_or(0) as i32);
-    let (rows, more) = load_log_page(0, rows, filter);
+    let Some((rows, more)) = load_log_page(ui, 0, rows, filter) else { return };
     LOG_LOADED.set(rows);
     LOG_MORE.set(more);
     reload_log_names();
@@ -2421,12 +2396,12 @@ fn load_setup_for_mode(
 /// "Settings can't be read", once; the Timer tab loads again when shown.
 fn say_settings_unreadable(ui: &MainWindow) {
     SETUP_DIRTY.set(true);
-    say_unreadable(ui, ui.global::<Tr>().invoke_settings_unreadable(), |_| true);
+    say_unreadable(ui);
 }
 
 /// `db_read` for Setup's settings: "Settings can't be read", once.
 fn setup_read<T>(ui: &MainWindow, tag: &str, read: impl FnOnce(&meditate_core::Database) -> meditate_core::db::Result<T>) -> Option<T> {
-    let read = read_saying(ui, tag, ui.global::<Tr>().invoke_settings_unreadable(), read);
+    let read = db_read(ui, tag, read);
     if read.is_none() {
         SETUP_DIRTY.set(true);
     }
@@ -2517,7 +2492,7 @@ fn log_filter(ui: &MainWindow) -> meditate_core::db::LogFilter {
 /// GTK's `LogView::load_more`.
 fn extend_log_feed(ui: &MainWindow) {
     let offset = LOG_LOADED.with_borrow(Vec::len) as u32;
-    let (rows, more) = load_log_page(offset, meditate_core::db::LOG_PAGE_SIZE, log_filter(ui));
+    let Some((rows, more)) = load_log_page(ui, offset, meditate_core::db::LOG_PAGE_SIZE, log_filter(ui)) else { return };
     LOG_LOADED.with_borrow_mut(|loaded| loaded.extend(rows));
     LOG_MORE.set(more);
     render_log_feed(ui);
@@ -2551,7 +2526,7 @@ fn commit_pending_deletes(ui: &MainWindow) {
         // Keeps pagination offsets right for the next "Load more".
         LOG_LOADED.with_borrow_mut(|loaded| loaded.retain(|(id, _)| !ids.contains(id)));
     } else {
-        show_notice_when_free(ui.global::<Tr>().invoke_delete_failed(), Duration::ZERO, 4, |_| true);
+        show_notice_when_free(ui.global::<Tr>().invoke_delete_failed(), FAILURE_SECS);
     }
     ui.set_snackbar_visible(false);
     render_log_feed(ui);
@@ -2601,16 +2576,11 @@ fn render_log_feed(ui: &MainWindow) {
     app::put_rows(ui.get_log_rows(), rows, |m| ui.set_log_rows(m));
 }
 
-/// The label a session of `mode` saves with (core's rule).
-fn session_label_id(mode: meditate_core::SessionMode) -> Option<i64> {
-    let db = lock_db()?;
-    meditate_core::labels::session_label(&db, mode).ok().flatten().map(|l| l.id)
-}
-
 /// The crash-recovery snapshot of the session in `state`: what its
 /// Start fixed, the meditation time so far (the saved length once
 /// ended) and the mode's label now. Mirrors GTK's
-/// `write_in_progress_snapshot`. `None` without a session.
+/// `write_in_progress_snapshot`. `None` without a session. An unreadable
+/// label is none here: the backup still lands (Save fails on it, #559).
 fn session_in_progress_snapshot(db: &meditate_core::db::Database, state: &AppState, now: Duration) -> Option<meditate_core::db::SessionInProgress> {
     let started = state.started()?;
     let label = meditate_core::labels::session_label(db, started.mode).ok().flatten().map(|l| l.id);
@@ -2702,7 +2672,7 @@ fn session_start(
     match lock_db().map(|db| meditate_core::session::SessionSettings::start_from_db(&db, mode, secs)) {
         Some(Ok(settings)) => Ok(settings.map(|settings| (settings, pick))),
         _ => {
-            show_notice(ui, ui.global::<Tr>().invoke_session_not_started(), None, 4);
+            show_failure(ui, ui.global::<Tr>().invoke_session_not_started());
             Err(())
         }
     }
@@ -2873,11 +2843,12 @@ fn write_signal_mode_for_mode(
 }
 
 fn finalize_session(
-    session: meditate_core::db::Session,
-    local_file: Option<i64>,
+    started: &meditate_core::session::Started,
+    secs: u64,
+    note: Option<String>,
 ) -> Result<Option<String>, meditate_core::format::SessionSaveFailureKind> {
     use meditate_core::format::{session_save_failure_log_message, SessionSaveFailureKind};
-    let (elapsed_secs, unix_start) = (session.duration_secs, session.start_unix());
+    let (elapsed_secs, start) = (secs, &started.start_iso);
     if elapsed_secs == 0 {
         // Drop sessions that ended before any seconds elapsed —
         // matches the GTK shell, which also filters zero-duration
@@ -2895,11 +2866,12 @@ fn finalize_session(
     let Some(db) = lock_db() else {
         return unopened("db not open (open failed at startup) or lock poisoned");
     };
-    match db.insert_session_counting_local_play(&session, local_file) {
+    // Core reads the Setup label with the save (#559).
+    match started.save(&db, secs, note) {
         Ok((rowid, saved)) => {
             meditate_core::log(
                 "session.insert",
-                &format!("ok rowid={rowid} duration_secs={elapsed_secs} start_unix={unix_start}"),
+                &format!("ok rowid={rowid} duration_secs={elapsed_secs} start={start}"),
             );
             // An Undo of this save must not find its failed backup waiting.
             BACKUP.with_borrow_mut(meditate_core::session::BackupRetry::session_saved);
@@ -2910,7 +2882,7 @@ fn finalize_session(
                 "session.insert",
                 &session_save_failure_log_message(
                     SessionSaveFailureKind::StorageError,
-                    &format!("{e:?} duration_secs={elapsed_secs} start_unix={unix_start}"),
+                    &format!("{e:?} duration_secs={elapsed_secs} start={start}"),
                 ),
             );
             Err(SessionSaveFailureKind::StorageError)
@@ -3025,33 +2997,23 @@ fn name_or_unreadable(ui: &MainWindow, read: meditate_core::db::Result<meditate_
 /// A sound or pattern read; a failed one is logged and said once.
 fn names_read<T>(ui: &MainWindow, read: meditate_core::db::Result<T>) -> Option<T> {
     read.map_err(|e| {
-        // Once per notice, not per row (#547).
-        if say_unreadable(ui, ui.global::<Tr>().invoke_names_unreadable(), names_still_unreadable) {
+        // Once per notice, not per row (#547); Setup reads them again
+        // when it is next shown.
+        SETUP_DIRTY.set(true);
+        if say_unreadable(ui) {
             meditate_core::log("bells.names", &format!("failed: {e:?}"));
         }
     })
     .ok()
 }
 
-/// A "can't be read" notice, once for a refresh that fails at every
-/// row, and only when no other notice (an Undo offer) is up; `due`
-/// decides once the snackbar is free. Whether this call started it.
-fn say_unreadable(ui: &MainWindow, text: slint::SharedString, due: fn(&MainWindow) -> bool) -> bool {
+/// The read text, once for a refresh that fails at every row, and only
+/// when no other notice (an Undo offer) is up. Whether this call started
+/// it. The page whose read failed reads again when it is next shown.
+fn say_unreadable(ui: &MainWindow) -> bool {
+    let text = ui.global::<Tr>().invoke_read_failed();
     let showing = ui.get_snackbar_visible() && ui.get_snackbar_text() == text;
-    !showing && show_notice_when_free(text, Duration::ZERO, 4, due)
-}
-
-/// Whether the waiting "can't be read" notice is still due once the
-/// snackbar is free. It frees the next one; when the names read again
-/// by now (a lock that passed), they are filled in instead of a false
-/// alarm.
-fn names_still_unreadable(ui: &MainWindow) -> bool {
-    let readable = lock_db().is_some_and(|db| db.list_bell_sounds().is_ok() && meditate_core::db::list_vibration_patterns_from_db(&db).is_ok());
-    if readable {
-        refresh_bell_rows(ui);
-        populate_interval_bells(ui);
-    }
-    !readable
+    !showing && show_notice_when_free(text, FAILURE_SECS)
 }
 
 /// Resolve a bell-sound uuid to its file on this device through
@@ -3210,17 +3172,12 @@ fn open_bell_chooser(ui: &MainWindow, target: ChooserTarget) {
 }
 
 /// Open the pattern chooser for `target`, its pattern ticked.
-fn open_pattern_chooser(ui: &MainWindow, target: ChooserTarget, at: &Cell<ChooserTarget>) {
-    let uuid = match target {
-        ChooserTarget::Bell(slot) => {
-            let Some(bell) = setup_slot_bell(ui, slot) else { return; };
-            bell.cue.vibration_pattern_uuid.into_string()
-        }
-        ChooserTarget::IntervalEditor => ui.get_ie_pattern_uuid().to_string(),
-    };
-    at.set(target);
-    populate_pattern_chooser(ui, &uuid);
-    open_page(ui, Page::PatternChooser);
+fn open_pattern_chooser(ui: &MainWindow, target: ChooserTarget) {
+    PATTERN_CHOOSER_TARGET.set(target);
+    // Unreadable (said): it stays closed.
+    if refill_pattern_chooser(ui) {
+        open_page(ui, Page::PatternChooser);
+    }
 }
 
 /// Push every Box-Breath phase's stored cue (switch, Type, sound and
@@ -3401,11 +3358,10 @@ fn populate_bell_chooser(
     ui: &MainWindow,
     current_uuid: &str,
     category: meditate_core::db::BellSoundCategory,
-) {
-    let Some(db) = lock_db() else { return; };
-    let items: Vec<SoundChoice> = db
-        .list_bell_sounds_for_category(category)
-        .unwrap_or_default()
+) -> bool {
+    // Unreadable (said): the rows stay, and a closed chooser stays closed.
+    let Some(sounds) = db_read(ui, "sounds.list", |db| db.list_bell_sounds_for_category(category)) else { return false };
+    let items: Vec<SoundChoice> = sounds
         .into_iter()
         .map(|b| {
             let u = b.uuid.to_string();
@@ -3420,6 +3376,7 @@ fn populate_bell_chooser(
     ui.set_bell_chooser_items(
         std::rc::Rc::new(slint::VecModel::from(items)).into(),
     );
+    true
 }
 
 /// Fill the bell chooser for its target: that bell's category, its
@@ -3427,27 +3384,41 @@ fn populate_bell_chooser(
 /// Also after an import, rename, delete or pull.
 fn refill_bell_chooser(ui: &MainWindow) -> bool {
     let target = BELL_CHOOSER_TARGET.get();
-    let uuid = match target {
-        ChooserTarget::Bell(slot) => {
-            let Some(bell) = setup_slot_bell(ui, slot) else { return false; };
-            bell.cue.sound_uuid.into_string()
-        }
-        ChooserTarget::IntervalEditor => ui.get_ie_sound_uuid().to_string(),
-    };
-    populate_bell_chooser(ui, &uuid, target.category());
-    true
+    let Some((sound, _, _)) = chooser_cue(ui, target) else { return false };
+    populate_bell_chooser(ui, &sound, target.category())
 }
 
-/// The uuid of a chooser's ticked row, or empty.
-fn ticked_uuid(items: slint::ModelRc<SoundChoice>) -> String {
-    use slint::Model;
-    items.iter().find(|item| item.selected).map(|item| item.uuid.to_string()).unwrap_or_default()
+/// The sound, pattern and volume a chooser's target has: a Setup bell's
+/// stored cue, the editor's staged one; `None` (said) when the stored
+/// one can't be read (#528).
+fn chooser_cue(ui: &MainWindow, target: ChooserTarget) -> Option<(String, String, meditate_core::bell_volume::BellVolume)> {
+    Some(match target {
+        ChooserTarget::Bell(slot) => {
+            let cue = setup_slot_bell(ui, slot)?.cue;
+            (cue.sound_uuid.into_string(), cue.vibration_pattern_uuid.into_string(), cue.volume)
+        }
+        ChooserTarget::IntervalEditor => (
+            ui.get_ie_sound_uuid().to_string(),
+            ui.get_ie_pattern_uuid().to_string(),
+            meditate_core::bell_volume::BellVolume::from_percent(ui.get_ie_volume().into()),
+        ),
+    })
+}
+
+/// Fill the pattern chooser for its target, its pattern ticked (a
+/// Setup bell's stored one, the editor's staged one), as
+/// `refill_bell_chooser`. Also after a rename, delete or pull.
+fn refill_pattern_chooser(ui: &MainWindow) -> bool {
+    let Some((_, pattern, _)) = chooser_cue(ui, PATTERN_CHOOSER_TARGET.get()) else { return false };
+    populate_pattern_chooser(ui, &pattern)
 }
 
 thread_local! {
     /// Who opened the bell chooser, so a pick, a preview, an import
     /// and a refill serve that bell.
     static BELL_CHOOSER_TARGET: Cell<ChooserTarget> = Cell::new(ChooserTarget::default());
+    /// The same for the pattern chooser.
+    static PATTERN_CHOOSER_TARGET: Cell<ChooserTarget> = Cell::new(ChooserTarget::default());
 }
 
 /// Fill the pattern-chooser overlay from
@@ -3455,11 +3426,11 @@ thread_local! {
 /// the bundled set — the list helper already orders it), the
 /// row matching `current_uuid` check-marked. Per-row Play/Stop
 /// preview is wired separately via `pattern-preview-toggle`.
-fn populate_pattern_chooser(ui: &MainWindow, current_uuid: &str) {
-    let Some(db) = lock_db() else { return; };
+fn populate_pattern_chooser(ui: &MainWindow, current_uuid: &str) -> bool {
+    // Unreadable (said): the rows stay, and a closed chooser stays closed.
+    let Some(patterns) = db_read(ui, "patterns.list", meditate_core::db::list_vibration_patterns_from_db) else { return false };
     let items: Vec<SoundChoice> =
-        meditate_core::db::list_vibration_patterns_from_db(&db)
-            .unwrap_or_default()
+        patterns
             .into_iter()
             .map(|p| {
                 let u = p.uuid.to_string();
@@ -3474,6 +3445,7 @@ fn populate_pattern_chooser(ui: &MainWindow, current_uuid: &str) {
     ui.set_pattern_chooser_items(
         std::rc::Rc::new(slint::VecModel::from(items)).into(),
     );
+    true
 }
 
 /// A sound or pattern was renamed, deleted or restored: re-fill the
@@ -3484,7 +3456,7 @@ fn bell_names_changed(ui: &MainWindow) {
         refill_bell_chooser(ui);
     }
     if ui.get_pattern_chooser_page() {
-        populate_pattern_chooser(ui, &ticked_uuid(ui.get_pattern_chooser_items()));
+        refill_pattern_chooser(ui);
     }
     refresh_bell_rows(ui);
     populate_interval_bells(ui);
@@ -3739,7 +3711,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 // A chosen Guided file of 0 s says so; no file says nothing, as on Linux.
                 Ok(None) => {
                     if mode == meditate_core::SessionMode::Guided && guided_sel.borrow().pick().is_some() {
-                        show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
+                        show_failure(&ui, ui.global::<Tr>().invoke_playback_failed());
                     } else if mode != meditate_core::SessionMode::Guided {
                         // A page that offered Start shows what is stored.
                         reload_setup(&ui);
@@ -3764,14 +3736,14 @@ fn build_ui(startup: Startup) -> MainWindow {
                         Some(Ok(row)) => Some((l.root.clone(), row.and_then(|f| f.doc_id).unwrap_or_default())),
                         failed => {
                             meditate_core::log("guided.local", &format!("find at start FAILED: {:?}", failed.map(|r| r.map(drop))));
-                            show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
+                            show_failure(&ui, ui.global::<Tr>().invoke_playback_failed());
                             return;
                         }
                     },
                 };
                 let local = local.as_ref().map(|(root, doc)| (root.as_str(), doc.as_str()));
                 if !android_app().is_some_and(|app| guided::play(app, &pick.path, local, true)) {
-                    show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
+                    show_failure(&ui, ui.global::<Tr>().invoke_playback_failed());
                     return;
                 }
                 ui.set_guided_opening(true);
@@ -3925,12 +3897,11 @@ fn build_ui(startup: Startup) -> MainWindow {
                 // state, raise the toast, named as the sync status
                 // names it. Cheap uncontended lock on every frame.
                 if let Some(result) = TEST_CONNECTION_RESULT.lock().ok().and_then(|mut g| g.take()) {
-                    let toast = match result {
-                        Ok(()) => ui.global::<Tr>().invoke_conn_ok().to_string(),
-                        Err(reason) => failure_reason_text(&ui, reason),
-                    };
                     ui.set_prefs_test_busy(false);
-                    show_notice(&ui, toast.into(), None, 4);
+                    match result {
+                        Ok(()) => show_notice(&ui, ui.global::<Tr>().invoke_conn_ok(), None, 4),
+                        Err(reason) => show_failure(&ui, failure_reason_text(&ui, reason).into()),
+                    }
                 }
                 poll_import_result(&ui, &events, &guided_import_finalize, &guided_import_converted_tick, &guided_sel);
                 if let Some(app) = android_app() {
@@ -3969,7 +3940,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                                         guided::stop(app);
                                     }
                                     if other.is_ok() {
-                                        show_notice(&ui, tr.invoke_playback_failed(), None, 4);
+                                        show_failure(&ui, tr.invoke_playback_failed());
                                     }
                                 }
                             }
@@ -3980,8 +3951,8 @@ fn build_ui(startup: Startup) -> MainWindow {
                             }
                             match why {
                                 OpenFailure::Missing => show_file_missing(&ui),
-                                OpenFailure::Slow => show_notice(&ui, tr.invoke_file_too_slow(), None, 4),
-                                OpenFailure::Failed => show_notice(&ui, tr.invoke_playback_failed(), None, 4),
+                                OpenFailure::Slow => show_failure(&ui, tr.invoke_file_too_slow()),
+                                OpenFailure::Failed => show_failure(&ui, tr.invoke_playback_failed()),
                             }
                         }
                         // A Manage Files preview that played to its end:
@@ -3994,7 +3965,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                         }
                         PlayerAction::Failed { session: false } => {
                             ui.set_guided_manage_preview_uuid("".into());
-                            show_notice(&ui, tr.invoke_playback_failed(), None, 4);
+                            show_failure(&ui, tr.invoke_playback_failed());
                         }
                         // As on Linux: the broken player is gone, the session
                         // pauses and says so, and Resume runs on without sound.
@@ -4002,7 +3973,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                             if state.borrow().is_running() {
                                 apply(&ui, &state, |s| s.pause_or_resume(meditate_core::time::boot_time_now()));
                             }
-                            show_notice(&ui, tr.invoke_guided_stopped(), None, 4);
+                            show_failure(&ui, tr.invoke_guided_stopped());
                         }
                         // A call or another media app took the audio: the
                         // timer and the track pause together, Running only.
@@ -4020,7 +3991,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                                 guided::stop(app);
                             }
                             if session {
-                                show_notice(&ui, tr.invoke_playback_failed(), None, 4);
+                                show_failure(&ui, tr.invoke_playback_failed());
                             } else {
                                 ui.set_guided_manage_preview_uuid("".into());
                             }
@@ -4126,10 +4097,10 @@ fn build_ui(startup: Startup) -> MainWindow {
             // The Setup label (Setup already keeps it for next time),
             // and Start's file, whatever is selected now.
             let ended = state.borrow().ended().map(|(started, session)| {
-                (started.record(session.final_duration_secs().unwrap_or(0), note, session_label_id(session.mode())), started.local_file)
+                (started.clone(), session.final_duration_secs().unwrap_or(0), started.local_file)
             });
-            if let Some((row, local_file)) = ended {
-                match finalize_session(row, local_file) {
+            if let Some((started, secs, local_file)) = ended {
+                match finalize_session(&started, secs, note) {
                     // Saved: the insert cleared the held snapshot in
                     // the same write.
                     Ok(saved) => {
@@ -4143,7 +4114,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                         // Keep everything: the running page stays with
                         // Save and Discard, and the held snapshot still
                         // recovers the session on the next start.
-                        show_notice(&ui, session_save_failed_text(&ui, kind), None, 4);
+                        show_failure(&ui, session_save_failed_text(&ui, kind));
                         return;
                     }
                 }
@@ -4440,7 +4411,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                             meditate_core::log("guided.import", &format!("start FAILED: {why}"));
                             // The picked file stays: the user can retry or cancel.
                             ui.set_name_dialog_busy(false);
-                            show_notice(&ui, ui.global::<Tr>().invoke_import_failed(), None, 4);
+                            show_failure(&ui, ui.global::<Tr>().invoke_audio_import_failed());
                             return;
                         }
                     };
@@ -4532,7 +4503,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         ui.on_local_choose(move || {
             let opened = android_app().is_some_and(guided::open_folder_picker);
             if let (false, Some(ui)) = (opened, weak.upgrade()) {
-                show_notice(&ui, ui.global::<Tr>().invoke_folder_picker_failed(), None, 4);
+                show_failure(&ui, ui.global::<Tr>().invoke_folder_picker_failed());
             }
         });
     }
@@ -4704,7 +4675,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 if !guided::play(app, &path, None, false) {
                     // The failed start already silenced the playing row.
                     ui.set_guided_manage_preview_uuid("".into());
-                    show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
+                    show_failure(&ui, ui.global::<Tr>().invoke_playback_failed());
                     return;
                 }
                 ui.set_guided_manage_preview_uuid(uuid.clone());
@@ -5117,9 +5088,10 @@ fn build_ui(startup: Startup) -> MainWindow {
                 return;
             };
             ui.set_label_target(LabelTarget::Setup);
-            // Ticked from this read, not a second one.
-            refresh_chooser_items(&ui, label.map(|l| l.id));
-            open_page(&ui, Page::Labels);
+            // Ticked from this read, not a second one; unreadable: not opened.
+            if refresh_chooser_items(&ui, label.map(|l| l.id)) {
+                open_page(&ui, Page::Labels);
+            }
         });
     }
 
@@ -5150,9 +5122,6 @@ fn build_ui(startup: Startup) -> MainWindow {
     // registers 1:1 with the handle dots (Slint Path viewbox
     // scaling does not preserve the dots' aspect ratio).
     let ve_plot_size: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
-
-    // Pattern-chooser routing (B-2b), same targets.
-    let pattern_chooser_target: Rc<Cell<ChooserTarget>> = Rc::default();
 
     {
         let weak = ui.as_weak();
@@ -5283,10 +5252,9 @@ fn build_ui(startup: Startup) -> MainWindow {
     }
     {
         let weak = ui.as_weak();
-        let pattern_chooser_target = pattern_chooser_target.clone();
         ui.on_bbc_pattern_tap(move |i| {
             let (Some(ui), Some(slot)) = (weak.upgrade(), cue_slot(i)) else { return; };
-            open_pattern_chooser(&ui, ChooserTarget::Bell(slot), &pattern_chooser_target);
+            open_pattern_chooser(&ui, ChooserTarget::Bell(slot));
         });
     }
 
@@ -5388,28 +5356,25 @@ fn build_ui(startup: Startup) -> MainWindow {
     }
     {
         let weak = ui.as_weak();
-        let pattern_chooser_target = pattern_chooser_target.clone();
         ui.on_starting_bell_pattern_tap(move || {
             let Some(ui) = weak.upgrade() else { return; };
-            open_pattern_chooser(&ui, ChooserTarget::Bell(BellSlot::Starting), &pattern_chooser_target);
+            open_pattern_chooser(&ui, ChooserTarget::Bell(BellSlot::Starting));
         });
     }
     {
         let weak = ui.as_weak();
-        let pattern_chooser_target = pattern_chooser_target.clone();
         ui.on_end_bell_pattern_tap(move || {
             let Some(ui) = weak.upgrade() else { return; };
-            open_pattern_chooser(&ui, ChooserTarget::Bell(BellSlot::End(setup_session_mode(&ui))), &pattern_chooser_target);
+            open_pattern_chooser(&ui, ChooserTarget::Bell(BellSlot::End(setup_session_mode(&ui))));
         });
     }
     {
         let weak = ui.as_weak();
-        let pattern_chooser_target = pattern_chooser_target.clone();
         ui.on_pattern_chooser_pick(move |uuid| {
             let Some(ui) = weak.upgrade() else { return; };
             // Leaving the overlay always silences a preview.
             stop_all_previews(&ui);
-            match pattern_chooser_target.get() {
+            match PATTERN_CHOOSER_TARGET.get() {
                 ChooserTarget::IntervalEditor => {
                     // Interval-bell editor: stage only; the
                     // pick is committed on the editor's Save.
@@ -6062,13 +6027,12 @@ fn build_ui(startup: Startup) -> MainWindow {
     }
     {
         let weak = ui.as_weak();
-        let pattern_chooser_target = pattern_chooser_target.clone();
         ui.on_interval_editor_pattern_tap(move || {
             let Some(ui) = weak.upgrade() else { return; };
             // The pick is staged into the `ie_pattern_*` fields
             // and only committed when the editor's Save runs
             // (same contract as the sound chooser).
-            open_pattern_chooser(&ui, ChooserTarget::IntervalEditor, &pattern_chooser_target);
+            open_pattern_chooser(&ui, ChooserTarget::IntervalEditor);
         });
     }
     {
@@ -6436,7 +6400,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                     // Another file took the name meanwhile: Undo can't
                     // work, so the delete stands (core dropped its audio).
                     Some(Err(meditate_core::db::DbError::DuplicateGuidedFile(_))) => {
-                        show_notice(&ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
+                        show_failure(&ui, ui.global::<Tr>().invoke_save_failed());
                     }
                     // A sync holding the database: offer the same Undo
                     // again; the audio stays until that offer ends.
@@ -6586,7 +6550,9 @@ fn build_ui(startup: Startup) -> MainWindow {
             };
             if let Some((kind, detail)) = failure {
                 meditate_core::log("log.edit.save", &session_save_failure_log_message(kind, &detail));
-                show_notice(&ui, session_save_failed_text(&ui, kind), None, 4);
+                // The plain save text: these edits have no backup a restart
+                // would bring back.
+                show_failure(&ui, ui.global::<Tr>().invoke_save_failed());
                 return;
             }
             *editing_session.borrow_mut() = None;
@@ -6609,11 +6575,9 @@ fn build_ui(startup: Startup) -> MainWindow {
             let Some(ui) = weak.upgrade() else { return; };
             ui.set_label_target(LabelTarget::Edit);
             let current = ui.get_edit_label_id() as i64;
-            refresh_chooser_items(
-                &ui,
-                if current > 0 { Some(current) } else { None },
-            );
-            open_page(&ui, Page::Labels);
+            if refresh_chooser_items(&ui, (current > 0).then_some(current)) {
+                open_page(&ui, Page::Labels);
+            }
         });
     }
 
@@ -6723,18 +6687,18 @@ fn build_ui(startup: Startup) -> MainWindow {
             // toast copy (GTK's data_toast strings), so the
             // snackbar raise below happens exactly once.
             let tr = ui.global::<Tr>();
-            let toast = 'save: {
+            let saved = 'save: {
                 // An empty field keeps the stored password, so
                 // there must be one for this account.
                 let plan = match prepare_save(&url, &username, &password, || stored_password(&url, &username)) {
                     Ok(p) => p,
-                    Err(e) => break 'save sync_settings_error_text(&ui, e),
+                    Err(e) => break 'save Err(sync_settings_error_text(&ui, e)),
                 };
                 // Password FIRST (see ordering note above).
                 if let PasswordAction::Store(new_password) = &plan.password {
-                    let Some(app) = android_app() else { break 'save tr.invoke_save_failed() };
+                    let Some(app) = android_app() else { break 'save Err(tr.invoke_save_failed()) };
                     if !keychain::store_password(app, &plan.url, &plan.username, new_password) {
-                        break 'save tr.invoke_keystore_write_failed();
+                        break 'save Err(tr.invoke_keystore_write_failed());
                     }
                     // Stored: blank the field (GTK parity).
                     ui.set_prefs_password(slint::SharedString::new());
@@ -6743,17 +6707,19 @@ fn build_ui(startup: Startup) -> MainWindow {
                     Some(Ok(())) => {}
                     Some(Err(e)) => {
                         meditate_core::log("sync.settings", &format!("save failed: {e:?}"));
-                        break 'save tr.invoke_save_failed();
+                        break 'save Err(tr.invoke_save_failed());
                     }
-                    None => break 'save tr.invoke_db_unavailable(),
+                    None => break 'save Err(tr.invoke_save_failed()),
                 }
                 // Both credential pieces are in place: the first sync
                 // (GTK's trigger_sync after save).
                 trigger_sync("prefs save");
-                tr.invoke_sync_settings_saved()
+                Ok(tr.invoke_sync_settings_saved())
             };
-
-            show_notice(&ui, toast, None, 4);
+            match saved {
+                Ok(text) => show_notice(&ui, text, None, 4),
+                Err(text) => show_failure(&ui, text),
+            }
         });
     }
 
@@ -6777,7 +6743,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 // Nothing changed (one write), so it can be tried again.
                 failed => {
                     meditate_core::log("recovery.push_local", &format!("prepare failed: {failed:?}"));
-                    show_notice(&ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
+                    show_failure(&ui, ui.global::<Tr>().invoke_save_failed());
                 }
             }
             refresh_sync_indicator(&ui);
@@ -6810,7 +6776,7 @@ fn build_ui(startup: Startup) -> MainWindow {
                 // Nothing changed (one write), so it can be tried again.
                 failed => {
                     meditate_core::log("recovery.wipe_local", &format!("prepare failed: {failed:?}"));
-                    show_notice(&ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
+                    show_failure(&ui, ui.global::<Tr>().invoke_save_failed());
                 }
             }
             refresh_sync_indicator(&ui);
@@ -6886,7 +6852,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             // The copy-out step reports its own result; a failure
             // before the save dialog opens says so too.
             if !started_export() {
-                show_notice(&ui, ui.global::<Tr>().invoke_export_failed(), None, 4);
+                show_failure(&ui, ui.global::<Tr>().invoke_export_failed());
             }
         });
     }
@@ -6924,27 +6890,30 @@ fn build_ui(startup: Startup) -> MainWindow {
             };
             // Say how it went, as GTK does: a failed delete
             // otherwise looked like nothing happened.
-            let text = match n {
+            let said = match n {
                 Ok(n) => {
                     meditate_core::log(
                         "data.delete_all",
                         &format!("deleted {n} sessions"),
                     );
-                    ui.global::<Tr>().invoke_deleted_all_n(n as i32)
+                    Ok(ui.global::<Tr>().invoke_deleted_all_n(n as i32))
                 }
                 Err(e) => {
                     meditate_core::log(
                         "data.delete_all",
                         &format!("FAILED: {e:?}"),
                     );
-                    ui.global::<Tr>().invoke_delete_failed()
+                    Err(ui.global::<Tr>().invoke_delete_failed())
                 }
             };
             close_modal(&ui, Modal::DeleteAll);
             reset_log_feed(&ui);
             refresh_stats(&ui);
             refresh_widget(&ui);
-            show_notice(&ui, text, None, 4);
+            match said {
+                Ok(text) => show_notice(&ui, text, None, 4),
+                Err(text) => show_failure(&ui, text),
+            }
         });
     }
 
@@ -7101,7 +7070,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             let creds = match prepare_test(&raw_url, &raw_username, &typed_pw, || stored_password(&raw_url, &raw_username)) {
                 Ok(c) => c,
                 Err(e) => {
-                    show_notice(&ui, sync_settings_error_text(&ui, e), None, 4);
+                    show_failure(&ui, sync_settings_error_text(&ui, e));
                     return;
                 }
             };
@@ -7158,7 +7127,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             let released = lock_db().map(|db| meditate_core::sync::indicator::sync_now(&db));
             if !matches!(released, Some(Ok(()))) {
                 meditate_core::log("sync.retry", &format!("FAILED: {released:?}"));
-                show_notice(&ui, ui.global::<Tr>().invoke_save_failed(), None, 4);
+                show_failure(&ui, ui.global::<Tr>().invoke_save_failed());
             }
             trigger_sync("status dialog (sync now)");
         });
@@ -7305,7 +7274,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             meditate_core::startup::StartupNotice::DefaultsMissing => ui.global::<Tr>().invoke_defaults_missing(),
             meditate_core::startup::StartupNotice::RecoveryFailed => ui.global::<Tr>().invoke_recovery_failed(),
         };
-        show_notice_when_free(text, Duration::ZERO, 8, |_| true);
+        show_notice_when_free(text, 8);
     }
     match startup.failure {
         Some(meditate_core::format::DbOpenFailureKey::SchemaTooNew { db, build }) => {
@@ -7505,20 +7474,19 @@ thread_local! {
 /// Write a read file: all of it, or on an error nothing, then say
 /// which and show the new sessions.
 fn write_import(ui: &MainWindow, parsed: &meditate_core::data_io::ParsedImport) {
-    let text = match lock_db().map(|db| meditate_core::data_io::import_parsed(&db, parsed)) {
+    match lock_db().map(|db| meditate_core::data_io::import_parsed(&db, parsed)) {
         Some(Ok(n)) => {
             meditate_core::log("data.import", &format!("imported {n}"));
             reset_log_feed(ui);
             refresh_stats(ui);
             refresh_widget(ui);
-            ui.global::<Tr>().invoke_imported_n(n as i32)
+            show_notice(ui, ui.global::<Tr>().invoke_imported_n(n as i32), None, 4);
         }
         failed => {
             meditate_core::log("data.import", &format!("FAILED: {:?}", failed.map(|r| r.err())));
-            ui.global::<Tr>().invoke_import_failed()
+            show_failure(ui, ui.global::<Tr>().invoke_save_failed());
         }
-    };
-    show_notice(ui, text, None, 4);
+    }
 }
 
 fn import_question_text(ui: &MainWindow, question: &meditate_core::data_io::ImportQuestion) -> String {
@@ -7618,7 +7586,7 @@ fn landed<T, E: std::fmt::Debug>(ui: &MainWindow, tag: &str, res: Option<Result<
         None => "database unavailable".to_string(),
     };
     meditate_core::log(tag, &format!("FAILED: {err}"));
-    show_notice(ui, failed, None, 4);
+    show_failure(ui, failed);
     false
 }
 
@@ -7632,6 +7600,14 @@ fn session_save_failed_text(
         SessionSaveFailureKind::StorageError => tr.invoke_save_failed_storage(),
         SessionSaveFailureKind::DbUnopened => tr.invoke_save_failed_unavailable(),
     }
+}
+
+/// How long a failure shows: it also says what to do.
+const FAILURE_SECS: u64 = 6;
+
+/// A failure in the snackbar, at once.
+fn show_failure(ui: &MainWindow, text: slint::SharedString) {
+    show_notice(ui, text, None, FAILURE_SECS);
 }
 
 /// Show `text` in the snackbar for `secs`, with Undo when `undo` is
@@ -7664,7 +7640,7 @@ fn show_notice(
 /// "File not found in the local folder" with Refresh, which walks
 /// the folder as the page's refresh button does.
 fn show_file_missing(ui: &MainWindow) {
-    show_notice(ui, ui.global::<Tr>().invoke_file_not_found(), None, 6);
+    show_failure(ui, ui.global::<Tr>().invoke_file_not_found());
     ui.set_snackbar_action(ui.global::<Tr>().invoke_refresh());
 }
 
@@ -7677,24 +7653,24 @@ thread_local! {
 /// while a notice is being replaced or hidden, so showing its failure
 /// at once would take the newer notice's Undo away. False when the
 /// same text is already waiting.
-fn show_notice_when_free(text: slint::SharedString, after: Duration, secs: u64, due: fn(&MainWindow) -> bool) -> bool {
+fn show_notice_when_free(text: slint::SharedString, secs: u64) -> bool {
     if QUEUED_NOTICES.with_borrow(|q| q.contains(&text)) {
         return false;
     }
     QUEUED_NOTICES.with_borrow_mut(|q| q.push(text.clone()));
-    wait_until_free(text, after, secs, due);
+    wait_until_free(text, Duration::ZERO, secs);
     true
 }
 
-fn wait_until_free(text: slint::SharedString, after: Duration, secs: u64, due: fn(&MainWindow) -> bool) {
+fn wait_until_free(text: slint::SharedString, after: Duration, secs: u64) {
     slint::Timer::single_shot(after, move || {
         // The current window: a screen rebuild doesn't drop the notice.
         let ui = NOTICE_WINDOW.with_borrow(slint::Weak::upgrade);
         if ui.as_ref().is_some_and(|ui| ui.get_snackbar_visible()) {
-            return wait_until_free(text, Duration::from_secs(1), secs, due);
+            return wait_until_free(text, Duration::from_secs(1), secs);
         }
         QUEUED_NOTICES.with_borrow_mut(|q| q.retain(|t| *t != text));
-        if let Some(ui) = ui.filter(due) {
+        if let Some(ui) = ui {
             show_notice(&ui, text, None, secs);
         }
     });
@@ -7773,21 +7749,35 @@ impl PreviewKind {
     }
 
     /// Start `id`, cutting off what played on its output; its length in
-    /// ms, 0 when nothing plays (a sound whose file hasn't arrived, a
-    /// pattern deleted by a sync).
-    fn play(self, ui: &MainWindow, app: &slint::android::AndroidApp, id: &str) -> i64 {
+    /// ms. When nothing plays, why, in words that fit the cause (#556):
+    /// `Err(None)` when a failed read has said so already.
+    fn play(self, ui: &MainWindow, app: &slint::android::AndroidApp, id: &str) -> Result<i64, Option<slint::SharedString>> {
+        let tr = ui.global::<Tr>();
         let sound = |volume| {
             audio::stop(app);
-            audio::play(app, &bell_sound_path(id), &bell_levels(volume), &lead_in())
+            let ms = audio::play(app, &bell_sound_path(id), &bell_levels(volume), &lead_in());
+            if ms > 0 { Ok(ms) } else { Err(Some(tr.invoke_playback_failed())) }
+        };
+        let motor = |shape: meditate_core::vibration::Shape| {
+            if shape.plays_nothing() {
+                return Err(Some(tr.invoke_pattern_plays_nothing()));
+            }
+            match vibrate_pattern(app, shape) {
+                0 => Err(Some(tr.invoke_cant_vibrate())),
+                ms => Ok(i64::from(ms)),
+            }
         };
         match self {
             // At the volume of the bell being chosen for.
             Self::Bell => sound(chooser_bell_volume(ui)),
             Self::Volume(_, volume) => sound(volume),
-            Self::Pattern => lock_db()
-                .and_then(|db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(&db, id).ok().flatten())
-                .map_or(0, |p| vibrate_pattern(app, p.shape()).into()),
-            Self::Editor => ve_with_shape(ui, |shape| vibrate_pattern(app, shape)).into(),
+            Self::Pattern => match db_read(ui, "pattern.preview", |db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(db, id)) {
+                None => Err(None),
+                // Deleted by a sync since the list showed it.
+                Some(None) => Err(Some(tr.invoke_pattern_plays_nothing())),
+                Some(Some(p)) => motor(p.shape()),
+            },
+            Self::Editor => ve_with_shape(ui, motor),
         }
     }
 
@@ -7805,7 +7795,7 @@ impl PreviewKind {
 
 /// A Play/Stop tap on `id`: stops what plays on its output, starts `id`
 /// unless it was the one playing, and shows Play again when it ends.
-/// Nothing to play says "Playback failed" instead of a silent Stop.
+/// Nothing to play says why (`PreviewKind::play`) instead of a silent Stop.
 fn toggle_preview(ui: &MainWindow, kind: PreviewKind, id: &str) {
     let Some(app) = android_app() else { return };
     match kind.toggle().with_borrow_mut(|p| p.request(id)) {
@@ -7815,12 +7805,16 @@ fn toggle_preview(ui: &MainWindow, kind: PreviewKind, id: &str) {
                     stop_preview(ui, other, None);
                 }
             }
-            let ms = kind.play(ui, app, &id);
-            if ms <= 0 {
-                stop_preview(ui, kind, None);
-                show_notice(ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);
-                return;
-            }
+            let ms = match kind.play(ui, app, &id) {
+                Ok(ms) => ms,
+                Err(why) => {
+                    stop_preview(ui, kind, None);
+                    if let Some(why) = why {
+                        show_failure(ui, why);
+                    }
+                    return;
+                }
+            };
             kind.show(ui, &id);
             let weak = ui.as_weak();
             kind.when_ends(ms, move || {
@@ -8019,11 +8013,8 @@ fn when_preview_ends(left_ms: i64, done: impl FnOnce() + 'static) {
 /// The volume of the bell the sound chooser is open for: a Setup
 /// bell's stored one, the editor's staged one.
 fn chooser_bell_volume(ui: &MainWindow) -> meditate_core::bell_volume::BellVolume {
-    match BELL_CHOOSER_TARGET.get() {
-        // Unreadable (said): the preview plays at the middle level.
-        ChooserTarget::Bell(slot) => setup_slot_bell(ui, slot).map_or_else(Default::default, |b| b.cue.volume),
-        ChooserTarget::IntervalEditor => meditate_core::bell_volume::BellVolume::from_percent(ui.get_ie_volume().into()),
-    }
+    // Unreadable (said): the preview plays at the middle level.
+    chooser_cue(ui, BELL_CHOOSER_TARGET.get()).map_or_else(Default::default, |(_, _, volume)| volume)
 }
 
 /// The Setup bell a volume row edits; `mode` is Setup's mode, whose end

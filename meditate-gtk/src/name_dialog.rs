@@ -15,8 +15,8 @@ use crate::i18n::gettext;
 pub fn note_text(note: NameNote) -> Option<String> {
     match note {
         NameNote::None => None,
-        NameNote::Taken => Some(gettext("This name is already in use")),
-        NameNote::SaveFailed => Some(gettext("Save failed")),
+        NameNote::Taken => Some(gettext("This name is already in use. Pick another name.")),
+        NameNote::SaveFailed => Some(crate::db::failed_text(crate::db::Failed::Save)),
     }
 }
 
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(shown.hint(), None);
         shown.type_name("pulse ");
         assert!(!shown.can_save());
-        assert_eq!(shown.hint().as_deref(), Some("This name is already in use"));
+        assert_eq!(shown.hint().as_deref(), Some("This name is already in use. Pick another name."));
         shown.type_name("Heartbeat");
         assert!(shown.can_save());
         assert_eq!(shown.hint(), None);
@@ -331,7 +331,7 @@ mod tests {
             let row = NameRow::new("Pulse", |n| n.eq_ignore_ascii_case("pulse"), move |s| seen.set(s));
             assert!(!savable.get());
             let hint = widgets_in(&row.widget).into_iter().filter_map(|w| w.downcast::<gtk::Label>().ok()).find(|l| l.is_visible());
-            assert_eq!(hint.map(|l| l.label().to_string()).as_deref(), Some("This name is already in use"));
+            assert_eq!(hint.map(|l| l.label().to_string()).as_deref(), Some("This name is already in use. Pick another name."));
         });
     }
 
@@ -359,12 +359,12 @@ mod tests {
         shown.click("Rename");
         assert!(!shown.closed.get());
         assert_eq!(shown.entry.text(), " Walk ");
-        assert_eq!(shown.hint().as_deref(), Some("Save failed"));
+        assert_eq!(shown.hint().as_deref(), Some("Couldn't save. Try again in a moment; if it keeps failing, free up storage."));
         assert!(shown.can_save());
         // Taken meanwhile (a sync): the hint, Save off.
         shown.click("Rename");
         assert!(!shown.closed.get());
-        assert_eq!(shown.hint().as_deref(), Some("This name is already in use"));
+        assert_eq!(shown.hint().as_deref(), Some("This name is already in use. Pick another name."));
         assert!(!shown.can_save());
         // Another name, and the retry works.
         shown.type_name("Stroll");

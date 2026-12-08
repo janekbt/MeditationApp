@@ -110,7 +110,7 @@ mod imp {
             // silently no-ops because `with_db*` returns None.
             if let Some(key) = self.last_open_error.lock().unwrap().clone() {
                 if app.active_window().is_none() {
-                    present_db_open_error_window(&app, &key);
+                    db_open_error_window(&app, &key).present();
                 }
                 return;
             }
@@ -212,22 +212,21 @@ mod imp {
     impl GtkApplicationImpl for MeditateApplication {}
     impl AdwApplicationImpl for MeditateApplication {}
 
-    /// Present a recovery window for the case where `db::open`
-    /// failed at startup. Renders an AdwStatusPage with mode-specific
-    /// copy plus an "Open Data Folder" affordance and a "Quit" button.
-    fn present_db_open_error_window(
+    /// The window for a `db::open` that failed at startup: what to do,
+    /// Diagnostics (the About dialog, whose Troubleshooting page holds
+    /// the log) and Quit (#344).
+    pub(super) fn db_open_error_window(
         app: &super::MeditateApplication,
         key: &meditate_core::format::DbOpenFailureKey,
-    ) {
+    ) -> adw::ApplicationWindow {
         use meditate_core::format::DbOpenFailureKey;
         let (title_txt, body_txt) = match key {
             DbOpenFailureKey::SchemaTooNew { db, build } => (
                 gettext("Database is newer than this app"),
                 gettext(
-                    "The local database (version {db}) was written by a \
-                     newer build than this one (version {build}). Install \
-                     a matching version, or move the file aside to start \
-                     fresh."
+                    "Your data was saved by a newer version of Meditate \
+                     (database version {db}, this app reads up to {build}). \
+                     Install the newest Meditate; your data stays as it is."
                 )
                 .replace("{db}", &db.to_string())
                 .replace("{build}", &build.to_string()),
@@ -235,9 +234,9 @@ mod imp {
             DbOpenFailureKey::Other => (
                 gettext("Couldn't open database"),
                 gettext(
-                    "An unexpected error prevented opening the local \
-                     database. Check the diagnostics log in About → \
-                     Troubleshooting for details."
+                    "Check that this device has free storage, then restart \
+                     Meditate. If it still fails, report it and attach the \
+                     diagnostics."
                 ),
             ),
         };
@@ -254,12 +253,9 @@ mod imp {
             .halign(gtk::Align::Center)
             .build();
 
-        let open_folder = gtk::Button::builder()
-            .label(gettext("Open Data Folder"))
+        let diagnostics = gtk::Button::builder()
+            .label(gettext("Diagnostics"))
             .build();
-        open_folder.connect_clicked(|_| {
-            let _ = std::process::Command::new("xdg-open").arg(crate::data_dir()).spawn();
-        });
 
         let quit_btn = gtk::Button::builder()
             .label(gettext("Quit"))
@@ -268,7 +264,7 @@ mod imp {
         let app_for_quit = app.clone();
         quit_btn.connect_clicked(move |_| app_for_quit.quit());
 
-        buttons.append(&open_folder);
+        buttons.append(&diagnostics);
         buttons.append(&quit_btn);
         status.set_child(Some(&buttons));
 
@@ -279,7 +275,8 @@ mod imp {
             .default_height(380)
             .content(&status)
             .build();
-        window.present();
+        diagnostics.connect_clicked(|btn| super::about_dialog().present(Some(btn)));
+        window
     }
 
     impl MeditateApplication {
@@ -367,10 +364,10 @@ mod imp {
             for notice in std::mem::take(&mut *self.startup_notices.lock().unwrap()) {
                 let text = match notice {
                     meditate_core::startup::StartupNotice::DefaultsMissing => {
-                        gettext("Some defaults couldn't be created. Meditate tries again at the next start.")
+                        gettext("Some defaults couldn't be created. Free up storage; Meditate tries again at the next start.")
                     }
                     meditate_core::startup::StartupNotice::RecoveryFailed => gettext(
-                        "The session from before the crash couldn't be saved. Meditate tries again at the next start.",
+                        "The session from before the crash couldn't be saved. Meditate tries again at the next start; if this repeats, free up storage.",
                     ),
                 };
                 let toast = crate::db::plain_toast(text);
@@ -705,6 +702,39 @@ impl MeditateApplication {
 
 #[cfg(test)]
 mod tests {
+    /// #344: the window said to look in About → Troubleshooting, which
+    /// it can't reach, and offered only the data folder.
+    #[test]
+    fn the_database_open_window_says_what_to_do() {
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use meditate_core::format::DbOpenFailureKey;
+            let app = crate::gtk_test::seeded_app();
+            crate::gtk_test::start(&app);
+            let shown = |key| {
+                let window = super::imp::db_open_error_window(&app, &key);
+                let text = crate::gtk_test::shown_text(&window);
+                let buttons: Vec<String> = crate::gtk_test::widgets_in(&window).into_iter()
+                    .filter_map(|w| w.downcast::<gtk::Button>().ok()).filter_map(|b| b.label()).map(|l| l.to_string()).collect();
+                window.destroy();
+                (text, buttons)
+            };
+            // Diagnostics opens the dialog that holds the log.
+            let window = super::imp::db_open_error_window(&app, &DbOpenFailureKey::Other);
+            let diagnostics = crate::gtk_test::widgets_in(&window).into_iter()
+                .filter_map(|w| w.downcast::<gtk::Button>().ok()).find(|b| b.label().as_deref() == Some("Diagnostics")).expect("Diagnostics");
+            diagnostics.emit_clicked();
+            assert!(window.visible_dialog().is_some_and(|d| d.is::<adw::AboutDialog>()), "the About dialog, its log under Troubleshooting");
+            window.destroy();
+            let (text, buttons) = shown(DbOpenFailureKey::Other);
+            assert!(text.contains("Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics."), "{text}");
+            assert_eq!(buttons, ["Diagnostics", "Quit"]);
+            let (text, _) = shown(DbOpenFailureKey::SchemaTooNew { db: 9, build: 8 });
+            assert!(text.contains("Install the newest Meditate; your data stays as it is."), "{text}");
+            assert!(!text.contains("move the file aside"), "never the advice to start over");
+        });
+    }
+
     /// The shortcuts window names each accelerator once: through the
     /// action it triggers, so a row can't show a key the app doesn't bind.
     #[test]
@@ -848,7 +878,7 @@ mod tests {
             });
             assert!(window.visible_dialog().is_some(), "the dialog stays open");
             let overlay = crate::db::first_overlay(dialog.upcast_ref()).unwrap();
-            assert!(crate::db::shows_toast(&overlay, "Save failed"), "and says so");
+            assert!(crate::db::shows_toast(&overlay, "Couldn't save. Try again in a moment; if it keeps failing, free up storage."), "and says so");
             dialog.close();
         });
     }
@@ -904,12 +934,13 @@ mod tests {
         // A failure reads as the sync status names it.
         assert!(prefs.contains(".map_err(crate::window::failure_reason_text)"));
         let status = crate::test_src::source("src/window/imp.rs");
-        let ids = ["Connection OK", "Authentication failed", "Not a WebDAV folder", "Network error", "Server error"];
+        let ids = ["Connection OK", "The server refused the login. Check the username and app password in Preferences.", "Not a WebDAV folder. Check the WebDAV URL.", "No connection to the server. Check the internet connection, then sync again.", "The server had a problem. Sync again later."];
         for id in &ids[1..] {
             assert!(status.contains(&format!("gettext(\"{id}\")")), "{id}");
         }
         for lang in ["de", "es", "fr", "it", "nl", "pl", "pt_BR", "ru", "zh_CN"] {
-            let po = std::fs::read_to_string(root.join(format!("po/{lang}.po"))).unwrap();
+            // Long entries wrap: join their lines first.
+            let po = std::fs::read_to_string(root.join(format!("po/{lang}.po"))).unwrap().replace("\"\n\"", "");
             for id in ids {
                 let id = format!("msgid \"{id}\"\nmsgstr \"");
                 let at = po.find(&id).unwrap_or_else(|| panic!("{lang}: {id}"));

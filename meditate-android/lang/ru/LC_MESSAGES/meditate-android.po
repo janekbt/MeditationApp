@@ -43,9 +43,6 @@ msgstr "Опасная зона"
 msgid "Data"
 msgstr "Данные"
 
-msgid "Database unavailable"
-msgstr "База данных недоступна"
-
 msgid "Date"
 msgstr "Дата"
 
@@ -196,9 +193,6 @@ msgstr "Системные цвета"
 msgid "Teal"
 msgstr "Бирюзовый"
 
-msgid "This file has no audio track"
-msgstr "В этом файле нет звуковой дорожки"
-
 msgid "This week's practice"
 msgstr "Практика на этой неделе"
 
@@ -240,9 +234,6 @@ msgstr "Пароль приложения"
 
 msgid "Appearance"
 msgstr "Внешний вид"
-
-msgid "Authentication failed"
-msgstr "Ошибка аутентификации"
 
 msgid "BY LABEL"
 msgstr "ПО МЕТКАМ"
@@ -376,9 +367,6 @@ msgstr "Введите пароль"
 msgid "Exhale"
 msgstr "Выдох"
 
-msgid "Export failed"
-msgstr "Ошибка экспорта"
-
 msgid "Finish"
 msgstr "Завершить"
 
@@ -409,9 +397,6 @@ msgstr "Импортировать файл"
 msgid "Import Guided File"
 msgstr "Импортировать файл медитации"
 
-msgid "Import failed, see Diagnostics"
-msgstr "Ошибка импорта, см. Диагностику"
-
 msgid "Import sound"
 msgstr "Импортировать звук"
 
@@ -432,12 +417,6 @@ msgstr "Разброс"
 
 msgid "Keep Screen Awake"
 msgstr "Не гасить экран"
-
-msgid "Keystore read failed"
-msgstr "Ошибка чтения из Keystore"
-
-msgid "Keystore write failed"
-msgstr "Ошибка записи в Keystore"
 
 msgid "Kind"
 msgstr "Вид"
@@ -472,17 +451,11 @@ msgstr "Минут в день: управляет кольцом на вкла�
 msgid "Name"
 msgstr "Название"
 
-msgid "Network error"
-msgstr "Ошибка сети"
-
 msgid "Nextcloud Sync"
 msgstr "Синхронизация с Nextcloud"
 
 msgid "No starred files"
 msgstr "Нет избранных файлов"
-
-msgid "Not a WebDAV folder"
-msgstr "Это не папка WebDAV"
 
 msgid "Note"
 msgstr "Заметка"
@@ -565,9 +538,6 @@ msgstr "Сохранить пресет"
 msgid "Save Settings"
 msgstr "Сохранить"
 
-msgid "Save failed"
-msgstr "Ошибка сохранения"
-
 msgid "Seconds"
 msgstr "Секунды"
 
@@ -585,9 +555,6 @@ msgstr "Ссылка WebDAV"
 
 msgid "Use the WebDAV address from Files > Files settings, and an app password from Personal settings > Security."
 msgstr "Возьмите адрес WebDAV в Файлы > Параметры «Файлы», а пароль приложения создайте в Личные параметры > Безопасность."
-
-msgid "Server error"
-msgstr "Ошибка сервера"
 
 msgid "Session log exported"
 msgstr "Журнал сессий экспортирован"
@@ -853,18 +820,6 @@ msgstr[2] "Удалено {n} сессий"
 msgid "All labels"
 msgstr "Все метки"
 
-msgid "Couldn't start playback"
-msgstr "Не удалось начать воспроизведение"
-
-msgid "Couldn't save session: storage error"
-msgstr "Не удалось сохранить сессию: ошибка хранилища"
-
-msgid "Couldn't save session: storage unavailable"
-msgstr "Не удалось сохранить сессию: хранилище недоступно"
-
-msgid "File is larger than 10 MB"
-msgstr "Файл больше 10 МБ"
-
 msgid "Missing"
 msgstr "Отсутствует"
 
@@ -900,9 +855,6 @@ msgid_plural "Deleted {n} sessions"
 msgstr[0] "Удалена {n} сессия"
 msgstr[1] "Удалены {n} сессии"
 msgstr[2] "Удалено {n} сессий"
-
-msgid "Delete failed"
-msgstr "Не удалось удалить"
 
 msgid "Week"
 msgstr "Неделя"
@@ -1048,32 +1000,8 @@ msgstr[0] "Ещё {n} строку тоже не удаётся прочитат
 msgstr[1] "Ещё {n} строки тоже не удаётся прочитать."
 msgstr[2] "Ещё {n} строк тоже не удаётся прочитать."
 
-msgid "Nothing in this file can be imported."
-msgstr "Из этого файла ничего нельзя импортировать."
-
-msgid "Over 100 MB, too large to sync"
-msgstr "Больше 100 МБ: нельзя синхронизировать"
-
-msgid "{}: too large to sync"
-msgstr "{}: слишком большой для синхронизации"
-
-msgid "{}: too large for the server"
-msgstr "{}: слишком большой для сервера"
-
-msgid "{}: the server is full"
-msgstr "{}: на сервере нет места"
-
-msgid "{}: too large to download"
-msgstr "{}: слишком большой для скачивания"
-
-msgid "{}: can't be read on this device"
-msgstr "{}: не удаётся прочитать на этом устройстве"
-
-msgid "{}: couldn't be saved on this device"
-msgstr "{}: не удалось сохранить на этом устройстве"
-
-msgid "{0}: refused by the server ({1})"
-msgstr "{0}: сервер отклонил файл ({1})"
+msgid "{0}: refused by the server ({1}). Check the folder's permissions on the server."
+msgstr "{0}: сервер отклонил файл ({1}). Проверьте права доступа к папке на сервере."
 
 msgid "Local folder"
 msgstr "Локальная папка"
@@ -1086,9 +1014,6 @@ msgstr "Локальный файл"
 
 msgid "not found"
 msgstr "не найден"
-
-msgid "File not found in the local folder"
-msgstr "Файл не найден в локальной папке"
 
 
 
@@ -1112,10 +1037,6 @@ msgid_plural "{n} files"
 msgstr[0] "{n} файл"
 msgstr[1] "{n} файла"
 msgstr[2] "{n} файлов"
-
-
-msgid "Couldn't read audio file"
-msgstr "Не удалось прочитать аудиофайл"
 
 msgid "Unstar"
 msgstr "Убрать из избранного"
@@ -1173,9 +1094,6 @@ msgstr "Папка обновлена"
 
 msgid "{}%"
 msgstr "{} %"
-
-msgid "Couldn't open the folder picker"
-msgstr "Не удалось открыть выбор папки"
 
 
 msgid "Every {n} s"
@@ -1288,24 +1206,6 @@ msgstr "Ввести пароль"
 msgid "Sync Now"
 msgstr "Синхронизировать"
 
-msgid "The server's reply can't be read"
-msgstr "Не удаётся прочитать ответ сервера"
-
-msgid "Local database error"
-msgstr "Ошибка локальной базы данных"
-
-msgid "A file couldn't be saved on this device"
-msgstr "Не удалось сохранить файл на этом устройстве"
-
-msgid "The password couldn't be read"
-msgstr "Не удалось прочитать пароль"
-
-msgid "Server error ({})"
-msgstr "Ошибка сервера ({})"
-
-msgid "The server redirected the address"
-msgstr "Сервер перенаправил адрес"
-
 msgid "{n} min left"
 msgid_plural "{n} min left"
 msgstr[0] "Осталось {n} мин"
@@ -1339,62 +1239,17 @@ msgstr "Экспериментальное"
 msgid "Turn the phone face down to pause, face up to continue. Shaking it finishes and saves the session. Each recognised gesture vibrates briefly. Only for meditation sitting or lying down: movement, as in walking meditation, sets it off."
 msgstr "Положите телефон экраном вниз, чтобы поставить паузу, и экраном вверх, чтобы продолжить. Встряхивание завершает и сохраняет сессию. Каждый распознанный жест сопровождается короткой вибрацией. Только для медитации сидя или лёжа: движение, например при медитации в ходьбе, вызывает срабатывание."
 
-msgid "This name is already in use"
-msgstr "Это название уже используется"
-
-msgid "Sounds and patterns can't be read"
-msgstr "Не удаётся прочитать звуки и шаблоны"
-
-msgid "Stats can't be read"
-msgstr "Не удаётся прочитать статистику"
-
-msgid "This preset can't be read"
-msgstr "Не удаётся прочитать этот пресет"
-
 msgid "This preset no longer exists"
 msgstr "Этого пресета больше нет"
 
 msgid "Opening file"
 msgstr "Открытие файла"
 
-msgid "Guided audio stopped playing"
-msgstr "Аудио с инструкциями перестало воспроизводиться"
-
-msgid "This file took too long to open"
-msgstr "Этот файл открывался слишком долго"
-
-msgid "{n} file couldn't be read"
-msgid_plural "{n} files couldn't be read"
-msgstr[0] "Не удалось прочитать {n} файл"
-msgstr[1] "Не удалось прочитать {n} файла"
-msgstr[2] "Не удалось прочитать {n} файлов"
-
-msgid "{n} folder couldn't be read"
-msgid_plural "{n} folders couldn't be read"
-msgstr[0] "Не удалось прочитать {n} папку"
-msgstr[1] "Не удалось прочитать {n} папки"
-msgstr[2] "Не удалось прочитать {n} папок"
-
-msgid "{0} and {1} couldn't be read"
-msgstr "Не прочитано: {0} и {1}"
-
 msgid "Database damaged"
 msgstr "База данных повреждена"
 
 msgid "Meditate found damage in its database file. Export your sessions now as a backup."
 msgstr "Meditate обнаружил повреждение файла базы данных. Экспортируйте свои сессии сейчас, чтобы сохранить резервную копию."
-
-msgid "Some defaults couldn't be created. Meditate tries again at the next start."
-msgstr "Не удалось создать некоторые значения по умолчанию. Meditate попробует снова при следующем запуске."
-
-msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start."
-msgstr "Не удалось сохранить сессию, прерванную сбоем. Meditate попробует снова при следующем запуске."
-
-msgid "The local database (version {}) was written by a newer build than this one (version {}). Install a matching version."
-msgstr "Локальная база данных (версия {}) создана более новой сборкой, чем эта (версия {}). Установите подходящую версию."
-
-msgid "An unexpected error prevented opening the local database. Diagnostics shows the details."
-msgstr "Непредвиденная ошибка помешала открыть локальную базу данных. Подробности см. в «Диагностике»."
 
 msgid "Database is newer than this app"
 msgstr "База данных новее, чем приложение"
@@ -1429,12 +1284,6 @@ msgstr "Медитация завершена"
 msgid "Session: {0}"
 msgstr "Сессия: {0}"
 
-msgid "Settings can't be read"
-msgstr "Не удаётся прочитать настройки"
-
-msgid "Settings can't be read, the session didn't start"
-msgstr "Не удаётся прочитать настройки, сессия не начата"
-
 msgid "{n} session will lose the label."
 msgid_plural "{n} sessions will lose the label."
 msgstr[0] "{n} сессия потеряет метку."
@@ -1458,3 +1307,153 @@ msgid_plural "{n} presets"
 msgstr[0] "{n} пресет"
 msgstr[1] "{n} пресета"
 msgstr[2] "{n} пресетов"
+
+msgid "The password couldn't be saved. Try again; if it keeps failing, restart the phone."
+msgstr "Не удалось сохранить пароль. Попробуйте снова; если не получается, перезапустите телефон."
+
+msgid "Couldn't save. Try again in a moment; if it keeps failing, free up storage."
+msgstr "Не удалось сохранить. Попробуйте ещё раз чуть позже; если не получается, освободите место в памяти."
+
+msgid "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."
+msgstr "Meditate сейчас не может прочитать свои данные. Попробуйте ещё раз чуть позже; если это повторяется, перезапустите Meditate."
+
+msgid "The password couldn't be read. Try again; if it keeps failing, restart the phone."
+msgstr "Не удалось прочитать пароль. Попробуйте снова; если не получается, перезапустите телефон."
+
+msgid "Couldn't export. Choose another place to save it, or free up storage."
+msgstr "Не удалось экспортировать. Выберите другое место для сохранения или освободите место в памяти."
+
+msgid "Some defaults couldn't be created. Free up storage; Meditate tries again at the next start."
+msgstr "Не удалось создать некоторые значения по умолчанию. Освободите место в памяти; Meditate попробует снова при следующем запуске."
+
+msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start; if this repeats, free up storage."
+msgstr "Не удалось сохранить сессию, прерванную сбоем. Meditate попробует снова при следующем запуске; если это повторится, освободите место в памяти."
+
+msgid "Couldn't import this file. Check that it is a sessions export from Meditate, Insight Timer or Meditation Assistant."
+msgstr "Не удалось импортировать этот файл. Проверьте, что это экспорт сессий из Meditate, Insight Timer или Meditation Assistant."
+
+msgid "Couldn't import this file. Try another audio file."
+msgstr "Не удалось импортировать этот файл. Попробуйте другой аудиофайл."
+
+msgid "Nothing in this file can be imported. Check that you picked the right format."
+msgstr "Из этого файла ничего нельзя импортировать. Проверьте, что выбран правильный формат."
+
+msgid "Over 100 MB, too large to sync. Pick a smaller file."
+msgstr "Больше 100 МБ, слишком большой для синхронизации. Выберите файл поменьше."
+
+msgid "This device can't vibrate, so nothing plays"
+msgstr "Это устройство не умеет вибрировать, поэтому ничего не прозвучит"
+
+msgid "This pattern has nothing to play. Edit it, or pick another pattern."
+msgstr "В этом шаблоне нечего воспроизводить. Измените его или выберите другой шаблон."
+
+msgid "Couldn't start playback. Check the sound output and that the file still plays, then try again."
+msgstr "Не удалось начать воспроизведение. Проверьте вывод звука и что файл ещё воспроизводится, затем попробуйте снова."
+
+msgid "Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage."
+msgstr "Не удалось сохранить сессию. Попробуйте сохранить ещё раз чуть позже; если не получается, освободите место в памяти."
+
+msgid "Couldn't save the session. Restart Meditate: the session comes back to be saved."
+msgstr "Не удалось сохранить сессию. Перезапустите Meditate: сессия вернётся для сохранения."
+
+msgid "This sound is larger than 10 MB. Pick a shorter sound."
+msgstr "Этот звук больше 10 МБ. Выберите звук покороче."
+
+msgid "This preset was made by a newer Meditate. Update Meditate to use it."
+msgstr "Этот пресет создан более новой версией Meditate. Обновите Meditate, чтобы использовать его."
+
+msgid "The session didn't start: Meditate can't read its data right now. Try again in a moment."
+msgstr "Сессия не началась: Meditate сейчас не может прочитать свои данные. Попробуйте ещё раз чуть позже."
+
+msgid "This file has no audio track. Pick an audio file."
+msgstr "В этом файле нет звуковой дорожки. Выберите аудиофайл."
+
+msgid "The server refused the login. Check the username and app password in Preferences."
+msgstr "Сервер отклонил вход. Проверьте имя пользователя и пароль приложения в «Параметрах»."
+
+msgid "Not a WebDAV folder. Check the WebDAV URL."
+msgstr "Это не папка WebDAV. Проверьте ссылку WebDAV."
+
+msgid "No connection to the server. Check the internet connection, then sync again."
+msgstr "Нет соединения с сервером. Проверьте подключение к интернету, затем синхронизируйте снова."
+
+msgid "The server had a problem. Sync again later."
+msgstr "На сервере произошла ошибка. Синхронизируйте позже."
+
+msgid "The server had a problem ({}). Sync again later."
+msgstr "На сервере произошла ошибка ({}). Синхронизируйте позже."
+
+msgid "The server redirected the address. Check the WebDAV URL in Preferences."
+msgstr "Сервер перенаправил адрес. Проверьте ссылку WebDAV в «Параметрах»."
+
+msgid "The server's reply can't be read. Check the WebDAV URL in Preferences, or update Meditate."
+msgstr "Не удаётся прочитать ответ сервера. Проверьте ссылку WebDAV в «Параметрах» или обновите Meditate."
+
+msgid "The synced data couldn't be stored on this device. Free up storage, then sync again."
+msgstr "Не удалось сохранить синхронизированные данные на этом устройстве. Освободите место в памяти, затем синхронизируйте снова."
+
+msgid "A synced file couldn't be saved on this device. Free up storage, then sync again."
+msgstr "Не удалось сохранить синхронизированный файл на этом устройстве. Освободите место в памяти, затем синхронизируйте снова."
+
+msgid "{}: too large to sync. Import a smaller copy of it."
+msgstr "{}: слишком большой для синхронизации. Импортируйте его уменьшенную копию."
+
+msgid "{}: too large for the server. Ask its admin to raise the upload limit."
+msgstr "{}: слишком большой для сервера. Попросите администратора сервера увеличить лимит загрузки."
+
+msgid "{}: the server is full. Free up space on the server."
+msgstr "{}: на сервере нет места. Освободите место на сервере."
+
+msgid "{}: too large to download. Import it on this device instead."
+msgstr "{}: слишком большой для скачивания. Импортируйте его на этом устройстве."
+
+msgid "{}: can't be read on this device. Import it again."
+msgstr "{}: не удаётся прочитать на этом устройстве. Импортируйте его снова."
+
+msgid "{}: couldn't be saved on this device. Free up storage."
+msgstr "{}: не удалось сохранить на этом устройстве. Освободите место в памяти."
+
+msgid "Couldn't delete. Try again in a moment; if it keeps failing, free up storage."
+msgstr "Не удалось удалить. Попробуйте ещё раз чуть позже; если не получается, освободите место в памяти."
+
+msgid "File not found in the local folder. Refresh to look for it again."
+msgstr "Файл не найден в локальной папке. Нажмите «Обновить», чтобы поискать его снова."
+
+msgid "Folder not reachable. Check that it still exists, or choose it again."
+msgstr "Папка недоступна. Проверьте, что она ещё существует, или выберите её заново."
+
+msgid "{n} file couldn't be read. Check it plays in another app, then refresh."
+msgid_plural "{n} files couldn't be read. Check they play in another app, then refresh."
+msgstr[0] "Не удалось прочитать {n} файл. Проверьте, воспроизводится ли он в другом приложении, затем обновите."
+msgstr[1] "Не удалось прочитать {n} файла. Проверьте, воспроизводятся ли они в другом приложении, затем обновите."
+msgstr[2] "Не удалось прочитать {n} файлов. Проверьте, воспроизводятся ли они в другом приложении, затем обновите."
+
+msgid "{n} folder couldn't be read. Check Meditate may open it, then refresh."
+msgid_plural "{n} folders couldn't be read. Check Meditate may open them, then refresh."
+msgstr[0] "Не удалось прочитать {n} папку. Проверьте, что у Meditate есть доступ к ней, затем обновите."
+msgstr[1] "Не удалось прочитать {n} папки. Проверьте, что у Meditate есть доступ к ним, затем обновите."
+msgstr[2] "Не удалось прочитать {n} папок. Проверьте, что у Meditate есть доступ к ним, затем обновите."
+
+msgid "{0} and {1} couldn't be read. Check they open in another app, then refresh."
+msgstr "Не прочитано: {0} и {1}. Проверьте, открываются ли они в другом приложении, затем обновите."
+
+msgid "This file took too long to open. Copy it to this device and try again."
+msgstr "Этот файл открывался слишком долго. Скопируйте его на это устройство и попробуйте снова."
+
+msgid "Guided audio stopped playing. Check the sound output, then start the session again."
+msgstr "Аудио с инструкциями перестало воспроизводиться. Проверьте вывод звука, затем начните сессию заново."
+
+msgid "Couldn't read the audio files. Meditate tries again at the next refresh."
+msgstr "Не удалось прочитать аудиофайлы. Meditate попробует снова при следующем обновлении."
+
+msgid "Couldn't open the file picker. Restart Meditate and try again."
+msgstr "Не удалось открыть окно выбора файла. Перезапустите Meditate и попробуйте снова."
+
+msgid "This name is already in use. Pick another name."
+msgstr "Это название уже занято. Выберите другое название."
+
+msgid "Your data was saved by a newer version of Meditate (database version {}, this app reads up to {}). Install the newest Meditate; your data stays as it is."
+msgstr "Ваши данные сохранены более новой версией Meditate (версия базы данных {}, это приложение читает до {}). Установите последнюю версию Meditate; ваши данные останутся без изменений."
+
+msgid "Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics."
+msgstr "Убедитесь, что на устройстве есть свободное место, затем перезапустите Meditate. Если ошибка повторится, сообщите о ней и приложите диагностику."

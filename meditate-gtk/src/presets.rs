@@ -107,15 +107,13 @@ fn rebuild_chooser_rows(
     chooser_mode: &ChooserMode,
     rebuilder: crate::Rebuilder,
 ) {
-    for row in rows.borrow_mut().drain(..) {
-        group.remove(&row);
-    }
+    // A failed read keeps the rows shown (rare: nothing changes). The
+    // label names once per rebuild, so each row's subtitle lookup is O(1).
+    let read = app.with_db(|db| {
+        Ok::<_, meditate_core::db::DbError>((meditate_core::db::list_presets_for_mode_from_db(db, mode)?, meditate_core::db::label_names_from_db(db)?))
+    });
+    let Some((presets, label_names)) = crate::db::read_then_clear("presets.list", read, group, rows) else { return };
 
-    // Once per rebuild, so each row's subtitle lookup is O(1).
-    let label_names: HashMap<String, String> = app
-        .with_db(meditate_core::db::label_names_from_db)
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default();
 
     // Synthetic "Create new preset…" entry — Save mode only. In
     // Manage mode taps shouldn't create new presets (we'd lack a
@@ -157,10 +155,6 @@ fn rebuild_chooser_rows(
         rows.borrow_mut().push(create_row.upcast());
     }
 
-    let presets = app
-        .with_db(|db| meditate_core::db::list_presets_for_mode_from_db(db, mode))
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default();
     for (index, preset) in presets.iter().enumerate() {
         let row = build_preset_row(
             preset, index, app, chooser_mode, nav_view,

@@ -595,7 +595,7 @@ impl TimerView {
                 let on = row.enables_expansion();
                 let mode = imp.current_mode();
                 if let Some(app) = imp.get_app() {
-                    setting_saved(&this, "timer.setting", app.with_db(|db| meditate_core::labels::set_active_for_mode(db, mode, on)));
+                    setting_saved(row, "timer.setting", app.with_db(|db| meditate_core::labels::set_active_for_mode(db, mode, on)));
                 }
                 imp.refresh_setup_label_chooser_subtitle();
             }
@@ -715,7 +715,7 @@ impl TimerView {
             Some(&gettext("Meditation session running")),
         );
         if cookie == 0 {
-            crate::db::show_in_view(gettext("Couldn't keep the computer awake for the bells"));
+            crate::db::show_failure_in_view(gettext("Couldn't keep the computer awake for the bells. Turn off automatic suspend while you meditate."));
         }
         self.screen_awake_cookie.set(cookie);
     }
@@ -1087,7 +1087,7 @@ impl TimerView {
             // Nothing to count down starts nothing; a file of 0 s says so.
             Some(Ok(None)) => {
                 if pick.is_some() {
-                    crate::db::show_in_view(gettext("Couldn't start playback"));
+                    crate::db::show_failure_in_view(playback_failed_text());
                 } else {
                     // A page that offered Start shows what is stored.
                     self.load_setup();
@@ -1095,7 +1095,7 @@ impl TimerView {
                 return;
             }
             _ => {
-                crate::db::show_in_view(gettext("Settings can't be read, the session didn't start"));
+                crate::db::show_failure_in_view(gettext("The session didn't start: Meditate can't read its data right now. Try again in a moment."));
                 return;
             }
         };
@@ -1130,14 +1130,15 @@ impl TimerView {
                     let imp = obj_for_error.imp();
                     *imp.guided_playback.borrow_mut() = None;
                     imp.on_pause();
-                    crate::db::show_in_view(gettext("Guided audio stopped playing"));
+                    crate::db::show_failure_in_view(gettext("Guided audio stopped playing. Check the sound output, then start the session again."));
                 },
             ) {
                 Ok(playback) => {
                     *self.guided_playback.borrow_mut() = Some(playback);
                 }
                 Err(e) => {
-                    crate::db::show_in_view(gettext("Couldn't start playback: {error}").replace("{error}", &e.to_string()));
+                    meditate_core::log("guided.start", &format!("failed: {e}"));
+                    crate::db::show_failure_in_view(playback_failed_text());
                     return;
                 }
             }
@@ -1411,9 +1412,9 @@ impl TimerView {
             return;
         };
 
-        // Core saves a whitespace-only note as no note. Setup's label;
-        // Setup already keeps it for next time.
-        let session = started.record(elapsed, Some(self.note_text()), self.setup_selected_label_id());
+        // Core saves a whitespace-only note as no note, and reads Setup's
+        // label with the save (Setup already keeps it for next time).
+        let note = Some(self.note_text());
         // A file from the Local Folder: the save counts its play.
         let local_file_id = started.local_file;
 
@@ -1429,7 +1430,7 @@ impl TimerView {
             let obj = self.obj().clone();
             glib::MainContext::default().spawn_local(async move {
                 let result = app
-                    .with_db_blocking(move |db| crate::db::save_ended_session(db, &session, local_file_id))
+                    .with_db_blocking(move |db| crate::db::save_ended_session(db, &started, elapsed, note))
                     .await;
                 obj.imp().saving.set(false);
                 use meditate_core::format::SessionSaveFailureKind as Failure;
@@ -1442,9 +1443,9 @@ impl TimerView {
                     Ok(s) => s,
                     Err((kind, detail)) => {
                         meditate_core::log("session.save", &meditate_core::format::session_save_failure_log_message(kind, &detail));
-                        crate::db::show_in_view(match kind {
-                            Failure::StorageError => gettext("Couldn't save session: storage error"),
-                            Failure::DbUnopened => gettext("Couldn't save session: storage unavailable"),
+                        crate::db::show_failure_in_view(match kind {
+                            Failure::StorageError => gettext("Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage."),
+                            Failure::DbUnopened => gettext("Couldn't save the session. Restart Meditate: the session comes back to be saved."),
                         });
                         // The window stays, with the session to save again.
                         obj.imp().close_after_save.set(false);
@@ -2106,7 +2107,7 @@ impl TimerView {
             row.connect_activated(move |_| {
                 match crate::local_folder::pick_for(&app, &file) {
                     Some(pick) => obj.imp().select_local_pick(pick),
-                    None => crate::db::show_toast(&obj, gettext("File not found in the local folder")),
+                    None => crate::db::show_failure(&obj, crate::local_folder::file_not_found_text()),
                 }
             });
             return row;
@@ -2128,7 +2129,7 @@ impl TimerView {
         row.add_suffix(&unstar);
         let obj = self.obj().clone();
         row.connect_activated(move |_| {
-            crate::db::show_toast(&obj, gettext("File not found in the local folder"));
+            crate::db::show_failure(&obj, crate::local_folder::file_not_found_text());
         });
         row
     }
@@ -2331,7 +2332,7 @@ impl TimerView {
             // A newer version's entry, over sync: nothing is applied.
             Err(e) => {
                 meditate_core::log("preset.apply", &format!("unreadable: {e}"));
-                crate::db::show_in_view(gettext("This preset can't be read"));
+                crate::db::show_failure_in_view(gettext("This preset was made by a newer Meditate. Update Meditate to use it."));
                 return;
             }
         };
@@ -2416,9 +2417,9 @@ impl TimerView {
     }
 
 
-    /// Returns the label currently configured for the active Setup
-    /// view — `None` when the master toggle is off OR the resolved
-    /// row no longer exists.
+    /// The label the crash backup keeps: Setup's for the active mode,
+    /// `None` when off, gone or unreadable (the backup still lands; Save
+    /// reads it again and fails on an unreadable one, #559).
     fn setup_selected_label_id(&self) -> Option<i64> {
         let mode = self.current_mode();
         self.get_app()?.with_db(|db| meditate_core::labels::session_label(db, mode))?.ok().flatten().map(|l| l.id)
@@ -2621,7 +2622,7 @@ impl TimerView {
     }
 
     /// The slot's sound name for its Setup row; empty when it can't be
-    /// read (`bells::library_read`).
+    /// read (`db::read_or_say`).
     fn slot_sound_name(&self, slot: BellSlot) -> String {
         let Some(app) = self.get_app() else { return String::new(); };
         crate::bells::name_text(app.with_db(|db| meditate_core::bells::slot_sound_name(db, slot)))
@@ -2636,19 +2637,24 @@ impl TimerView {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+/// What a guided file that doesn't start says.
+fn playback_failed_text() -> String {
+    gettext("Couldn't start playback. Check the sound output and that the file still plays, then try again.")
+}
+
 /// Setup can't read what it would show: it says so (one toast) and
 /// loads again at its next show.
 pub(crate) fn settings_unreadable(app: &crate::application::MeditateApplication) {
-    crate::db::show_in_view(gettext("Settings can't be read"));
+    crate::db::show_failure_in_view(crate::db::read_failed_text());
     app.mark_setup_dirty();
 }
 
 /// `read` what Setup shows or uses; unreadable (or no database): said
 /// (`settings_unreadable`) and `None`.
 pub(crate) fn setup_read<T>(app: &crate::application::MeditateApplication, read: impl FnOnce(&meditate_core::db::Database) -> meditate_core::db::Result<T>) -> Option<T> {
-    let value = app.with_db(read).and_then(Result::ok);
+    let value = crate::db::read_or_say("setup.read", app.with_db(read));
     if value.is_none() {
-        settings_unreadable(app);
+        app.mark_setup_dirty();
     }
     value
 }
@@ -2927,7 +2933,7 @@ impl TimerView {
 
     fn persist_label_uuid_for_mode(&self, mode: SessionMode, uuid: &str) {
         let Some(app) = self.get_app() else { return; };
-        setting_saved(&*self.obj(), "timer.setting", app.with_db(|db| meditate_core::labels::persist_uuid_for_mode(db, mode, uuid)));
+        setting_saved(&*self.setup_label_chooser_row, "timer.setting", app.with_db(|db| meditate_core::labels::persist_uuid_for_mode(db, mode, uuid)));
     }
 }
 
@@ -3286,19 +3292,19 @@ mod tests {
             crate::gtk_test::without_db(&app, || {
             window.dismiss_toasts();
             imp.load_setup();
-            assert!(says(&window, "Settings can't be read"), "a failed load says so");
+            assert!(says(&window, "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."), "a failed load says so");
             window.dismiss_toasts();
             adw::prelude::ActionRowExt::activate(&preset_row(imp, "p-25"));
-            assert!(says(&window, "Settings can't be read"), "a preset");
+            assert!(says(&window, "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."), "a preset");
             assert_eq!(imp.countdown_target_secs.get(), 1500);
             window.dismiss_toasts();
             let pages = window.imp().nav_view.navigation_stack().n_items();
             adw::prelude::ActionRowExt::activate(&*imp.setup_label_chooser_row);
-            assert!(says(&window, "Settings can't be read"), "the label row");
+            assert!(says(&window, "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."), "the label row");
             assert_eq!(window.imp().nav_view.navigation_stack().n_items(), pages, "no chooser on a label never read");
             window.dismiss_toasts();
             imp.time_btn.emit_clicked();
-            assert!(says(&window, "Settings can't be read"), "Custom Time");
+            assert!(says(&window, "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."), "Custom Time");
             assert!(window.visible_dialog().is_none(), "no dialog from a length never read");
             // Guided without a file: nothing goes, nothing is read.
             imp.mode_toggle_group.set_active_name(Some("guided"));
@@ -3307,7 +3313,7 @@ mod tests {
             assert!(crate::db::show_in_view("Up".to_string()));
             crate::gtk_test::settle();
             imp.on_start();
-            assert!(says(&window, "Up") && !says(&window, "Settings can't be read"), "nothing goes, nothing is read");
+            assert!(says(&window, "Up") && !says(&window, "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."), "nothing goes, nothing is read");
             });
             // A page that offered Start shows what is stored: here 0:00.
             imp.mode_toggle_group.set_active_name(Some("timer"));
@@ -3348,7 +3354,7 @@ mod tests {
             crate::gtk_test::without_db(&app, || imp.on_start());
             assert!(imp.core_session.borrow().is_none(), "no session runs");
             assert_eq!(imp.ui_state(), meditate_core::session::UiState::Idle, "Setup stays");
-            assert!(says(&window, "Settings can't be read, the session didn't start"), "says so");
+            assert!(says(&window, "The session didn't start: Meditate can't read its data right now. Try again in a moment."), "says so");
             // The shape as stored, never the page's cells.
             app.with_db(|db| meditate_core::settings_keys::set_timer_session_secs(db, 600)).unwrap().unwrap();
             assert_eq!(imp.countdown_target_secs.get(), 1500, "the page still shows 25 min");
@@ -3437,6 +3443,21 @@ mod tests {
         });
     }
 
+    /// #525: the label switch's failed save showed on the main page,
+    /// under the Session page.
+    #[test]
+    fn a_failed_label_switch_save_shows_on_the_session_page() {
+        crate::gtk_test::run(|| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            window.push_page(&imp.session_page);
+            let row = &imp.setup_label_enabled_row;
+            crate::gtk_test::without_db(&app, || row.set_enable_expansion(!row.enables_expansion()));
+            assert!(says(&window, "Couldn't save. Try again in a moment; if it keeps failing, free up storage."), "on the Session page");
+        });
+    }
+
     #[test]
     fn a_failed_setting_says_so_and_springs_back() {
         // #191: a Timer page setting that fails to save says "Save
@@ -3450,11 +3471,11 @@ mod tests {
             // The Session page is in the window while its rows change.
             window.push_page(&imp.session_page);
             crate::gtk_test::without_db(&app, || imp.stopwatch_mode_row.set_active(true));
-            assert!(says(&window, "Save failed"));
+            assert!(says(&window, "Couldn't save. Try again in a moment; if it keeps failing, free up storage."));
             assert!(!imp.stopwatch_mode_row.is_active(), "back to the stored value");
             window.dismiss_toasts();
             assert!(!crate::gtk_test::without_db(&app, || imp.set_countdown_target(600)), "a length");
-            assert!(says(&window, "Save failed"));
+            assert!(says(&window, "Couldn't save. Try again in a moment; if it keeps failing, free up storage."));
             assert_eq!(imp.countdown_target_secs.get(), 1500, "back to the stored length");
             window.dismiss_toasts();
             // A volume that didn't save plays no preview, and springs back.
@@ -3465,7 +3486,7 @@ mod tests {
                 row.scale().set_value(30.0);
                 row.flush();
             });
-            assert!(says(&window, "Save failed"));
+            assert!(says(&window, "Couldn't save. Try again in a moment; if it keeps failing, free up storage."));
             assert!(!crate::sound::previewing(), "no preview of a level that wasn't saved");
             assert_eq!(row.scale().value(), 50.0, "the stored level shows again");
             // The memory of the last mode has no Setup value to show again:
@@ -3515,7 +3536,7 @@ mod tests {
             let cfg = meditate_core::preset_config::current_setup(app.imp().db.lock().unwrap().as_ref().unwrap(), super::SessionMode::Timer).unwrap();
             let before = pending_events(&app);
             assert!(!crate::gtk_test::without_db(&app, || imp.apply_config(&cfg)));
-            assert!(says(&window, "Save failed"), "a failure says Save failed");
+            assert!(says(&window, "Couldn't save. Try again in a moment; if it keeps failing, free up storage."), "a failure says Save failed");
             assert_eq!(pending_events(&app), before, "and writes nothing later");
         });
     }
@@ -3531,7 +3552,7 @@ mod tests {
             let before = pending_events(&app);
             // What its row's tap runs.
             imp.on_preset_row_activated("p-new");
-            assert!(says(&window, "This preset can't be read"));
+            assert!(says(&window, "This preset was made by a newer Meditate. Update Meditate to use it."));
             assert_eq!(pending_events(&app), before, "nothing applied");
             assert_eq!(imp.countdown_target_secs.get(), 1500);
         });
@@ -3801,7 +3822,7 @@ mod tests {
             imp.on_start();
             assert!(crate::gtk_test::pump_until(|| imp.ui_state() == meditate_core::session::UiState::Paused), "paused");
             assert!(imp.guided_playback.borrow().is_none(), "so Resume can't restart it");
-            assert!(says(&window, "Guided audio stopped playing"));
+            assert!(says(&window, "Guided audio stopped playing. Check the sound output, then start the session again."));
         });
     }
 }

@@ -1171,13 +1171,13 @@ mod log_feed_tests {
         assert!(!fn_body("fn commit_pending_deletes(").contains("LOG_MORE"));
         // Load more as core says, also after a save's re-read of every
         // loaded row.
-        assert!(fn_body("fn load_log_page(").contains("meditate_core::db::log_page_from_db(&db, &filter, limit)"));
+        assert!(fn_body("fn load_log_page(").contains("meditate_core::db::log_page_from_db(db, &filter, limit)"));
         for sig in ["fn reload_log_feed(", "fn extend_log_feed("] {
-            assert!(fn_body(sig).contains("let (rows, more) = load_log_page("), "{sig}");
+            assert!(fn_body(sig).contains("let Some((rows, more)) = load_log_page("), "{sig}");
             assert!(fn_body(sig).contains("LOG_MORE.set(more);"), "{sig}");
         }
-        // A failed read is an empty page: no rows of another filter stay.
-        assert!(fn_body("fn reload_log_feed(").contains("load_log_page(0, rows, filter);\n    LOG_LOADED.set(rows);"));
+        // A failed read keeps what is shown (rare; #545), also under a new filter.
+        assert!(fn_body("fn reload_log_feed(").contains("load_log_page(ui, 0, rows, filter) else { return };\n    LOG_LOADED.set(rows);"));
     }
 
     #[test]
@@ -1857,7 +1857,7 @@ mod tests {
             &lib[at..at + lib[at..].find("\n        });\n").unwrap()]
         };
         let save = body("ui.on_edit_save_tap(");
-        assert!(save.contains("show_notice(&ui, session_save_failed_text(&ui, kind), None, 4);"), "edit save reports");
+        assert!(save.contains("show_failure(&ui, ui.global::<Tr>().invoke_save_failed());"), "edit save reports");
         assert!(!save.contains("editing_session.borrow_mut().take()"), "the edit survives a failure");
         let bell = body("ui.on_interval_editor_save(");
         assert!(bell.contains("write_ok("), "interval bell save reports");
@@ -2109,15 +2109,15 @@ mod tests {
             "msgid \"{0}, +{1}\"\nmsgstr \"",
             "msgid \"{0} +/-{1}, +{2}\"\nmsgstr \"",
             // Startup: the notices, the damage dialog, the open-failure page.
-            "msgid \"Some defaults couldn't be created. Meditate tries again at the next start.\"\nmsgstr \"",
-            "msgid \"The session from before the crash couldn't be saved. Meditate tries again at the next start.\"\nmsgstr \"",
+            "msgid \"Some defaults couldn't be created. Free up storage; Meditate tries again at the next start.\"\nmsgstr \"",
+            "msgid \"The session from before the crash couldn't be saved. Meditate tries again at the next start; if this repeats, free up storage.\"\nmsgstr \"",
             "msgid \"Database damaged\"\nmsgstr \"",
             "msgid \"Meditate found damage in its database file. Export your sessions now as a backup.\"\nmsgstr \"",
             "msgid \"Export\"\nmsgstr \"",
             "msgid \"Database is newer than this app\"\nmsgstr \"",
-            "msgid \"The local database (version {}) was written by a newer build than this one (version {}). Install a matching version.\"\nmsgstr \"",
+            "msgid \"Your data was saved by a newer version of Meditate (database version {}, this app reads up to {}). Install the newest Meditate; your data stays as it is.\"\nmsgstr \"",
             "msgid \"Couldn't open database\"\nmsgstr \"",
-            "msgid \"An unexpected error prevented opening the local database. Diagnostics shows the details.\"\nmsgstr \"",
+            "msgid \"Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics.\"\nmsgstr \"",
             "msgid \"Quit\"\nmsgstr \"",
         ];
         for lang in LANGS {
@@ -2350,12 +2350,12 @@ mod tests {
     /// A full disk showed as an unreadable server reply (#266).
     #[test]
     fn the_local_file_reason_is_translated() {
-        assert_translated("A file couldn't be saved on this device");
+        assert_translated("A synced file couldn't be saved on this device. Free up storage, then sync again.");
     }
 
     #[test]
     fn the_file_lines_are_translated() {
-        for text in ["Some files weren't synced", "{}: too large to download", "{}: can't be read on this device", "{}: couldn't be saved on this device"] {
+        for text in ["Some files weren't synced", "{}: too large to download. Import it on this device instead.", "{}: can't be read on this device. Import it again.", "{}: couldn't be saved on this device. Free up storage."] {
             assert_translated(text);
         }
     }
@@ -2964,7 +2964,7 @@ mod tests {
         let confirm = &lib[lib.find("ui.on_name_dialog_confirm(").unwrap()..];
         let start = &confirm[confirm.find("guided::start_import(").expect("checks the start")..];
         assert!(start[..1200].contains("set_name_dialog_busy(false)"), "no endless spinner");
-        assert!(start[..1200].contains("invoke_import_failed()"), "and the user hears why");
+        assert!(start[..1200].contains("invoke_audio_import_failed()"), "and the user hears why");
     }
 
     #[test]
@@ -3023,7 +3023,7 @@ mod tests {
     /// A guided session starts only if its track starts: the player
     /// reports failure instead of faking the track's end, the shell
     /// starts the track before the session (like GTK), and a failure
-    /// shows "Couldn't start playback" with no session at all.
+    /// shows "Couldn't start playback. Check the sound output and that the file still plays, then try again." with no session at all.
     #[test]
     fn a_guided_file_that_will_not_play_starts_no_session() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -3045,7 +3045,7 @@ mod tests {
         let play = tap.find("guided::play(app, &pick.path, local, true)").expect("Start opens the track");
         let gate = &tap[play..];
         let gate = &gate[..gate.find("begin_session(").unwrap()];
-        assert!(gate.contains("show_notice(&ui, ui.global::<Tr>().invoke_playback_failed(), None, 4);"), "a failure says so");
+        assert!(gate.contains("show_failure(&ui, ui.global::<Tr>().invoke_playback_failed());"), "a failure says so");
         let opens = &tap[..play];
         assert!(opens.contains("find_local_file_from_db(&db, l.id)"), "the document comes from the last walk, not the pick");
         let lookup = &opens[opens.find("find_local_file_from_db(&db, l.id)").unwrap()..];
@@ -3058,7 +3058,7 @@ mod tests {
         assert_eq!(code.matches("guided::play(app, &pick.path, local, true)").count(), 1, "no second start after the session began");
 
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        assert!(slint.contains("public pure function playback-failed() -> string { return @tr(\"Couldn't start playback\"); }"));
+        assert!(slint.contains("public pure function playback-failed() -> string { return @tr(\"Couldn't start playback. Check the sound output and that the file still plays, then try again.\"); }"));
     }
 
     /// A session killed in its first minute must still be recovered,
@@ -3164,6 +3164,142 @@ mod tests {
         assert!(kotlin.contains("if (slots.isEmpty()) holds.forEach { restoreSaved(context.applicationContext, it) }"));
     }
 
+    /// Every failure also says what to do (maintainer, 2026-12-08): the
+    /// new texts in every language, none of the bare old ones left.
+    #[test]
+    fn the_failure_messages_say_what_to_do() {
+        for text in [
+            "Couldn't save. Try again in a moment; if it keeps failing, free up storage.",
+            "Couldn't delete. Try again in a moment; if it keeps failing, free up storage.",
+            "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate.",
+            "The session didn't start: Meditate can't read its data right now. Try again in a moment.",
+            "Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage.",
+            "Couldn't save the session. Restart Meditate: the session comes back to be saved.",
+            "This preset was made by a newer Meditate. Update Meditate to use it.",
+            "This name is already in use. Pick another name.",
+            "Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics.",
+            "Some defaults couldn't be created. Free up storage; Meditate tries again at the next start.",
+            "The session from before the crash couldn't be saved. Meditate tries again at the next start; if this repeats, free up storage.",
+            "No connection to the server. Check the internet connection, then sync again.",
+            "The server refused the login. Check the username and app password in Preferences.",
+            "The server had a problem. Sync again later.",
+            "The server redirected the address. Check the WebDAV URL in Preferences.",
+            "The server's reply can't be read. Check the WebDAV URL in Preferences, or update Meditate.",
+            "Not a WebDAV folder. Check the WebDAV URL.",
+            "The synced data couldn't be stored on this device. Free up storage, then sync again.",
+            "A synced file couldn't be saved on this device. Free up storage, then sync again.",
+            "The password couldn't be saved. Try again; if it keeps failing, restart the phone.",
+            "The password couldn't be read. Try again; if it keeps failing, restart the phone.",
+            "{0}: refused by the server ({1}). Check the folder's permissions on the server.",
+            "Couldn't start playback. Check the sound output and that the file still plays, then try again.",
+            "This pattern has nothing to play. Edit it, or pick another pattern.",
+            "This device can't vibrate, so nothing plays",
+            "Guided audio stopped playing. Check the sound output, then start the session again.",
+            "This file took too long to open. Copy it to this device and try again.",
+            "File not found in the local folder. Refresh to look for it again.",
+            "Folder not reachable. Check that it still exists, or choose it again.",
+            "Couldn't read the audio files. Meditate tries again at the next refresh.",
+            "Couldn't open the file picker. Restart Meditate and try again.",
+            "Couldn't export. Choose another place to save it, or free up storage.",
+            "Couldn't import this file. Check that it is a sessions export from Meditate, Insight Timer or Meditation Assistant.",
+            "Couldn't import this file. Try another audio file.",
+            "Nothing in this file can be imported. Check that you picked the right format.",
+            "This file has no audio track. Pick an audio file.",
+            "Over 100 MB, too large to sync. Pick a smaller file.",
+            "This sound is larger than 10 MB. Pick a shorter sound.",
+        ] {
+            assert_translated(text);
+        }
+        let slint = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/main.slint")).unwrap();
+        for old in [
+            "Save failed",
+            "Delete failed",
+            "Database unavailable",
+            "Settings can't be read",
+            "Stats can't be read",
+            "Sounds and patterns can't be read",
+            "Settings can't be read, the session didn't start",
+            "Couldn't save session: storage error",
+            "Couldn't save session: storage unavailable",
+            "This preset can't be read",
+            "This name is already in use",
+            "Network error",
+            "Authentication failed",
+            "Server error",
+            "Local database error",
+            "Keystore write failed",
+            "Keystore read failed",
+            "Couldn't start playback",
+            "Export failed",
+            "Import failed, see Diagnostics",
+            "Couldn't read audio file",
+            "Couldn't open the folder picker",
+            "File is larger than 10 MB",
+        ] {
+            assert!(!slint.contains(&format!("@tr(\"{old}\"")), "{old}");
+        }
+        // A pattern that plays nothing isn't told to check its sound (as GTK, #556).
+        let code = ui_code();
+        let play = ui_fn(&code, "fn play(self, ui: &MainWindow, app: &slint::android::AndroidApp, id: &str)");
+        assert!(play.contains("return Err(Some(tr.invoke_pattern_plays_nothing()));") && play.contains("0 => Err(Some(tr.invoke_cant_vibrate())),"), "no points, or no motor");
+        assert!(play.contains("db_read(ui, \"pattern.preview\""), "a failed read says the read text");
+    }
+
+    /// #545, #365, #527: a failed read showed an empty Log ("No sessions
+    /// yet"), empty lists, or a chooser with the rows of the one opened
+    /// before. Rare: now what is shown stays, and the read says so.
+    #[test]
+    fn a_failed_read_keeps_what_is_shown() {
+        // ui.rs is Android-only: its reads are checked in the source.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let code = ui_code();
+        let body = |f: &str| ui_fn(&code, f);
+        for f in ["fn load_log_page(", "fn starred_file_items(", "fn refresh_guided_manage(", "fn local_files(", "fn list_labels_with_selection(", "fn populate_bell_chooser(", "fn populate_pattern_chooser("] {
+            let b = body(f);
+            assert!(b.contains("db_read(ui, "), "{f} says a failed read");
+            assert!(!b.contains("lock_db()"), "{f} doesn't turn it into nothing");
+        }
+        for (f, kept) in [
+            ("fn reload_log_feed(", "load_log_page(ui, 0, rows, filter) else { return };"),
+            ("fn extend_log_feed(", "log_filter(ui)) else { return };"),
+            ("fn refresh_widget(", "widget_rows(ui))"),
+            ("fn open_bell_chooser(", "if refill_bell_chooser(ui) {"),
+            ("fn open_pattern_chooser(", "if refill_pattern_chooser(ui) {"),
+        ] {
+            assert!(body(f).contains(kept), "{f}");
+        }
+        let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        assert!(slint.contains("if !root.log-shows-list && !root.log-unread : VerticalLayout {"), "a first failed read shows no empty state");
+    }
+
+    /// #527: a sync that changed a bell's pattern while its chooser was
+    /// open kept the old tick; the chooser refilled from its own rows.
+    #[test]
+    fn the_pattern_chooser_ticks_the_stored_pattern() {
+        let code = ui_code();
+        let body = |f: &str| ui_fn(&code, f);
+        assert!(code.contains("static PATTERN_CHOOSER_TARGET: Cell<ChooserTarget>"), "one holder, as the bell chooser's");
+        assert!(body("fn refill_pattern_chooser(").contains("chooser_cue(ui, PATTERN_CHOOSER_TARGET.get())"), "the target's pattern");
+        let cue = body("fn chooser_cue(");
+        assert!(cue.contains("setup_slot_bell(ui, slot)?.cue") && cue.contains("ui.get_ie_pattern_uuid()"), "the stored or staged one (#528)");
+        let changed = body("fn bell_names_changed(");
+        assert!(changed.contains("refill_pattern_chooser(ui);") && !changed.contains("ticked_uuid("), "not its own tick");
+        assert!(!code.contains("pattern_chooser_target"), "no second holder");
+    }
+
+    /// #559: Save read the label apart from the write and saved the
+    /// session without it when that read failed, silently.
+    #[test]
+    fn a_save_whose_label_cant_be_read_fails() {
+        // ui.rs is Android-only; core's `Started::save` holds the rule.
+        let code = ui_code();
+        let body = |f: &str| ui_fn(&code, f);
+        assert!(body("fn finalize_session(").contains("started.save(&db, secs, note)"), "the label is read with the save");
+        assert!(!code.contains("fn session_label_id("), "never read apart from it");
+        // The crash backup still lands without it: only Save fails.
+        assert!(body("fn session_in_progress_snapshot(").contains("session_label(db, started.mode).ok().flatten()"), "the backup is written anyway");
+    }
+
     /// A failed save keeps the session (Done screen, pending pair and
     /// recovery snapshot) and says so, like GTK's "Couldn't save
     /// session" toasts. Before, the snapshot was cleared anyway and
@@ -3190,18 +3326,18 @@ mod tests {
         let err_arm = &after[err..];
         let err_arm = &err_arm[..err_arm.find("return;").expect("a failed save leaves the Done screen up") + 7];
         assert!(!err_arm.contains("dismiss()") && after[err..].find("return;") < after[err..].find("AppState::dismiss"), "the ended session is kept");
-        assert!(err_arm.contains("show_notice(&ui, session_save_failed_text(&ui, kind), None, 4);"), "and the failure is shown");
+        assert!(err_arm.contains("show_failure(&ui, session_save_failed_text(&ui, kind));"), "and the failure is shown");
         let text = &code[code.find("fn session_save_failed_text(").unwrap()..];
         let text = &text[..text.find("\n}\n").unwrap()];
         assert!(text.contains("invoke_save_failed_storage()") && text.contains("invoke_save_failed_unavailable()"));
         assert!(!err_arm.contains("clear_session_in_progress_snapshot"), "the snapshot survives");
         // Saving clears the snapshot in the same write (core).
-        assert!(body.contains("insert_session_counting_local_play(&session, local_file)"), "cleared only once saved");
+        assert!(body.contains("started.save(&db, secs, note)"), "cleared only once saved");
         assert!(!after[ok..err].contains("clear_session_in_progress_snapshot"), "no second clear");
 
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        assert!(slint.contains("@tr(\"Couldn't save session: storage error\")"));
-        assert!(slint.contains("@tr(\"Couldn't save session: storage unavailable\")"));
+        assert!(slint.contains("@tr(\"Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage.\")"));
+        assert!(slint.contains("@tr(\"Couldn't save the session. Restart Meditate: the session comes back to be saved.\")"));
     }
 
     /// A preset that can't be applied (a failed write) says so instead
@@ -3212,7 +3348,7 @@ mod tests {
         let code = ui_code();
         // Every failure says so: a bad config, the apply (the length is part of it).
         let parse = ui_fn(&code, "fn apply_preset_json(");
-        assert!(parse.contains("show_notice(ui, ui.global::<Tr>().invoke_preset_unreadable(), None, 4);"), "a bad config");
+        assert!(parse.contains("show_failure(ui, ui.global::<Tr>().invoke_preset_unreadable());"), "a bad config");
         assert_eq!(parse.matches("return false;").count(), 1, "no failure path stays silent");
         assert!(parse.contains("apply_preset(ui, &cfg, mode)"));
         let apply = ui_fn(&code, "fn apply_preset(");
@@ -3242,7 +3378,7 @@ mod tests {
         assert!(refused.contains("std::fs::remove_file(&pick.path)"), "the copy is removed");
         assert!(refused.contains("invoke_file_too_large()"), "and the user is told");
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        assert!(slint.contains("@tr(\"File is larger than 10 MB\")"));
+        assert!(slint.contains("@tr(\"This sound is larger than 10 MB. Pick a shorter sound.\")"));
     }
 
     /// A sound or pattern whose row is gone shows "Missing" (core's
@@ -3316,7 +3452,7 @@ mod tests {
         assert!(group.contains("enabled: root.enabled;"), "the switch greys out");
     }
 
-    /// Every export failure says "Export failed": writing the temp CSV
+    /// Every export failure says "Couldn't export. Choose another place to save it, or free up storage.": writing the temp CSV
     /// and opening the save dialog used to fail with only a log line
     /// (the copy-out step already showed it).
     #[test]
@@ -3327,7 +3463,7 @@ mod tests {
         let tap = code.find("ui.on_data_export_tap(").unwrap();
         let tap = &code[tap..tap + code[tap..].find("\n        });").unwrap()];
         assert!(tap.contains("if !started_export(") , "one outcome for the whole flow");
-        assert!(tap.contains("show_notice(&ui, ui.global::<Tr>().invoke_export_failed(), None, 4);"), "a failure says so");
+        assert!(tap.contains("show_failure(&ui, ui.global::<Tr>().invoke_export_failed());"), "a failure says so");
         let started = code.find("fn started_export(").expect("helper");
         let started = &code[started..started + code[started..].find("\n}\n").unwrap()];
         assert!(started.contains("guided::open_export(") && started.contains("export_csv("));
@@ -3743,7 +3879,7 @@ mod tests {
         assert!(save.contains("ve_with_shape(&ui, |shape| lock_db().map(|db| db.save_vibration_pattern(edit.as_deref(), &name, shape)))"), "one save with GTK (#369)");
         assert!(!save.contains("populate_pattern_chooser(&ui, &uuid);"));
         let names = ui_fn(&lib, "fn bell_names_changed(");
-        assert!(names.contains("populate_pattern_chooser(ui, &ticked_uuid(ui.get_pattern_chooser_items()));"), "keeps the tick");
+        assert!(names.contains("refill_pattern_chooser(ui);"), "keeps the tick: the stored pattern's");
         assert!(names.contains("ui.set_ie_pattern_name("), "the editor's name follows a rename");
     }
 
@@ -3775,7 +3911,7 @@ mod tests {
         assert!(del.contains("@tr(\"Bells that reference this sound will lose their audio.\")"));
         assert!(del.contains("root.bell-delete-confirm();"));
         let ren = slint.find("if root.modal == Modal.name : name-dialog := DialogFrame {").unwrap();
-        let ren = &slint[ren..ren + 7000];
+        let ren = &slint[ren..ren + 7200];
         assert!(ren.contains(": root.name-dialog-kind == NameKind.bell-rename ? @tr(\"Rename Sound\")"));
         assert!(ren.contains("enabled: root.name-dialog-valid;"));
 
@@ -3917,7 +4053,7 @@ mod tests {
         let body = &lib[at..at + lib[at..].find("\n        });").unwrap()];
         assert!(body.contains("invoke_deleted_all_n(n as i32)"));
         assert!(body.contains("invoke_delete_failed()"));
-        assert!(body.contains("show_notice(&ui, text, None, 4);"));
+        assert!(body.contains("Err(text) => show_failure(&ui, text),"));
     }
 
     #[test]
@@ -3929,7 +4065,7 @@ mod tests {
         assert!(body.contains("MeditateDropFile.err(e)"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(lib.contains("Err(e) => Err(format!(\"copy FAILED: {e}\")),"));
-        assert!(lib.contains("show_notice(&ui, ui.global::<Tr>().invoke_import_failed(), None, 4);"));
+        assert!(lib.contains("show_failure(ui, tr.invoke_import_failed());"));
     }
 
     #[test]
@@ -3960,7 +4096,7 @@ mod tests {
         let at = lib.find("let tag = kind.log_tag();").unwrap();
         let rest = &lib[at..at + 3000];
         let failed = rest.find("Err(e) => {").unwrap();
-        assert!(rest[failed..].starts_with("Err(e) => {\n            meditate_core::log(tag, &format!(\"import failed: {e:?}\"));\n            NAME_DIALOG.set(None);\n            close_modal(ui, Modal::Name);\n            show_notice(ui, audio_file_error_text(ui, &e), None, 4);"));
+        assert!(rest[failed..].starts_with("Err(e) => {\n            meditate_core::log(tag, &format!(\"import failed: {e:?}\"));\n            NAME_DIALOG.set(None);\n            close_modal(ui, Modal::Name);\n            show_failure(ui, audio_file_error_text(ui, &e));"));
         assert!(rest[..failed].contains("if !name_saved(ui, tag, stored) {\n                *converted.borrow_mut() = Some((uuid, dest, secs));"));
         let cancel = &lib[lib.find("ui.on_name_dialog_cancel(").unwrap()..];
         assert!(cancel[..2000].contains("if let Some((_, dest, _)) = guided_import_converted.borrow_mut().take() {\n                let _ = std::fs::remove_file(dest);"));
@@ -4040,7 +4176,7 @@ mod tests {
         let at = lib.find("fn reload_log_feed(").unwrap();
         let reload = &lib[at..at + lib[at..].find("\n}\n").unwrap()];
         let clear = reload.find("FILTER_LABEL_IDS.with(|shown| filter.reconcile(&shown.borrow()));").expect("a deleted label clears the filter");
-        assert!(clear < reload.find("load_log_page(0, rows, filter)").unwrap(), "before the read");
+        assert!(clear < reload.find("load_log_page(ui, 0, rows, filter)").unwrap(), "before the read");
         let at = lib.find("fn refresh_after_pull(").unwrap();
         let pull = &lib[at..at + lib[at..].find("\n}\n").unwrap()];
         assert!(pull.contains("if refresh.setup || refresh.labels {\n        refresh_label_users(ui, mode);"), "a pulled setting can switch the ticked label");
@@ -4804,9 +4940,9 @@ mod tests {
         let save = &ui[ui.find("ui.on_save_tap(").unwrap()..];
         let save = &save[..save.find("\n        });").unwrap()];
         assert!(!save.contains("guided_sel"), "not the selection at Save");
-        assert!(save.contains("started.record(session.final_duration_secs().unwrap_or(0), note, session_label_id(session.mode()))"), "the row and the play are the state's");
+        assert!(save.contains("(started.clone(), session.final_duration_secs().unwrap_or(0), started.local_file)"), "the row and the play are the state's");
         let fin = &ui[ui.find("fn finalize_session(").unwrap()..];
-        assert!(fin[..fin.find("\n}\n").unwrap()].contains("insert_session_counting_local_play(&session, local_file)"), "A's Local Folder play is counted");
+        assert!(fin[..fin.find("\n}\n").unwrap()].contains("started.save(&db, secs, note)"), "A's Local Folder play is counted (core's save takes Start's file)");
     }
 
     #[test]
@@ -5356,7 +5492,7 @@ mod tests {
         }
         let save = handler(&code, "save_tap");
         assert!(!save.contains("resolve_persist_action("), "Setup keeps the label for next time");
-        assert!(save.contains("session_label_id(session.mode())"), "the session gets the Setup label");
+        assert!(save.contains("finalize_session(&started, secs, note)"), "the session gets the Setup label (core reads it with the save)");
     }
 
     #[test]
@@ -6294,7 +6430,7 @@ mod tests {
     fn a_failed_stats_read_says_so_and_keeps_the_page() {
         let code = ui_code();
         let read = ui_fn(&code, "fn stats_read<");
-        assert!(read.contains("say_unreadable(ui, ui.global::<Tr>().invoke_stats_unreadable(), stats_still_unreadable)"), "{read}");
+        assert!(read.contains("say_unreadable(ui);"), "{read}");
         assert!(read.contains("ui.get_nav_page() == 1"), "only while Stats shows");
         let refresh = ui_fn(&code, "fn refresh_stats(");
         assert!(refresh.contains("if let Some(page) = stats_read(ui, |db, now| stats_page(db, now, shown))"), "{refresh}");
@@ -6302,9 +6438,6 @@ mod tests {
         assert!(!show.contains("lock_db()") && !show.contains("stats_read("), "no read of its own");
         let chart = ui_fn(&code, "fn refresh_chart(");
         assert!(chart.contains("None => if let Some(shown) = SHOWN_PERIOD.get()"), "the toggle goes back to a period the bars showed");
-        let due = ui_fn(&code, "fn stats_still_unreadable(");
-        let left = due.find("ui.get_nav_page() != 1").expect("not after leaving Stats");
-        assert!(left < due.find("show_stats(ui, page, shown);").unwrap(), "{due}");
     }
 
     #[test]
@@ -6314,16 +6447,19 @@ mod tests {
         let code = ui_code();
         let say = ui_fn(&code, "fn say_unreadable(");
         assert!(say.contains("ui.get_snackbar_text() == text"), "not again while it shows");
-        assert!(say.contains("show_notice_when_free(text, Duration::ZERO, 4, due)"), "waits for a free snackbar");
+        assert!(say.contains("show_notice_when_free(text, FAILURE_SECS)"), "waits for a free snackbar");
         // One at a time per text: a text already waiting isn't queued again.
+        // One at a time per text: a text already waiting isn't queued
+        // again. A page whose read failed reads again when it is next shown
+        // (the names: Setup marked dirty), as on Linux.
         let queue = ui_fn(&code, "fn show_notice_when_free(");
         assert!(queue.contains("QUEUED_NOTICES.with_borrow(|q| q.contains(&text))"), "{queue}");
-        assert!(ui_fn(&code, "fn wait_until_free(").matches("QUEUED_NOTICES.with_borrow_mut(|q| q.retain(|t| *t != text))").count() == 1, "leaves the queue when due or dropped");
-        let due = ui_fn(&code, "fn names_still_unreadable(");
-        assert!(due.contains("refresh_bell_rows(ui);") && due.contains("!readable"), "readable again: the names, not a false alarm");
+        let read = ui_fn(&code, "fn db_read<");
+        assert!(read.find("meditate_core::log(tag,").unwrap() < read.find("say_unreadable(ui);").unwrap(), "logged whether or not it shows");
         assert!(ui_fn(&code, "fn name_or_unreadable(").contains("names_read(ui, read)"));
         let names = ui_fn(&code, "fn names_read<");
-        let starts = names.find("if say_unreadable(ui, ui.global::<Tr>().invoke_names_unreadable(), names_still_unreadable) {").expect("{names}");
+        assert!(names.contains("SETUP_DIRTY.set(true);"), "Setup reads them again when next shown");
+        let starts = names.find("if say_unreadable(ui) {").expect("{names}");
         assert!(names[starts..].contains("meditate_core::log(\"bells.names\""), "#547: logged once, when the notice starts");
         assert_eq!(names.matches("meditate_core::log(").count(), 1, "not per row");
         assert!(say.contains("-> bool"), "says whether it started");
@@ -6336,14 +6472,13 @@ mod tests {
 
     #[test]
     fn a_local_file_read_that_fails_says_so() {
-        // #411: a read is no write: no "Save failed", no failed refresh.
+        // #411: a read is no write: no "Couldn't save. Try again in a moment; if it keeps failing, free up storage.", no failed refresh.
         let code = ui_code();
         let select = ui_fn(&code, "fn select_local_file(");
         assert!(!select.contains("local_save(") && !select.contains("write_failed"), "{select}");
         assert!(select.contains("db_read(ui, "), "a read: \"Database unavailable\"");
         let read = ui_fn(&code, "fn db_read<");
-        assert!(read.contains("read_saying(ui, tag, ui.global::<Tr>().invoke_db_unavailable()"), "never over a recovered session's Undo");
-        assert!(ui_fn(&code, "fn read_saying<").contains("say_unreadable(ui, text, |_| true)"));
+        assert!(read.contains("say_unreadable(ui);"), "never over a recovered session's Undo");
         assert!(ui_fn(&code, "fn say_unreadable(").contains("show_notice_when_free("));
     }
 
@@ -6353,8 +6488,8 @@ mod tests {
         // pattern did nothing, the interval bells emptied, the edit label
         // was cleared, and a sprung-back goal showed the default.
         let code = ui_code();
-        assert!(ui_fn(&code, "fn db_read<").contains("invoke_db_unavailable()"));
-        assert!(ui_fn(&code, "fn read_saying<").contains("meditate_core::log("));
+        assert!(ui_fn(&code, "fn db_read<").contains("say_unreadable(ui);"));
+        assert!(ui_fn(&code, "fn db_read<").contains("meditate_core::log("));
         let select = ui_fn(&code, "fn select_local_file(");
         assert!(select.contains("db_read(ui, \"guided.local\", |db| meditate_core::db::find_local_file_from_db(db, id))"), "{select}");
         let gone = select.find("let Some(pick) = found.and_then(").expect("a row gone since the list");
@@ -6374,8 +6509,8 @@ mod tests {
         assert!(ui_fn(&code, "fn load_lead_in(").contains("ui.set_prefs_lead_in_readable(read.is_some());"), "nor the lead-in");
         assert!(handler(&code, "preferences_tap").contains("db_read(&ui, \"sync.account\", meditate_core::sync::settings::nextcloud_account_from_db)"), "an unread account is no empty account");
         // One notice at a time, logged with it, as the names (#547).
-        let read = ui_fn(&code, "fn read_saying<");
-        assert!(read.contains("if say_unreadable(ui, text, |_| true) {"), "{read}");
+        let read = ui_fn(&code, "fn db_read<");
+        assert!(read.contains("say_unreadable(ui);"), "{read}");
         assert!(read.contains("_ => \"no database\".to_string()"), "the log says what failed");
         // Switching an Edit Session label on with an unread list says so.
         assert!(ui_fn(&code, "fn first_label(").contains("db_read(ui, \"labels.first\""));
@@ -6406,7 +6541,7 @@ mod tests {
         // Both), which "Save current setup" then stored.
         let code = ui_code();
         let read = ui_fn(&code, "fn setup_read<");
-        assert!(read.contains("invoke_settings_unreadable(), read)"), "{read}");
+        assert!(read.contains("let read = db_read(ui, tag, read);"), "{read}");
         // A failed retry later: the marks too.
         assert!(ui_fn(&code, "fn reload_setup(").contains("refresh_preset_list(ui, setup_session_mode(ui));"));
         // A failed read loads again when the Timer tab shows.
@@ -6430,7 +6565,7 @@ mod tests {
         assert!(ui_fn(&code, "fn refresh_label_users(").contains("LabelTarget::Setup => setup_label_tick(mode),") && ui_fn(&code, "fn refresh_label_state(").contains("resolve_label_for_mode(db, mode)"));
         // Every write and choice reads the store; a refusal says why.
         assert!(handler(&code, "prep_time_tap").contains("let Some(secs) = setup_read(&ui, \"setup.prep\", meditate_core::format::prep_secs_from_db) else { return; };"));
-        assert!(handler(&code, "label_tap").contains("let Some(label) = setup_read(&ui, \"setup.label\", |db| meditate_core::labels::resolve_label_for_mode(db, mode)) else {") && handler(&code, "label_tap").contains("refresh_chooser_items(&ui, label.map(|l| l.id));"));
+        assert!(handler(&code, "label_tap").contains("let Some(label) = setup_read(&ui, \"setup.label\", |db| meditate_core::labels::resolve_label_for_mode(db, mode)) else {") && handler(&code, "label_tap").contains("if refresh_chooser_items(&ui, label.map(|l| l.id)) {"));
         assert!(handler(&code, "duration_tap").contains("let Some(secs) = setup_read(&ui, \"setup.duration\", |db| meditate_core::settings_keys::length_secs_from_db(db, mode)) else {"), "the dialog starts from the stored length");
         assert!(handler(&code, "preset_row_tap").contains("if preset.mode != mode {\n                say_settings_unreadable(&ui);"));
         assert!(handler(&code, "action_tap").contains("} else if mode != meditate_core::SessionMode::Guided {\n                        // A page that offered Start shows what is stored.\n                        reload_setup(&ui);"));
@@ -6452,7 +6587,7 @@ mod tests {
         assert!(handler(&code, "action_tap").contains("Err(()) => return,"));
         assert!(code.contains("                                other => {\n                                    if let Some(app) = android_app() {\n                                        guided::stop(app);"), "the opened track goes on any failure");
         let slint = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/main.slint")).unwrap();
-        assert!(slint.contains("@tr(\"Settings can't be read, the session didn't start\")") && slint.contains("@tr(\"Settings can't be read\")"));
+        assert!(slint.contains("@tr(\"The session didn't start: Meditate can't read its data right now. Try again in a moment.\")") && slint.contains("public pure function read-failed()"));
     }
 
     #[test]
@@ -6506,7 +6641,7 @@ mod tests {
         let confirm = handler(&code, "name_dialog_confirm");
         let arm = &confirm[confirm.find("// Kick off the Kotlin transcode worker").unwrap()..];
         assert!(!arm.contains("guided_import_src.borrow_mut().take() else { return; }"), "{arm}");
-        let failed = arm.find("invoke_import_failed()").expect("one failure message");
+        let failed = arm.find("invoke_audio_import_failed()").expect("one failure message");
         assert!(arm[..failed].contains("android_app()") && arm[..failed].contains("meditate_dir()"), "each missing piece reaches it");
         let taken = arm.find("guided_import_src.borrow_mut().take();").expect("taken once it started");
         assert!(failed < taken, "kept for another try until then");
@@ -6587,7 +6722,7 @@ mod tests {
     #[test]
     fn a_failed_log_delete_keeps_its_row() {
         // #80: a session whose delete failed (or found no database)
-        // stays in the Log and in Stats, and "Delete failed" shows
+        // stays in the Log and in Stats, and "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." shows
         // once the snackbar is free, so a newer notice keeps its Undo.
         let code = ui_code();
         let at = code.find("fn commit_pending_deletes(").unwrap();
@@ -6662,12 +6797,12 @@ mod tests {
         assert!(ui_fn(&code, "fn refresh_after_pull(").contains("bell_names_changed(ui);"), "the choosers refill");
         let names = ui_fn(&code, "fn bell_names_changed(");
         let refill = ui_fn(&code, "fn refill_bell_chooser(");
-        assert!(refill.contains("let Some(bell) = setup_slot_bell(ui, slot) else { return false; };") && refill.contains("ui.get_ie_sound_uuid()") && refill.contains("populate_bell_chooser(ui, &uuid, target.category())"), "keeps its category and ticks the bell's own sound");
+        assert!(refill.contains("chooser_cue(ui, target)") && ui_fn(&code, "fn chooser_cue(").contains("ui.get_ie_sound_uuid()") && refill.contains("populate_bell_chooser(ui, &sound, target.category())"), "keeps its category and ticks the bell's own sound");
         assert!(ui_fn(&code, "fn open_bell_chooser(").contains("if refill_bell_chooser(ui) {"), "opening fills the same way, for the new target");
         assert!(names.contains("refill_bell_chooser(ui);"));
         let import = ui_fn(&code, "fn finish_import(");
         assert!(import.contains("refill_bell_chooser(ui);") && import.contains("import_bell_sound(uuid, name, dest, mime, BELL_CHOOSER_TARGET.get().category())"), "an import lands in the open chooser's list");
-        assert!(names.contains("populate_pattern_chooser("));
+        assert!(names.contains("refill_pattern_chooser(ui);"));
         let at = code.find("fn follow_guided_sel(").expect("one rule for rename and delete");
         let follow = &code[at..at + code[at..].find("\n}\n").unwrap()];
         assert!(follow.contains("show_guided_sel(ui"));
@@ -6887,7 +7022,7 @@ mod tests {
     fn previews_on_one_output_stop_each_other() {
         let code = ui_code();
         let toggle = ui_fn(&code, "fn toggle_preview(");
-        let start = &toggle[toggle.find("PreviewAction::StopAndStart { id, generation } => {").unwrap()..toggle.find("let ms = kind.play(").unwrap()];
+        let start = &toggle[toggle.find("PreviewAction::StopAndStart { id, generation } => {").unwrap()..toggle.find("let ms = match kind.play(").unwrap()];
         assert!(start.contains("for other in PreviewKind::all() {\n                if other.on_motor() == kind.on_motor() && std::mem::discriminant(&other) != std::mem::discriminant(&kind) {\n                    stop_preview(ui, other, None);"));
         assert!(code.contains("matches!(self, Self::Pattern | Self::Editor)"));
         assert!(code.contains("[Self::Bell, Self::Pattern, Self::Editor, Self::volume()]"));
@@ -6901,14 +7036,16 @@ mod tests {
             assert!(handler(&code, name).contains(&format!("toggle_preview(&ui, PreviewKind::{kind}, ")), "{name}");
         }
         let toggle = ui_fn(&code, "fn toggle_preview(");
-        let gate = toggle.find("if ms <= 0 {").expect("checks that it plays");
+        let gate = toggle.find("Err(why) => {").expect("checks that it plays");
         let failed = &toggle[gate..toggle.find("kind.show(ui, &id);").unwrap()];
         assert!(failed.contains("stop_preview(ui, kind, None);"));
-        assert!(failed.contains("invoke_playback_failed()") && failed.contains("return;"));
+        assert!(failed.contains("show_failure(ui, why);") && failed.contains("return;"));
+        let play = ui_fn(&code, "fn play(self, ui: &MainWindow, app: &slint::android::AndroidApp, id: &str)");
+        assert!(play.contains("if ms > 0 { Ok(ms) } else { Err(Some(tr.invoke_playback_failed())) }"), "a sound that doesn't play");
         // A pattern gone (deleted by a sync) plays nothing.
-        assert!(code.contains(".map_or(0, |p| vibrate_pattern(app, p.shape()).into()),"));
+        assert!(play.contains("Some(None) => Err(Some(tr.invoke_pattern_plays_nothing())),"));
         // The editor plays its shape as it stands, no throwaway pattern (#369).
-        assert!(code.contains("Self::Editor => ve_with_shape(ui, |shape| vibrate_pattern(app, shape)).into(),"));
+        assert!(play.contains("Self::Editor => ve_with_shape(ui, motor),"));
         // So does one with nothing to buzz (no points, from a sync or an
         // import), and a phone that didn't buzz (no vibrator, #552).
         assert!(ui_fn(&code, "fn vibrate_pattern(").contains("if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(shape)) {\n        return 0;\n    }"));
@@ -6922,7 +7059,7 @@ mod tests {
 
     #[test]
     fn a_failed_setting_says_so_and_springs_back() {
-        // #191: a setting that fails to save says "Save failed" and the
+        // #191: a setting that fails to save says "Couldn't save. Try again in a moment; if it keeps failing, free up storage." and the
         // page shows the saved value again, on the next turn.
         let code = ui_code();
         let fn_body = |sig: &str| {
@@ -7375,9 +7512,9 @@ mod tests {
     #[test]
     fn the_scan_messages_are_translated() {
         let pos = pos();
-        assert_eq!(untranslated(&pos, "{0} and {1} couldn't be read"), Vec::<&str>::new());
+        assert_eq!(untranslated(&pos, "{0} and {1} couldn't be read. Check they open in another app, then refresh."), Vec::<&str>::new());
         for (lang, po) in &pos {
-            let at = po.find("msgid \"{n} folder couldn't be read\"\nmsgid_plural").unwrap_or_else(|| panic!("{lang}"));
+            let at = po.find("msgid \"{n} folder couldn't be read. Check Meditate may open it, then refresh.\"\nmsgid_plural").unwrap_or_else(|| panic!("{lang}"));
             assert!(!po[at..].lines().nth(2).unwrap().ends_with("\"\""), "{lang}");
         }
     }
@@ -7426,7 +7563,7 @@ mod tests {
         let code = ui_code();
         let tap = ui_fn(&code, "fn try_widget_deep_link(");
         assert!(tap.contains("Tap::PresetGone => show_notice(ui, tr.invoke_preset_gone(), None, 4),"));
-        assert!(tap.contains("Tap::PresetUnreadable => show_notice(ui, tr.invoke_preset_unreadable(), None, 4),"));
+        assert!(tap.contains("Tap::PresetUnreadable => show_failure(ui, tr.invoke_preset_unreadable()),"));
         assert_eq!(tap.matches("show_timer_tab(ui)").count(), 2, "show the session, or start");
         assert!(tap.contains("if apply_preset_json(ui, &preset.config_json, preset.mode) {\n                show_timer_tab(ui);"), "the tab only after the apply worked");
         // A widget file gone since drawing: said before anything closes.

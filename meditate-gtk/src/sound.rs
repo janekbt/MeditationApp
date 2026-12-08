@@ -166,13 +166,13 @@ fn play_in_preview_slot(media: &gtk::MediaFile) {
 pub fn audio_error_text(e: &meditate_core::sound::AudioFileError) -> String {
     use meditate_core::sound::AudioFileError;
     match e {
-        AudioFileError::NoAudioTrack => gettext("This file has no audio track"),
+        AudioFileError::NoAudioTrack => gettext("This file has no audio track. Pick an audio file."),
         AudioFileError::TooLargeToSync => crate::guided::too_large_to_sync(),
-        AudioFileError::Cancelled => gettext("Import failed"),
-        AudioFileError::TooSlow => gettext("This file took too long to open"),
+        AudioFileError::TooSlow => gettext("This file took too long to open. Copy it to this device and try again."),
+        AudioFileError::Cancelled => gettext("Couldn't import this file. Try another audio file."),
         AudioFileError::Other(e) => {
             meditate_core::log("audio.import", e);
-            gettext("Import failed")
+            gettext("Couldn't import this file. Try another audio file.")
         }
     }
 }
@@ -254,7 +254,7 @@ fn tell_bell_failed() {
     if AUDIO_ERROR_TOASTED.get() {
         return;
     }
-    AUDIO_ERROR_TOASTED.set(crate::db::show_in_view(gettext("Couldn't play bell sound")));
+    AUDIO_ERROR_TOASTED.set(crate::db::show_failure_in_view(gettext("Couldn't play the bell sound. Check the sound output, or pick another sound.")));
 }
 
 /// A new session may tell of a failing bell again.
@@ -728,9 +728,9 @@ mod tests {
     #[test]
     fn an_unexpected_audio_error_says_import_failed() {
         use meditate_core::sound::AudioFileError;
-        assert_eq!(super::audio_error_text(&AudioFileError::Other("qtdemux: bad atom".into())), "Import failed");
-        assert_eq!(super::audio_error_text(&AudioFileError::NoAudioTrack), "This file has no audio track");
-        assert_eq!(super::audio_error_text(&AudioFileError::TooLargeToSync), "Over 100 MB, too large to sync");
+        assert_eq!(super::audio_error_text(&AudioFileError::Other("qtdemux: bad atom".into())), "Couldn't import this file. Try another audio file.");
+        assert_eq!(super::audio_error_text(&AudioFileError::NoAudioTrack), "This file has no audio track. Pick an audio file.");
+        assert_eq!(super::audio_error_text(&AudioFileError::TooLargeToSync), "Over 100 MB, too large to sync. Pick a smaller file.");
         let src = source("src/sound.rs");
         assert!(fn_body(&src, "fn audio_error_text(").contains("meditate_core::log(\"audio.import\", e);"));
     }

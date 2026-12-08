@@ -66,11 +66,15 @@ Setup, Flatpak builds, Android target clippy and troubleshooting:
   new column, a new event kind), which need none.
 - Multi-step writes are all-or-nothing: one transaction, or a clear
   message saying what landed.
-- Every failure tells the user what happened. A failure that only
-  reaches the log is a bug, and so is anything the user must repeat
-  or clean up afterwards. The exception is a background job the app
-  mends itself (the crash backup retries until it lands): no message
-  the user can't act on.
+- Every failure tells the user what happened and what most likely
+  fixes it (try again, free up storage, restart, a setting to check).
+  A failure that only reaches the log is a bug, and so is anything the
+  user must repeat or clean up afterwards. The exception is a
+  background job the app mends itself (the crash backup retries until
+  it lands): no message the user can't act on.
+- A failed database read or write is rare: nothing on screen changes
+  (rows stay, a switch springs back, a page stays open), never an
+  empty list that looks like lost data, and no special recovery UI.
 
 **Code**
 - Decisions go in core; the apps only do what is platform-specific

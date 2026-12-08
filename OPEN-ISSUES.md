@@ -17,7 +17,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 |:---:|---|---|---|
 | [ ] | DD. The sync password (later, with the password topic: maintainer, 2026-12-08) | #451, #387 (done: #497 in vibration-one-rulebook; #558 already fixed, pinned by `save_then_close_at_once`) | what the user typed goes missing or lies in a file |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
-| [ ] | EE. Failures nobody sees: core and Linux | #347, #366, #489, #251, #247, #344, #365, #556, #559 | the user thinks it worked |
+| [x] | EE. Failures nobody sees: core and Linux | #347, #366, #247, #344, #365, #556, #559, #525, #527, #545 (done in failures-say-the-fix 2026-12-08; #489 was already fixed; #251 is covered by #556) | the user thinks it worked |
 | [ ] | FF. Failures nobody sees: Android | #560 (done: #409, #551, #552 in android-tick-loop) | the user thinks it worked |
 | [ ] | GG. Android Edit Session | #473, #549's text-entry rest (done: #472 in page-stack; #478, #549's touch half in editors; #479 not reproduced) | wrong times, lost words, an app that closes |
 | [ ] | NN. Waiting for a guided file (decided 2026-12-05, parked by Janek the same day) | #550 | a session that starts out of sight |
@@ -70,60 +70,7 @@ Done 2026-11-10 (change writes-all-or-nothing). Moved on: the session-start half
 
 ## EE. Failures nobody sees: core and Linux
 
-AGENTS.md: every failure tells the user. One reporting path per app is the class fix; Linux has it since P3 step 1 (`db::show_toast`, `show_in_view`, `write_ok`).
-
-### #556 A Linux pattern preview that plays nothing shows Stop for its length
-- Where: gtk `vibrations.rs` (row preview) and `vibration_editor.rs` (Preview) revert after the pattern's `duration_ms` whatever `PatternPlayback::play` sent; the phone's `vibrate_pattern` returns 0 and says it can't play (#552).
-- Scenario: a synced pattern with no points, previewed on the Librem 5: the button shows Stop for its length, nothing buzzes, no message.
-- Fix: `play` returns the length it plays (0 when nothing), the preview says it can't play as on the phone. From /code-review of vibration-one-rulebook (2026-12-06).
-
-### #347 Closing the window right after a delete hides a failed delete
-- Where: `close_request` (`window/imp.rs:140-144`) commits pending deletes; a failure toast goes to the window being destroyed.
-- Scenario: delete a session and press Ctrl+W within the 5 s undo window; the delete fails, the user never sees it, and the session is back at the next start.
-- Fix: on failure keep the window open (or tell the user before closing).
-
-### #525 A failed save on the Session page says so on the page below it
-- Where: the Session page's switches (stopwatch, keep screen awake, auto finish, label: `timer/imp.rs` `setup_buttons`) pass the timer view to `setting_saved`; its toast goes to the main page's overlay, under the Session page with its own. Found in one-bell-block (2026-11-27), which moved the Bells page's saves to their rows.
-- Scenario: a locked database; the user flips Keep Screen Awake; the switch springs back and "Save failed" waits on the main page.
-- Fix: anchor each on its own row, as the Bells page handlers do.
-
-### #527 Android choosers after a failed read
-- Where: `ui.rs` `populate_bell_chooser` returns early without a database and turns a failed list read into an empty list (`unwrap_or_default`); `populate_pattern_chooser` the same; `bell_names_changed` refills the pattern chooser from its on-screen tick. Found in one-chooser-category (2026-11-27).
-- Scenario: the database lock fails and the user opens the Starting Bell's sounds: the chooser shows the rows of the chooser opened before (maybe the Box Breath cues). A failed list read after an import shows an empty chooser and no message. A pull that changes a bell's pattern while its pattern chooser is open keeps the old tick.
-- Fix: on a failed read, an empty list plus the failure snackbar; the pattern chooser's target as a thread-local like `BELL_CHOOSER_TARGET`, refilled from the stored or staged pattern as `refill_bell_chooser` does. Related: #528 (one target's cue for the choosers).
-
-### #366 A bell's switch stays flipped when saving it fails
-- Where: `bells.rs:262-275`: a toast, but the switch isn't reverted.
-- Scenario: the toast fades, the switch shows On while the database says Off, and the next session silently doesn't ring that bell. Fix: revert under a guard, or rebuild the row.
-
-### #489 On Linux, a preset that can't be read does nothing when tapped
-- `timer/imp.rs:3955-3963` returns on a failed read or a `PresetConfig::from_json` error (a preset from a newer version); Android's `apply_preset_json` says it failed.
-
-### #251 Plausible: a corrupt vibration pattern plays nothing, silently
-- (Same class as #291.) `vibration_patterns.rs:60` turns unparseable `intensities_json` into an empty envelope (`unwrap_or_default`), while renaming the same row fails with `Decode`. Only a damaged row or a newer peer's format gets there; the user hears no cue and sees no message.
-
-### #247 Plausible: a bundled-pattern seed can fail on a user's own pattern name
-- `seeds.rs:92-101` doesn't ignore a duplicate name, unlike labels and presets (74-78, 127-131). If the seed runs on a database that already has a user pattern called "Pulse" (an upgrade from before the seed existed), the seed fails at startup. Not reproduced.
-
-### #344 The database-open error points to a place the user can't reach
-- Android shows the reason with a Diagnostics button on its failure page.
-- Where: `application.rs:258-264` says "Check the diagnostics log in About → Troubleshooting", but the error window has no menu and no way to About.
-- Fix: a button that opens the diagnostics (or the About dialog) on that page.
-
-### #365 A failed read shows an empty bell, preset or sound list
-- Where: `presets.rs:202`, `sounds.rs:173` turn an error into an empty list. (The Manage Bells list keeps its rows and says so since core-settings-readers, 2026-12-07.)
-- Scenario: a locked database shows an empty chooser; the user may recreate what exists. Same class as #291. (Its "Missing" half, a failed sound-library read naming working sounds "Missing", was fixed in one-bell-address, 2026-11-13.)
-- Fix: show the error on the page.
-
-### #559 A session saved while its label can't be read loses its label, silently
-- Where: GTK `timer/imp.rs` `setup_selected_label_id` and Android `ui.rs` `session_label_id` / `session_in_progress_snapshot` turn a failed `labels::session_label` read into "no label" (`.ok().flatten()`). Found in core-settings-readers' review (2026-12-07); kept as it was there.
-- Scenario: the label switch is on with "Morning"; at Save the settings read fails: the session lands in the Log without its label and nothing says so; Stats per label are off.
-- Fix: read the label at Start (it is decided once) with the session's settings, or say it at Save. Both apps.
-
-### #545 A failed Log read says nothing
-- Where: GTK `log/imp.rs` `read_sessions` and Android `ui.rs` `load_log_page` log a failed read and show an empty page with Load more hidden, but no message ("No sessions yet"). Found in log-writes' review (2026-11-29). The label read behind the Log filter (`reload_labels`, `refresh_filter_label_items`) keeps the last labels and the filter, and only logs too (log-filter, 2026-11-29).
-- Scenario: the database is locked when the Log opens: the empty state, as if every session were gone.
-- Fix: the failure message on the Log page in both apps. Same class: #365, #527.
+Done 2026-12-08 (change failures-say-the-fix), with the rule that every failure says what to do and a rare database failure changes nothing on screen (AGENTS.md, DECISIONS.md 8). #251 (a corrupt pattern plays nothing): the preview now says so; a session bell with such a pattern stays silent, as rare failures get no more.
 
 ## FF. Failures nobody sees: Android
 
@@ -133,6 +80,7 @@ The Android half of EE. #409, #551, #552 done 2026-12-06 (change android-tick-lo
 - Where: `ui.rs` `list_labels_with_selection` (`unwrap_or_default`) builds the chooser's list, and `setup_label_tick` (the open chooser's tick after a refresh) turn a failed read into an empty list or no tick. Found in core-settings-readers' review (2026-12-07); as before that change.
 - Scenario: the Labels chooser is open for Setup and a sync's refresh or the list read fails: the list empties or the tick goes, and nothing says so.
 - Fix: read the list and the tick in one read that says it and keeps the rows (as Setup's reads do since core-settings-readers).
+- The list half is done (failures-say-the-fix, 2026-12-08: a failed list read keeps the rows, says so, and a closed chooser doesn't open); the tick after a refresh (`setup_label_tick`) is left.
 
 ## GG. Android Edit Session
 

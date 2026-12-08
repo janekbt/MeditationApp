@@ -96,11 +96,11 @@ Creating, renaming or deleting a label SHALL update the Log, its filters and Sta
 - **MANUAL** on the laptop with sync off: rename a label in the chooser, open the Log and Stats (GTK views can't run in host tests; the text test that stood here only counted calls in the source)
 
 ### Requirement: A label delete that fails says so
-A failed label delete on the laptop SHALL show "Delete failed" and leave the label in place.
+A failed label delete on the laptop SHALL show "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." and leave the label in place.
 
 #### Scenario: Delete during a sync
 - **WHEN** the user confirms deleting a label and the write fails
-- **THEN** "Delete failed" shows and the label is still listed
+- **THEN** "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." shows and the label is still listed
 - **TEST** `meditate-gtk/src/db/mod.rs::no_write_result_is_dropped`
 
 ### Requirement: A renamed label shows its new name on the phone's chips and widget
@@ -112,16 +112,16 @@ After a label is renamed, merged or deleted on the phone, the preset chips and t
 - **TEST** `meditate-android/src/app.rs::label_and_sound_renames_reach_widget_and_bell_list`
 
 ### Requirement: A "Keep both" that fails says so
-When "Keep both" on a duplicate label can't be saved, each app SHALL show "Save failed" and close the dialog; the duplicate is asked about again at the next check, not at once.
+When "Keep both" on a duplicate label can't be saved, each app SHALL show "Couldn't save. Try again in a moment; if it keeps failing, free up storage." and close the dialog; the duplicate is asked about again at the next check, not at once.
 
 #### Scenario: The database is locked
 - **WHEN** the user taps Keep both and the write fails, or the database can't be reached
-- **THEN** "Save failed" shows and the same dialog does not open again right away
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows and the same dialog does not open again right away
 - **TEST** `meditate-android/src/app.rs::a_failed_keep_both_says_so`
 
 #### Scenario: The laptop during a locked sync
 - **WHEN** the user clicks Keep Both on the laptop and the write fails
-- **THEN** "Save failed" shows and the same dialog does not open again right away
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows and the same dialog does not open again right away
 - **TEST** `meditate-gtk/src/labels.rs::a_failed_keep_both_says_so`
 
 ### Requirement: Labels of the same name from two devices both stay

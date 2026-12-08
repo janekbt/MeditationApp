@@ -81,11 +81,11 @@ When the user lets go of a bell's volume slider, or a keyboard or scroll change 
 - **TEST** `meditate-gtk/src/sound.rs::only_a_healthy_player_still_in_the_preview_slot_restarts`
 
 ### Requirement: A bell or sound write that fails says so
-A failed write of an interval bell or a bell sound SHALL show "Save failed" or "Delete failed" and leave any dialog usable.
+A failed write of an interval bell or a bell sound SHALL show "Couldn't save. Try again in a moment; if it keeps failing, free up storage." or "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." and leave any dialog usable.
 
 #### Scenario: Toggling, editing or deleting an interval bell fails (laptop)
 - **WHEN** an interval bell's switch, edit or delete fails to save
-- **THEN** "Save failed" or "Delete failed" shows
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." or "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." shows
 - **TEST** `meditate-gtk/src/db/mod.rs::no_write_result_is_dropped`
 
 #### Scenario: Deleting a sound fails (both apps)
@@ -509,7 +509,7 @@ A preset's subtitle SHALL count only the switched-on bells that can ring at the 
 - **TEST** `meditate-core/src/format.rs::a_preset_counts_only_bells_that_can_ring`
 
 ### Requirement: An unreadable sound library is not shown as missing sounds
-When the sounds or patterns can't be read, bell rows SHALL show no sound or pattern name instead of "Missing", and the page SHALL show "Sounds and patterns can't be read" once per refresh.
+When the sounds or patterns can't be read, bell rows SHALL show no sound or pattern name instead of "Missing", and the page SHALL show "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." once per refresh.
 
 #### Scenario: A name read fails in core
 - **WHEN** a bell's sound or pattern name is looked up and the read fails
@@ -518,12 +518,12 @@ When the sounds or patterns can't be read, bell rows SHALL show no sound or patt
 
 #### Scenario: The library is locked while the laptop's bell rows refresh
 - **WHEN** the Interval Bells list or Setup's bell rows refresh and the sound library can't be read
-- **THEN** no row says "Missing", the names are empty, and one "Sounds and patterns can't be read" shows
+- **THEN** no row says "Missing", the names are empty, and one "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." shows
 - **TEST** `meditate-gtk/src/bells.rs::an_unreadable_sound_library_says_so_once`
 
 #### Scenario: The library is locked while the phone's bell rows refresh
 - **WHEN** the Interval Bells list or Setup's bell rows refresh on the phone and the sound library can't be read
-- **THEN** no row says "Missing", the names are empty, and one "Sounds and patterns can't be read" shows
+- **THEN** no row says "Missing", the names are empty, and one "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." shows
 - **TEST** `meditate-android/src/app.rs::an_unreadable_sound_library_says_so_once`
 
 ### Requirement: A new interval bell is saved in one write
@@ -605,15 +605,15 @@ Deleting a bell sound that is previewing SHALL stop the preview, in both apps.
 - **TEST** `meditate-android/src/app.rs::a_deleted_bell_takes_its_file`
 
 ### Requirement: An audio import that fails says so in plain words
-When importing a bell sound or a guided file fails for an unexpected reason, both apps SHALL show "Import failed" and keep the technical message for Diagnostics.
+When importing a bell sound or a guided file fails for an unexpected reason, both apps SHALL show "Couldn't import this file. Try another audio file." and keep the technical message for Diagnostics.
 
 #### Scenario: GStreamer refuses the file (Linux)
 - **WHEN** a bell or guided import, or the guided picker's check, fails with an unexpected error, or its worker dies
-- **THEN** the toast says "Import failed" with no technical text, and a file without audio still says "This file has no audio track"
+- **THEN** the toast says "Couldn't import this file. Try another audio file." with no technical text, and a file without audio still says "This file has no audio track. Pick an audio file."
 - **TEST** `meditate-gtk/src/sound.rs::an_unexpected_audio_error_says_import_failed`
 
 ### Requirement: Picking a bell sound doesn't block the window
-On Linux, picking a sound file SHALL open the name dialog without probing it first; a file without audio is refused by the conversion, and a file whose size can't be read is refused with "Import failed".
+On Linux, picking a sound file SHALL open the name dialog without probing it first; a file without audio is refused by the conversion, and a file whose size can't be read is refused with "Couldn't import this file. Try another audio file.".
 
 #### Scenario: A file whose size can't be read
 - **WHEN** the size check meets a path it can't read
@@ -622,11 +622,11 @@ On Linux, picking a sound file SHALL open the name dialog without probing it fir
 
 #### Scenario: A video without sound
 - **WHEN** a video-only file is imported as a bell sound
-- **THEN** the conversion fails with `NoAudioTrack` ("This file has no audio track")
+- **THEN** the conversion fails with `NoAudioTrack` ("This file has no audio track. Pick an audio file.")
 - **TEST** `meditate-gtk/src/sounds.rs::bell_transcode_of_video_only_mp4_is_no_audio_track`
 
 ### Requirement: The bell error notice is used up only when shown
-On Linux, "Couldn't play bell sound" SHALL count as shown for the session only once it was posted.
+On Linux, "Couldn't play the bell sound. Check the sound output, or pick another sound." SHALL count as shown for the session only once it was posted.
 
 #### Scenario: No window to post on
 - **WHEN** a bell fails while no main window exists
@@ -709,7 +709,7 @@ On the phone, switching an interval bell on or off SHALL update its row in place
 - **TEST** `meditate-android/src/app.rs::interval_bells_have_an_on_off_switch`
 
 ### Requirement: A failed sound or pattern name read is logged once
-On the phone, when the sound or pattern names can't be read, the failure SHALL be written to the diagnostics log once per "Sounds and patterns can't be read" notice, when that notice starts, not once per row.
+On the phone, when the sound or pattern names can't be read, the failure SHALL be written to the diagnostics log once per "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." notice, when that notice starts, not once per row.
 
 #### Scenario: A damaged database
 - **WHEN** the Bells page shows ten rows and every name read fails

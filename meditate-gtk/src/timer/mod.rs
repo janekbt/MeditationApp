@@ -185,10 +185,10 @@ mod tests {
             // No file says nothing; a chosen file of 0 s says it can't play.
             imp.mode_toggle_group.set_active_name(Some("guided"));
             imp.on_start();
-            assert!(!says(&window, "Couldn't start playback"));
+            assert!(!says(&window, "Couldn't start playback. Check the sound output and that the file still plays, then try again."));
             imp.select_local_pick(crate::guided::GuidedPick::from_open_file("Empty".into(), "/nonexistent/empty.ogg".into(), 0));
             imp.on_start();
-            assert!(says(&window, "Couldn't start playback"));
+            assert!(says(&window, "Couldn't start playback. Check the sound output and that the file still plays, then try again."));
             assert_eq!(imp.ui_state(), UiState::Idle, "nothing started");
         });
     }
@@ -318,7 +318,7 @@ mod tests {
             });
             assert!(running(&window).is_some(), "a failed write keeps the running page");
             assert!(save.is_sensitive() && discard.is_sensitive(), "and gives the buttons back");
-            assert!(says(&window, "Couldn't save session: storage unavailable"));
+            assert!(says(&window, "Couldn't save the session. Restart Meditate: the session comes back to be saved."));
             assert!(open(), "the window stays");
             assert_eq!(stored_count(&app), 0);
             // Saved now; the close asked for during the failed write is gone.
@@ -527,7 +527,7 @@ mod tests {
     /// can't be made on the host.
     #[test]
     fn a_refused_suspend_block_tells_the_user() {
-        assert!(crate::test_src::production("src/timer/imp.rs").contains("if cookie == 0 {\n            crate::db::show_in_view(gettext(\"Couldn't keep the computer awake for the bells\"));"));
+        assert!(crate::test_src::production("src/timer/imp.rs").contains("if cookie == 0 {\n            crate::db::show_failure_in_view(gettext(\"Couldn't keep the computer awake for the bells. Turn off automatic suspend while you meditate.\"));"));
     }
 
     /// A phase step, a new length or "Save current setup" started from

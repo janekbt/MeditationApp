@@ -94,13 +94,14 @@ pub fn pick_file_for_open(
                 // variant — we swallow it silently. Other errors
                 // (permission denied, etc.) get a toast.
                 if !e.matches(gtk::DialogError::Dismissed) {
-                    crate::db::show_toast(&anchor_for_toast, gettext("File picker error: {error}").replace("{error}", &e.to_string()));
+                    meditate_core::log("file_picker", &format!("failed: {e}"));
+                    crate::db::show_failure(&anchor_for_toast, gettext("Couldn't open the file picker. Restart Meditate and try again."));
                 }
                 return;
             }
         };
         let Some(path) = file.path() else {
-            crate::db::show_toast(&anchor_for_toast, gettext("Picked file has no local path"));
+            crate::db::show_failure(&anchor_for_toast, gettext("This file can't be opened from there. Copy it to this computer first."));
             return;
         };
         let display_name = meditate_core::sound::display_name_from_path(&path);
@@ -110,7 +111,7 @@ pub fn pick_file_for_open(
         probe_off_thread(path, move |probed| match probed {
             Ok(secs) => on_picked(OpenFile::Read(GuidedPick::from_open_file(display_name, shown, secs))),
             Err(e) => {
-                crate::db::show_toast(&anchor, crate::sound::audio_error_text(&e));
+                crate::db::show_failure(&anchor, crate::sound::audio_error_text(&e));
                 on_picked(OpenFile::Failed { path: shown });
             }
         });
@@ -264,7 +265,7 @@ pub fn import_picked_file(
 
             match import_result.unwrap_or_else(|_| Err(AudioFileError::Other("import worker died".into()))) {
                 Ok((new_uuid, dest_path)) => return store(&btn, new_uuid, dest_path),
-                Err(e) => crate::db::show_toast(&parent, crate::sound::audio_error_text(&e)),
+                Err(e) => crate::db::show_failure(&parent, crate::sound::audio_error_text(&e)),
             }
             // A failed conversion used up its pick: a retry starts anew.
             dialog.force_close();
@@ -327,7 +328,7 @@ fn do_import_io(
 /// Why an imported file was refused: even compressed it's bigger than
 /// sync carries.
 pub(crate) fn too_large_to_sync() -> String {
-    gettext("Over 100 MB, too large to sync")
+    gettext("Over 100 MB, too large to sync. Pick a smaller file.")
 }
 
 // ── 3. Manage Files chooser ──────────────────────────────────────────
@@ -392,9 +393,8 @@ fn rebuild_chooser_rows(
     changed: Changed,
     preview: Preview,
 ) {
-    for row in rows.borrow_mut().drain(..) {
-        group.remove(&row);
-    }
+    // A failed read keeps the rows shown (rare: nothing changes).
+    let Some(files) = crate::db::read_then_clear("guided.list", app.with_db(meditate_core::db::list_guided_files_from_db), group, rows) else { return };
 
     // Synthetic create row — re-enters the file picker → import
     // pipeline. Mirrors how labels / interval bells handle creation.
@@ -402,10 +402,6 @@ fn rebuild_chooser_rows(
     group.add(&create_row);
     rows.borrow_mut().push(create_row);
 
-    let files = app
-        .with_db(meditate_core::db::list_guided_files_from_db)
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default();
 
     if files.is_empty() {
         let row = empty_state_row();
@@ -544,7 +540,7 @@ fn build_guided_file_row(
 
     let playing = file.clone();
     add_preview_button(&row, file.uuid.as_str(), gettext("Preview"), &preview, move || {
-        RevertWhen::NotPlaying(crate::sound::play_guided_preview(&playing))
+        Ok(RevertWhen::NotPlaying(crate::sound::play_guided_preview(&playing)))
     });
 
     // Rename suffix.
@@ -744,7 +740,7 @@ fn offer_guided_undo(
             }
             failed => {
                 meditate_core::log("guided.restore", &format!("failed: {failed:?}"));
-                offer_guided_undo(&overlay_again, &gettext("Save failed"), &app, file.clone(), changed.clone());
+                offer_guided_undo(&overlay_again, &crate::db::failed_text(crate::db::Failed::Save), &app, file.clone(), changed.clone());
             }
         },
         move || meditate_core::guided::drop_deleted(&ended),
@@ -1215,9 +1211,10 @@ mod tests {
         assert_eq!(&std::fs::read(&dest).unwrap()[..4], b"OggS");
         assert_eq!(probe_duration_secs(&dest), Ok(1));
         // A file still over the cap is refused, with its own message.
-        let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/guided.rs")).unwrap();
+        let src = crate::test_src::production("src/guided.rs");
         assert!(src.contains("meditate_core::sound::keep_if_syncable(&dest_path)?;"));
-        assert!(src.contains("Ok(Err(AudioFileError::TooLargeToSync)) => crate::db::show_toast(&parent, too_large_to_sync()),"));
+        assert!(src.contains("Err(e) => crate::db::show_failure(&parent, crate::sound::audio_error_text(&e)),"));
+        assert!(crate::test_src::production("src/sound.rs").contains("AudioFileError::TooLargeToSync => crate::guided::too_large_to_sync(),"));
     }
 
     #[test]
@@ -1266,7 +1263,7 @@ mod tests {
                 respond(&window, "delete");
             };
             crate::gtk_test::without_db(&app, delete);
-            assert!(crate::db::shows_toast(&overlay, "Delete failed") && audio.exists() && stored(), "said, nothing gone");
+            assert!(crate::db::shows_toast(&overlay, "Couldn't delete. Try again in a moment; if it keeps failing, free up storage.") && audio.exists() && stored(), "said, nothing gone");
             assert!(crate::gtk_test::widgets_in(&overlay).iter().all(|w| w.downcast_ref::<gtk::Button>().and_then(|b| b.label()).as_deref() != Some("Undo")), "no Undo");
             overlay.dismiss_all();
             crate::gtk_test::settle();

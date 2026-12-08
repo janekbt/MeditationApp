@@ -17,16 +17,16 @@ pub enum Failed {
 }
 
 /// `true` when the write landed. Otherwise logs it under `tag` and
-/// toasts "Save failed" or "Delete failed" (or "«X» is already taken"
-/// for a name clash) on the toast overlay nearest to `anchor`. No database at
-/// all counts as a failure.
+/// says the save or delete text (a name clash names the name) on the
+/// toast overlay nearest to `anchor`. No database at all counts as a
+/// failure.
 pub fn write_ok<T, E: std::fmt::Debug + 'static>(
     anchor: &impl gtk::glib::object::IsA<gtk::Widget>,
     tag: &str,
     result: Option<std::result::Result<T, E>>,
     failed: Failed,
 ) -> bool {
-    write_failure(tag, &result, failed).map(|text| show_toast(anchor, text)).is_none()
+    write_failure(tag, &result, failed).map(|text| show_failure(anchor, text)).is_none()
 }
 
 /// `write_ok` for a write with no page at hand: the notice shows in
@@ -36,7 +36,7 @@ pub fn write_ok_in_view<T, E: std::fmt::Debug + 'static>(
     result: &Option<std::result::Result<T, E>>,
     failed: Failed,
 ) -> bool {
-    write_failure(tag, result, failed).map(show_in_view).is_none()
+    write_failure(tag, result, failed).map(show_failure_in_view).is_none()
 }
 
 /// `None` when the write landed; otherwise logs it and gives its notice.
@@ -57,16 +57,17 @@ fn write_failure<T, E: std::fmt::Debug + 'static>(
     Some(clash_text(err).unwrap_or_else(|| failed_text(failed)))
 }
 
-/// "«X» is already taken" when the write failed on a name clash.
+/// "«X» is already taken. Pick another name." on a name clash.
 fn clash_text(err: &dyn std::any::Any) -> Option<String> {
     let name = err.downcast_ref::<DbError>()?.taken_name()?;
-    Some(gettext("«{name}» is already taken").replace("{name}", name))
+    Some(gettext("«{name}» is already taken. Pick another name.").replace("{name}", name))
 }
 
-fn failed_text(failed: Failed) -> String {
+/// What a failed save or delete says.
+pub fn failed_text(failed: Failed) -> String {
     match failed {
-        Failed::Save => gettext("Save failed"),
-        Failed::Delete => gettext("Delete failed"),
+        Failed::Save => gettext("Couldn't save. Try again in a moment; if it keeps failing, free up storage."),
+        Failed::Delete => gettext("Couldn't delete. Try again in a moment; if it keeps failing, free up storage."),
     }
 }
 
@@ -76,6 +77,60 @@ fn failed_text(failed: Failed) -> String {
 pub fn show_toast(anchor: &impl gtk::glib::object::IsA<gtk::Widget>, text: impl Into<gtk::glib::GString>) {
     let text = text.into();
     post_toast(anchor, Some(&format!("plain:{text}")), plain_toast(text));
+}
+
+/// A failure notice on `anchor`'s page: 6 s, as it also says what to do.
+pub fn show_failure(anchor: &impl gtk::glib::object::IsA<gtk::Widget>, text: impl Into<gtk::glib::GString>) {
+    let text = text.into();
+    post_toast(anchor, Some(&format!("plain:{text}")), failure_toast(text));
+}
+
+/// `show_failure` on the page in view.
+pub fn show_failure_in_view(text: impl Into<gtk::glib::GString>) -> bool {
+    let text = text.into();
+    post_in_view(Some(&format!("plain:{text}")), failure_toast(text))
+}
+
+/// How long a failure shows: it also says what to do.
+pub const FAILURE_SECS: u32 = 6;
+
+fn failure_toast(text: gtk::glib::GString) -> adw::Toast {
+    let toast = plain_toast(text);
+    toast.set_timeout(FAILURE_SECS);
+    toast
+}
+
+/// What a failed read says. Rare: the page stays as it was.
+pub fn read_failed_text() -> String {
+    gettext("Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate.")
+}
+
+/// `read`'s value; a failed one (or no database) is logged under `tag`,
+/// says `read_failed_text` on the page in view, and gives `None`.
+pub fn read_or_say<T, E: std::fmt::Debug>(tag: &str, read: Option<std::result::Result<T, E>>) -> Option<T> {
+    match read {
+        Some(Ok(value)) => return Some(value),
+        Some(Err(e)) => meditate_core::log(tag, &format!("failed: {e:?}")),
+        None => meditate_core::log(tag, "failed: no database"),
+    }
+    show_failure_in_view(read_failed_text());
+    None
+}
+
+/// `read_or_say`, and on success the list's old `rows` off `group`:
+/// a failed read keeps what the list shows.
+pub fn read_then_clear<T, E: std::fmt::Debug, W: IsA<gtk::Widget>>(
+    tag: &str,
+    read: Option<std::result::Result<T, E>>,
+    group: &adw::PreferencesGroup,
+    rows: &std::cell::RefCell<Vec<W>>,
+) -> Option<T> {
+    use adw::prelude::PreferencesGroupExt;
+    let value = read_or_say(tag, read)?;
+    for row in rows.borrow_mut().drain(..) {
+        group.remove(&row);
+    }
+    Some(value)
 }
 
 /// A message with no page of its own (a bell error, a background save
@@ -325,8 +380,8 @@ pub fn create_session(db: &Database, data: &SessionData) -> Result<Session> {
 /// Save a just-ended session and drop its recovery snapshot in
 /// one write, counting the play of its Local Folder file (see
 /// core's `insert_session_counting_local_play`).
-pub fn save_ended_session(db: &Database, session: &meditate_core::db::Session, local_file_id: Option<i64>) -> Result<Session> {
-    let (id, stored) = db.insert_session_counting_local_play(session, local_file_id)?;
+pub fn save_ended_session(db: &Database, started: &meditate_core::session::Started, secs: u64, note: Option<String>) -> Result<Session> {
+    let (id, stored) = started.save(db, secs, note)?;
     Ok(session_from_core(id, &stored))
 }
 
@@ -343,6 +398,56 @@ pub fn update_session(db: &Database, id: i64, data: &SessionData) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list that reads again and fails keeps its rows (#365); one that
+    /// reads keeps none of the old ones.
+    #[test]
+    fn a_failed_list_read_keeps_the_rows() {
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let group = adw::PreferencesGroup::new();
+            let rows = std::cell::RefCell::new(Vec::new());
+            for title in ["Gong", "Bowl"] {
+                let row = adw::ActionRow::builder().title(title).build();
+                group.add(&row);
+                rows.borrow_mut().push(row);
+            }
+            let failed: Option<std::result::Result<(), &str>> = Some(Err("locked"));
+            assert!(super::read_then_clear("test.list", failed, &group, &rows).is_none());
+            assert_eq!(rows.borrow().iter().map(|r| r.title().to_string()).collect::<Vec<_>>(), ["Gong", "Bowl"], "kept");
+            assert!(rows.borrow().iter().all(|r| r.parent().is_some()), "still shown");
+            let read: Option<std::result::Result<u8, &str>> = Some(Ok(3));
+            assert_eq!(super::read_then_clear("test.list", read, &group, &rows), Some(3));
+            assert!(rows.borrow().is_empty(), "the old rows go");
+        });
+    }
+
+    /// A list whose read failed showed empty, as if there were nothing
+    /// (#365): now it says so and shows no "nothing here" row.
+    #[test]
+    fn a_failed_list_read_says_so() {
+        crate::gtk_test::run(|| {
+            use meditate_core::db::{BellSoundCategory, SessionMode};
+            type Push = fn(&adw::NavigationView, &crate::application::MeditateApplication);
+            let lists: [(&str, Push); 5] = [
+                ("presets", |nav, app| crate::presets::push_presets_chooser(nav, app, SessionMode::Timer, crate::presets::ChooserMode::Manage)),
+                ("sounds", |nav, app| crate::sounds::push_sounds_chooser(nav, app, BellSoundCategory::BoxBreath, None, meditate_core::bell_volume::BellVolume::default(), |_| {})),
+                ("patterns", |nav, app| crate::vibrations::push_vibrations_chooser(nav, app, None, |_| {})),
+                ("labels", |nav, app| crate::labels::push_labels_chooser(nav, app, None, |_| {})),
+                ("guided", |nav, app| crate::guided::push_guided_files_chooser(nav, app, || {})),
+            ];
+            for (name, push) in lists {
+                // A window each: the same toast on one overlay shows once.
+                let (app, window, _view) = crate::gtk_test::timer_host_with(|_| {});
+                let nav = crate::gtk_test::nav_view("Setup");
+                crate::gtk_test::without_db(&app, || push(&nav, &app));
+                let shown = crate::gtk_test::shown_text(&nav.visible_page().expect("the chooser"));
+                assert!(!shown.contains("No guided files imported") && !shown.contains("No sounds for this category yet"), "{name}: {shown}");
+                assert!(crate::gtk_test::says(&window, "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."), "{name} says so");
+                window.destroy();
+            }
+        });
+    }
 
     /// A save as a page closes toasted on the leaving page; one under a
     /// chooser must still go to that page, and the rest stay as they were.

@@ -87,7 +87,7 @@ Changing a Box Breath phase's switch, Type, sound or pattern SHALL change only t
 - **MANUAL** the 0.4 s save delay and the chooser need the running app
 
 ### Requirement: A change to the pattern starts from the stored one
-A phase step, a new Box Breath length and "Save current setup" in Box Breath SHALL start from the pattern and length as stored at that moment, and SHALL write nothing and say "Save failed" when they can't be read.
+A phase step, a new Box Breath length and "Save current setup" in Box Breath SHALL start from the pattern and length as stored at that moment, and SHALL write nothing and say "Couldn't save. Try again in a moment; if it keeps failing, free up storage." when they can't be read.
 
 #### Scenario: A phase step after another device changed the pattern
 - **WHEN** the stored pattern became 5-7-8-0 through a sync while the page still shows 4-4-4-4, and the user taps + on Inhale
@@ -101,7 +101,7 @@ A phase step, a new Box Breath length and "Save current setup" in Box Breath SHA
 
 #### Scenario: Linux steps and length changes go through the stored pattern
 - **WHEN** the user steps a phase or sets a length on Linux
-- **THEN** the change is made on the stored pattern, and a failed read says "Save failed"
+- **THEN** the change is made on the stored pattern, and a failed read says "Couldn't save. Try again in a moment; if it keeps failing, free up storage."
 - **TEST** `meditate-gtk/src/timer/mod.rs::a_breath_change_starts_from_the_stored_pattern`
 
 #### Scenario: A preset saved from Box Breath carries the stored pattern

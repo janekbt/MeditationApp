@@ -84,9 +84,8 @@ fn rebuild_chooser_rows(
     on_selected: Rc<dyn Fn(Label)>,
     rebuilder: crate::Rebuilder,
 ) {
-    for row in rows.borrow_mut().drain(..) {
-        group.remove(&row);
-    }
+    // A failed read keeps the rows shown (rare: nothing changes).
+    let Some(labels) = crate::db::read_then_clear("labels.list", app.with_db(meditate_core::db::list_labels_from_db), group, rows) else { return };
 
     // Synthetic "Create new label…" entry, always at the top.
     let create_row = adw::ActionRow::builder()
@@ -110,10 +109,6 @@ fn rebuild_chooser_rows(
     group.add(&create_row);
     rows.borrow_mut().push(create_row.upcast());
 
-    let labels = app
-        .with_db(meditate_core::db::list_labels_from_db)
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default();
     for label in labels {
         let row = build_label_row(&label, app, rebuilder.clone(), current_label_id, &on_selected);
         group.add(&row);
@@ -253,7 +248,7 @@ fn present_delete_label_dialog(
         // Never a dialog saying 0 for counts it couldn't read.
         failed => {
             meditate_core::log("label.delete", &format!("counts unreadable: {:?}", failed.map(|r| r.err())));
-            crate::db::show_toast(anchor, gettext("Database unavailable"));
+            crate::db::show_failure(anchor, crate::db::read_failed_text());
             return;
         }
     };
@@ -518,7 +513,7 @@ mod tests {
             let question = label_question(&window);
             crate::gtk_test::without_db(&app, || crate::gtk_test::answer(&question, "keep"));
             assert!(window.visible_dialog().is_none(), "a failure is no decision: not asked again at once");
-            assert!(crate::db::shows_toast(&window.overlay_in_view(), "Save failed"), "said");
+            assert!(crate::db::shows_toast(&window.overlay_in_view(), "Couldn't save. Try again in a moment; if it keeps failing, free up storage."), "said");
             assert_eq!(app.with_db(|db| db.list_label_conflicts().unwrap().len()).unwrap(), 1);
             window.destroy();
         });
@@ -548,7 +543,7 @@ mod tests {
             super::present_delete_label_dialog(row.upcast_ref(), &app, dawn.id, crate::Rebuilder::default());
             crate::gtk_test::settle();
             assert!(window.visible_dialog().is_none(), "no dialog with made-up counts");
-            assert!(crate::db::shows_toast(&crate::db::page_overlay(&row).unwrap(), "Database unavailable"), "said");
+            assert!(crate::db::shows_toast(&crate::db::page_overlay(&row).unwrap(), "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."), "said");
         });
     }
 

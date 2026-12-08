@@ -16,14 +16,14 @@ pub enum DataIoError {
     NoDatabase,
 }
 
+/// For the diagnostics log only, so in English.
 impl std::fmt::Display for DataIoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use crate::i18n::gettext;
         use meditate_core::data_io::DataIoError as Core;
         match self {
-            DataIoError::Core(Core::Io(e)) => write!(f, "{}: {e}", gettext("File error")),
-            DataIoError::Core(Core::Db(e)) => write!(f, "{}: {e}", gettext("Database error")),
-            DataIoError::NoDatabase => write!(f, "{}", gettext("Database unavailable")),
+            DataIoError::Core(Core::Io(e)) => write!(f, "file error: {e}"),
+            DataIoError::Core(Core::Db(e)) => write!(f, "database error: {e}"),
+            DataIoError::NoDatabase => write!(f, "no database"),
         }
     }
 }

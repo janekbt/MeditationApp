@@ -155,16 +155,16 @@ A session deleted within the Undo time SHALL stay hidden when the Log rebuilds, 
 - **MANUAL** timing between a toast and a rebuild on a real screen
 
 ### Requirement: A Log delete that fails brings the session back
-When deleting sessions fails after the Undo time, the Log SHALL show "Delete failed" and keep every one of them, in the Log and in Stats; the deletes waiting together land in one write, all or none.
+When deleting sessions fails after the Undo time, the Log SHALL show "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." and keep every one of them, in the Log and in Stats; the deletes waiting together land in one write, all or none.
 
 #### Scenario: The delete fails on the laptop
 - **WHEN** the user deletes a session, the Undo time runs out and the write fails
-- **THEN** "Delete failed" shows and the Log reloads with the session in it
+- **THEN** "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." shows and the Log reloads with the session in it
 - **TEST** `meditate-gtk/src/log/mod.rs::a_failed_delete_brings_the_card_back`
 
 #### Scenario: The delete fails on the phone
 - **WHEN** the user deletes a session, the Undo message goes away and the write fails
-- **THEN** the row stays in the Log and "Delete failed" shows after the Undo message is gone
+- **THEN** the row stays in the Log and "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." shows after the Undo message is gone
 - **TEST** `meditate-android/src/app.rs::a_failed_log_delete_keeps_its_row`
 
 #### Scenario: Three deletes wait together
@@ -275,7 +275,7 @@ On the phone, a Log card with a label SHALL show the label as a pill like the la
 - **MANUAL** on the FP5 at 360 px width: wrapping needs a render.
 
 ### Requirement: Linux, undoing a recovered session says when it fails
-When the user undoes a recovered session on Linux, the app SHALL remove it from the Log, Stats and the streak at once, or show "Delete failed" and keep it.
+When the user undoes a recovered session on Linux, the app SHALL remove it from the Log, Stats and the streak at once, or show "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." and keep it.
 
 #### Scenario: Undo of a recovered session with sync off
 - **WHEN** the app starts after a crash, recovers a running session, and the user taps Undo with sync not set up
@@ -284,7 +284,7 @@ When the user undoes a recovered session on Linux, the app SHALL remove it from 
 
 #### Scenario: Undo of a recovered session when the write fails
 - **WHEN** the user taps Undo on a recovered session and the delete fails
-- **THEN** "Delete failed" shows and the session stays
+- **THEN** "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." shows and the session stays
 - **MANUAL** on the laptop: as above with the database made read-only before Undo (GTK views can't run in host tests)
 
 ### Requirement: A recovered session's minutes match its Log card
@@ -304,7 +304,7 @@ The guided-name lookup SHALL hold the last name of a file no longer in the libra
 - **TEST** `meditate-core/src/db/guided_files.rs::guided_file_names_keep_a_deleted_files_last_name`
 
 ### Requirement: Saving a session keeps the Log's loaded pages
-Saving the Log's edit or add dialog SHALL keep as many sessions loaded as before (at least a page), in both apps, unless a label changed in the dialog's chooser (then the Log reloads); on the laptop only the cards of changed sessions are built again, and a failed save says "Save failed" in the dialog, which stays open.
+Saving the Log's edit or add dialog SHALL keep as many sessions loaded as before (at least a page), in both apps, unless a label changed in the dialog's chooser (then the Log reloads); on the laptop only the cards of changed sessions are built again, and a failed save says "Couldn't save. Try again in a moment; if it keeps failing, free up storage." in the dialog, which stays open.
 
 #### Scenario: An edit after two Load mores
 - **WHEN** 45 sessions are loaded and one note is edited and saved
@@ -321,7 +321,7 @@ Saving the Log's edit or add dialog SHALL keep as many sessions loaded as before
 
 #### Scenario: The re-read after a save fails on the laptop
 - **WHEN** the save lands but reading the Log back fails
-- **THEN** the dirty mark stays, so the Log reads again when the dialog closes (a failed read is an empty page, as before: #545)
+- **THEN** the dirty mark stays, so the Log reads again when the dialog closes (a failed read keeps the rows shown and says so, #545)
 - **TEST** `meditate-gtk/src/log/mod.rs::a_save_keeps_the_loaded_log`
 
 #### Scenario: A label renamed in the dialog's chooser
@@ -331,7 +331,7 @@ Saving the Log's edit or add dialog SHALL keep as many sessions loaded as before
 
 #### Scenario: The save fails on the laptop
 - **WHEN** the write of the dialog fails
-- **THEN** "Save failed" shows in the dialog and it stays open with the edits
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows in the dialog and it stays open with the edits
 - **TEST** `meditate-gtk/src/application.rs::log_edit_keeps_failed_saves_and_long_sessions`
 
 #### Scenario: Seen on the laptop and the phone

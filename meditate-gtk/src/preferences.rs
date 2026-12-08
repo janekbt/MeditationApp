@@ -287,7 +287,7 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
             async move {
                 use meditate_core::sync::credentials::{prepare_test, test_connection};
                 let Some((url, username, typed)) = fields else { return };
-                let failed = gettext("Test failed");
+                let failed = gettext("The test couldn't run. Restart Meditate.");
                 let checked = while_busy(&app, dialog.upcast_ref(), false, off_main("keychain", failed.clone(), move || {
                     prepare_test(&url, &username, &typed, || stored_password(&url, &username)).map_err(settings_error_text)
                 }))
@@ -307,11 +307,14 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
                         })
                         .await;
                         sensitive(true);
-                        result.map_or_else(|text| text, |()| gettext("Connection OK"))
+                        result.map(|()| gettext("Connection OK"))
                     }
-                    Err(text) => text,
+                    Err(text) => Err(text),
                 };
-                crate::db::show_toast(&dialog, toast);
+                match toast {
+                    Ok(text) => crate::db::show_toast(&dialog, text),
+                    Err(text) => crate::db::show_failure(&dialog, text),
+                }
             }
         }
     });
@@ -339,18 +342,17 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
             let (fields, password_row) = (form(), password_row.clone());
             async move {
                 let Some((url, username, typed)) = fields else { return };
-                let toast = match while_busy(&app, dialog.upcast_ref(), true, save_sync_settings(&app, url, username, typed)).await {
+                match while_busy(&app, dialog.upcast_ref(), true, save_sync_settings(&app, url, username, typed)).await {
                     Ok(stored) => {
                         if let (true, Some(row)) = (stored, password_row.upgrade()) {
                             row.set_text("");
                         }
                         // Password and account are in: the first sync can start.
                         app.trigger_sync();
-                        gettext("Sync settings saved")
+                        crate::db::show_toast(&dialog, gettext("Sync settings saved"));
                     }
-                    Err(text) => text,
-                };
-                crate::db::show_toast(&dialog, toast);
+                    Err(text) => crate::db::show_failure(&dialog, text),
+                }
             }
         }
     });
@@ -445,12 +447,12 @@ async fn off_main<T: Send + 'static>(
 /// a password was stored, or the notice of what failed.
 async fn save_sync_settings(app: &MeditateApplication, url: String, username: String, typed: String) -> Result<bool, String> {
     use meditate_core::sync::credentials::{prepare_save, PasswordAction};
-    let plan = off_main("keychain", gettext("Save failed"), move || {
+    let plan = off_main("keychain", crate::db::failed_text(crate::db::Failed::Save), move || {
         let plan = prepare_save(&url, &username, &typed, || stored_password(&url, &username)).map_err(settings_error_text)?;
         if let PasswordAction::Store(password) = &plan.password {
             crate::keychain::store_password(&plan.url, &plan.username, password).map_err(|e| {
                 meditate_core::log("keychain", &format!("store failed: {e:?}"));
-                gettext("Keyring write failed")
+                gettext("The password couldn't be saved in the keyring. Unlock your keyring and try again.")
             })?;
         }
         Ok(plan)
@@ -459,11 +461,10 @@ async fn save_sync_settings(app: &MeditateApplication, url: String, username: St
     let stored = matches!(plan.password, PasswordAction::Store(_));
     match app.with_db_blocking(move |db| meditate_core::sync::settings::set_nextcloud_account(db, &plan.url, &plan.username)).await {
         Some(Ok(())) => Ok(stored),
-        Some(Err(e)) => {
-            meditate_core::log("sync.settings", &format!("save failed: {e:?}"));
-            Err(gettext("Save failed"))
+        failed => {
+            meditate_core::log("sync.settings", &format!("save failed: {failed:?}"));
+            Err(crate::db::failed_text(crate::db::Failed::Save))
         }
-        None => Err(gettext("Database unavailable")),
     }
 }
 
@@ -480,7 +481,7 @@ fn settings_error_text(e: meditate_core::sync::credentials::SyncSettingsError) -
     match e {
         SyncSettingsError::EmptyUrl | SyncSettingsError::EmptyUsername => gettext("Enter URL and username"),
         SyncSettingsError::NoPassword => gettext("Enter a password"),
-        SyncSettingsError::KeyringFailed => gettext("Keyring read failed"),
+        SyncSettingsError::KeyringFailed => gettext("The password couldn't be read from the keyring. Unlock your keyring and try again."),
         // Before sending anything: http would carry the password in the clear.
         SyncSettingsError::InsecureUrl => gettext("URL must start with https://"),
     }
@@ -517,8 +518,10 @@ pub async fn export_session_log(app: &MeditateApplication, anchor: &gtk::Widget)
             "Exported {n} sessions",
             n as u32,
         ).replace("{n}", &n.to_string())),
-        Err(e) => crate::db::show_toast(anchor, gettext("Export failed: {error}")
-            .replace("{error}", &e.to_string())),
+        Err(e) => {
+            meditate_core::log("export", &format!("failed: {e}"));
+            crate::db::show_failure(anchor, gettext("Couldn't export. Choose another place to save it, or free up storage."));
+        }
     }
 }
 
@@ -636,17 +639,16 @@ async fn delete_all(app: &MeditateApplication, dialog: &adw::PreferencesDialog) 
     if alert.choose_future(Some(dialog)).await != "delete" {
         return;
     }
-    match while_busy(app, dialog.upcast_ref(), true, crate::data_io::delete_all(app)).await {
-        Ok(n) => {
-            crate::db::show_toast(dialog, ngettext(
-                "Deleted 1 session",
-                "Deleted {n} sessions",
-                n as u32,
-            ).replace("{n}", &n.to_string()));
-            refresh_after_job(app, dialog);
-        }
-        Err(e) => crate::db::show_toast(dialog, gettext("Delete failed: {error}")
-            .replace("{error}", &e.to_string())),
+    let result = while_busy(app, dialog.upcast_ref(), true, crate::data_io::delete_all(app)).await;
+    if let Ok(n) = result {
+        crate::db::show_toast(dialog, ngettext(
+            "Deleted 1 session",
+            "Deleted {n} sessions",
+            n as u32,
+        ).replace("{n}", &n.to_string()));
+        refresh_after_job(app, dialog);
+    } else {
+        crate::db::write_ok(dialog, "delete_all", Some(result), crate::db::Failed::Delete);
     }
 }
 
@@ -675,12 +677,13 @@ async fn import_path(
     let parsed = match while_busy(app, dialog.upcast_ref(), false, gio::spawn_blocking(move || format.read(&path).map_err(crate::data_io::DataIoError::from))).await {
         Ok(Ok(parsed)) => parsed,
         Ok(Err(e)) => {
-            crate::db::show_toast(dialog, gettext("Import failed: {error}").replace("{error}", &e.to_string()));
+            meditate_core::log("import.read", &format!("failed: {e}"));
+            crate::db::show_failure(dialog, import_failed_text());
             return;
         }
         Err(_) => {
             meditate_core::log("import.read", "the reader panicked");
-            crate::db::show_toast(dialog, gettext("Import failed: {error}").replace("{error}", &gettext("File error")));
+            crate::db::show_failure(dialog, import_failed_text());
             return;
         }
     };
@@ -700,18 +703,22 @@ async fn import_path(
             return;
         }
     }
-    match while_busy(app, dialog.upcast_ref(), true, crate::data_io::import_parsed(app, parsed)).await {
-        Ok(n) => {
-            crate::db::show_toast(dialog, ngettext(
-                "Imported 1 session",
-                "Imported {n} sessions",
-                n as u32,
-            ).replace("{n}", &n.to_string()));
-            refresh_after_job(app, dialog);
-        }
-        Err(e) => crate::db::show_toast(dialog, gettext("Import failed: {error}")
-            .replace("{error}", &e.to_string())),
+    let result = while_busy(app, dialog.upcast_ref(), true, crate::data_io::import_parsed(app, parsed)).await;
+    if let Ok(n) = result {
+        crate::db::show_toast(dialog, ngettext(
+            "Imported 1 session",
+            "Imported {n} sessions",
+            n as u32,
+        ).replace("{n}", &n.to_string()));
+        refresh_after_job(app, dialog);
+    } else {
+        crate::db::write_ok(dialog, "import.write", Some(result), crate::db::Failed::Save);
     }
+}
+
+/// What a sessions file that can't be read says.
+fn import_failed_text() -> String {
+    gettext("Couldn't import this file. Check that it is a sessions export from Meditate, Insight Timer or Meditation Assistant.")
 }
 
 fn import_question_text(question: &meditate_core::data_io::ImportQuestion) -> String {
@@ -731,7 +738,7 @@ fn import_question_text(question: &meditate_core::data_io::ImportQuestion) -> St
                 n as u32,
             )
             .replace("{n}", &n.to_string()),
-            ImportSentence::NothingImportable => gettext("Nothing in this file can be imported."),
+            ImportSentence::NothingImportable => gettext("Nothing in this file can be imported. Check that you picked the right format."),
         })
         .collect();
     sentences.join(" ")
@@ -742,7 +749,7 @@ fn import_question_text(question: &meditate_core::data_io::ImportQuestion) -> St
 fn unreadable_row(row: &impl IsA<gtk::Widget>) {
     row.set_sensitive(false);
     let row = row.clone().upcast::<gtk::Widget>();
-    glib::idle_add_local_once(move || crate::db::show_toast(&row, gettext("Settings can't be read")));
+    glib::idle_add_local_once(move || crate::db::show_failure(&row, crate::db::read_failed_text()));
 }
 
 #[cfg(test)]

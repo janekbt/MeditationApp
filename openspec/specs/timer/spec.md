@@ -60,7 +60,7 @@ While a session runs on Linux, the app SHALL block automatic suspend, whether or
 
 #### Scenario: The system refuses the block
 - **WHEN** a session starts and GNOME or the portal refuses to block suspend
-- **THEN** a message says "Couldn't keep the computer awake for the bells"
+- **THEN** a message says "Couldn't keep the computer awake for the bells. Turn off automatic suspend while you meditate."
 - **TEST** `meditate-gtk/src/timer/mod.rs::a_refused_suspend_block_tells_the_user`
 
 ### Requirement: Esc pauses only a session that can pause
@@ -95,11 +95,11 @@ After a session is saved, edited or brought back with Undo on the phone, the Tim
 - **TEST** `meditate-android/src/app.rs::saving_or_undoing_a_session_refreshes_the_streak`
 
 ### Requirement: A setting that could not be saved springs back
-When a Timer page setting fails to save, the app SHALL show "Save failed" and show the saved value again on that page.
+When a Timer page setting fails to save, the app SHALL show "Couldn't save. Try again in a moment; if it keeps failing, free up storage." and show the saved value again on that page.
 
 #### Scenario: Laptop, a switch flipped while the database is locked
 - **WHEN** on the laptop a Timer page switch, pick, length or volume is changed and saving it fails
-- **THEN** "Save failed" shows and the page shows the value that is saved
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows and the page shows the value that is saved
 - **TEST** `meditate-gtk/src/timer/imp.rs::a_failed_setting_says_so_and_springs_back`
 
 #### Scenario: Laptop, no Timer page write drops its result
@@ -109,22 +109,22 @@ When a Timer page setting fails to save, the app SHALL show "Save failed" and sh
 
 #### Scenario: Phone, a setting changed while the database is locked
 - **WHEN** on the phone a Timer page switch, pick, length, volume, a preset star or the accent colour is changed and saving it fails
-- **THEN** "Save failed" shows and the page shows the value that is saved
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows and the page shows the value that is saved
 - **TEST** `meditate-android/src/app.rs::a_failed_setting_says_so_and_springs_back`
 
 #### Scenario: Laptop, a preset that fails halfway saves nothing of it
 - **WHEN** applying a preset, or its Undo, fails partway
-- **THEN** "Save failed" shows, no Undo, nothing of the preset is saved, and nothing is written a second time
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows, no Undo, nothing of the preset is saved, and nothing is written a second time
 - **TEST** `meditate-gtk/src/timer/imp.rs::a_failed_preset_apply_is_not_written_twice`
 
 #### Scenario: Phone, a preset that fails halfway saves nothing of it
 - **WHEN** on the phone applying a preset, or its Undo, fails partway
-- **THEN** "Save failed" shows, no Undo, nothing of the preset is saved, and nothing is written a second time
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows, no Undo, nothing of the preset is saved, and nothing is written a second time
 - **TEST** `meditate-android/src/app.rs::a_failed_preset_apply_is_not_written_twice`
 
 #### Scenario: A real failure on each device
 - **WHEN** a sync lock is held on the database (BEGIN EXCLUSIVE from sqlite3) and a bell switch is flipped
-- **THEN** after about 8 s "Save failed" shows and the switch flips back
+- **THEN** after about 8 s "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows and the switch flips back
 - **MANUAL** needs a locked database on a real install; neither app's UI runs on the test host
 
 ### Requirement: Row texts never push a control off screen
@@ -918,7 +918,7 @@ On Linux, the "Meditation Complete" notification SHALL be withdrawn when the win
 - **MANUAL** on the GNOME desktop: no test can read the shell's notification list
 
 ### Requirement: A session whose settings can't be read doesn't start
-When the settings a session starts with (bells, preparation, end bell, cues, Auto-Finish) can't be read, both apps SHALL start nothing and say "Settings can't be read, the session didn't start".
+When the settings a session starts with (bells, preparation, end bell, cues, Auto-Finish) can't be read, both apps SHALL start nothing and say "The session didn't start: Meditate can't read its data right now. Try again in a moment.".
 
 #### Scenario: The settings can't be read at Start
 - **WHEN** Start is tapped while the settings can't be read
@@ -927,10 +927,10 @@ When the settings a session starts with (bells, preparation, end bell, cues, Aut
 
 #### Scenario: Laptop, Start while the settings can't be read
 - **WHEN** on the laptop Start is pressed while the settings can't be read
-- **THEN** no session runs, the Setup page stays, and "Settings can't be read, the session didn't start" shows
+- **THEN** no session runs, the Setup page stays, and "The session didn't start: Meditate can't read its data right now. Try again in a moment." shows
 - **TEST** `meditate-gtk/src/timer/imp.rs::a_start_with_unreadable_settings_starts_nothing`
 
 #### Scenario: Phone, Start while the settings can't be read
 - **WHEN** on the phone Start is tapped while the settings can't be read
-- **THEN** no session runs and "Settings can't be read, the session didn't start" shows
+- **THEN** no session runs and "The session didn't start: Meditate can't read its data right now. Try again in a moment." shows
 - **TEST** `meditate-android/src/app.rs::a_start_with_unreadable_settings_starts_nothing`

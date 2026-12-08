@@ -43,9 +43,6 @@ msgstr "Zone dangereuse"
 msgid "Data"
 msgstr "Données"
 
-msgid "Database unavailable"
-msgstr "Base de données indisponible"
-
 msgid "Date"
 msgstr "Date"
 
@@ -196,9 +193,6 @@ msgstr "Couleurs du système"
 msgid "Teal"
 msgstr "Bleu sarcelle"
 
-msgid "This file has no audio track"
-msgstr "Ce fichier ne contient aucune piste audio"
-
 msgid "This week's practice"
 msgstr "Pratique de la semaine"
 
@@ -240,9 +234,6 @@ msgstr "Mot de passe d'application"
 
 msgid "Appearance"
 msgstr "Apparence"
-
-msgid "Authentication failed"
-msgstr "Échec de l'authentification"
 
 msgid "BY LABEL"
 msgstr "PAR ÉTIQUETTE"
@@ -375,9 +366,6 @@ msgstr "Saisissez un mot de passe"
 msgid "Exhale"
 msgstr "Expirer"
 
-msgid "Export failed"
-msgstr "Échec de l'export"
-
 msgid "Finish"
 msgstr "Terminer"
 
@@ -408,9 +396,6 @@ msgstr "Importer le fichier"
 msgid "Import Guided File"
 msgstr "Importer un fichier guidé"
 
-msgid "Import failed, see Diagnostics"
-msgstr "Échec de l'import, voir Diagnostic"
-
 msgid "Import sound"
 msgstr "Importer un son"
 
@@ -431,12 +416,6 @@ msgstr "Variation"
 
 msgid "Keep Screen Awake"
 msgstr "Garder l'écran allumé"
-
-msgid "Keystore read failed"
-msgstr "Échec de lecture du Keystore"
-
-msgid "Keystore write failed"
-msgstr "Échec d'écriture du Keystore"
 
 msgid "Kind"
 msgstr "Type"
@@ -471,17 +450,11 @@ msgstr "Minutes par jour : pilote l'anneau de l'onglet Statistiques."
 msgid "Name"
 msgstr "Nom"
 
-msgid "Network error"
-msgstr "Erreur réseau"
-
 msgid "Nextcloud Sync"
 msgstr "Synchronisation Nextcloud"
 
 msgid "No starred files"
 msgstr "Aucun fichier favori"
-
-msgid "Not a WebDAV folder"
-msgstr "Pas un dossier WebDAV"
 
 msgid "Note"
 msgstr "Note"
@@ -564,9 +537,6 @@ msgstr "Enregistrer le préréglage"
 msgid "Save Settings"
 msgstr "Enregistrer"
 
-msgid "Save failed"
-msgstr "Échec de l'enregistrement"
-
 msgid "Seconds"
 msgstr "Secondes"
 
@@ -584,9 +554,6 @@ msgstr "URL WebDAV"
 
 msgid "Use the WebDAV address from Files > Files settings, and an app password from Personal settings > Security."
 msgstr "Utilisez l'adresse WebDAV de Fichiers > Paramètres de Fichiers et un mot de passe d'application de Paramètres personnels > Sécurité."
-
-msgid "Server error"
-msgstr "Erreur du serveur"
 
 msgid "Session log exported"
 msgstr "Journal des séances exporté"
@@ -836,18 +803,6 @@ msgstr[1] "{n} séances supprimées"
 msgid "All labels"
 msgstr "Toutes les étiquettes"
 
-msgid "Couldn't start playback"
-msgstr "Impossible de démarrer la lecture"
-
-msgid "Couldn't save session: storage error"
-msgstr "Impossible d'enregistrer la séance : erreur de stockage"
-
-msgid "Couldn't save session: storage unavailable"
-msgstr "Impossible d'enregistrer la séance : stockage indisponible"
-
-msgid "File is larger than 10 MB"
-msgstr "Le fichier dépasse 10 Mo"
-
 msgid "Missing"
 msgstr "Manquant"
 
@@ -882,9 +837,6 @@ msgid "Deleted {n} session"
 msgid_plural "Deleted {n} sessions"
 msgstr[0] "{n} séance supprimée"
 msgstr[1] "{n} séances supprimées"
-
-msgid "Delete failed"
-msgstr "Échec de la suppression"
 
 msgid "Week"
 msgstr "Semaine"
@@ -952,6 +904,154 @@ msgstr "Remplacer la configuration enregistrée de '{}' par les réglages actuel
 
 msgid "'{}' will be removed from this device and any synced peers."
 msgstr "'{}' sera supprimé de cet appareil et de tous les appareils synchronisés."
+
+msgid "The password couldn't be saved. Try again; if it keeps failing, restart the phone."
+msgstr "Le mot de passe n'a pas pu être enregistré. Réessayez ; si l'échec persiste, redémarrez le téléphone."
+
+msgid "Couldn't save. Try again in a moment; if it keeps failing, free up storage."
+msgstr "Échec de l'enregistrement. Réessayez dans un instant ; si l'échec persiste, libérez de l'espace de stockage."
+
+msgid "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."
+msgstr "Meditate ne peut pas lire ses données pour le moment. Réessayez dans un instant ; si cela continue, redémarrez Meditate."
+
+msgid "The password couldn't be read. Try again; if it keeps failing, restart the phone."
+msgstr "Le mot de passe n'a pas pu être lu. Réessayez ; si l'échec persiste, redémarrez le téléphone."
+
+msgid "Couldn't export. Choose another place to save it, or free up storage."
+msgstr "Échec de l'export. Choisissez un autre emplacement, ou libérez de l'espace de stockage."
+
+msgid "Some defaults couldn't be created. Free up storage; Meditate tries again at the next start."
+msgstr "Certains réglages par défaut n'ont pas pu être créés. Libérez de l'espace de stockage ; Meditate réessaiera au prochain démarrage."
+
+msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start; if this repeats, free up storage."
+msgstr "La séance d'avant le plantage n'a pas pu être enregistrée. Meditate réessaiera au prochain démarrage ; si cela se répète, libérez de l'espace de stockage."
+
+msgid "Couldn't import this file. Check that it is a sessions export from Meditate, Insight Timer or Meditation Assistant."
+msgstr "Impossible d'importer ce fichier. Vérifiez qu'il s'agit d'un export de séances de Meditate, Insight Timer ou Meditation Assistant."
+
+msgid "Couldn't import this file. Try another audio file."
+msgstr "Impossible d'importer ce fichier. Essayez un autre fichier audio."
+
+msgid "Nothing in this file can be imported. Check that you picked the right format."
+msgstr "Rien dans ce fichier ne peut être importé. Vérifiez que vous avez choisi le bon format."
+
+msgid "Over 100 MB, too large to sync. Pick a smaller file."
+msgstr "Plus de 100 Mo, trop volumineux pour la synchronisation. Choisissez un fichier plus petit."
+
+msgid "This device can't vibrate, so nothing plays"
+msgstr "Cet appareil ne peut pas vibrer, donc rien ne sera joué"
+
+msgid "This pattern has nothing to play. Edit it, or pick another pattern."
+msgstr "Ce motif n'a rien à jouer. Modifiez-le, ou choisissez un autre motif."
+
+msgid "Couldn't start playback. Check the sound output and that the file still plays, then try again."
+msgstr "Impossible de lancer la lecture. Vérifiez la sortie audio et que le fichier se lit toujours, puis réessayez."
+
+msgid "Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage."
+msgstr "Impossible d'enregistrer la séance. Réessayez d'enregistrer dans un instant ; si l'échec persiste, libérez de l'espace de stockage."
+
+msgid "Couldn't save the session. Restart Meditate: the session comes back to be saved."
+msgstr "Impossible d'enregistrer la séance. Redémarrez Meditate : la séance reviendra pour être enregistrée."
+
+msgid "This sound is larger than 10 MB. Pick a shorter sound."
+msgstr "Ce son dépasse 10 Mo. Choisissez un son plus court."
+
+msgid "This preset was made by a newer Meditate. Update Meditate to use it."
+msgstr "Ce préréglage a été créé par une version plus récente de Meditate. Mettez Meditate à jour pour l'utiliser."
+
+msgid "The session didn't start: Meditate can't read its data right now. Try again in a moment."
+msgstr "La séance n'a pas démarré : Meditate ne peut pas lire ses données pour le moment. Réessayez dans un instant."
+
+msgid "This file has no audio track. Pick an audio file."
+msgstr "Ce fichier n'a pas de piste audio. Choisissez un fichier audio."
+
+msgid "The server refused the login. Check the username and app password in Preferences."
+msgstr "Le serveur a refusé la connexion. Vérifiez le nom d'utilisateur et le mot de passe d'application dans les Préférences."
+
+msgid "Not a WebDAV folder. Check the WebDAV URL."
+msgstr "Ce n'est pas un dossier WebDAV. Vérifiez l'URL WebDAV."
+
+msgid "No connection to the server. Check the internet connection, then sync again."
+msgstr "Pas de connexion au serveur. Vérifiez la connexion Internet, puis synchronisez à nouveau."
+
+msgid "The server had a problem. Sync again later."
+msgstr "Le serveur a rencontré un problème. Synchronisez à nouveau plus tard."
+
+msgid "The server had a problem ({}). Sync again later."
+msgstr "Le serveur a rencontré un problème ({}). Synchronisez à nouveau plus tard."
+
+msgid "The server redirected the address. Check the WebDAV URL in Preferences."
+msgstr "Le serveur a redirigé l'adresse. Vérifiez l'URL WebDAV dans les Préférences."
+
+msgid "The server's reply can't be read. Check the WebDAV URL in Preferences, or update Meditate."
+msgstr "La réponse du serveur est illisible. Vérifiez l'URL WebDAV dans les Préférences, ou mettez Meditate à jour."
+
+msgid "The synced data couldn't be stored on this device. Free up storage, then sync again."
+msgstr "Les données synchronisées n'ont pas pu être stockées sur cet appareil. Libérez de l'espace de stockage, puis synchronisez à nouveau."
+
+msgid "A synced file couldn't be saved on this device. Free up storage, then sync again."
+msgstr "Un fichier synchronisé n'a pas pu être enregistré sur cet appareil. Libérez de l'espace de stockage, puis synchronisez à nouveau."
+
+msgid "{}: too large to sync. Import a smaller copy of it."
+msgstr "{} : trop volumineux pour la synchronisation. Importez-en une copie plus petite."
+
+msgid "{}: too large for the server. Ask its admin to raise the upload limit."
+msgstr "{} : trop volumineux pour le serveur. Demandez à son administrateur d'augmenter la limite d'envoi."
+
+msgid "{}: the server is full. Free up space on the server."
+msgstr "{} : le serveur est plein. Libérez de l'espace sur le serveur."
+
+msgid "{}: too large to download. Import it on this device instead."
+msgstr "{} : trop volumineux pour être téléchargé. Importez-le plutôt sur cet appareil."
+
+msgid "{}: can't be read on this device. Import it again."
+msgstr "{} : illisible sur cet appareil. Importez-le à nouveau."
+
+msgid "{}: couldn't be saved on this device. Free up storage."
+msgstr "{} : n'a pas pu être enregistré sur cet appareil. Libérez de l'espace de stockage."
+
+msgid "Couldn't delete. Try again in a moment; if it keeps failing, free up storage."
+msgstr "Échec de la suppression. Réessayez dans un instant ; si l'échec persiste, libérez de l'espace de stockage."
+
+msgid "File not found in the local folder. Refresh to look for it again."
+msgstr "Fichier introuvable dans le dossier local. Actualisez pour le rechercher à nouveau."
+
+msgid "Folder not reachable. Check that it still exists, or choose it again."
+msgstr "Dossier inaccessible. Vérifiez qu'il existe toujours, ou choisissez-le à nouveau."
+
+msgid "{n} file couldn't be read. Check it plays in another app, then refresh."
+msgid_plural "{n} files couldn't be read. Check they play in another app, then refresh."
+msgstr[0] "{n} fichier n'a pas pu être lu. Vérifiez qu'il se lit dans une autre app, puis actualisez."
+msgstr[1] "{n} fichiers n'ont pas pu être lus. Vérifiez qu'ils se lisent dans une autre app, puis actualisez."
+
+msgid "{n} folder couldn't be read. Check Meditate may open it, then refresh."
+msgid_plural "{n} folders couldn't be read. Check Meditate may open them, then refresh."
+msgstr[0] "{n} dossier n'a pas pu être lu. Vérifiez que Meditate a le droit de l'ouvrir, puis actualisez."
+msgstr[1] "{n} dossiers n'ont pas pu être lus. Vérifiez que Meditate a le droit de les ouvrir, puis actualisez."
+
+msgid "{0} and {1} couldn't be read. Check they open in another app, then refresh."
+msgstr "{0} et {1} n'ont pas pu être lus. Vérifiez qu'ils s'ouvrent dans une autre app, puis actualisez."
+
+msgid "This file took too long to open. Copy it to this device and try again."
+msgstr "Ce fichier a mis trop de temps à s'ouvrir. Copiez-le sur cet appareil et réessayez."
+
+msgid "Guided audio stopped playing. Check the sound output, then start the session again."
+msgstr "L'audio guidé s'est arrêté. Vérifiez la sortie audio, puis relancez la séance."
+
+msgid "Couldn't read the audio files. Meditate tries again at the next refresh."
+msgstr "Impossible de lire les fichiers audio. Meditate réessaiera à la prochaine actualisation."
+
+msgid "Couldn't open the file picker. Restart Meditate and try again."
+msgstr "Impossible d'ouvrir le sélecteur de fichiers. Redémarrez Meditate et réessayez."
+
+msgid "This name is already in use. Pick another name."
+msgstr "Ce nom est déjà utilisé. Choisissez un autre nom."
+
+msgid "Your data was saved by a newer version of Meditate (database version {}, this app reads up to {}). Install the newest Meditate; your data stays as it is."
+msgstr "Vos données ont été enregistrées par une version plus récente de Meditate (version de base de données {}, cette app lit jusqu'à la {}). Installez la dernière version de Meditate ; vos données restent telles quelles."
+
+msgid "Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics."
+msgstr "Vérifiez que cet appareil a de l'espace libre, puis redémarrez Meditate. Si l'échec persiste, signalez-le en joignant le diagnostic."
 
 # Material date and time pickers
 
@@ -1026,32 +1126,8 @@ msgid_plural "{n} more lines can't be read either."
 msgstr[0] "{n} autre ligne est également illisible."
 msgstr[1] "{n} autres lignes sont également illisibles."
 
-msgid "Nothing in this file can be imported."
-msgstr "Rien dans ce fichier ne peut être importé."
-
-msgid "Over 100 MB, too large to sync"
-msgstr "Plus de 100 Mo, non synchronisable"
-
-msgid "{}: too large to sync"
-msgstr "{} : trop volumineux pour la synchronisation"
-
-msgid "{}: too large for the server"
-msgstr "{} : trop volumineux pour le serveur"
-
-msgid "{}: the server is full"
-msgstr "{} : le serveur est plein"
-
-msgid "{}: too large to download"
-msgstr "{} : trop volumineux pour le téléchargement"
-
-msgid "{}: can't be read on this device"
-msgstr "{} : illisible sur cet appareil"
-
-msgid "{}: couldn't be saved on this device"
-msgstr "{} : impossible d'enregistrer sur cet appareil"
-
-msgid "{0}: refused by the server ({1})"
-msgstr "{0} : refusé par le serveur ({1})"
+msgid "{0}: refused by the server ({1}). Check the folder's permissions on the server."
+msgstr "{0} : refusé par le serveur ({1}). Vérifiez les droits du dossier sur le serveur."
 
 msgid "Local folder"
 msgstr "Dossier local"
@@ -1064,9 +1140,6 @@ msgstr "Fichier local"
 
 msgid "not found"
 msgstr "introuvable"
-
-msgid "File not found in the local folder"
-msgstr "Fichier introuvable dans le dossier local"
 
 
 
@@ -1087,10 +1160,6 @@ msgid "{n} file"
 msgid_plural "{n} files"
 msgstr[0] "{n} fichier"
 msgstr[1] "{n} fichiers"
-
-
-msgid "Couldn't read audio file"
-msgstr "Impossible de lire le fichier audio"
 
 msgid "Unstar"
 msgstr "Retirer l'étoile"
@@ -1148,9 +1217,6 @@ msgstr "Dossier actualisé"
 
 msgid "{}%"
 msgstr "{} %"
-
-msgid "Couldn't open the folder picker"
-msgstr "Impossible d'ouvrir le sélecteur de dossier"
 
 
 msgid "Every {n} s"
@@ -1259,24 +1325,6 @@ msgstr "Saisir le mot de passe"
 msgid "Sync Now"
 msgstr "Synchroniser maintenant"
 
-msgid "The server's reply can't be read"
-msgstr "La réponse du serveur est illisible"
-
-msgid "Local database error"
-msgstr "Erreur de la base de données locale"
-
-msgid "A file couldn't be saved on this device"
-msgstr "Impossible d'enregistrer un fichier sur cet appareil"
-
-msgid "The password couldn't be read"
-msgstr "Impossible de lire le mot de passe"
-
-msgid "Server error ({})"
-msgstr "Erreur du serveur ({})"
-
-msgid "The server redirected the address"
-msgstr "Le serveur a redirigé l'adresse"
-
 msgid "{n} min left"
 msgid_plural "{n} min left"
 msgstr[0] "Il reste {n} min"
@@ -1306,60 +1354,17 @@ msgstr "Expérimental"
 msgid "Turn the phone face down to pause, face up to continue. Shaking it finishes and saves the session. Each recognised gesture vibrates briefly. Only for meditation sitting or lying down: movement, as in walking meditation, sets it off."
 msgstr "Retournez le téléphone écran vers le bas pour mettre en pause, écran vers le haut pour reprendre. Le secouer termine et enregistre la séance. Chaque geste reconnu vibre brièvement. Uniquement pour méditer assis ou allongé : le mouvement, comme en méditation marchée, le déclenche."
 
-msgid "This name is already in use"
-msgstr "Ce nom est déjà utilisé"
-
-msgid "Sounds and patterns can't be read"
-msgstr "Les sons et les motifs sont illisibles"
-
-msgid "Stats can't be read"
-msgstr "Les statistiques sont illisibles"
-
-msgid "This preset can't be read"
-msgstr "Ce préréglage est illisible"
-
 msgid "This preset no longer exists"
 msgstr "Ce préréglage n'existe plus"
 
 msgid "Opening file"
 msgstr "Ouverture du fichier"
 
-msgid "Guided audio stopped playing"
-msgstr "L'audio guidé s'est arrêté"
-
-msgid "This file took too long to open"
-msgstr "L'ouverture de ce fichier a pris trop de temps"
-
-msgid "{n} file couldn't be read"
-msgid_plural "{n} files couldn't be read"
-msgstr[0] "{n} fichier n'a pas pu être lu"
-msgstr[1] "{n} fichiers n'ont pas pu être lus"
-
-msgid "{n} folder couldn't be read"
-msgid_plural "{n} folders couldn't be read"
-msgstr[0] "{n} dossier n'a pas pu être lu"
-msgstr[1] "{n} dossiers n'ont pas pu être lus"
-
-msgid "{0} and {1} couldn't be read"
-msgstr "{0} et {1} n'ont pas pu être lus"
-
 msgid "Database damaged"
 msgstr "Base de données endommagée"
 
 msgid "Meditate found damage in its database file. Export your sessions now as a backup."
 msgstr "Meditate a trouvé des dommages dans son fichier de base de données. Exportez vos séances maintenant pour en garder une sauvegarde."
-
-msgid "Some defaults couldn't be created. Meditate tries again at the next start."
-msgstr "Certaines valeurs par défaut n’ont pas pu être créées. Meditate réessaiera au prochain démarrage."
-
-msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start."
-msgstr "La séance d’avant le plantage n’a pas pu être enregistrée. Meditate réessaiera au prochain démarrage."
-
-msgid "The local database (version {}) was written by a newer build than this one (version {}). Install a matching version."
-msgstr "La base de données locale (version {}) a été écrite par une version plus récente que celle-ci (version {}). Installez une version correspondante."
-
-msgid "An unexpected error prevented opening the local database. Diagnostics shows the details."
-msgstr "Une erreur inattendue a empêché d’ouvrir la base de données locale. « Diagnostic » en donne les détails."
 
 msgid "Database is newer than this app"
 msgstr "La base de données est plus récente que l'application"
@@ -1393,12 +1398,6 @@ msgstr "Méditation terminée"
 
 msgid "Session: {0}"
 msgstr "Séance : {0}"
-
-msgid "Settings can't be read"
-msgstr "Les réglages sont illisibles"
-
-msgid "Settings can't be read, the session didn't start"
-msgstr "Les réglages sont illisibles, la séance n'a pas démarré"
 
 msgid "{n} session will lose the label."
 msgid_plural "{n} sessions will lose the label."

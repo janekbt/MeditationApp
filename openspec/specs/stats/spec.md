@@ -30,16 +30,16 @@ Stats SHALL show the new day as today within a few seconds of midnight, or of wa
 - **MANUAL** needs a real clock change and a screen
 
 ### Requirement: A daily goal that fails to save says so
-A failed save of the daily goal SHALL show "Save failed" in both apps; on the phone the shown goal springs back to the stored one.
+A failed save of the daily goal SHALL show "Couldn't save. Try again in a moment; if it keeps failing, free up storage." in both apps; on the phone the shown goal springs back to the stored one.
 
 #### Scenario: Goal changed during a sync
 - **WHEN** the user changes the daily goal and the write fails
-- **THEN** "Save failed" shows
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows
 - **TEST** `meditate-gtk/src/db/mod.rs::no_write_result_is_dropped`
 
 #### Scenario: Goal changed on the phone
 - **WHEN** the user changes the daily goal on the phone and the write fails or the database can't be reached
-- **THEN** "Save failed" shows and Preferences shows the stored goal again; when the goal can't be read either, "Database unavailable" says so and the shown goal stays
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows and Preferences shows the stored goal again; when the goal can't be read either, "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." says so and the shown goal stays
 - **TEST** `meditate-android/src/app.rs::a_failed_goal_save_says_so`
 
 ### Requirement: Minutes on Stats round to the nearest minute, like the Log
@@ -162,7 +162,7 @@ The goal, the streaks, the total, the insights, the heatmap and the chart SHALL 
 - **TEST** `meditate-core/src/insights.rs::a_sync_writing_mid_read_lands_in_no_figure`
 
 ### Requirement: A Stats page that can't be read says so
-When the log can't be read, both apps SHALL show "Stats can't be read" and keep what the page showed, instead of zeros.
+When the log can't be read, both apps SHALL show "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." and keep what the page showed, instead of zeros.
 
 #### Scenario: The log can't be read
 - **WHEN** the sessions can't be read at a Stats reload or a chart period change
@@ -171,12 +171,12 @@ When the log can't be read, both apps SHALL show "Stats can't be read" and keep 
 
 #### Scenario: The laptop's Stats page
 - **WHEN** a Stats reload or a period change fails while Stats is on screen
-- **THEN** the toast "Stats can't be read" shows, no figure is overwritten, and the period toggle goes back to the period the chart shows
+- **THEN** the toast "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." shows, no figure is overwritten, and the period toggle goes back to the period the chart shows
 - **TEST** `meditate-gtk/src/stats/imp.rs::a_failed_stats_read_says_so_and_keeps_the_page`
 
 #### Scenario: The phone's Stats page
 - **WHEN** a Stats refresh or a period change fails, or the database is not available, while Stats is on screen
-- **THEN** the notice "Stats can't be read" shows once, without replacing an Undo offer, no figure is overwritten, and the period toggle goes back
+- **THEN** the notice "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." shows once, without replacing an Undo offer, no figure is overwritten, and the period toggle goes back
 - **TEST** `meditate-android/src/app.rs::a_failed_stats_read_says_so_and_keeps_the_page`
 
 ### Requirement: Chart labels show in full

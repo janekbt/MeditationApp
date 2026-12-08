@@ -31,6 +31,14 @@ impl Started {
         }
     }
 
+    /// Save's write: the row with the mode's label read in the same
+    /// call, so a label that can't be read fails the save instead of
+    /// dropping the label (#559).
+    pub fn save(&self, db: &crate::db::Database, secs: u64, note: Option<String>) -> crate::db::Result<(i64, Session)> {
+        let label = crate::labels::session_label(db, self.mode)?.map(|l| l.id);
+        db.insert_session_counting_local_play(&self.record(secs, note, label), self.local_file)
+    }
+
     /// The row Save writes once the session ended with `secs`.
     pub fn record(&self, secs: u64, note: Option<String>, label_id: Option<i64>) -> Session {
         Session::started(
@@ -61,6 +69,24 @@ impl Started {
 mod tests {
     use super::*;
     use crate::guided::LocalRef;
+
+    /// #559: a label read that failed at Save saved the session without
+    /// its label, silently; now the save fails and nothing lands.
+    #[test]
+    fn a_save_whose_label_cant_be_read_fails() {
+        let db = crate::db::Database::open_in_memory().unwrap();
+        let morning = db.insert_label("Morning").unwrap();
+        crate::labels::set_active_for_mode(&db, SessionMode::Timer, true).unwrap();
+        crate::labels::persist_uuid_for_mode(&db, SessionMode::Timer, morning.uuid.as_str()).unwrap();
+        let started = Started::new("2026-12-08T07:00:00".into(), SessionMode::Timer, None);
+        let (_, saved) = started.save(&db, 600, None).unwrap();
+        assert_eq!(saved.label_id, Some(morning.id), "read with the save");
+        // A name that isn't text: the label read fails.
+        crate::db::test_helpers::sql(&db, "UPDATE labels SET name = x'00ff' WHERE name = 'Morning';");
+        let before = crate::db::list_sessions_from_db(&db).unwrap().len();
+        assert!(Started::new("2026-12-08T08:00:00".into(), SessionMode::Timer, None).save(&db, 600, None).is_err());
+        assert_eq!(crate::db::list_sessions_from_db(&db).unwrap().len(), before, "nothing landed");
+    }
 
     fn file_a() -> GuidedPick {
         GuidedPick {

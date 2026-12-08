@@ -97,7 +97,11 @@ impl Database {
     pub fn seed_bundled_vibration_patterns(&self) -> Result<()> {
         self.seed_once(crate::seeds::VIBRATION_PATTERNS_SEEDED_KEY, "seed.bundled_vibration_patterns", || {
             for &(uuid, name, duration_ms, intensities, chart_kind) in crate::seeds::BUNDLED_VIBRATION_PATTERNS {
-                self.insert_vibration_pattern_with_uuid(uuid, name, duration_ms, intensities, chart_kind, true)?;
+                // The user's own pattern of that name stays (#247).
+                match self.insert_vibration_pattern_with_uuid(uuid, name, duration_ms, intensities, chart_kind, true) {
+                    Ok(_) | Err(DbError::DuplicateVibrationPattern(_)) => {}
+                    Err(e) => return Err(e),
+                }
             }
             Ok(crate::seeds::BUNDLED_VIBRATION_PATTERNS.len())
         })
@@ -213,6 +217,26 @@ mod tests {
         assert!(db.list_bell_sounds().unwrap().is_empty());
         assert_eq!(db.get_setting(crate::seeds::BELLS_SEEDED_KEY, "0").unwrap(), "0");
         assert_eq!(unsent(&db), 0);
+    }
+
+    /// An upgrade from before the pattern seed with the user's own
+    /// "pulse": the seed failed at every start and none of the five
+    /// patterns came (#247).
+    #[test]
+    fn bundled_patterns_seed_beside_a_users_pattern_of_the_same_name() {
+        let db = Database::open_in_memory().unwrap();
+        let mine = db.insert_vibration_pattern("pulse", 700, &[0.2, 0.4], ChartKind::Bar, false).unwrap();
+        db.seed_bundled_vibration_patterns().expect("seeds");
+        let names: Vec<String> = crate::db::list_vibration_patterns_from_db(&db).unwrap().into_iter().map(|p| p.name).collect();
+        for name in ["Heartbeat", "Wave", "Ripple", "Pyramid", "pulse"] {
+            assert!(names.contains(&name.to_string()), "{name} in {names:?}");
+        }
+        assert_eq!(names.len(), 5, "no second Pulse");
+        let kept = crate::db::find_vibration_pattern_by_uuid_from_db(&db, &mine).unwrap().unwrap();
+        assert_eq!((kept.name.as_str(), kept.duration_ms), ("pulse", 700), "the user's pattern stays");
+        let before = unsent(&db);
+        db.seed_bundled_vibration_patterns().unwrap();
+        assert_eq!(unsent(&db), before, "seeded once");
     }
 
     // ── Default labels ─────────────────────────────────────────────────

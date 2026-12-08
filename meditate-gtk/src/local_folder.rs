@@ -44,10 +44,10 @@ fn notify() {
             crate::db::show_in_view(gettext("Folder refreshed"));
         }
         Some(ScanReport::Unreachable) => {
-            crate::db::show_in_view(gettext("Folder not reachable"));
+            crate::db::show_failure_in_view(gettext("Folder not reachable. Check that it still exists, or choose it again."));
         }
         Some(ScanReport::Unreadable { files, folders }) => {
-            crate::db::show_in_view(unreadable_text(files, folders));
+            crate::db::show_failure_in_view(unreadable_text(files, folders));
         }
         None => {}
     }
@@ -93,10 +93,16 @@ pub fn at_start(app: &MeditateApplication) {
     }
 }
 
+/// What a Local Folder file that is gone says.
+pub fn file_not_found_text() -> String {
+    gettext("File not found in the local folder. Refresh to look for it again.")
+}
+
 /// "File not found in the local folder" with Refresh, which walks the
 /// folder as the page's refresh button does.
 pub fn show_file_missing(app: &MeditateApplication) {
-    let toast = crate::db::button_toast(gettext("File not found in the local folder"), &gettext("Refresh"));
+    let toast = crate::db::button_toast(file_not_found_text(), &gettext("Refresh"));
+    toast.set_timeout(crate::db::FAILURE_SECS);
     let app = app.clone();
     toast.connect_button_clicked(move |_| scan(&app, true));
     crate::db::post_in_view(Some("file-missing"), toast);
@@ -269,7 +275,7 @@ fn file_row(
     row.connect_activated(move |_| {
         // Gone or of another folder since the page was built.
         let Some(pick) = pick_for(&app, &file) else {
-            crate::db::show_toast(&nav_view, gettext("File not found in the local folder"));
+            crate::db::show_failure(&nav_view, file_not_found_text());
             return;
         };
         on_pick(pick);
@@ -580,11 +586,11 @@ fn empty_row() -> adw::ActionRow {
 /// The end of a scan whose files or subfolders couldn't be read.
 fn unreadable_text(files: u32, folders: u32) -> String {
     match (files, folders) {
-        (files, 0) => ngettext("{n} file couldn't be read", "{n} files couldn't be read", files).replace("{n}", &files.to_string()),
+        (files, 0) => ngettext("{n} file couldn't be read. Check it plays in another app, then refresh.", "{n} files couldn't be read. Check they play in another app, then refresh.", files).replace("{n}", &files.to_string()),
         (0, folders) => {
-            ngettext("{n} folder couldn't be read", "{n} folders couldn't be read", folders).replace("{n}", &folders.to_string())
+            ngettext("{n} folder couldn't be read. Check Meditate may open it, then refresh.", "{n} folders couldn't be read. Check Meditate may open them, then refresh.", folders).replace("{n}", &folders.to_string())
         }
-        (files, folders) => gettext("{files} and {folders} couldn't be read")
+        (files, folders) => gettext("{files} and {folders} couldn't be read. Check they open in another app, then refresh.")
             .replace("{files}", &files_text(files))
             .replace("{folders}", &folders_text(folders)),
     }
@@ -596,10 +602,10 @@ mod tests {
 
     #[test]
     fn the_scan_messages_count_folders_and_files() {
-        assert_eq!(unreadable_text(2, 0), "2 files couldn't be read");
-        assert_eq!(unreadable_text(0, 1), "1 folder couldn't be read");
-        assert_eq!(unreadable_text(0, 3), "3 folders couldn't be read");
-        assert_eq!(unreadable_text(2, 1), "2 files and 1 folder couldn't be read");
+        assert_eq!(unreadable_text(2, 0), "2 files couldn't be read. Check they play in another app, then refresh.");
+        assert_eq!(unreadable_text(0, 1), "1 folder couldn't be read. Check Meditate may open it, then refresh.");
+        assert_eq!(unreadable_text(0, 3), "3 folders couldn't be read. Check Meditate may open them, then refresh.");
+        assert_eq!(unreadable_text(2, 1), "2 files and 1 folder couldn't be read. Check they open in another app, then refresh.");
     }
 
     /// Ten lengths in a row rebuild the open pages once, then once more

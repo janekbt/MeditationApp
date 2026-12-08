@@ -109,7 +109,7 @@ fn rebuild_list(
     let Some((bells, limits)) = read else { return };
 
     // Unreadable: the names stay empty, never "Missing" (#365).
-    let library = library_read(app.with_db(super::db::Database::list_bell_sounds));
+    let library = crate::db::read_or_say("bells.names", app.with_db(super::db::Database::list_bell_sounds));
 
     if bells.is_empty() {
         let row = empty_state_row();
@@ -212,11 +212,25 @@ fn build_bell_row(
     let bell_uuid_for_toggle = bell.uuid.to_string();
     let app_for_toggle = app.clone();
     let on_changed_for_toggle = on_changed.clone();
+    // What is stored, so a failed save shows it again however often
+    // the switch moved meanwhile.
+    let stored = std::rc::Rc::new(std::cell::Cell::new(bell.enabled));
     switch.connect_active_notify(move |s| {
+        // Already stored, the spring-back too: nothing to save.
+        if s.is_active() == stored.get() {
+            return;
+        }
         let written = app_for_toggle.with_db(|db| {
             db.set_interval_bell_enabled(&bell_uuid_for_toggle, s.is_active())
         });
-        write_ok(s, "bell.enable", written, Failed::Save);
+        if !write_ok(s, "bell.enable", written, Failed::Save) {
+            // Without a second save; on the next turn, as GTK is still in
+            // its own toggle.
+            let (s, stored) = (s.clone(), stored.clone());
+            gtk::glib::idle_add_local_once(move || s.set_active(stored.get()));
+            return;
+        }
+        stored.set(s.is_active());
         on_changed_for_toggle();
     });
     row.add_suffix(&switch);
@@ -382,24 +396,9 @@ fn pattern_name(app: &MeditateApplication, uuid: &str) -> String {
 }
 
 /// A row's sound or pattern name; empty when it can't be read (see
-/// `library_read`).
+/// `read_or_say`).
 pub(crate) fn name_text<E: std::fmt::Debug>(read: Option<Result<meditate_core::bells::ResolvedName, E>>) -> String {
-    library_read(read).map(render_resolved_name).unwrap_or_default()
-}
-
-/// A sound or pattern read. A failed one is logged and says "Sounds
-/// and patterns can't be read" on the page in view; a refresh that
-/// fails at several rows shows it once, as the same toast replaces
-/// itself.
-pub(crate) fn library_read<T, E: std::fmt::Debug>(read: Option<Result<T, E>>) -> Option<T> {
-    match read? {
-        Ok(value) => Some(value),
-        Err(e) => {
-            meditate_core::log("bells.names", &format!("failed: {e:?}"));
-            crate::db::show_in_view(gettext("Sounds and patterns can't be read"));
-            None
-        }
-    }
+    crate::db::read_or_say("bells.names", read).map(render_resolved_name).unwrap_or_default()
 }
 
 /// A bell time row: a number with an s/min switch beside it.
@@ -924,6 +923,34 @@ mod tests {
         });
     }
 
+    /// #366: a switch whose save failed stayed flipped, so a bell the
+    /// database has off looked on.
+    #[test]
+    fn a_bells_switch_springs_back_when_its_save_fails() {
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            let bell = app.with_db(|db| db.list_interval_bells().unwrap()).unwrap().remove(0);
+            let timer: crate::timer::TimerView = gtk::glib::Object::new();
+            push_bells_page(&nav, &app, &timer.build_start_bar(), || {});
+            let row = crate::gtk_test::row(&nav, &bell_title(&bell));
+            let switch = crate::gtk_test::widgets_in(&row).into_iter().find_map(|w| w.downcast::<gtk::Switch>().ok()).expect("its switch");
+            let was = switch.is_active();
+            let writes = std::rc::Rc::new(std::cell::Cell::new(0));
+            switch.connect_active_notify({
+                let writes = writes.clone();
+                move |_| writes.set(writes.get() + 1)
+            });
+            crate::gtk_test::without_db(&app, || switch.set_active(!was));
+            crate::gtk_test::settle();
+            assert_eq!(switch.is_active(), was, "springs back");
+            assert_eq!(writes.get(), 2, "flipped and back, no second save tried");
+            assert!(crate::db::shows_toast(&crate::db::page_overlay(&row).expect("the page's overlay"), "Couldn't save. Try again in a moment; if it keeps failing, free up storage."));
+            let stored = app.with_db(|db| db.list_interval_bells().unwrap()).unwrap().remove(0);
+            assert_eq!(stored.enabled, bell.enabled, "unchanged");
+        });
+    }
+
     #[test]
     fn an_unreadable_bell_list_keeps_its_rows() {
         // A failed read emptied Manage Bells as if every bell was gone.
@@ -954,7 +981,7 @@ mod tests {
             let (app, window, _view) = crate::gtk_test::timer_host();
             let failed: Option<Result<meditate_core::bells::ResolvedName, &str>> = Some(Err("locked"));
             assert_eq!(name_text(failed), "", "no name, never \"Missing\"");
-            assert!(crate::gtk_test::says(&window, "Sounds and patterns can't be read"));
+            assert!(crate::gtk_test::says(&window, "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."));
             // No library: the row shows no name.
             let bell = app.with_db(|db| db.list_interval_bells().unwrap()).unwrap().remove(0);
             let limits = app.with_db(meditate_core::bells::RingLimits::from_db).unwrap().unwrap();
@@ -964,7 +991,7 @@ mod tests {
             // The list and both pages read names through these (the list
             // and the library can't fail apart in a test).
             let code = crate::test_src::production("src/bells.rs");
-            assert!(crate::test_src::fn_body(&code, "fn rebuild_list(").contains("library_read(app.with_db("));
+            assert!(crate::test_src::fn_body(&code, "fn rebuild_list(").contains("crate::db::read_or_say(\"bells.names\", app.with_db("));
             for f in ["fn sound_name(", "fn pattern_name("] {
                 assert!(crate::test_src::fn_body(&code, f).contains("name_text("), "{f}");
             }

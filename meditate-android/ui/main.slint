@@ -91,59 +91,58 @@ export global Tr {
     public pure function sync-settings-saved() -> string { return @tr("Sync settings saved"); }
     public pure function enter-url-and-username() -> string { return @tr("Enter URL and username"); }
     public pure function url-must-be-https() -> string { return @tr("URL must start with https://"); }
-    public pure function keystore-write-failed() -> string { return @tr("Keystore write failed"); }
-    public pure function save-failed() -> string { return @tr("Save failed"); }
+    public pure function keystore-write-failed() -> string { return @tr("The password couldn't be saved. Try again; if it keeps failing, restart the phone."); }
+    public pure function save-failed() -> string { return @tr("Couldn't save. Try again in a moment; if it keeps failing, free up storage."); }
     public pure function bell-saved-as-new() -> string { return @tr("Saved as a new bell, your presets keep the old one"); }
-    public pure function db-unavailable() -> string { return @tr("Database unavailable"); }
+    public pure function read-failed() -> string { return @tr("Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."); }
     public pure function enter-a-password() -> string { return @tr("Enter a password"); }
-    public pure function keystore-read-failed() -> string { return @tr("Keystore read failed"); }
+    public pure function keystore-read-failed() -> string { return @tr("The password couldn't be read. Try again; if it keeps failing, restart the phone."); }
     public pure function exported() -> string { return @tr("Session log exported"); }
-    public pure function export-failed() -> string { return @tr("Export failed"); }
-    public pure function defaults-missing() -> string { return @tr("Some defaults couldn't be created. Meditate tries again at the next start."); }
-    public pure function recovery-failed() -> string { return @tr("The session from before the crash couldn't be saved. Meditate tries again at the next start."); }
+    public pure function export-failed() -> string { return @tr("Couldn't export. Choose another place to save it, or free up storage."); }
+    public pure function defaults-missing() -> string { return @tr("Some defaults couldn't be created. Free up storage; Meditate tries again at the next start."); }
+    public pure function recovery-failed() -> string { return @tr("The session from before the crash couldn't be saved. Meditate tries again at the next start; if this repeats, free up storage."); }
     public pure function imported-n(n: int) -> string { return @tr("Imported {n} session" | "Imported {n} sessions" % n); }
-    public pure function import-failed() -> string { return @tr("Import failed, see Diagnostics"); }
+    public pure function import-failed() -> string { return @tr("Couldn't import this file. Check that it is a sessions export from Meditate, Insight Timer or Meditation Assistant."); }
+    public pure function audio-import-failed() -> string { return @tr("Couldn't import this file. Try another audio file."); }
     public pure function import-line-start(line: int) -> string { return @tr("Line {}: the start time can't be read.", line); }
     public pure function import-line-duration(line: int) -> string { return @tr("Line {}: the duration can't be read.", line); }
     public pure function import-more(n: int) -> string { return @tr("{n} more line can't be read either." | "{n} more lines can't be read either." % n); }
-    public pure function import-nothing() -> string { return @tr("Nothing in this file can be imported."); }
-    public pure function too-large-to-sync() -> string { return @tr("Over 100 MB, too large to sync"); }
-    public pure function playback-failed() -> string { return @tr("Couldn't start playback"); }
-    public pure function save-failed-storage() -> string { return @tr("Couldn't save session: storage error"); }
-    public pure function save-failed-unavailable() -> string { return @tr("Couldn't save session: storage unavailable"); }
-    public pure function file-too-large() -> string { return @tr("File is larger than 10 MB"); }
+    public pure function import-nothing() -> string { return @tr("Nothing in this file can be imported. Check that you picked the right format."); }
+    public pure function too-large-to-sync() -> string { return @tr("Over 100 MB, too large to sync. Pick a smaller file."); }
+    public pure function cant-vibrate() -> string { return @tr("This device can't vibrate, so nothing plays"); }
+    public pure function pattern-plays-nothing() -> string { return @tr("This pattern has nothing to play. Edit it, or pick another pattern."); }
+    public pure function playback-failed() -> string { return @tr("Couldn't start playback. Check the sound output and that the file still plays, then try again."); }
+    public pure function save-failed-storage() -> string { return @tr("Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage."); }
+    public pure function save-failed-unavailable() -> string { return @tr("Couldn't save the session. Restart Meditate: the session comes back to be saved."); }
+    public pure function file-too-large() -> string { return @tr("This sound is larger than 10 MB. Pick a shorter sound."); }
     public pure function missing() -> string { return @tr("Missing"); }
-    public pure function names-unreadable() -> string { return @tr("Sounds and patterns can't be read"); }
-    public pure function stats-unreadable() -> string { return @tr("Stats can't be read"); }
-    public pure function preset-unreadable() -> string { return @tr("This preset can't be read"); }
-    public pure function settings-unreadable() -> string { return @tr("Settings can't be read"); }
-    public pure function session-not-started() -> string { return @tr("Settings can't be read, the session didn't start"); }
+    public pure function preset-unreadable() -> string { return @tr("This preset was made by a newer Meditate. Update Meditate to use it."); }
+    public pure function session-not-started() -> string { return @tr("The session didn't start: Meditate can't read its data right now. Try again in a moment."); }
     public pure function preset-gone() -> string { return @tr("This preset no longer exists"); }
-    public pure function no-audio-track() -> string { return @tr("This file has no audio track"); }
+    public pure function no-audio-track() -> string { return @tr("This file has no audio track. Pick an audio file."); }
     public pure function recovered-min(n: int) -> string { return @tr("Recovered {} min session", n); }
     // Test connection, and the sync status's reasons (`failure_reason_text`)
     public pure function conn-ok() -> string { return @tr("Connection OK"); }
-    public pure function conn-unauthorized() -> string { return @tr("Authentication failed"); }
-    public pure function conn-not-webdav() -> string { return @tr("Not a WebDAV folder"); }
-    public pure function conn-network() -> string { return @tr("Network error"); }
-    public pure function conn-server() -> string { return @tr("Server error"); }
+    public pure function conn-unauthorized() -> string { return @tr("The server refused the login. Check the username and app password in Preferences."); }
+    public pure function conn-not-webdav() -> string { return @tr("Not a WebDAV folder. Check the WebDAV URL."); }
+    public pure function conn-network() -> string { return @tr("No connection to the server. Check the internet connection, then sync again."); }
+    public pure function conn-server() -> string { return @tr("The server had a problem. Sync again later."); }
     // Sync indicator tooltips
     public pure function syncing() -> string { return @tr("Syncing with Nextcloud"); }
     public pure function sync-failed() -> string { return @tr("Last sync failed"); }
     public pure function not-synced() -> string { return @tr("Some files weren't synced"); }
-    public pure function reason-server(status: int) -> string { return @tr("Server error ({})", status); }
-    public pure function reason-redirected() -> string { return @tr("The server redirected the address"); }
-    public pure function reason-unreadable() -> string { return @tr("The server's reply can't be read"); }
-    public pure function reason-database() -> string { return @tr("Local database error"); }
-    public pure function reason-local-file() -> string { return @tr("A file couldn't be saved on this device"); }
-    public pure function reason-keyring() -> string { return @tr("The password couldn't be read"); }
-    public pure function file-too-large-to-sync(name: string) -> string { return @tr("{}: too large to sync", name); }
-    public pure function file-too-large-for-server(name: string) -> string { return @tr("{}: too large for the server", name); }
-    public pure function file-server-full(name: string) -> string { return @tr("{}: the server is full", name); }
-    public pure function file-too-large-to-download(name: string) -> string { return @tr("{}: too large to download", name); }
-    public pure function file-unreadable(name: string) -> string { return @tr("{}: can't be read on this device", name); }
-    public pure function file-not-saved(name: string) -> string { return @tr("{}: couldn't be saved on this device", name); }
-    public pure function file-refused(name: string, status: int) -> string { return @tr("{0}: refused by the server ({1})", name, status); }
+    public pure function reason-server(status: int) -> string { return @tr("The server had a problem ({}). Sync again later.", status); }
+    public pure function reason-redirected() -> string { return @tr("The server redirected the address. Check the WebDAV URL in Preferences."); }
+    public pure function reason-unreadable() -> string { return @tr("The server's reply can't be read. Check the WebDAV URL in Preferences, or update Meditate."); }
+    public pure function reason-database() -> string { return @tr("The synced data couldn't be stored on this device. Free up storage, then sync again."); }
+    public pure function reason-local-file() -> string { return @tr("A synced file couldn't be saved on this device. Free up storage, then sync again."); }
+    public pure function file-too-large-to-sync(name: string) -> string { return @tr("{}: too large to sync. Import a smaller copy of it.", name); }
+    public pure function file-too-large-for-server(name: string) -> string { return @tr("{}: too large for the server. Ask its admin to raise the upload limit.", name); }
+    public pure function file-server-full(name: string) -> string { return @tr("{}: the server is full. Free up space on the server.", name); }
+    public pure function file-too-large-to-download(name: string) -> string { return @tr("{}: too large to download. Import it on this device instead.", name); }
+    public pure function file-unreadable(name: string) -> string { return @tr("{}: can't be read on this device. Import it again.", name); }
+    public pure function file-not-saved(name: string) -> string { return @tr("{}: couldn't be saved on this device. Free up storage.", name); }
+    public pure function file-refused(name: string, status: int) -> string { return @tr("{0}: refused by the server ({1}). Check the folder's permissions on the server.", name, status); }
     public pure function sync-waiting-first() -> string { return @tr("Sync configured (waiting for first run)"); }
     public pure function sync-needs-password() -> string { return @tr("No password saved"); }
     public pure function synced-just-now() -> string { return @tr("Synced just now"); }
@@ -248,7 +247,7 @@ export global Tr {
     public pure function edit-session-title() -> string { return @tr("Edit Session"); }
     public pure function n-sessions-deleted(n: int) -> string { return @tr("Session deleted" | "{n} sessions deleted" % n); }
     public pure function deleted-all-n(n: int) -> string { return @tr("Deleted {n} session" | "Deleted {n} sessions" % n); }
-    public pure function delete-failed() -> string { return @tr("Delete failed"); }
+    public pure function delete-failed() -> string { return @tr("Couldn't delete. Try again in a moment; if it keeps failing, free up storage."); }
     public pure function session-saved() -> string { return @tr("Session saved"); }
     // Label-conflict dialog (sync name collisions)
     public pure function conflict-title() -> string { return @tr("Duplicate label"); }
@@ -267,8 +266,8 @@ export global Tr {
     public pure function local-folder-title() -> string { return @tr("Local Folder"); }
     public pure function local-file() -> string { return @tr("Local file"); }
     public pure function not-found() -> string { return @tr("not found"); }
-    public pure function file-not-found() -> string { return @tr("File not found in the local folder"); }
-    public pure function folder-not-reachable() -> string { return @tr("Folder not reachable"); }
+    public pure function file-not-found() -> string { return @tr("File not found in the local folder. Refresh to look for it again."); }
+    public pure function folder-not-reachable() -> string { return @tr("Folder not reachable. Check that it still exists, or choose it again."); }
     public pure function undo() -> string { return @tr("Undo"); }
     public pure function refresh() -> string { return @tr("Refresh"); }
     public pure function never-played() -> string { return @tr("never played"); }
@@ -283,15 +282,15 @@ export global Tr {
     public pure function notif-complete-title() -> string { return @tr("Meditation complete"); }
     public pure function notif-complete-body(duration: string) -> string { return @tr("Session: {0}", duration); }
     public pure function n-unreadable(files: int, folders: int) -> string {
-        if folders == 0 { return @tr("{n} file couldn't be read" | "{n} files couldn't be read" % files); }
-        if files == 0 { return @tr("{n} folder couldn't be read" | "{n} folders couldn't be read" % folders); }
-        return @tr("{0} and {1} couldn't be read", n-files(files), n-folders(folders));
+        if folders == 0 { return @tr("{n} file couldn't be read. Check it plays in another app, then refresh." | "{n} files couldn't be read. Check they play in another app, then refresh." % files); }
+        if files == 0 { return @tr("{n} folder couldn't be read. Check Meditate may open it, then refresh." | "{n} folders couldn't be read. Check Meditate may open them, then refresh." % folders); }
+        return @tr("{0} and {1} couldn't be read. Check they open in another app, then refresh.", n-files(files), n-folders(folders));
     }
-    public pure function file-too-slow() -> string { return @tr("This file took too long to open"); }
-    public pure function guided-stopped() -> string { return @tr("Guided audio stopped playing"); }
+    public pure function file-too-slow() -> string { return @tr("This file took too long to open. Copy it to this device and try again."); }
+    public pure function guided-stopped() -> string { return @tr("Guided audio stopped playing. Check the sound output, then start the session again."); }
     public pure function percent(n: int) -> string { return @tr("{}%", n); }
-    public pure function couldnt-read-audio() -> string { return @tr("Couldn't read audio file"); }
-    public pure function folder-picker-failed() -> string { return @tr("Couldn't open the folder picker"); }
+    public pure function couldnt-read-audio() -> string { return @tr("Couldn't read the audio files. Meditate tries again at the next refresh."); }
+    public pure function folder-picker-failed() -> string { return @tr("Couldn't open the file picker. Restart Meditate and try again."); }
 }
 
 // Single-glyph font (U+25CF, subset from DejaVu Sans, family
@@ -2812,6 +2811,8 @@ export component MainWindow inherits Window {
     // loaded card deleted. Empty: the Log's empty state.
     in property <[LogRow]> log-rows: [];
     property <bool> log-shows-list: root.log-rows.length > 0;
+    // A first read that failed: neither the list nor "No sessions yet".
+    in property <bool> log-unread;
 
     // Who opened the shared label chooser, so a pick goes back there.
     in-out property <LabelTarget> label-target;
@@ -3953,7 +3954,7 @@ export component MainWindow inherits Window {
         // Empty state, GTK's `Adw.StatusPage`; an engaged filter
         // swaps its copy as GTK's "filtered-empty" page
         // (`data/ui/log_view.blp`).
-        if !root.log-shows-list : VerticalLayout {
+        if !root.log-shows-list && !root.log-unread : VerticalLayout {
             alignment: center;
             spacing: 12px;
             padding-left: 32px;
@@ -6153,7 +6154,7 @@ export component MainWindow inherits Window {
                     ve-name-hint := WrapText {
                         x: 16px;
                         width: parent.width - 32px;
-                        text: @tr("This name is already in use");
+                        text: @tr("This name is already in use. Pick another name.");
                         font-size: 12px;
                         color: MaterialPalette.error;
                     }
@@ -7181,8 +7182,8 @@ export component MainWindow inherits Window {
             }
             WrapText {
                 text: root.db-failure == DbFailure.too-new
-                    ? @tr("The local database (version {}) was written by a newer build than this one (version {}). Install a matching version.", root.db-failure-version, root.db-app-version)
-                    : @tr("An unexpected error prevented opening the local database. Diagnostics shows the details.");
+                    ? @tr("Your data was saved by a newer version of Meditate (database version {}, this app reads up to {}). Install the newest Meditate; your data stays as it is.", root.db-failure-version, root.db-app-version)
+                    : @tr("Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics.");
                 font-size: 14px;
                 horizontal-alignment: center;
                 color: MaterialPalette.on-surface-variant;
@@ -7421,7 +7422,7 @@ export component MainWindow inherits Window {
                 edited(text) => { root.name-dialog-changed(text); }
             }
             if root.name-dialog-taken || root.name-dialog-failed : WrapText {
-                text: root.name-dialog-taken ? @tr("This name is already in use") : Tr.save-failed();
+                text: root.name-dialog-taken ? @tr("This name is already in use. Pick another name.") : Tr.save-failed();
                 font-size: 12px;
                 color: MaterialPalette.error;
             }

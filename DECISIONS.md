@@ -147,6 +147,23 @@ write that ends it. A failure of what the user asked for (Save, an
 import) still says so; the backup clear behind Discard is part of the
 background job.
 
+## 8. A failure says what to do; a rare one changes nothing
+
+Every failure message ends with the step that most likely fixes it.
+When a database read or write fails, the screen stays as it was.
+
+**Why:** the maintainer, 2026-12-08: "Nur eine Fehlermeldung ist nicht
+genug. Der Nutzer muss auch darüber informiert werden, wie das Problem
+vermutlich am besten gelöst werden kann." And: an unavailable database
+almost never happens, so it gets the simplest handling, not a
+recovery design.
+
+**How to apply:** one read text and one save text per app (Linux
+`db::read_failed_text`, `failed_text`; Android `Tr.read-failed`,
+`Tr.save-failed`), shown for 6 s. A read that fails returns before it
+clears what is shown; a write that fails puts the control back. A new
+message names its fix in the same sentence pair, in both apps.
+
 ## Process: every change is tried on a device before it is committed
 
 The rule is `/spec` step 6 (`.claude/skills/spec/SKILL.md`): no commit

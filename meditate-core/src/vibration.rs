@@ -19,6 +19,14 @@ pub struct Shape<'a> {
     pub chart_kind: ChartKind,
 }
 
+impl Shape<'_> {
+    /// No points or no length: nothing buzzes (the empty envelope). The
+    /// previews say so instead of showing Stop (#556).
+    pub fn plays_nothing(&self) -> bool {
+        self.intensities.is_empty() || self.duration_ms == 0
+    }
+}
+
 /// How playback interpolates between adjacent envelope samples.
 /// Persisted as a string in the `vibration_patterns.chart_kind`
 /// column via `as_db_str`/`from_db_str`.
@@ -126,11 +134,12 @@ fn rle_consecutive(ticks: impl IntoIterator<Item = (f64, u32)>) -> Vec<(f64, u32
 /// Segment durations sum to `duration_ms` exactly (the
 /// remainder of the integer division lands on the last tick).
 /// Returns an empty vec for empty / zero-duration inputs.
-pub fn build_master_envelope(Shape { duration_ms, intensities, chart_kind }: Shape) -> Vec<(f64, u32)> {
-    let n_in = intensities.len();
-    if n_in == 0 || duration_ms == 0 {
+pub fn build_master_envelope(shape: Shape) -> Vec<(f64, u32)> {
+    if shape.plays_nothing() {
         return Vec::new();
     }
+    let Shape { duration_ms, intensities, chart_kind } = shape;
+    let n_in = intensities.len();
 
     match chart_kind {
         ChartKind::Bar => {
@@ -482,6 +491,21 @@ mod tests {
     }
 
     // ── build_master_envelope: empty / zero-duration ────────────────────
+
+    /// A shape plays nothing exactly when its envelope is empty.
+    #[test]
+    fn a_shape_without_points_or_length_plays_nothing() {
+        for (duration_ms, intensities, kind, nothing) in [
+            (1000, &[][..], ChartKind::Line, true),
+            (0, &[0.5][..], ChartKind::Bar, true),
+            (1000, &[0.0][..], ChartKind::Bar, false),
+            (1000, &[0.2, 0.8][..], ChartKind::Line, false),
+        ] {
+            let shape = Shape { duration_ms, intensities, chart_kind: kind };
+            assert_eq!(shape.plays_nothing(), nothing, "{shape:?}");
+            assert_eq!(build_master_envelope(shape).is_empty(), nothing, "{shape:?}");
+        }
+    }
 
     #[test]
     fn master_envelope_empty_for_empty_intensities() {

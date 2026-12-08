@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-07 14:17+0100\n"
+"POT-Creation-Date: 2026-12-08 11:44+0100\n"
 "PO-Revision-Date: 2026-04-20 18:32+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: Simplified Chinese\n"
@@ -16,77 +16,81 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-#: src/application.rs:217
+#: src/application.rs:225
 msgid "Database is newer than this app"
 msgstr "数据库版本比本应用更新"
 
-#: src/application.rs:219
+#: src/application.rs:227
 #, rust-format
 msgid ""
-"The local database (version {db}) was written by a newer build than this one "
-"(version {build}). Install a matching version, or move the file aside to "
-"start fresh."
+"Your data was saved by a newer version of Meditate (database version {db}, "
+"this app reads up to {build}). Install the newest Meditate; your data stays "
+"as it is."
 msgstr ""
-"本地数据库（版本 {db}）由比当前版本（版本 {build}）更新的构建写入。请安装匹配"
-"的版本，或将该文件移至别处以重新开始。"
+"你的数据由较新版本的 Meditate 保存（数据库版本 {db}，此应用最高可读取 "
+"{build}）。请安装最新版 Meditate；你的数据会保持原样。"
 
-#: src/application.rs:228
+#: src/application.rs:235
 msgid "Couldn't open database"
 msgstr "无法打开数据库"
 
-#: src/application.rs:230
+#: src/application.rs:237
 msgid ""
-"An unexpected error prevented opening the local database. Check the "
-"diagnostics log in About → Troubleshooting for details."
+"Check that this device has free storage, then restart Meditate. If it still "
+"fails, report it and attach the diagnostics."
 msgstr ""
-"意外错误导致无法打开本地数据库。详情请查看“关于 → 故障排除”中的诊断日志。"
+"请确认此设备有可用存储空间，然后重启 Meditate。如果仍然失败，请报告问题并附上"
+"诊断信息。"
 
-#: src/application.rs:250
-msgid "Open Data Folder"
-msgstr "打开数据文件夹"
+#: src/application.rs:257
+msgid "Diagnostics"
+msgstr "诊断"
 
-#: src/application.rs:257 data/ui/shortcuts.ui:42
+#: src/application.rs:261 data/ui/shortcuts.ui:42
 msgid "Quit"
 msgstr "退出"
 
-#: src/application.rs:269 data/ui/window.blp:20 data/ui/window.blp:32
+#: src/application.rs:273 data/ui/window.blp:20 data/ui/window.blp:32
 #: data/io.github.janekbt.Meditate.desktop.in:2
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:7
 msgid "Meditate"
 msgstr "Meditate"
 
-#: src/application.rs:367
+#: src/application.rs:345
 #, rust-format
 msgid "Recovered 1 min session"
 msgid_plural "Recovered {n} min session"
 msgstr[0] "已恢复 {n} 分钟的会话"
 
-#: src/application.rs:389
+#: src/application.rs:367
 msgid ""
-"Some defaults couldn't be created. Meditate tries again at the next start."
-msgstr "无法创建部分默认设置。Meditate 将在下次启动时重试。"
+"Some defaults couldn't be created. Free up storage; Meditate tries again at "
+"the next start."
+msgstr "无法创建部分默认设置。请释放存储空间；Meditate 将在下次启动时重试。"
 
-#: src/application.rs:392
+#: src/application.rs:370
 msgid ""
 "The session from before the crash couldn't be saved. Meditate tries again at "
-"the next start."
-msgstr "无法保存崩溃前的会话。Meditate 将在下次启动时重试。"
+"the next start; if this repeats, free up storage."
+msgstr ""
+"无法保存崩溃前的会话。Meditate 将在下次启动时重试；如果反复出现，请释放存储空"
+"间。"
 
-#: src/application.rs:413
+#: src/application.rs:391
 msgid "Database damaged"
 msgstr "数据库已损坏"
 
-#: src/application.rs:414
+#: src/application.rs:392
 msgid ""
 "Meditate found damage in its database file. Export your sessions now as a "
 "backup."
 msgstr "Meditate 发现其数据库文件已损坏。请立即导出你的会话作为备份。"
 
-#: src/application.rs:416
+#: src/application.rs:394
 msgid "Close"
 msgstr "关闭"
 
-#: src/application.rs:416 src/preferences.rs:190
+#: src/application.rs:394 src/preferences.rs:190
 msgid "Export"
 msgstr "导出"
 
@@ -98,15 +102,15 @@ msgstr "间隔铃"
 msgid "Create new interval bell…"
 msgstr "创建新间隔铃…"
 
-#: src/bells.rs:231
+#: src/bells.rs:245
 msgid "Delete bell"
 msgstr "删除铃声"
 
-#: src/bells.rs:278
+#: src/bells.rs:292
 msgid "Delete Bell?"
 msgstr "删除铃声？"
 
-#: src/bells.rs:279
+#: src/bells.rs:293
 msgid "This bell will no longer ring during sessions."
 msgstr "此铃声将不再在会话期间响起。"
 
@@ -114,208 +118,201 @@ msgstr "此铃声将不再在会话期间响起。"
 #. so we can't mark a mnemonic letter on AdwAlertDialog buttons
 #. without the underscore rendering literally. Return and Esc
 #. still cover the common activations.
-#: src/bells.rs:283 src/guided.rs:179 src/guided.rs:683 src/labels.rs:268
-#: src/name_dialog.rs:165 src/preferences.rs:630 src/preferences.rs:682
-#: src/presets.rs:436 src/presets.rs:485 src/recovery_dialog.rs:42
-#: src/recovery_dialog.rs:98 src/sounds.rs:405 src/sounds.rs:713
-#: src/timer/imp.rs:1520 src/timer/imp.rs:2975 src/vibration_editor.rs:133
-#: src/vibrations.rs:385
+#: src/bells.rs:297 src/guided.rs:180 src/guided.rs:679 src/labels.rs:263
+#: src/name_dialog.rs:165 src/preferences.rs:635 src/preferences.rs:700
+#: src/presets.rs:430 src/presets.rs:479 src/recovery_dialog.rs:42
+#: src/recovery_dialog.rs:98 src/sounds.rs:400 src/sounds.rs:708
+#: src/timer/imp.rs:1517 src/timer/imp.rs:2977 src/vibration_editor.rs:133
+#: src/vibrations.rs:383
 msgid "Cancel"
 msgstr "取消"
 
-#: src/bells.rs:284 src/guided.rs:684 src/labels.rs:269 src/presets.rs:437
-#: src/sounds.rs:714 src/vibrations.rs:386
+#: src/bells.rs:298 src/guided.rs:680 src/labels.rs:264 src/presets.rs:431
+#: src/sounds.rs:709 src/vibrations.rs:384
 msgid "Delete"
 msgstr "删除"
 
-#: src/bells.rs:304
+#: src/bells.rs:318
 msgid "No interval bells configured"
 msgstr "未配置间隔铃"
 
-#: src/bells.rs:305 src/guided.rs:610
+#: src/bells.rs:319 src/guided.rs:606
 msgid "Tap the row above to add one"
 msgstr "点按上方一行即可添加"
 
-#: src/bells.rs:325
+#: src/bells.rs:339
 #, rust-format
 msgid "Every 1 min"
 msgid_plural "Every {n} min"
 msgstr[0] "每 {n} 分钟"
 
-#: src/bells.rs:327
+#: src/bells.rs:341
 #, rust-format
 msgid "Every 1 s"
 msgid_plural "Every {n} s"
 msgstr[0] "每 {n} 秒"
 
-#: src/bells.rs:329
+#: src/bells.rs:343
 #, rust-format
 msgid "At 1 min"
 msgid_plural "At {n} min"
 msgstr[0] "第 {n} 分钟"
 
-#: src/bells.rs:331
+#: src/bells.rs:345
 #, rust-format
 msgid "At 1 s"
 msgid_plural "At {n} s"
 msgstr[0] "第 {n} 秒"
 
-#: src/bells.rs:333
+#: src/bells.rs:347
 #, rust-format
 msgid "1 min before end"
 msgid_plural "{n} min before end"
 msgstr[0] "结束前 {n} 分钟"
 
-#: src/bells.rs:335
+#: src/bells.rs:349
 #, rust-format
 msgid "1 s before end"
 msgid_plural "{n} s before end"
 msgstr[0] "结束前 {n} 秒"
 
-#: src/bells.rs:340
+#: src/bells.rs:354
 #, rust-format
 msgid "{every} ±{jitter}"
 msgstr "{every} ±{jitter}"
 
-#: src/bells.rs:341
+#: src/bells.rs:355
 #, rust-format
 msgid "{every}, +{step}"
 msgstr "{every}，+{step}"
 
-#: src/bells.rs:342
+#: src/bells.rs:356
 #, rust-format
 msgid "{every} ±{jitter}, +{step}"
 msgstr "{every} ±{jitter}，+{step}"
 
-#: src/bells.rs:353
+#: src/bells.rs:367
 #, rust-format
 msgid "{n} min"
 msgstr "{n} 分钟"
 
-#: src/bells.rs:354
+#: src/bells.rs:368
 #, rust-format
 msgid "{n} s"
 msgstr "{n} 秒"
 
-#: src/bells.rs:368
+#: src/bells.rs:382
 msgid "Missing"
 msgstr "缺失"
 
-#: src/bells.rs:399
-msgid "Sounds and patterns can't be read"
-msgstr "无法读取声音和模式"
-
-#: src/bells.rs:430
+#: src/bells.rs:435
 msgid "s"
 msgstr "秒"
 
-#: src/bells.rs:430 src/vibration_editor.rs:178 data/ui/timer_view.blp:532
+#: src/bells.rs:435 src/vibration_editor.rs:178 data/ui/timer_view.blp:532
 msgid "Seconds"
 msgstr "秒"
 
 #. Lowercase in source; the .log-unit CSS class renders it uppercase
 #. (HIG forbids all-caps in source text).
-#: src/bells.rs:431 src/log/imp.rs:325
+#: src/bells.rs:436 src/log/imp.rs:325
 msgid "min"
 msgstr "分钟"
 
-#: src/bells.rs:431 src/log/imp.rs:661 src/timer/imp.rs:2949
+#: src/bells.rs:436 src/log/imp.rs:662 src/timer/imp.rs:2951
 msgid "Minutes"
 msgstr "分钟"
 
-#: src/bells.rs:495
+#: src/bells.rs:500
 msgid "Saved as a new bell, your presets keep the old one"
 msgstr "已另存为新铃声，你的预设保留原来的铃声"
 
-#: src/bells.rs:532
+#: src/bells.rs:537
 msgid "Repeating"
 msgstr "重复"
 
-#: src/bells.rs:533
+#: src/bells.rs:538
 msgid "At time from start"
 msgstr "从开始起的时间点"
 
-#: src/bells.rs:534
+#: src/bells.rs:539
 msgid "Before end"
 msgstr "结束前"
 
-#: src/bells.rs:538
+#: src/bells.rs:543
 msgid "Kind"
 msgstr "类型"
 
 #. Time — common to all kinds; its meaning shifts with kind.
-#: src/bells.rs:545
+#: src/bells.rs:550
 msgid "Time"
 msgstr "时间"
 
-#: src/bells.rs:551
+#: src/bells.rs:556
 msgid "Jitter"
 msgstr "随机幅度"
 
-#: src/bells.rs:552
+#: src/bells.rs:557
 msgid "Random shift of each ring"
 msgstr "每次响铃的随机偏移"
 
-#: src/bells.rs:559
+#: src/bells.rs:564
 msgid "Step"
 msgstr "步长"
 
-#: src/bells.rs:560
+#: src/bells.rs:565
 msgid "Added to the gap after each ring"
 msgstr "每次响铃后加到间隔上"
 
 #. Type, Sound, Volume and Pattern: the Setup bells' rows. The
 #. Volume row is wired below once the snapshot exists.
-#: src/bells.rs:569 src/timer/imp.rs:802 data/ui/bell_rows.blp:18
+#: src/bells.rs:574 src/timer/imp.rs:794 data/ui/bell_rows.blp:19
 #: data/ui/timer_view.blp:494
 msgid "Sound"
 msgstr "声音"
 
-#: src/bells.rs:583
+#: src/bells.rs:588
 msgid "Delete Bell"
 msgstr "删除铃声"
 
-#: src/bells.rs:601
+#: src/bells.rs:606
 msgid "Edit Bell"
 msgstr "编辑铃声"
 
-#: src/data_io.rs:26 src/preferences.rs:670
-msgid "File error"
-msgstr "文件错误"
-
-#: src/data_io.rs:27
-msgid "Database error"
-msgstr "数据库错误"
-
-#: src/data_io.rs:28 src/labels.rs:256 src/preferences.rs:465
-msgid "Database unavailable"
-msgstr "数据库不可用"
-
 #: src/db/mod.rs:63
 #, rust-format
-msgid "«{name}» is already taken"
-msgstr "“{name}”已被占用"
-
-#: src/db/mod.rs:68 src/guided.rs:747 src/name_dialog.rs:19
-#: src/preferences.rs:447 src/preferences.rs:463
-msgid "Save failed"
-msgstr "保存失败"
+msgid "«{name}» is already taken. Pick another name."
+msgstr "“{name}”已被占用。请选择其他名称。"
 
 #: src/db/mod.rs:69
-msgid "Delete failed"
-msgstr "删除失败"
+msgid ""
+"Couldn't save. Try again in a moment; if it keeps failing, free up storage."
+msgstr "无法保存。请稍后重试；如果一直失败，请释放存储空间。"
 
-#: src/db/mod.rs:118
+#: src/db/mod.rs:70
+msgid ""
+"Couldn't delete. Try again in a moment; if it keeps failing, free up storage."
+msgstr "无法删除。请稍后重试；如果一直失败，请释放存储空间。"
+
+#. / What a failed read says. Rare: the page stays as it was.
+#: src/db/mod.rs:102
+msgid ""
+"Meditate can't read its data right now. Try again in a moment; if it keeps "
+"happening, restart Meditate."
+msgstr ""
+"Meditate 暂时无法读取其数据。请稍后重试；如果问题持续，请重启 Meditate。"
+
+#: src/db/mod.rs:169
 msgid "Undo"
 msgstr "撤销"
 
-#: src/format.rs:22 src/format.rs:29
+#: src/format.rs:51 src/format.rs:58
 #, rust-format
 msgid "{n}m"
 msgid_plural "{n}m"
 msgstr[0] "{n} 分钟"
 
-#: src/format.rs:24 src/format.rs:27
+#: src/format.rs:53 src/format.rs:56
 #, rust-format
 msgid "{n}h"
 msgid_plural "{n}h"
@@ -324,38 +321,38 @@ msgstr[0] "{n} 小时"
 #. Separate composition template so a locale can change
 #. the order or separator (e.g. "{m} {h}" or "{h}-{m}")
 #. without touching the per-unit strings.
-#: src/format.rs:34
+#: src/format.rs:63
 #, rust-format
 msgid "{h} {m}"
 msgstr "{h} {m}"
 
 #. / A number of seconds with the unit, "4s" / "4 с" (Android's msgid).
-#: src/format.rs:43
+#: src/format.rs:72
 #, rust-format
 msgid "{}s"
 msgstr "{}秒"
 
 #. / A number of days with the unit, "5d" / "5 T.".
-#: src/format.rs:48
+#: src/format.rs:77
 #, rust-format
 msgid "{n}d"
 msgid_plural "{n}d"
 msgstr[0] "{n}天"
 
 #. Date with year, as a GLib date format: %b short month, %-d day without padding, %Y year. Put them in your language's order.
-#: src/format.rs:139
+#: src/format.rs:168
 msgid "%b %-d, %Y"
 msgstr "%Y年%b%-d日"
 
 #. Date without year, as a GLib date format: %b short month, %-d day without padding. Put them in your language's order.
-#: src/format.rs:142
+#: src/format.rs:171
 msgid "%b %-d"
 msgstr "%b%-d日"
 
 #. / The date a screen reader speaks for a heatmap cell
 #. / ("Thursday, October 9").
 #. Date a screen reader speaks, as a GLib date format: %A weekday, %B month, %-d day without padding (%-m month number). Put them in your language's order.
-#: src/format.rs:151
+#: src/format.rs:180
 msgid "%A, %B %-d"
 msgstr "%-m月%-d日%A"
 
@@ -363,97 +360,96 @@ msgstr "%-m月%-d日%A"
 msgid "Choose Guided Meditation"
 msgstr "选择引导冥想"
 
-#: src/guided.rs:97
-#, rust-format
-msgid "File picker error: {error}"
-msgstr "文件选择器出错：{error}"
+#: src/guided.rs:98
+msgid "Couldn't open the file picker. Restart Meditate and try again."
+msgstr "无法打开文件选择器。请重启 Meditate 后重试。"
 
-#: src/guided.rs:103
-msgid "Picked file has no local path"
-msgstr "所选文件没有本地路径"
+#: src/guided.rs:104
+msgid "This file can't be opened from there. Copy it to this computer first."
+msgstr "无法从该位置打开此文件。请先将其复制到这台电脑。"
 
-#: src/guided.rs:145 src/name_dialog.rs:103 src/preferences.rs:191
-#: src/sounds.rs:369
+#: src/guided.rs:146 src/name_dialog.rs:103 src/preferences.rs:191
+#: src/sounds.rs:364
 msgid "Import"
 msgstr "导入"
 
-#: src/guided.rs:160
+#: src/guided.rs:161
 msgid "Track name"
 msgstr "音轨名称"
 
-#: src/guided.rs:170
+#: src/guided.rs:171
 msgid "Import Guided File"
 msgstr "导入引导文件"
 
-#: src/guided.rs:171 src/sounds.rs:400
+#: src/guided.rs:172 src/sounds.rs:395
 #, rust-format
 msgid "Importing: {name}"
 msgstr "导入中：{name}"
 
 #. / Why an imported file was refused: even compressed it's bigger than
 #. / sync carries.
-#: src/guided.rs:330
-msgid "Over 100 MB, too large to sync"
-msgstr "超过 100 MB，无法同步"
+#: src/guided.rs:331
+msgid "Over 100 MB, too large to sync. Pick a smaller file."
+msgstr "超过 100 MB，太大无法同步。请选择更小的文件。"
 
-#: src/guided.rs:363 data/ui/timer_view.blp:274
+#: src/guided.rs:364 data/ui/timer_view.blp:274
 msgid "Manage Imports"
 msgstr "管理导入"
 
-#: src/guided.rs:447
+#: src/guided.rs:443
 msgid "Create new guided file…"
 msgstr "创建新引导文件…"
 
-#: src/guided.rs:473 src/timer/imp.rs:1066 src/timer/imp.rs:2156
+#: src/guided.rs:469 src/timer/imp.rs:1058 src/timer/imp.rs:2149
 msgid "Reading length"
 msgstr "正在读取时长"
 
-#: src/guided.rs:526
+#: src/guided.rs:522
 msgid "Unstar: remove from home list"
 msgstr "取消收藏：从主页列表移除"
 
-#: src/guided.rs:528
+#: src/guided.rs:524
 msgid "Star: show in home list"
 msgstr "收藏：在主页列表显示"
 
-#: src/guided.rs:546 src/vibration_editor.rs:523
+#: src/guided.rs:542 src/vibration_editor.rs:523
 msgid "Preview"
 msgstr "预览"
 
-#: src/guided.rs:553 src/guided.rs:632 src/labels.rs:160 src/labels.rs:215
-#: src/presets.rs:361 src/presets.rs:412 src/sounds.rs:243 src/sounds.rs:691
+#: src/guided.rs:549 src/guided.rs:628 src/labels.rs:155 src/labels.rs:210
+#: src/presets.rs:355 src/presets.rs:406 src/sounds.rs:238 src/sounds.rs:686
 msgid "Rename"
 msgstr "重命名"
 
-#: src/guided.rs:579
+#: src/guided.rs:575
 msgid "Delete file"
 msgstr "删除文件"
 
-#: src/guided.rs:609
+#: src/guided.rs:605
 msgid "No guided files imported"
 msgstr "尚未导入引导文件"
 
-#: src/guided.rs:632
+#: src/guided.rs:628
 msgid "Rename Guided File"
 msgstr "重命名引导文件"
 
-#: src/guided.rs:651
+#: src/guided.rs:647
 msgid "File renamed"
 msgstr "文件已重命名"
 
-#: src/guided.rs:673
+#: src/guided.rs:669
 msgid "Delete Guided File?"
 msgstr "删除引导文件？"
 
-#: src/guided.rs:676
+#: src/guided.rs:672
 msgid "This will permanently remove"
 msgstr "此操作将永久移除"
 
-#: src/guided.rs:678
+#: src/guided.rs:674
 msgid "Past sessions logged with this file stay in the log."
 msgstr "使用此文件记录的历史会话会保留在记录中。"
 
-#: src/guided.rs:711 src/presets.rs:459 src/vibrations.rs:357
+#: src/guided.rs:707 src/presets.rs:453 src/vibrations.rs:355
 #, rust-format
 msgid "'{name}' deleted"
 msgstr "已删除“{name}”"
@@ -462,84 +458,84 @@ msgstr "已删除“{name}”"
 msgid "Choose Label"
 msgstr "选择标签"
 
-#: src/labels.rs:93
+#: src/labels.rs:92
 msgid "Create new label…"
 msgstr "创建新标签…"
 
-#: src/labels.rs:181
+#: src/labels.rs:176
 msgid "Delete label"
 msgstr "删除标签"
 
-#: src/labels.rs:200
+#: src/labels.rs:195
 msgid "Create Label"
 msgstr "创建标签"
 
-#: src/labels.rs:200
+#: src/labels.rs:195
 msgid "Label name"
 msgstr "标签名称"
 
-#: src/labels.rs:200 src/presets.rs:144
+#: src/labels.rs:195 src/presets.rs:142
 msgid "Create"
 msgstr "创建"
 
-#: src/labels.rs:215
+#: src/labels.rs:210
 msgid "Rename Label"
 msgstr "重命名标签"
 
-#: src/labels.rs:230
+#: src/labels.rs:225
 msgid "This label is not used by any sessions."
 msgstr "没有会话使用此标签。"
 
-#: src/labels.rs:232
+#: src/labels.rs:227
 #, rust-format
 msgid "{n} session will lose the label."
 msgid_plural "{n} sessions will lose the label."
 msgstr[0] "{n} 个会话将失去此标签。"
 
-#: src/labels.rs:235
+#: src/labels.rs:230
 #, rust-format
 msgid "{n} preset will lose the label."
 msgid_plural "{n} presets will lose the label."
 msgstr[0] "{n} 个预设将失去此标签。"
 
-#: src/labels.rs:238
+#: src/labels.rs:233
 #, rust-format
 msgid "{n} session and {presets} will lose the label."
 msgid_plural "{n} sessions and {presets} will lose the label."
 msgstr[0] "{n} 个会话和{presets}将失去此标签。"
 
-#: src/labels.rs:240
+#: src/labels.rs:235
 #, rust-format
 msgid "{n} preset"
 msgid_plural "{n} presets"
 msgstr[0] "{n} 个预设"
 
-#: src/labels.rs:263
+#: src/labels.rs:258
 msgid "Delete Label?"
 msgstr "删除标签？"
 
-#: src/labels.rs:299
+#: src/labels.rs:294
 #, rust-format
 msgid ""
 "Two labels are named '{label}'. One was created independently on another "
 "device."
 msgstr "有两个标签都叫“{label}”。其中一个是在另一台设备上独立创建的。"
 
-#: src/labels.rs:302
+#: src/labels.rs:297
 #, rust-format
 msgid "Merging moves {n} session and deletes the duplicate."
 msgid_plural "Merging moves {n} sessions and deletes the duplicate."
 msgstr[0] "合并将移动 {n} 个会话并删除重复项。"
 
-#: src/labels.rs:309
+#: src/labels.rs:304
 msgid "Duplicate Label"
 msgstr "重复的标签"
 
-#: src/labels.rs:314
+#: src/labels.rs:309
 msgid "Keep Both"
 msgstr "保留两者"
 
-#: src/labels.rs:315
+#: src/labels.rs:310
 msgid "Merge"
 msgstr "合并"
 
@@ -547,16 +543,16 @@ msgstr "合并"
 msgid "Folder refreshed"
 msgstr "文件夹已刷新"
 
-#: src/local_folder.rs:47 src/local_folder.rs:312
-msgid "Folder not reachable"
-msgstr "无法访问文件夹"
+#: src/local_folder.rs:47
+msgid "Folder not reachable. Check that it still exists, or choose it again."
+msgstr "无法访问文件夹。请检查它是否仍然存在，或重新选择。"
 
 #. / "File not found in the local folder" with Refresh, which walks the
 #. / folder as the page's refresh button does.
-#: src/local_folder.rs:99 src/local_folder.rs:272 src/timer/imp.rs:2117
-#: src/timer/imp.rs:2139
-msgid "File not found in the local folder"
-msgstr "在本地文件夹中找不到该文件"
+#: src/local_folder.rs:99 src/local_folder.rs:272 src/timer/imp.rs:2110
+#: src/timer/imp.rs:2132
+msgid "File not found in the local folder. Refresh to look for it again."
+msgstr "在本地文件夹中找不到该文件。请刷新以重新查找。"
 
 #: src/local_folder.rs:99 src/local_folder.rs:308
 msgid "Refresh"
@@ -589,7 +585,7 @@ msgstr[0] "{n} 个文件"
 msgid "{n}%"
 msgstr "{n}%"
 
-#: src/local_folder.rs:234 src/timer/imp.rs:2126
+#: src/local_folder.rs:234 src/timer/imp.rs:2119
 msgid "Unstar"
 msgstr "取消星标"
 
@@ -600,6 +596,10 @@ msgstr "加星标"
 #: src/local_folder.rs:301 src/local_folder.rs:330 data/ui/timer_view.blp:278
 msgid "Local Folder"
 msgstr "本地文件夹"
+
+#: src/local_folder.rs:312
+msgid "Folder not reachable"
+msgstr "无法访问文件夹"
 
 #: src/local_folder.rs:313
 msgid "Choose Again"
@@ -663,20 +663,24 @@ msgstr "此文件夹中没有音频文件"
 
 #: src/local_folder.rs:583
 #, rust-format
-msgid "{n} file couldn't be read"
-msgid_plural "{n} files couldn't be read"
-msgstr[0] "{n} 个文件无法读取"
+msgid "{n} file couldn't be read. Check it plays in another app, then refresh."
+msgid_plural ""
+"{n} files couldn't be read. Check they play in another app, then refresh."
+msgstr[0] "{n} 个文件无法读取。请检查它们能否在其他应用中播放，然后刷新。"
 
 #: src/local_folder.rs:585
 #, rust-format
-msgid "{n} folder couldn't be read"
-msgid_plural "{n} folders couldn't be read"
-msgstr[0] "{n} 个文件夹无法读取"
+msgid "{n} folder couldn't be read. Check Meditate may open it, then refresh."
+msgid_plural ""
+"{n} folders couldn't be read. Check Meditate may open them, then refresh."
+msgstr[0] "{n} 个文件夹无法读取。请检查 Meditate 是否有权打开它们，然后刷新。"
 
 #: src/local_folder.rs:587
 #, rust-format
-msgid "{files} and {folders} couldn't be read"
-msgstr "{files}和{folders}无法读取"
+msgid ""
+"{files} and {folders} couldn't be read. Check they open in another app, then "
+"refresh."
+msgstr "{files}和{folders}无法读取。请检查它们能否在其他应用中打开，然后刷新。"
 
 #: src/log/imp.rs:225
 msgid "All labels"
@@ -710,39 +714,39 @@ msgid "Session deleted"
 msgid_plural "{n} sessions deleted"
 msgstr[0] "已删除 {n} 个会话"
 
-#: src/log/imp.rs:648 src/timer/imp.rs:2942
+#: src/log/imp.rs:649 src/timer/imp.rs:2944
 msgid "Hours"
 msgstr "小时"
 
-#: src/log/imp.rs:678
+#: src/log/imp.rs:679
 msgid "Date"
 msgstr "日期"
 
-#: src/log/imp.rs:695
+#: src/log/imp.rs:696
 msgid "Pick a Date"
 msgstr "选择日期"
 
-#: src/log/imp.rs:720
+#: src/log/imp.rs:721
 msgid "Hour"
 msgstr "时"
 
-#: src/log/imp.rs:725
+#: src/log/imp.rs:726
 msgid "Minute"
 msgstr "分"
 
-#: src/log/imp.rs:740 data/ui/timer_view.blp:393
+#: src/log/imp.rs:741 data/ui/timer_view.blp:393
 msgid "Selected"
 msgstr "已选择"
 
-#: src/log/imp.rs:755 data/ui/timer_view.blp:387 data/ui/window.blp:103
+#: src/log/imp.rs:756 data/ui/timer_view.blp:387 data/ui/window.blp:103
 msgid "Label"
 msgstr "标签"
 
-#: src/log/imp.rs:756 data/ui/timer_view.blp:388
+#: src/log/imp.rs:757 data/ui/timer_view.blp:388
 msgid "Tag this session"
 msgstr "为此会话加标签"
 
-#: src/log/imp.rs:814 src/timer/imp.rs:2898 src/vibration_editor.rs:177
+#: src/log/imp.rs:814 src/timer/imp.rs:2900 src/vibration_editor.rs:177
 #: data/ui/timer_view.blp:36 data/ui/timer_view.blp:369
 #: data/ui/timer_view.blp:531
 msgid "Duration"
@@ -773,13 +777,14 @@ msgstr "编辑会话"
 msgid "Add Session"
 msgstr "添加会话"
 
-#: src/log/imp.rs:935 src/timer/imp.rs:2448
+#: src/log/imp.rs:935 src/timer/imp.rs:2441
 msgid "(none, pick one)"
 msgstr "（无，请选择）"
 
 #: src/name_dialog.rs:18
-msgid "This name is already in use"
-msgstr "此名称已被使用"
+#
+msgid "This name is already in use. Pick another name."
+msgstr "此名称已被占用。请选择其他名称。"
 
 #: src/mpris.rs:105
 #, rust-format
@@ -895,7 +900,7 @@ msgstr "迁移"
 msgid "Import sessions from another meditation app."
 msgstr "从其他冥想应用导入会话。"
 
-#: src/preferences.rs:200 src/preferences.rs:389
+#: src/preferences.rs:200 src/preferences.rs:390
 msgid "Import from Insight Timer"
 msgstr "从 Insight Timer 导入"
 
@@ -907,7 +912,7 @@ msgstr "上传 Insight Timer 的 CSV 导出"
 msgid "Import Insight Timer CSV"
 msgstr "导入 Insight Timer CSV"
 
-#: src/preferences.rs:201 src/preferences.rs:390
+#: src/preferences.rs:201 src/preferences.rs:391
 msgid "Import from Meditation Assistant"
 msgstr "从 Meditation Assistant 导入"
 
@@ -962,8 +967,8 @@ msgid "_Test"
 msgstr "测试(_T)"
 
 #: src/preferences.rs:290
-msgid "Test failed"
-msgstr "测试失败"
+msgid "The test couldn't run. Restart Meditate."
+msgstr "无法运行测试。请重启 Meditate。"
 
 #: src/preferences.rs:310
 msgid "Connection OK"
@@ -1001,122 +1006,118 @@ msgstr "永久删除每一条已记录的会话"
 msgid "_Delete All"
 msgstr "全部删除(_D)"
 
-#: src/preferences.rs:388
+#: src/preferences.rs:389
 msgid "Import Session Log"
 msgstr "导入会话记录"
 
-#: src/preferences.rs:452
-msgid "Keyring write failed"
-msgstr "写入密钥环失败"
+#: src/preferences.rs:453
+msgid ""
+"The password couldn't be saved in the keyring. Unlock your keyring and try "
+"again."
+msgstr "无法将密码保存到密钥环。请解锁你的密钥环后重试。"
 
-#: src/preferences.rs:480
+#: src/preferences.rs:481
 msgid "Enter URL and username"
 msgstr "请输入 URL 和用户名"
 
-#: src/preferences.rs:481
+#: src/preferences.rs:482
 msgid "Enter a password"
 msgstr "请输入密码"
 
-#: src/preferences.rs:482
-msgid "Keyring read failed"
-msgstr "读取密钥环失败"
+#: src/preferences.rs:483
+msgid ""
+"The password couldn't be read from the keyring. Unlock your keyring and try "
+"again."
+msgstr "无法从密钥环读取密码。请解锁你的密钥环后重试。"
 
 #. Before sending anything: http would carry the password in the clear.
-#: src/preferences.rs:484
+#: src/preferences.rs:485
 msgid "URL must start with https://"
 msgstr "URL 必须以 https:// 开头"
 
-#: src/preferences.rs:510
-msgid "Export Session Log"
-msgstr "导出会话记录"
-
-#: src/preferences.rs:519
+#: src/preferences.rs:516
 #, rust-format
 msgid "Exported 1 session"
 msgid_plural "Exported {n} sessions"
 msgstr[0] "已导出 {n} 个会话"
 
-#: src/preferences.rs:523
-#, rust-format
-msgid "Export failed: {error}"
-msgstr "导出失败：{error}"
+#: src/preferences.rs:522
+msgid "Couldn't export. Choose another place to save it, or free up storage."
+msgstr "无法导出。请选择其他保存位置，或释放存储空间。"
 
 #: src/preferences.rs:530
+msgid "Export Session Log"
+msgstr "导出会话记录"
+
+#: src/preferences.rs:538
 msgid "CSV files"
 msgstr "CSV 文件"
 
-#: src/preferences.rs:625
+#: src/preferences.rs:630
 msgid "Delete Every Session?"
 msgstr "删除所有会话？"
 
-#: src/preferences.rs:626
+#: src/preferences.rs:631
 msgid ""
 "This permanently removes every session in your log. Export a backup first if "
 "you want to keep any history."
 msgstr "这将永久删除日志中的所有会话。如需保留历史，请先导出备份。"
 
-#: src/preferences.rs:631
+#: src/preferences.rs:636
 msgid "Delete All"
 msgstr "全部删除"
 
-#: src/preferences.rs:639
+#: src/preferences.rs:644
 #, rust-format
 msgid "Deleted 1 session"
 msgid_plural "Deleted {n} sessions"
 msgstr[0] "已删除 {n} 个会话"
 
-#: src/preferences.rs:645
-#, rust-format
-msgid "Delete failed: {error}"
-msgstr "删除失败：{error}"
-
-#: src/preferences.rs:665 src/preferences.rs:670 src/preferences.rs:699
-#, rust-format
-msgid "Import failed: {error}"
-msgstr "导入失败：{error}"
-
-#: src/preferences.rs:677
+#: src/preferences.rs:695
 msgid "Some Lines Can't Be Read"
 msgstr "部分行无法读取"
 
-#: src/preferences.rs:683
+#: src/preferences.rs:701
 msgid "Import the Rest"
 msgstr "导入其余部分"
 
-#: src/preferences.rs:693
+#: src/preferences.rs:711
 #, rust-format
 msgid "Imported 1 session"
 msgid_plural "Imported {n} sessions"
 msgstr[0] "已导入 {n} 个会话"
 
-#: src/preferences.rs:711
+#. / What a sessions file that can't be read says.
+#: src/preferences.rs:726
+msgid ""
+"Couldn't import this file. Check that it is a sessions export from Meditate, "
+"Insight Timer or Meditation Assistant."
+msgstr ""
+"无法导入此文件。请确认它是从 Meditate、Insight Timer 或 Meditation Assistant "
+"导出的会话文件。"
+
+#: src/preferences.rs:736
 #, rust-format
 msgid "Line {line}: the start time can't be read."
 msgstr "第 {line} 行：无法读取开始时间。"
 
-#: src/preferences.rs:712
+#: src/preferences.rs:737
 #, rust-format
 msgid "Line {line}: the duration can't be read."
 msgstr "第 {line} 行：无法读取时长。"
 
-#: src/preferences.rs:716
+#: src/preferences.rs:741
 #, rust-format
 msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
 msgstr[0] "另有 {n} 行也无法读取。"
 
-#: src/preferences.rs:721
-msgid "Nothing in this file can be imported."
-msgstr "此文件中没有可导入的内容。"
+#: src/preferences.rs:746
+msgid ""
+"Nothing in this file can be imported. Check that you picked the right format."
+msgstr "此文件中没有可导入的内容。请检查你选择的格式是否正确。"
 
-#. ── Helpers ───────────────────────────────────────────────────────────────────
-#. / Setup can't read what it would show: it says so (one toast) and
-#. / loads again at its next show.
-#: src/preferences.rs:732 src/timer/imp.rs:2650
-msgid "Settings can't be read"
-msgstr "无法读取设置"
-
-#: src/preset_subtitle.rs:18 src/timer/imp.rs:2692
+#: src/preset_subtitle.rs:18 src/timer/imp.rs:2694
 msgid "Stopwatch"
 msgstr "秒表"
 
@@ -1140,66 +1141,66 @@ msgstr "保存预设"
 msgid "Manage Presets"
 msgstr "管理预设"
 
-#: src/presets.rs:125
+#: src/presets.rs:123
 msgid "Create new preset…"
 msgstr "创建新预设…"
 
-#: src/presets.rs:141
+#: src/presets.rs:139
 msgid "Create Preset"
 msgstr "创建预设"
 
-#: src/presets.rs:143
+#: src/presets.rs:141
 msgid "Preset name"
 msgstr "预设名称"
 
-#: src/presets.rs:243
+#: src/presets.rs:237
 #, rust-format
 msgid "'{name}' overridden"
 msgstr "已覆盖“{name}”"
 
-#: src/presets.rs:271
+#: src/presets.rs:265
 msgid "Drag to reorder"
 msgstr "拖动以重新排序"
 
-#: src/presets.rs:330
+#: src/presets.rs:324
 msgid "Remove from home list"
 msgstr "从主页列表移除"
 
-#: src/presets.rs:332
+#: src/presets.rs:326
 msgid "Pin to home list"
 msgstr "固定到主页列表"
 
-#: src/presets.rs:385
+#: src/presets.rs:379
 msgid "Delete preset"
 msgstr "删除预设"
 
-#: src/presets.rs:412
+#: src/presets.rs:406
 msgid "Rename Preset"
 msgstr "重命名预设"
 
-#: src/presets.rs:428
+#: src/presets.rs:422
 #, rust-format
 msgid "'{name}' will be removed from this device and any synced peers."
 msgstr "“{name}”将从此设备及所有同步的设备中移除。"
 
-#: src/presets.rs:431
+#: src/presets.rs:425
 msgid "Delete Preset?"
 msgstr "删除预设？"
 
-#: src/presets.rs:477
+#: src/presets.rs:471
 #, rust-format
 msgid "Replace '{name}'s saved configuration with the current settings?"
 msgstr "用当前设置替换“{name}”已保存的配置？"
 
-#: src/presets.rs:480
+#: src/presets.rs:474
 msgid "Override Preset?"
 msgstr "覆盖预设？"
 
-#: src/presets.rs:486
+#: src/presets.rs:480
 msgid "Override"
 msgstr "覆盖"
 
-#: src/preview_button.rs:94 src/volume_row.rs:155
+#: src/preview_button.rs:96 src/volume_row.rs:177
 msgid "Stop preview"
 msgstr "停止预览"
 
@@ -1248,89 +1249,86 @@ msgstr ""
 msgid "Wipe Local Data"
 msgstr "清除本地数据"
 
-#: src/sound.rs:150
-msgid "This file has no audio track"
-msgstr "此文件没有音轨"
+#: src/sound.rs:169
+msgid "This file has no audio track. Pick an audio file."
+msgstr "此文件没有音轨。请选择音频文件。"
 
-#: src/sound.rs:152 src/sound.rs:156
-msgid "Import failed"
-msgstr "导入失败"
+#: src/sound.rs:171 src/sound.rs:175
+msgid "Couldn't import this file. Try another audio file."
+msgstr "无法导入此文件。请尝试其他音频文件。"
 
-#: src/sound.rs:153
-msgid "This file took too long to open"
-msgstr "打开此文件用时过长"
+#: src/sound.rs:172
+msgid "This file took too long to open. Copy it to this device and try again."
+msgstr "打开此文件用时过长。请将其复制到此设备后重试。"
 
-#: src/sound.rs:241
-msgid "Couldn't play bell sound"
-msgstr "无法播放铃声"
+#: src/sound.rs:257
+msgid ""
+"Couldn't play the bell sound. Check the sound output, or pick another sound."
+msgstr "无法播放铃声。请检查音频输出，或选择其他声音。"
 
 #: src/sounds.rs:49
 msgid "Choose Bell Sound"
 msgstr "选择铃声"
 
-#: src/sounds.rs:113
+#: src/sounds.rs:112
 msgid "Choose your own…"
 msgstr "自行选择…"
 
-#: src/sounds.rs:153
+#: src/sounds.rs:148
 msgid "No sounds for this category yet"
 msgstr "此类别下暂无声音"
 
-#: src/sounds.rs:154
+#: src/sounds.rs:149
 msgid "Tap \"Choose your own…\" above to import one"
 msgstr "点按上方的“自行选择…”导入声音"
 
-#: src/sounds.rs:196 src/vibrations.rs:191
+#: src/sounds.rs:191 src/vibrations.rs:186
 msgid "Bundled"
 msgstr "内置"
 
-#: src/sounds.rs:198 src/vibrations.rs:193
+#: src/sounds.rs:193 src/vibrations.rs:188
 msgid "Custom"
 msgstr "自定义"
 
-#: src/sounds.rs:214
+#: src/sounds.rs:209
 msgid "Preview sound"
 msgstr "试听"
 
-#: src/sounds.rs:265
+#: src/sounds.rs:260
 msgid "Delete sound"
 msgstr "删除声音"
 
-#: src/sounds.rs:288
+#: src/sounds.rs:283
 msgid "Choose Sound File"
 msgstr "选择声音文件"
 
-#: src/sounds.rs:329
-msgid "File is larger than 10 MB"
-msgstr "文件大于 10 MB"
+#: src/sounds.rs:324
+msgid "This sound is larger than 10 MB. Pick a shorter sound."
+msgstr "此声音超过 10 MB。请选择更短的声音。"
 
-#: src/sounds.rs:340
+#: src/sounds.rs:335
 msgid "Audio files"
 msgstr "音频文件"
 
-#: src/sounds.rs:399
+#: src/sounds.rs:394
 msgid "Import Sound"
 msgstr "导入声音"
 
-#: src/sounds.rs:527
+#: src/sounds.rs:522
 msgid "Converting…"
 msgstr "转换中…"
 
-#: src/sounds.rs:691
+#: src/sounds.rs:686
 msgid "Rename Sound"
 msgstr "重命名声音"
 
-#: src/sounds.rs:708
+#: src/sounds.rs:703
 msgid "Delete Sound?"
 msgstr "删除声音？"
 
-#: src/sounds.rs:709
+#: src/sounds.rs:704
 msgid "Bells that reference this sound will lose their audio."
 msgstr "引用此声音的铃声将失去音频。"
-
-#: src/stats/imp.rs:200
-msgid "Stats can't be read"
-msgstr "无法读取统计数据"
 
 #: src/stats/imp.rs:222
 #, rust-format
@@ -1460,262 +1458,271 @@ msgstr "暂无会话"
 msgid "Complete a meditation to start seeing insights here"
 msgstr "完成一次冥想后，这里将显示分析"
 
-#: src/stats/imp.rs:409 data/ui/stats_view.blp:182
+#: src/stats/imp.rs:408 data/ui/stats_view.blp:182
 msgid "Minutes / Day"
 msgstr "分钟 / 天"
 
-#: src/stats/imp.rs:410
+#: src/stats/imp.rs:409
 msgid "Minutes / Week"
 msgstr "分钟 / 周"
 
-#: src/stats/imp.rs:411
+#: src/stats/imp.rs:410
 msgid "Minutes / Month"
 msgstr "分钟 / 月"
 
-#: src/stats/imp.rs:496
+#: src/stats/imp.rs:495
 #, rust-format
 msgid "{duration} · 1 session"
 msgid_plural "{duration} · {n} sessions"
 msgstr[0] "{duration} · {n} 个会话"
 
-#: src/stats/imp.rs:648
+#: src/stats/imp.rs:647
 #, rust-format
 msgid "{date}: goal exceeded, {mins} minutes"
 msgstr "{date}：超额达成目标，{mins} 分钟"
 
-#: src/stats/imp.rs:650
+#: src/stats/imp.rs:649
 #, rust-format
 msgid "{date}: {mins} minutes"
 msgstr "{date}：{mins} 分钟"
 
-#: src/timer/imp.rs:723
+#: src/timer/imp.rs:715
 msgid "Meditation session running"
 msgstr "冥想会话进行中"
 
-#: src/timer/imp.rs:726
-msgid "Couldn't keep the computer awake for the bells"
-msgstr "无法让电脑保持唤醒以按时响铃"
+#: src/timer/imp.rs:718
+msgid ""
+"Couldn't keep the computer awake for the bells. Turn off automatic suspend "
+"while you meditate."
+msgstr "无法让电脑保持唤醒以按时响铃。请在冥想期间关闭自动挂起。"
 
-#: src/timer/imp.rs:803
+#: src/timer/imp.rs:795
 msgid "Bell Sound"
 msgstr "铃声"
 
-#: src/timer/imp.rs:936
+#: src/timer/imp.rs:928 src/vibration.rs:87
 msgid "This device can't vibrate, so nothing plays"
 msgstr "此设备无法振动，因此不会播放任何提示"
 
-#: src/timer/imp.rs:937
+#: src/timer/imp.rs:929
 msgid "This device can't vibrate, so only the sound plays"
 msgstr "此设备无法振动，因此只会播放声音"
 
+#: src/timer/imp.rs:1090 src/timer/imp.rs:1141
+msgid ""
+"Couldn't start playback. Check the sound output and that the file still "
+"plays, then try again."
+msgstr "无法开始播放。请检查音频输出以及文件是否仍能播放，然后重试。"
+
 #: src/timer/imp.rs:1098
-msgid "Couldn't start playback"
-msgstr "无法开始播放"
+msgid ""
+"The session didn't start: Meditate can't read its data right now. Try again "
+"in a moment."
+msgstr "会话未开始：Meditate 暂时无法读取其数据。请稍后重试。"
 
-#: src/timer/imp.rs:1106
-msgid "Settings can't be read, the session didn't start"
-msgstr "无法读取设置，会话未开始"
+#: src/timer/imp.rs:1133
+msgid ""
+"Guided audio stopped playing. Check the sound output, then start the session "
+"again."
+msgstr "引导音频已停止播放。请检查音频输出，然后重新开始会话。"
 
-#: src/timer/imp.rs:1141
-msgid "Guided audio stopped playing"
-msgstr "引导音频已停止播放"
-
-#: src/timer/imp.rs:1148
-#, rust-format
-msgid "Couldn't start playback: {error}"
-msgstr "无法开始播放：{error}"
-
-#: src/timer/imp.rs:1341
+#: src/timer/imp.rs:1335
 msgid "Pause"
 msgstr "暂停"
 
-#: src/timer/imp.rs:1342
+#: src/timer/imp.rs:1336
 msgid "Resume"
 msgstr "继续"
 
-#: src/timer/imp.rs:1343 src/vibration_editor.rs:134
+#: src/timer/imp.rs:1337 src/vibration_editor.rs:134
 msgid "Save"
 msgstr "保存"
 
-#: src/timer/imp.rs:1388
+#: src/timer/imp.rs:1382
 msgid "Meditation Complete"
 msgstr "冥想完成"
 
-#: src/timer/imp.rs:1389
+#: src/timer/imp.rs:1383
 #, rust-format
 msgid "Session: {duration}"
 msgstr "会话：{duration}"
 
-#: src/timer/imp.rs:1450
-msgid "Couldn't save session: storage error"
-msgstr "无法保存会话：存储错误"
+#: src/timer/imp.rs:1447
+msgid ""
+"Couldn't save the session. Try saving again in a moment; if it keeps "
+"failing, free up storage."
+msgstr "无法保存会话。请稍后再次保存；如果一直失败，请释放存储空间。"
 
-#: src/timer/imp.rs:1451
-msgid "Couldn't save session: storage unavailable"
-msgstr "无法保存会话：存储不可用"
+#: src/timer/imp.rs:1448
+msgid ""
+"Couldn't save the session. Restart Meditate: the session comes back to be "
+"saved."
+msgstr "无法保存会话。请重启 Meditate：该会话会重新出现以便保存。"
 
-#: src/timer/imp.rs:1476
+#: src/timer/imp.rs:1473
 msgid "Session saved"
 msgstr "会话已保存"
 
-#: src/timer/imp.rs:1511
+#: src/timer/imp.rs:1508
 msgid "Discard Session?"
 msgstr "放弃会话？"
 
-#: src/timer/imp.rs:1512
+#: src/timer/imp.rs:1509
 msgid "Your note will be lost."
 msgstr "您的笔记将会丢失。"
 
-#: src/timer/imp.rs:1521 src/window/imp.rs:562
+#: src/timer/imp.rs:1518 src/window/imp.rs:565
 msgid "Discard"
 msgstr "放弃"
 
-#: src/timer/imp.rs:1796
+#: src/timer/imp.rs:1789
 msgid "Start your streak today"
 msgstr "今天开始连续打卡"
 
-#: src/timer/imp.rs:1798
+#: src/timer/imp.rs:1791
 #, rust-format
 msgid "1 day streak"
 msgid_plural "{n} day streak"
 msgstr[0] "连续 {n} 天"
 
-#: src/timer/imp.rs:1924
+#: src/timer/imp.rs:1917
 msgid "Tap Save Settings to create your first preset"
 msgstr "点按“保存设置”创建你的第一个预设"
 
-#: src/timer/imp.rs:1997
+#: src/timer/imp.rs:1990
 msgid "No starred files"
 msgstr "没有已收藏的文件"
 
-#: src/timer/imp.rs:1999
+#: src/timer/imp.rs:1992
 msgid "Tap Open File then Import File, or star a file in Manage Imports"
 msgstr "点按“打开文件”，再点按“导入文件”，或在“管理导入”中为文件加星标"
 
-#: src/timer/imp.rs:2100
+#: src/timer/imp.rs:2093
 msgid "not found"
 msgstr "找不到"
 
-#: src/timer/imp.rs:2105
+#: src/timer/imp.rs:2098
 msgid "Local file"
 msgstr "本地文件"
 
-#: src/timer/imp.rs:2161 src/timer/imp.rs:2162
+#: src/timer/imp.rs:2154 src/timer/imp.rs:2155
 msgid "Local folder"
 msgstr "本地文件夹"
 
-#: src/timer/imp.rs:2175 data/ui/timer_view.blp:228
+#: src/timer/imp.rs:2168 data/ui/timer_view.blp:228
 msgid "No file selected"
 msgstr "未选择文件"
 
-#: src/timer/imp.rs:2177 data/ui/timer_view.blp:229
+#: src/timer/imp.rs:2170 data/ui/timer_view.blp:229
 msgid "Tap Open File or pick from list below"
 msgstr "点按“打开文件”或从下方列表选择"
 
-#: src/timer/imp.rs:2185
+#: src/timer/imp.rs:2178
 msgid "Open New File"
 msgstr "打开新文件"
 
-#: src/timer/imp.rs:2187 data/ui/timer_view.blp:246
+#: src/timer/imp.rs:2180 data/ui/timer_view.blp:246
 msgid "Open File"
 msgstr "打开文件"
 
-#: src/timer/imp.rs:2342
-msgid "This preset can't be read"
-msgstr "无法读取此预设"
+#: src/timer/imp.rs:2335
+msgid "This preset was made by a newer Meditate. Update Meditate to use it."
+msgstr "此预设由较新版本的 Meditate 创建。请更新 Meditate 以使用它。"
 
-#: src/timer/imp.rs:2373
+#: src/timer/imp.rs:2366
 #, rust-format
 msgid "'{name}' applied"
 msgstr "已应用“{name}”"
 
-#: src/timer/imp.rs:2450
+#: src/timer/imp.rs:2443
 msgid "Off"
 msgstr "关闭"
 
-#. / One backup write, clear or retry, run by `backup_do` (boxed: the
-#. / retry runs `backup_do` again from inside it).
 #. / "+ MM:SS and Save" running-page button label. `{time}` is the
 #. / placeholder for the formatted overtime duration; translators can
 #. / position it anywhere in the localised string. Core returns the
 #. / formatted MM:SS via `format_time`; the shell owns word order via
 #. / this gettext template.
-#: src/timer/imp.rs:2684
+#: src/timer/imp.rs:2686
 #, rust-format
 msgid "+ {time} and Save"
 msgstr "+ {time} 并保存"
 
-#: src/timer/imp.rs:2694 data/ui/timer_view.blp:416
+#: src/timer/imp.rs:2696 data/ui/timer_view.blp:416
 msgid "Auto-Finish"
 msgstr "自动结束"
 
-#: src/timer/imp.rs:2701
+#: src/timer/imp.rs:2703
 msgid "No bells"
 msgstr "无铃声"
 
-#: src/timer/imp.rs:2704 data/ui/timer_view.blp:519
+#: src/timer/imp.rs:2706 data/ui/timer_view.blp:519
 msgid "Starting Bell"
 msgstr "起始铃"
 
-#: src/timer/imp.rs:2705
+#: src/timer/imp.rs:2707
 #, rust-format
 msgid "1 interval bell"
 msgid_plural "{n} interval bells"
 msgstr[0] "{n} 个间隔铃"
 
-#: src/timer/imp.rs:2707 data/ui/timer_view.blp:564
+#: src/timer/imp.rs:2709 data/ui/timer_view.blp:564
 msgid "End Bell"
 msgstr "结束铃"
 
-#: src/timer/imp.rs:2708 data/ui/timer_view.blp:594
+#: src/timer/imp.rs:2710 data/ui/timer_view.blp:594
 msgid "Cues during phases"
 msgstr "各阶段的提示音"
 
-#: src/timer/imp.rs:2719
+#: src/timer/imp.rs:2721
 msgid "None enabled"
 msgstr "未启用"
 
-#: src/timer/imp.rs:2720
+#: src/timer/imp.rs:2722
 #, rust-format
 msgid "1 enabled"
 msgid_plural "{n} enabled"
 msgstr[0] "已启用 {n} 个"
 
-#: src/timer/imp.rs:2732 data/ui/timer_view.blp:600
+#: src/timer/imp.rs:2734 data/ui/timer_view.blp:600
 msgid "Inhale"
 msgstr "吸气"
 
-#: src/timer/imp.rs:2733
+#: src/timer/imp.rs:2735
 msgid "Hold (full)"
 msgstr "屏息（吸气后）"
 
-#: src/timer/imp.rs:2734 data/ui/timer_view.blp:612
+#: src/timer/imp.rs:2736 data/ui/timer_view.blp:612
 msgid "Exhale"
 msgstr "呼气"
 
-#: src/timer/imp.rs:2735
+#: src/timer/imp.rs:2737
 msgid "Hold (empty)"
 msgstr "屏息（呼气后）"
 
-#: src/timer/imp.rs:2797
+#: src/timer/imp.rs:2799
 msgid "Decrease"
 msgstr "减少"
 
-#: src/timer/imp.rs:2808
+#: src/timer/imp.rs:2810
 msgid "Increase"
 msgstr "增加"
 
-#: src/timer/imp.rs:2969
+#: src/timer/imp.rs:2971
 msgid "Custom Time"
 msgstr "自定义时间"
 
-#: src/timer/imp.rs:2970
+#: src/timer/imp.rs:2972
 msgid "Hours : Minutes"
 msgstr "小时 : 分钟"
 
-#: src/timer/imp.rs:2976
+#: src/timer/imp.rs:2978
 msgid "Set"
 msgstr "设置"
+
+#: src/vibration.rs:89
+msgid "This pattern has nothing to play. Edit it, or pick another pattern."
+msgstr "此模式没有可播放的内容。请编辑它，或选择其他模式。"
 
 #. A bundled pattern is changed through a copy: a new
 #. pattern with its shape.
@@ -1732,7 +1739,7 @@ msgstr "形状"
 msgid "Points"
 msgstr "点"
 
-#: src/vibration_editor.rs:232 data/ui/bell_rows.blp:65
+#: src/vibration_editor.rs:232 data/ui/bell_rows.blp:80
 msgid "Pattern"
 msgstr "模式"
 
@@ -1748,7 +1755,7 @@ msgstr "折线图"
 msgid "This device doesn't support vibration. Patterns sync to phones."
 msgstr "此设备不支持振动。模式会同步到手机。"
 
-#: src/vibration_editor.rs:312 src/vibrations.rs:254
+#: src/vibration_editor.rs:312 src/vibrations.rs:252
 msgid "Edit pattern"
 msgstr "编辑模式"
 
@@ -1756,7 +1763,7 @@ msgstr "编辑模式"
 msgid "New pattern"
 msgstr "新建模式"
 
-#: src/vibration_editor.rs:673
+#: src/vibration_editor.rs:678
 #, rust-format
 msgid "Min 100 ms between points (up to {max} for this duration)"
 msgstr "点之间至少间隔 100 毫秒（此时长最多 {max} 个）"
@@ -1765,181 +1772,193 @@ msgstr "点之间至少间隔 100 毫秒（此时长最多 {max} 个）"
 msgid "Choose Vibration Pattern"
 msgstr "选择振动模式"
 
-#: src/vibrations.rs:158
+#: src/vibrations.rs:153
 msgid "Create custom pattern…"
 msgstr "创建自定义模式…"
 
-#: src/vibrations.rs:210
+#: src/vibrations.rs:205
 msgid "Preview pattern"
 msgstr "预览模式"
 
-#: src/vibrations.rs:299
+#: src/vibrations.rs:297
 msgid "Delete pattern"
 msgstr "删除模式"
 
-#: src/vibrations.rs:330
+#: src/vibrations.rs:328
 #, rust-format
 msgid "'{name}' updated"
 msgstr "已更新“{name}”"
 
-#: src/vibrations.rs:378
+#: src/vibrations.rs:376
 msgid "Delete Pattern?"
 msgstr "删除模式？"
 
-#: src/vibrations.rs:380
+#: src/vibrations.rs:378
 msgid ""
 "Bells and Box Breath phases that reference this pattern will lose their "
 "vibration."
 msgstr "引用此模式的铃声和箱式呼吸阶段将失去振动。"
 
-#: src/volume_row.rs:147 src/volume_row.rs:149 src/volume_row.rs:177
+#: src/volume_row.rs:169 src/volume_row.rs:171 src/volume_row.rs:199
 msgid "Volume"
 msgstr "音量"
 
-#: src/window/imp.rs:216
+#: src/window/imp.rs:219
 msgid "Meditating"
 msgstr "正在冥想"
 
-#: src/window/imp.rs:368 src/window/imp.rs:552
+#: src/window/imp.rs:371 src/window/imp.rs:555
 msgid "Box Breathing"
 msgstr "箱式呼吸"
 
-#: src/window/imp.rs:524
+#: src/window/imp.rs:527
 msgid "Breathe in"
 msgstr "吸气"
 
-#: src/window/imp.rs:525
+#: src/window/imp.rs:528
 msgid "Hold"
 msgstr "屏息"
 
-#: src/window/imp.rs:526
+#: src/window/imp.rs:529
 msgid "Breathe out"
 msgstr "呼气"
 
-#: src/window/imp.rs:816
+#: src/window/imp.rs:889
 msgid "Syncing with Nextcloud…"
 msgstr "正在与 Nextcloud 同步…"
 
-#: src/window/imp.rs:817
+#: src/window/imp.rs:890
 msgid "Last sync failed"
 msgstr "上次同步失败"
 
-#: src/window/imp.rs:818
+#: src/window/imp.rs:891
 msgid "Some files weren't synced"
 msgstr "部分文件未同步"
 
-#: src/window/imp.rs:819
+#: src/window/imp.rs:892
 msgid "No password saved"
 msgstr "未保存密码"
 
-#: src/window/imp.rs:821
+#: src/window/imp.rs:894
 msgid "Sync configured (waiting for first run)"
 msgstr "同步已配置（等待首次运行）"
 
-#: src/window/imp.rs:886
-msgid "Network error"
-msgstr "网络错误"
+#: src/window/imp.rs:901
+msgid ""
+"No connection to the server. Check the internet connection, then sync again."
+msgstr "无法连接到服务器。请检查网络连接，然后重新同步。"
 
-#: src/window/imp.rs:887
-msgid "Authentication failed"
-msgstr "认证失败"
+#: src/window/imp.rs:902
+msgid ""
+"The server refused the login. Check the username and app password in "
+"Preferences."
+msgstr "服务器拒绝了登录。请在“首选项”中检查用户名和应用密码。"
 
-#: src/window/imp.rs:888
-msgid "Server error"
-msgstr "服务器错误"
+#: src/window/imp.rs:903
+msgid "The server had a problem. Sync again later."
+msgstr "服务器出现问题。请稍后重新同步。"
 
-#: src/window/imp.rs:890
+#: src/window/imp.rs:905
 #, rust-format
-msgid "Server error ({status})"
-msgstr "服务器错误（{status}）"
+msgid "The server had a problem ({status}). Sync again later."
+msgstr "服务器出现问题（{status}）。请稍后重新同步。"
 
-#: src/window/imp.rs:892
-msgid "The server redirected the address"
-msgstr "服务器重定向了该地址"
+#: src/window/imp.rs:907
+msgid "The server redirected the address. Check the WebDAV URL in Preferences."
+msgstr "服务器重定向了该地址。请在“首选项”中检查 WebDAV URL。"
 
-#: src/window/imp.rs:893
-msgid "The server's reply can't be read"
-msgstr "无法读取服务器的回复"
+#: src/window/imp.rs:908
+msgid ""
+"The server's reply can't be read. Check the WebDAV URL in Preferences, or "
+"update Meditate."
+msgstr "无法读取服务器的回复。请在“首选项”中检查 WebDAV URL，或更新 Meditate。"
 
-#: src/window/imp.rs:894
-msgid "Local database error"
-msgstr "本地数据库错误"
+#: src/window/imp.rs:909
+msgid ""
+"The synced data couldn't be stored on this device. Free up storage, then "
+"sync again."
+msgstr "无法在此设备上存储同步的数据。请释放存储空间，然后重新同步。"
 
-#: src/window/imp.rs:895
-msgid "A file couldn't be saved on this device"
-msgstr "无法在此设备上保存文件"
+#: src/window/imp.rs:910
+msgid ""
+"A synced file couldn't be saved on this device. Free up storage, then sync "
+"again."
+msgstr "无法在此设备上保存同步的文件。请释放存储空间，然后重新同步。"
 
-#: src/window/imp.rs:896
-msgid "Not a WebDAV folder"
-msgstr "不是 WebDAV 文件夹"
+#: src/window/imp.rs:911
+msgid "Not a WebDAV folder. Check the WebDAV URL."
+msgstr "不是 WebDAV 文件夹。请检查 WebDAV URL。"
 
-#: src/window/imp.rs:897
-msgid "The password couldn't be read"
-msgstr "无法读取密码"
+#: src/window/imp.rs:912
+msgid "The password couldn't be read. Unlock your keyring, then sync again."
+msgstr "无法读取密码。请解锁你的密钥环，然后重新同步。"
 
-#: src/window/imp.rs:913
+#: src/window/imp.rs:928
 #, rust-format
-msgid "{name}: too large to sync"
-msgstr "{name}：太大，无法同步"
+msgid "{name}: too large to sync. Import a smaller copy of it."
+msgstr "{name}：太大，无法同步。请导入它的较小副本。"
 
-#: src/window/imp.rs:914
+#: src/window/imp.rs:929
 #, rust-format
-msgid "{name}: too large for the server"
-msgstr "{name}：对服务器来说太大"
+msgid ""
+"{name}: too large for the server. Ask its admin to raise the upload limit."
+msgstr "{name}：对服务器来说太大。请让服务器管理员提高上传限制。"
 
-#: src/window/imp.rs:915
+#: src/window/imp.rs:930
 #, rust-format
-msgid "{name}: the server is full"
-msgstr "{name}：服务器空间已满"
+msgid "{name}: the server is full. Free up space on the server."
+msgstr "{name}：服务器空间已满。请释放服务器上的空间。"
 
-#: src/window/imp.rs:916
+#: src/window/imp.rs:931
 #, rust-format
-msgid "{name}: too large to download"
-msgstr "{name}：太大，无法下载"
+msgid "{name}: too large to download. Import it on this device instead."
+msgstr "{name}：太大，无法下载。请改为在此设备上导入。"
 
-#: src/window/imp.rs:917
+#: src/window/imp.rs:932
 #, rust-format
-msgid "{name}: can't be read on this device"
-msgstr "{name}：无法在此设备上读取"
-
-#: src/window/imp.rs:918
-#, rust-format
-msgid "{name}: couldn't be saved on this device"
-msgstr "{name}：无法保存到此设备"
-
-#: src/window/imp.rs:920
-#, rust-format
-msgid "{name}: refused by the server ({status})"
-msgstr "{name}：被服务器拒绝（{status}）"
+msgid "{name}: can't be read on this device. Import it again."
+msgstr "{name}：无法在此设备上读取。请重新导入。"
 
 #: src/window/imp.rs:933
+#, rust-format
+msgid "{name}: couldn't be saved on this device. Free up storage."
+msgstr "{name}：无法保存到此设备。请释放存储空间。"
+
+#: src/window/imp.rs:935
+#, rust-format
+msgid ""
+"{name}: refused by the server ({status}). Check the folder's permissions on "
+"the server."
+msgstr "{name}：被服务器拒绝（{status}）。请检查服务器上该文件夹的权限。"
+
+#: src/window/imp.rs:948
 msgid "Synced just now"
 msgstr "刚刚同步"
 
-#: src/window/imp.rs:935
+#: src/window/imp.rs:950
 #, rust-format
 msgid "Synced 1 minute ago"
 msgid_plural "Synced {n} minutes ago"
 msgstr[0] "{n} 分钟前已同步"
 
-#: src/window/imp.rs:938
+#: src/window/imp.rs:953
 #, rust-format
 msgid "Synced 1 hour ago"
 msgid_plural "Synced {n} hours ago"
 msgstr[0] "{n} 小时前已同步"
 
-#: src/window/imp.rs:941
+#: src/window/imp.rs:956
 #, rust-format
 msgid "Synced 1 day ago"
 msgid_plural "Synced {n} days ago"
 msgstr[0] "{n} 天前已同步"
 
-#: src/window/imp.rs:1242
+#: src/window/imp.rs:1281
 #, rust-format
 msgid "{rung} of {total}"
 msgstr "{rung}/{total}"
 
-#: src/window/mod.rs:285
+#: src/window/mod.rs:287
 msgid "Note (optional)"
 msgstr "笔记（可选）"
 
@@ -2015,15 +2034,15 @@ msgstr "会话"
 msgid "By label"
 msgstr "按标签"
 
-#: data/ui/bell_rows.blp:8
+#: data/ui/bell_rows.blp:9
 msgid "Type"
 msgstr "类型"
 
-#: data/ui/bell_rows.blp:23 data/ui/timer_view.blp:499
+#: data/ui/bell_rows.blp:24 data/ui/timer_view.blp:499
 msgid "Vibration"
 msgstr "振动"
 
-#: data/ui/bell_rows.blp:28 data/ui/timer_view.blp:504
+#: data/ui/bell_rows.blp:29 data/ui/timer_view.blp:504
 msgid "Both"
 msgstr "两者"
 
@@ -2910,6 +2929,142 @@ msgstr "自适应布局最窄支持 360 像素；强调色和无障碍功能符�
 msgid "Initial release."
 msgstr "首个版本。"
 
+#~ msgid "File error"
+#~ msgstr "文件错误"
+
+#~ msgid "Database error"
+#~ msgstr "数据库错误"
+
+#~ msgid "Database unavailable"
+#~ msgstr "数据库不可用"
+
+#~ msgid "This name is already in use"
+#~ msgstr "此名称已被使用"
+
+#, rust-format
+#~ msgid ""
+#~ "The local database (version {db}) was written by a newer build than this "
+#~ "one (version {build}). Install a matching version, or move the file aside "
+#~ "to start fresh."
+#~ msgstr ""
+#~ "本地数据库（版本 {db}）由比当前版本（版本 {build}）更新的构建写入。请安装"
+#~ "匹配的版本，或将该文件移至别处以重新开始。"
+
+#~ msgid ""
+#~ "An unexpected error prevented opening the local database. Check the "
+#~ "diagnostics log in About → Troubleshooting for details."
+#~ msgstr ""
+#~ "意外错误导致无法打开本地数据库。详情请查看“关于 → 故障排除”中的诊断日志。"
+
+#~ msgid "Open Data Folder"
+#~ msgstr "打开数据文件夹"
+
+#~ msgid "Sounds and patterns can't be read"
+#~ msgstr "无法读取声音和模式"
+
+#~ msgid "Save failed"
+#~ msgstr "保存失败"
+
+#~ msgid "Delete failed"
+#~ msgstr "删除失败"
+
+#, rust-format
+#~ msgid "File picker error: {error}"
+#~ msgstr "文件选择器出错：{error}"
+
+#~ msgid "Picked file has no local path"
+#~ msgstr "所选文件没有本地路径"
+
+#, rust-format
+#~ msgid "{n} file couldn't be read"
+#~ msgid_plural "{n} files couldn't be read"
+#~ msgstr[0] "{n} 个文件无法读取"
+
+#, rust-format
+#~ msgid "{n} folder couldn't be read"
+#~ msgid_plural "{n} folders couldn't be read"
+#~ msgstr[0] "{n} 个文件夹无法读取"
+
+#~ msgid "Test failed"
+#~ msgstr "测试失败"
+
+#~ msgid "Keyring write failed"
+#~ msgstr "写入密钥环失败"
+
+#~ msgid "Keyring read failed"
+#~ msgstr "读取密钥环失败"
+
+#, rust-format
+#~ msgid "Export failed: {error}"
+#~ msgstr "导出失败：{error}"
+
+#, rust-format
+#~ msgid "Delete failed: {error}"
+#~ msgstr "删除失败：{error}"
+
+#, rust-format
+#~ msgid "Import failed: {error}"
+#~ msgstr "导入失败：{error}"
+
+#~ msgid "Settings can't be read"
+#~ msgstr "无法读取设置"
+
+#~ msgid "Import failed"
+#~ msgstr "导入失败"
+
+#~ msgid "Couldn't play bell sound"
+#~ msgstr "无法播放铃声"
+
+#~ msgid "File is larger than 10 MB"
+#~ msgstr "文件大于 10 MB"
+
+#~ msgid "Stats can't be read"
+#~ msgstr "无法读取统计数据"
+
+#~ msgid "Couldn't start playback"
+#~ msgstr "无法开始播放"
+
+#~ msgid "Settings can't be read, the session didn't start"
+#~ msgstr "无法读取设置，会话未开始"
+
+#~ msgid "Guided audio stopped playing"
+#~ msgstr "引导音频已停止播放"
+
+#, rust-format
+#~ msgid "Couldn't start playback: {error}"
+#~ msgstr "无法开始播放：{error}"
+
+#~ msgid "Couldn't save session: storage error"
+#~ msgstr "无法保存会话：存储错误"
+
+#~ msgid "Couldn't save session: storage unavailable"
+#~ msgstr "无法保存会话：存储不可用"
+
+#~ msgid "This preset can't be read"
+#~ msgstr "无法读取此预设"
+
+#~ msgid "Network error"
+#~ msgstr "网络错误"
+
+#~ msgid "Authentication failed"
+#~ msgstr "认证失败"
+
+#~ msgid "Server error"
+#~ msgstr "服务器错误"
+
+#, rust-format
+#~ msgid "Server error ({status})"
+#~ msgstr "服务器错误（{status}）"
+
+#~ msgid "The server's reply can't be read"
+#~ msgstr "无法读取服务器的回复"
+
+#~ msgid "Local database error"
+#~ msgstr "本地数据库错误"
+
+#~ msgid "The password couldn't be read"
+#~ msgstr "无法读取密码"
+
 #~ msgid "Session tagged with this label will be un-labelled:"
 #~ msgid_plural "Sessions tagged with this label will be un-labelled:"
 #~ msgstr[0] "使用此标签的会话将失去标签："
@@ -2926,9 +3081,6 @@ msgstr "首个版本。"
 
 #~ msgid "length not read yet"
 #~ msgstr "尚未读取时长"
-
-#~ msgid "Couldn't read audio file"
-#~ msgstr "无法读取音频文件"
 
 #, rust-format
 #~ msgid "Couldn't read audio file: {error}"

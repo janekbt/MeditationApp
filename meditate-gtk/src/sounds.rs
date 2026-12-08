@@ -100,9 +100,8 @@ fn rebuild_chooser_rows(
     on_selected: Rc<dyn Fn(String)>,
     rebuilder: crate::Rebuilder,
 ) {
-    for row in rows.borrow_mut().drain(..) {
-        group.remove(&row);
-    }
+    // A failed read keeps the rows shown (rare: nothing changes).
+    let Some(sounds) = crate::db::read_then_clear("sounds.list", app.with_db(|db| db.list_bell_sounds_for_category(category)), group, rows) else { return };
 
     // "Choose your own…" — synthetic, always at the top, opens a
     // file picker. The closure borrows the same rebuilder so a
@@ -140,10 +139,6 @@ fn rebuild_chooser_rows(
         volume,
     };
 
-    let sounds = app
-        .with_db(|db| db.list_bell_sounds_for_category(category))
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default();
     if sounds.is_empty() && category == BellSoundCategory::BoxBreath {
         // Phase chooser starts empty for new users until the
         // bundled voice cues land (TODO: "Source bundled Box
@@ -212,7 +207,7 @@ fn build_sound_row(
     let playing = sound.clone();
     let volume = selection.volume;
     add_preview_button(&row, sound.uuid.as_str(), gettext("Preview sound"), &selection.preview, move || {
-        RevertWhen::NotPlaying(crate::sound::play_preview(&playing, volume))
+        Ok(RevertWhen::NotPlaying(crate::sound::play_preview(&playing, volume)))
     });
     add_rename_button(&row, sound, app, rebuilder.clone());
     if !sound.is_bundled {
@@ -306,7 +301,7 @@ fn present_file_picker(
             // A file without audio is refused by the conversion itself,
             // after the name: no probe holds the window here.
             if let Some(refusal) = size_refusal(&path) {
-                crate::db::show_toast(&anchor, refusal);
+                crate::db::show_failure(&anchor, refusal);
                 return;
             }
 
@@ -326,7 +321,7 @@ fn present_file_picker(
 fn size_refusal(path: &std::path::Path) -> Option<String> {
     match std::fs::metadata(path) {
         Err(e) => Some(crate::sound::audio_error_text(&AudioFileError::Other(format!("size of {}: {e}", path.display())))),
-        Ok(m) if !meditate_core::sound::is_within_size_limit(m.len()) => Some(gettext("File is larger than 10 MB")),
+        Ok(m) if !meditate_core::sound::is_within_size_limit(m.len()) => Some(gettext("This sound is larger than 10 MB. Pick a shorter sound.")),
         Ok(_) => None,
     }
 }
@@ -470,7 +465,7 @@ fn present_import_confirm_dialog(
 
             match import_result.unwrap_or_else(|_| Err(AudioFileError::Other("import worker died".into()))) {
                 Ok((new_uuid, dest_path, mime)) => return store(&btn, new_uuid, dest_path, mime),
-                Err(e) => crate::db::show_toast(&anchor, crate::sound::audio_error_text(&e)),
+                Err(e) => crate::db::show_failure(&anchor, crate::sound::audio_error_text(&e)),
             }
             // A failed conversion used up its pick: a retry starts anew.
             dialog.force_close();
@@ -816,7 +811,7 @@ mod tests {
     fn a_sound_file_whose_size_cant_be_read_is_refused() {
         crate::gtk_test::run(|| {
             let gone = std::path::Path::new("/nonexistent/chime.wav");
-            assert_eq!(size_refusal(gone).as_deref(), Some("Import failed"), "not counted as 0 bytes");
+            assert_eq!(size_refusal(gone).as_deref(), Some("Couldn't import this file. Try another audio file."), "not counted as 0 bytes");
             let small = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio_only.m4a");
             assert_eq!(size_refusal(&small), None);
         });

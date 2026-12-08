@@ -104,60 +104,63 @@ impl LogView {
     pub fn refresh(&self) {
         let Some(app) = self.get_app() else { return; };
 
-        self.reload_labels(&app);
-        self.reload_guided_names(&app);
-
-        // Every card again: a label's name or place may have changed.
-        self.cards_by_id.borrow_mut().clear();
-        self.read_sessions(&app, 0, meditate_core::db::LOG_PAGE_SIZE);
+        // Every card again: a label's name or place may have changed. A
+        // failed read marks the Log, so the next show reads again.
+        let read = [
+            self.reload_labels(&app),
+            self.reload_guided_names(&app),
+            self.read_sessions(&app, 0, meditate_core::db::LOG_PAGE_SIZE, true),
+        ];
+        if read.contains(&false) {
+            app.mark_stale(Refresh::LOG);
+        }
     }
 
     /// Append the next page to the feed.
     pub fn load_more(&self) {
         let Some(app) = self.get_app() else { return; };
         let loaded = self.sessions.borrow().len();
-        self.read_sessions(&app, loaded, meditate_core::db::LOG_PAGE_SIZE);
+        self.read_sessions(&app, loaded, meditate_core::db::LOG_PAGE_SIZE, false);
     }
 
     /// The labels and their colour places; a filter on a label gone (a
     /// sync, a merge) shows everything. A failed read keeps the last ones.
-    fn reload_labels(&self, app: &crate::application::MeditateApplication) {
-        let read = app.with_db(meditate_core::db::list_labels_from_db)
-            .and_then(|r| r.map_err(|e| meditate_core::log("log.labels", &format!("{e:?}"))).ok());
-        if let Some(labels) = read {
-            let ids: Vec<i64> = labels.iter().map(|l| l.id).collect();
-            let mut filter = self.filter.get();
-            filter.reconcile(&ids);
-            self.filter.set(filter);
-            *self.labels.borrow_mut() = labels;
-        }
-        if let Some(places) = app
-            .with_db(meditate_core::db::label_color_places_from_db)
-            .and_then(|r| r.map_err(|e| meditate_core::log("log.label_places", &format!("{e:?}"))).ok())
-        {
-            *self.label_places.borrow_mut() = places;
-        }
+    /// False when a read failed (said).
+    fn reload_labels(&self, app: &crate::application::MeditateApplication) -> bool {
+        let Some(labels) = crate::db::read_or_say("log.labels", app.with_db(meditate_core::db::list_labels_from_db)) else { return false };
+        let ids: Vec<i64> = labels.iter().map(|l| l.id).collect();
+        let mut filter = self.filter.get();
+        filter.reconcile(&ids);
+        self.filter.set(filter);
+        *self.labels.borrow_mut() = labels;
+        let Some(places) = crate::db::read_or_say("log.label_places", app.with_db(meditate_core::db::label_color_places_from_db)) else { return false };
+        *self.label_places.borrow_mut() = places;
+        true
     }
 
-    fn reload_guided_names(&self, app: &crate::application::MeditateApplication) {
-        let names = app
-            .with_db(meditate_core::db::guided_file_names_from_db)
-            .and_then(std::result::Result::ok)
-            .unwrap_or_default();
+    /// False when the read failed (said).
+    fn reload_guided_names(&self, app: &crate::application::MeditateApplication) -> bool {
+        let Some(names) = crate::db::read_or_say("log.guided_names", app.with_db(meditate_core::db::guided_file_names_from_db)) else { return false };
         *self.guided_names.borrow_mut() = names;
+        true
     }
 
     /// Read `limit` sessions from `offset`: from the top they replace the
-    /// loaded ones, keeping the card of each session that did not change;
-    /// otherwise they are the next page. False when the read failed
-    /// (an empty page, #545).
-    fn read_sessions(&self, app: &crate::application::MeditateApplication, offset: usize, limit: u32) -> bool {
+    /// loaded ones, keeping the card of each session that did not change
+    /// (none with `rebuild`); otherwise they are the next page. A failed
+    /// read changes nothing shown, says so and gives false (#545).
+    fn read_sessions(&self, app: &crate::application::MeditateApplication, offset: usize, limit: u32, rebuild: bool) -> bool {
         let filter = self.filter.get().page(offset as u32);
-        let (page, more, read) = match app.with_db(|db| crate::db::list_sessions(db, &filter, limit)) {
-            Some(Ok((page, more))) => (page, more, true),
-            Some(Err(err)) => { meditate_core::log("log.read", &format!("failed: {err:?}")); (Vec::new(), false, false) }
-            None => { meditate_core::log("log.read", "failed: no database"); (Vec::new(), false, false) }
+        let Some((page, more)) = crate::db::read_or_say("log.read", app.with_db(|db| crate::db::list_sessions(db, &filter, limit))) else {
+            // Never "No sessions yet" for a read that failed.
+            if self.view_stack.visible_child_name().as_deref() == Some("empty") {
+                self.view_stack.set_visible_child_name("list");
+            }
+            return false;
         };
+        if rebuild {
+            self.cards_by_id.borrow_mut().clear();
+        }
 
         let labels = self.labels.borrow();
         let label_map: std::collections::HashMap<i64, &str> =
@@ -183,7 +186,7 @@ impl LogView {
         sessions.extend(page);
         drop(sessions);
         self.layout();
-        read
+        true
     }
 
     /// Lay the loaded cards out under core's days: a card waiting for
@@ -585,11 +588,11 @@ impl LogView {
     /// the corresponding cards. One `data_changed` at the end rather
     /// than per-row. Called from the toast's dismissed handler when the
     /// timer naturally expires.
-    pub(super) fn commit_all_pending(&self) {
-        let Some(app) = self.get_app() else { return; };
+    pub(super) fn commit_all_pending(&self) -> bool {
+        let Some(app) = self.get_app() else { return true; };
         let pending = std::mem::take(&mut *self.pending_deletes.borrow_mut());
         *self.active_delete_toast.borrow_mut() = None;
-        if pending.is_empty() { return; }
+        if pending.is_empty() { return true; }
 
         // A toast's end runs this, whatever the user looks at now:
         // the window means the page in view.
@@ -607,6 +610,7 @@ impl LogView {
         // The cards came off in place: keep the Log's pages (#342),
         // unless a sync marked it before. A failed delete reloads.
         app.data_changed(Refresh { stats: true, log: !deleted, ..Refresh::NONE });
+        deleted
     }
 }
 
@@ -1011,7 +1015,7 @@ impl LogView {
                     // (#334). A rename in the chooser marked the Log, and
                     // a failed read marks it: the close reads again.
                     let loaded = imp.sessions.borrow().len();
-                    if !imp.read_sessions(&app, 0, (loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE)) {
+                    if !imp.read_sessions(&app, 0, (loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE), false) {
                         app.mark_stale(Refresh::LOG);
                     }
                 }

@@ -521,11 +521,14 @@ pub fn push_pattern_editor(
     let editor_for_preview = editor.clone();
     let app_for_preview = app.clone();
     crate::preview_button::preview_button_for(&preview_btn, EDITOR_SLOT, gettext("Preview"), &preview, move || {
+        if let Some(why) = editor_for_preview.with_shape(|shape| crate::vibration::PatternPlayback::cant_play(&app_for_preview, shape)) {
+            return Err(why);
+        }
         let (handle, duration_ms) = editor_for_preview.with_shape(|shape| {
             (crate::vibration::PatternPlayback::play(&app_for_preview, shape), shape.duration_ms)
         });
         crate::vibration::replace_playback(&mut preview_slot.borrow_mut(), Some(handle));
-        crate::preview_button::RevertWhen::After(std::time::Duration::from_millis(u64::from(duration_ms)))
+        Ok(crate::preview_button::RevertWhen::After(std::time::Duration::from_millis(u64::from(duration_ms))))
     });
 
     nav_view.push(&page);
@@ -832,7 +835,7 @@ mod tests {
             gate_name(&save, &hint, "PULSE ", taken);
             assert!(!save.is_sensitive());
             assert!(hint.is_visible());
-            assert_eq!(hint.label(), "This name is already in use");
+            assert_eq!(hint.label(), "This name is already in use. Pick another name.");
             gate_name(&save, &hint, "Wave", taken);
             assert!(save.is_sensitive());
             assert!(!hint.is_visible());

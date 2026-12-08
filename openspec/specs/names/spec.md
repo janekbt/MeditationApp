@@ -15,7 +15,7 @@ Every created, renamed or imported name SHALL lose its leading and trailing spac
 
 #### Scenario: An import's picked file name on Linux
 - **WHEN** the user imports "Pulse.ogg" while a sound "Pulse" exists
-- **THEN** the import dialog opens with Import off and "This name is already in use", before any conversion
+- **THEN** the import dialog opens with Import off and "This name is already in use. Pick another name.", before any conversion
 - **TEST** `meditate-gtk/src/name_dialog.rs::an_import_checks_the_picked_files_name`
 
 #### Scenario: An empty name
@@ -55,7 +55,7 @@ Every created, renamed or imported name SHALL lose its leading and trailing spac
 
 #### Scenario: A new label is known at once
 - **WHEN** a label is created
-- **THEN** the app gets the new label from the write itself, so a save that worked never reports "Save failed"
+- **THEN** the app gets the new label from the write itself, so a save that worked never reports "Couldn't save. Try again in a moment; if it keeps failing, free up storage."
 - **TEST** `meditate-core/src/db/labels.rs::creating_a_label_returns_it`
 
 #### Scenario: A new preset is starred
@@ -64,16 +64,16 @@ Every created, renamed or imported name SHALL lose its leading and trailing spac
 - **TEST** `meditate-core/src/db/presets.rs::a_new_preset_is_starred`
 
 ### Requirement: A name dialog says why Save is off
-In every name dialog of both apps, Save SHALL be off while the trimmed name is empty or taken, and the dialog SHALL show "This name is already in use" while it is taken.
+In every name dialog of both apps, Save SHALL be off while the trimmed name is empty or taken, and the dialog SHALL show "This name is already in use. Pick another name." while it is taken.
 
 #### Scenario: A taken name on Android
 - **WHEN** the user types "pulse" into Rename Sound while a sound "Pulse" exists
-- **THEN** Save is off and "This name is already in use" shows under the field; typing a free name hides it and turns Save on
+- **THEN** Save is off and "This name is already in use. Pick another name." shows under the field; typing a free name hides it and turns Save on
 - **TEST** `meditate-core/src/naming.rs::a_taken_name_turns_save_off_and_says_why`
 
 #### Scenario: A taken name on Linux
 - **WHEN** the user types a used name into any Linux name dialog
-- **THEN** Save is off and "This name is already in use" shows under the field
+- **THEN** Save is off and "This name is already in use. Pick another name." shows under the field
 - **TEST** `meditate-gtk/src/name_dialog.rs::a_taken_name_turns_save_off_and_says_why`
 
 #### Scenario: An empty name
@@ -106,17 +106,17 @@ When saving a name fails, the dialog SHALL stay open with the typed name, say wh
 
 #### Scenario: The database can't be written (Android)
 - **WHEN** Save in a name dialog fails because the database is locked or full
-- **THEN** the dialog stays open with the typed name, "Save failed" shows, and Save tries again
+- **THEN** the dialog stays open with the typed name, "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows, and Save tries again
 - **TEST** `meditate-core/src/naming.rs::a_failed_save_keeps_the_name_dialog_open`
 
 #### Scenario: The name was taken meanwhile (Android)
 - **WHEN** a sync adds an item with the typed name while the dialog is open, and the user taps Save
-- **THEN** the dialog stays open, Save is off and "This name is already in use" shows
+- **THEN** the dialog stays open, Save is off and "This name is already in use. Pick another name." shows
 - **TEST** `meditate-core/src/naming.rs::a_failed_save_keeps_the_name_dialog_open`
 
 #### Scenario: Linux
 - **WHEN** Save in a Linux name dialog fails, once for a locked database and once for a name taken meanwhile
-- **THEN** the dialog stays open with the typed name and shows "Save failed", or the hint
+- **THEN** the dialog stays open with the typed name and shows "Couldn't save. Try again in a moment; if it keeps failing, free up storage.", or the hint
 - **TEST** `meditate-gtk/src/name_dialog.rs::a_failed_save_keeps_the_name_dialog_open`
 
 ### Requirement: A name shows as written on Linux

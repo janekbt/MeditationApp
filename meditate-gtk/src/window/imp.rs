@@ -156,7 +156,10 @@ impl WindowImpl for MeditateWindow {
         }
         // A number still settling (#363): saved while a failure can still show.
         crate::volume_row::Settle::flush_all();
-        self.log_view.commit_all_pending();
+        // A failed delete keeps the window, its message in view (#347).
+        if !self.log_view.commit_all_pending() {
+            return glib::Propagation::Stop;
+        }
         self.timer_view.save_snapshot_now();
         self.parent_close_request()
     }
@@ -895,18 +898,18 @@ pub(crate) fn status_title(state: &meditate_core::sync::indicator::SyncIndicator
 /// Why the last sync failed, in the user's language.
 pub(crate) fn failure_reason_text(key: SyncFailureKey) -> String {
     match key {
-        SyncFailureKey::Network => gettext("Network error"),
-        SyncFailureKey::Unauthorized => gettext("Authentication failed"),
-        SyncFailureKey::Server(None) => gettext("Server error"),
+        SyncFailureKey::Network => gettext("No connection to the server. Check the internet connection, then sync again."),
+        SyncFailureKey::Unauthorized => gettext("The server refused the login. Check the username and app password in Preferences."),
+        SyncFailureKey::Server(None) => gettext("The server had a problem. Sync again later."),
         SyncFailureKey::Server(Some(status)) => {
-            gettext("Server error ({status})").replace("{status}", &status.to_string())
+            gettext("The server had a problem ({status}). Sync again later.").replace("{status}", &status.to_string())
         }
-        SyncFailureKey::Redirected => gettext("The server redirected the address"),
-        SyncFailureKey::UnreadableReply => gettext("The server's reply can't be read"),
-        SyncFailureKey::LocalDatabase => gettext("Local database error"),
-        SyncFailureKey::LocalFile => gettext("A file couldn't be saved on this device"),
-        SyncFailureKey::NotWebDavRoot => gettext("Not a WebDAV folder"),
-        SyncFailureKey::Keyring => gettext("The password couldn't be read"),
+        SyncFailureKey::Redirected => gettext("The server redirected the address. Check the WebDAV URL in Preferences."),
+        SyncFailureKey::UnreadableReply => gettext("The server's reply can't be read. Check the WebDAV URL in Preferences, or update Meditate."),
+        SyncFailureKey::LocalDatabase => gettext("The synced data couldn't be stored on this device. Free up storage, then sync again."),
+        SyncFailureKey::LocalFile => gettext("A synced file couldn't be saved on this device. Free up storage, then sync again."),
+        SyncFailureKey::NotWebDavRoot => gettext("Not a WebDAV folder. Check the WebDAV URL."),
+        SyncFailureKey::Keyring => gettext("The password couldn't be read. Unlock your keyring, then sync again."),
     }
 }
 
@@ -922,14 +925,14 @@ fn sync_state(app: &crate::application::MeditateApplication) -> Option<meditate_
 pub(crate) fn not_synced_line(file: &meditate_core::sync::indicator::NotSynced) -> String {
     use meditate_core::sync::uploads::SyncRefusal;
     match file.reason {
-        SyncRefusal::TooLargeToSync => gettext("{name}: too large to sync"),
-        SyncRefusal::TooLargeForServer => gettext("{name}: too large for the server"),
-        SyncRefusal::ServerFull => gettext("{name}: the server is full"),
-        SyncRefusal::TooLargeToDownload => gettext("{name}: too large to download"),
-        SyncRefusal::Unreadable => gettext("{name}: can't be read on this device"),
-        SyncRefusal::NotSaved => gettext("{name}: couldn't be saved on this device"),
+        SyncRefusal::TooLargeToSync => gettext("{name}: too large to sync. Import a smaller copy of it."),
+        SyncRefusal::TooLargeForServer => gettext("{name}: too large for the server. Ask its admin to raise the upload limit."),
+        SyncRefusal::ServerFull => gettext("{name}: the server is full. Free up space on the server."),
+        SyncRefusal::TooLargeToDownload => gettext("{name}: too large to download. Import it on this device instead."),
+        SyncRefusal::Unreadable => gettext("{name}: can't be read on this device. Import it again."),
+        SyncRefusal::NotSaved => gettext("{name}: couldn't be saved on this device. Free up storage."),
         SyncRefusal::Refused(status) => {
-            gettext("{name}: refused by the server ({status})").replace("{status}", &status.to_string())
+            gettext("{name}: refused by the server ({status}). Check the folder's permissions on the server.").replace("{status}", &status.to_string())
         }
     }
     .replace("{name}", &file.name)
@@ -1117,6 +1120,33 @@ impl MeditateWindow {
 mod tests {
     use crate::test_src::{method, production};
 
+    /// #347: a close right after a delete committed it on the way out;
+    /// a failure said so on a window being destroyed, and the session
+    /// came back at the next start.
+    #[test]
+    fn a_failed_delete_keeps_the_window_open() {
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window) = crate::gtk_test::log_host();
+            let log = window.log_view();
+            let id = crate::gtk_test::add_session(&app, "2025-06-01T08:00:00", 600, Some("still here"), None);
+            log.refresh();
+            log.imp().on_delete_clicked(id);
+            // Realized, never shown: GTK ignores a close of an unrealized window.
+            gtk::prelude::WidgetExt::realize(&window);
+            let open = || gtk::Window::list_toplevels().iter().any(|w| w == window.upcast_ref::<gtk::Widget>());
+            crate::gtk_test::without_db(&app, || window.close());
+            assert!(open(), "stays open");
+            assert!(crate::gtk_test::says(&window, "Couldn't delete. Try again in a moment; if it keeps failing, free up storage."));
+            assert!(crate::gtk_test::shown_text(&*log.imp().feed_box).contains("still here"), "the card is back");
+            window.close();
+            crate::gtk_test::settle();
+            assert!(!open(), "a second close closes");
+            assert_eq!(app.with_db(|db| meditate_core::db::list_sessions_from_db(db).unwrap().len()).unwrap(), 1, "and keeps it");
+        });
+    }
+
     /// An app-wide Space accelerator ran before the focused widget, so
     /// typed spaces never reached text fields. A focused Entry is its
     /// inner Text, as the window sees it.
@@ -1218,16 +1248,16 @@ mod tests {
             assert_eq!(super::status_title(&state), title, "{state:?}");
         }
         for (key, text) in [
-            (K::Network, "Network error"),
-            (K::Unauthorized, "Authentication failed"),
-            (K::Server(None), "Server error"),
-            (K::Server(Some(507)), "Server error (507)"),
-            (K::Redirected, "The server redirected the address"),
-            (K::UnreadableReply, "The server's reply can't be read"),
-            (K::LocalDatabase, "Local database error"),
-            (K::LocalFile, "A file couldn't be saved on this device"),
-            (K::NotWebDavRoot, "Not a WebDAV folder"),
-            (K::Keyring, "The password couldn't be read"),
+            (K::Network, "No connection to the server. Check the internet connection, then sync again."),
+            (K::Unauthorized, "The server refused the login. Check the username and app password in Preferences."),
+            (K::Server(None), "The server had a problem. Sync again later."),
+            (K::Server(Some(507)), "The server had a problem (507). Sync again later."),
+            (K::Redirected, "The server redirected the address. Check the WebDAV URL in Preferences."),
+            (K::UnreadableReply, "The server's reply can't be read. Check the WebDAV URL in Preferences, or update Meditate."),
+            (K::LocalDatabase, "The synced data couldn't be stored on this device. Free up storage, then sync again."),
+            (K::LocalFile, "A synced file couldn't be saved on this device. Free up storage, then sync again."),
+            (K::NotWebDavRoot, "Not a WebDAV folder. Check the WebDAV URL."),
+            (K::Keyring, "The password couldn't be read. Unlock your keyring, then sync again."),
         ] {
             assert_eq!(super::failure_reason_text(key), text);
         }

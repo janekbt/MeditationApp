@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-07 14:17+0100\n"
+"POT-Creation-Date: 2026-12-08 11:44+0100\n"
 "PO-Revision-Date: 2026-04-20 18:20+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: French\n"
@@ -16,75 +16,77 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
-#: src/application.rs:217
+#: src/application.rs:225
 msgid "Database is newer than this app"
 msgstr "La base de données est plus récente que l'application"
 
-#: src/application.rs:219
+#: src/application.rs:227
 #, rust-format
 msgid ""
-"The local database (version {db}) was written by a newer build than this one "
-"(version {build}). Install a matching version, or move the file aside to "
-"start fresh."
+"Your data was saved by a newer version of Meditate (database version {db}, "
+"this app reads up to {build}). Install the newest Meditate; your data stays "
+"as it is."
 msgstr ""
-"La base de données locale (version {db}) a été écrite par une version plus "
-"récente que celle-ci (version {build}). Installez une version "
-"correspondante, ou déplacez le fichier ailleurs pour repartir de zéro."
+"Vos données ont été enregistrées par une version plus récente de Meditate "
+"(version de base de données {db}, cette app lit jusqu'à la {build}). "
+"Installez la dernière version de Meditate ; vos données restent telles "
+"quelles."
 
-#: src/application.rs:228
+#: src/application.rs:235
 msgid "Couldn't open database"
 msgstr "Impossible d'ouvrir la base de données"
 
-#: src/application.rs:230
+#: src/application.rs:237
 msgid ""
-"An unexpected error prevented opening the local database. Check the "
-"diagnostics log in About → Troubleshooting for details."
+"Check that this device has free storage, then restart Meditate. If it still "
+"fails, report it and attach the diagnostics."
 msgstr ""
-"Une erreur inattendue a empêché l'ouverture de la base de données locale. "
-"Consultez le journal de diagnostic dans À propos → Dépannage pour plus de "
-"détails."
+"Vérifiez que cet appareil a de l'espace libre, puis redémarrez Meditate. Si "
+"l'échec persiste, signalez-le en joignant le diagnostic."
 
-#: src/application.rs:250
-msgid "Open Data Folder"
-msgstr "Ouvrir le dossier des données"
+#: src/application.rs:257
+msgid "Diagnostics"
+msgstr "Diagnostic"
 
-#: src/application.rs:257 data/ui/shortcuts.ui:42
+#: src/application.rs:261 data/ui/shortcuts.ui:42
 msgid "Quit"
 msgstr "Quitter"
 
-#: src/application.rs:269 data/ui/window.blp:20 data/ui/window.blp:32
+#: src/application.rs:273 data/ui/window.blp:20 data/ui/window.blp:32
 #: data/io.github.janekbt.Meditate.desktop.in:2
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:7
 msgid "Meditate"
 msgstr "Meditate"
 
-#: src/application.rs:367
+#: src/application.rs:345
 #, rust-format
 msgid "Recovered 1 min session"
 msgid_plural "Recovered {n} min session"
 msgstr[0] "Séance de {n} min récupérée"
 msgstr[1] "Séance de {n} min récupérée"
 
-#: src/application.rs:389
+#: src/application.rs:367
 msgid ""
-"Some defaults couldn't be created. Meditate tries again at the next start."
-msgstr ""
-"Certaines valeurs par défaut n’ont pas pu être créées. Meditate réessaiera "
-"au prochain démarrage."
-
-#: src/application.rs:392
-msgid ""
-"The session from before the crash couldn't be saved. Meditate tries again at "
+"Some defaults couldn't be created. Free up storage; Meditate tries again at "
 "the next start."
 msgstr ""
-"La séance d’avant le plantage n’a pas pu être enregistrée. Meditate "
-"réessaiera au prochain démarrage."
+"Certains réglages par défaut n'ont pas pu être créés. Libérez de l'espace de "
+"stockage ; Meditate réessaiera au prochain démarrage."
 
-#: src/application.rs:413
+#: src/application.rs:370
+msgid ""
+"The session from before the crash couldn't be saved. Meditate tries again at "
+"the next start; if this repeats, free up storage."
+msgstr ""
+"La séance d'avant le plantage n'a pas pu être enregistrée. Meditate "
+"réessaiera au prochain démarrage ; si cela se répète, libérez de l'espace de "
+"stockage."
+
+#: src/application.rs:391
 msgid "Database damaged"
 msgstr "Base de données endommagée"
 
-#: src/application.rs:414
+#: src/application.rs:392
 msgid ""
 "Meditate found damage in its database file. Export your sessions now as a "
 "backup."
@@ -92,11 +94,11 @@ msgstr ""
 "Meditate a trouvé des dommages dans son fichier de base de données. Exportez "
 "vos séances maintenant pour en garder une sauvegarde."
 
-#: src/application.rs:416
+#: src/application.rs:394
 msgid "Close"
 msgstr "Fermer"
 
-#: src/application.rs:416 src/preferences.rs:190
+#: src/application.rs:394 src/preferences.rs:190
 msgid "Export"
 msgstr "Exporter"
 
@@ -108,15 +110,15 @@ msgstr "Cloches d'intervalle"
 msgid "Create new interval bell…"
 msgstr "Créer une nouvelle cloche d'intervalle…"
 
-#: src/bells.rs:231
+#: src/bells.rs:245
 msgid "Delete bell"
 msgstr "Supprimer la cloche"
 
-#: src/bells.rs:278
+#: src/bells.rs:292
 msgid "Delete Bell?"
 msgstr "Supprimer la cloche ?"
 
-#: src/bells.rs:279
+#: src/bells.rs:293
 msgid "This bell will no longer ring during sessions."
 msgstr "Cette cloche ne sonnera plus pendant les séances."
 
@@ -124,215 +126,213 @@ msgstr "Cette cloche ne sonnera plus pendant les séances."
 #. so we can't mark a mnemonic letter on AdwAlertDialog buttons
 #. without the underscore rendering literally. Return and Esc
 #. still cover the common activations.
-#: src/bells.rs:283 src/guided.rs:179 src/guided.rs:683 src/labels.rs:268
-#: src/name_dialog.rs:165 src/preferences.rs:630 src/preferences.rs:682
-#: src/presets.rs:436 src/presets.rs:485 src/recovery_dialog.rs:42
-#: src/recovery_dialog.rs:98 src/sounds.rs:405 src/sounds.rs:713
-#: src/timer/imp.rs:1520 src/timer/imp.rs:2975 src/vibration_editor.rs:133
-#: src/vibrations.rs:385
+#: src/bells.rs:297 src/guided.rs:180 src/guided.rs:679 src/labels.rs:263
+#: src/name_dialog.rs:165 src/preferences.rs:635 src/preferences.rs:700
+#: src/presets.rs:430 src/presets.rs:479 src/recovery_dialog.rs:42
+#: src/recovery_dialog.rs:98 src/sounds.rs:400 src/sounds.rs:708
+#: src/timer/imp.rs:1517 src/timer/imp.rs:2977 src/vibration_editor.rs:133
+#: src/vibrations.rs:383
 msgid "Cancel"
 msgstr "Annuler"
 
-#: src/bells.rs:284 src/guided.rs:684 src/labels.rs:269 src/presets.rs:437
-#: src/sounds.rs:714 src/vibrations.rs:386
+#: src/bells.rs:298 src/guided.rs:680 src/labels.rs:264 src/presets.rs:431
+#: src/sounds.rs:709 src/vibrations.rs:384
 msgid "Delete"
 msgstr "Supprimer"
 
-#: src/bells.rs:304
+#: src/bells.rs:318
 msgid "No interval bells configured"
 msgstr "Aucune cloche d'intervalle configurée"
 
-#: src/bells.rs:305 src/guided.rs:610
+#: src/bells.rs:319 src/guided.rs:606
 msgid "Tap the row above to add one"
 msgstr "Touchez la ligne ci-dessus pour en ajouter"
 
-#: src/bells.rs:325
+#: src/bells.rs:339
 #, rust-format
 msgid "Every 1 min"
 msgid_plural "Every {n} min"
 msgstr[0] "Toutes les {n} min"
 msgstr[1] "Toutes les {n} min"
 
-#: src/bells.rs:327
+#: src/bells.rs:341
 #, rust-format
 msgid "Every 1 s"
 msgid_plural "Every {n} s"
 msgstr[0] "Toutes les {n} s"
 msgstr[1] "Toutes les {n} s"
 
-#: src/bells.rs:329
+#: src/bells.rs:343
 #, rust-format
 msgid "At 1 min"
 msgid_plural "At {n} min"
 msgstr[0] "À {n} min"
 msgstr[1] "À {n} min"
 
-#: src/bells.rs:331
+#: src/bells.rs:345
 #, rust-format
 msgid "At 1 s"
 msgid_plural "At {n} s"
 msgstr[0] "À {n} s"
 msgstr[1] "À {n} s"
 
-#: src/bells.rs:333
+#: src/bells.rs:347
 #, rust-format
 msgid "1 min before end"
 msgid_plural "{n} min before end"
 msgstr[0] "{n} min avant la fin"
 msgstr[1] "{n} min avant la fin"
 
-#: src/bells.rs:335
+#: src/bells.rs:349
 #, rust-format
 msgid "1 s before end"
 msgid_plural "{n} s before end"
 msgstr[0] "{n} s avant la fin"
 msgstr[1] "{n} s avant la fin"
 
-#: src/bells.rs:340
+#: src/bells.rs:354
 #, rust-format
 msgid "{every} ±{jitter}"
 msgstr "{every} ±{jitter}"
 
-#: src/bells.rs:341
+#: src/bells.rs:355
 #, rust-format
 msgid "{every}, +{step}"
 msgstr "{every}, +{step}"
 
-#: src/bells.rs:342
+#: src/bells.rs:356
 #, rust-format
 msgid "{every} ±{jitter}, +{step}"
 msgstr "{every} ±{jitter}, +{step}"
 
-#: src/bells.rs:353
+#: src/bells.rs:367
 #, rust-format
 msgid "{n} min"
 msgstr "{n} min"
 
-#: src/bells.rs:354
+#: src/bells.rs:368
 #, rust-format
 msgid "{n} s"
 msgstr "{n} s"
 
-#: src/bells.rs:368
+#: src/bells.rs:382
 msgid "Missing"
 msgstr "Manquant"
 
-#: src/bells.rs:399
-msgid "Sounds and patterns can't be read"
-msgstr "Les sons et les motifs sont illisibles"
-
-#: src/bells.rs:430
+#: src/bells.rs:435
 msgid "s"
 msgstr "s"
 
-#: src/bells.rs:430 src/vibration_editor.rs:178 data/ui/timer_view.blp:532
+#: src/bells.rs:435 src/vibration_editor.rs:178 data/ui/timer_view.blp:532
 msgid "Seconds"
 msgstr "Secondes"
 
 #. Lowercase in source; the .log-unit CSS class renders it uppercase
 #. (HIG forbids all-caps in source text).
-#: src/bells.rs:431 src/log/imp.rs:325
+#: src/bells.rs:436 src/log/imp.rs:325
 msgid "min"
 msgstr "min"
 
-#: src/bells.rs:431 src/log/imp.rs:661 src/timer/imp.rs:2949
+#: src/bells.rs:436 src/log/imp.rs:662 src/timer/imp.rs:2951
 msgid "Minutes"
 msgstr "Minutes"
 
-#: src/bells.rs:495
+#: src/bells.rs:500
 msgid "Saved as a new bell, your presets keep the old one"
 msgstr "Enregistrée comme nouvelle cloche, vos préréglages gardent l'ancienne"
 
-#: src/bells.rs:532
+#: src/bells.rs:537
 msgid "Repeating"
 msgstr "Répétée"
 
-#: src/bells.rs:533
+#: src/bells.rs:538
 msgid "At time from start"
 msgstr "À un moment après le début"
 
-#: src/bells.rs:534
+#: src/bells.rs:539
 msgid "Before end"
 msgstr "Avant la fin"
 
-#: src/bells.rs:538
+#: src/bells.rs:543
 msgid "Kind"
 msgstr "Type"
 
 #. Time — common to all kinds; its meaning shifts with kind.
-#: src/bells.rs:545
+#: src/bells.rs:550
 msgid "Time"
 msgstr "Temps"
 
-#: src/bells.rs:551
+#: src/bells.rs:556
 msgid "Jitter"
 msgstr "Variation"
 
-#: src/bells.rs:552
+#: src/bells.rs:557
 msgid "Random shift of each ring"
 msgstr "Décalage aléatoire de chaque son"
 
-#: src/bells.rs:559
+#: src/bells.rs:564
 msgid "Step"
 msgstr "Pas"
 
-#: src/bells.rs:560
+#: src/bells.rs:565
 msgid "Added to the gap after each ring"
 msgstr "Ajouté à l’intervalle après chaque son"
 
 #. Type, Sound, Volume and Pattern: the Setup bells' rows. The
 #. Volume row is wired below once the snapshot exists.
-#: src/bells.rs:569 src/timer/imp.rs:802 data/ui/bell_rows.blp:18
+#: src/bells.rs:574 src/timer/imp.rs:794 data/ui/bell_rows.blp:19
 #: data/ui/timer_view.blp:494
 msgid "Sound"
 msgstr "Son"
 
-#: src/bells.rs:583
+#: src/bells.rs:588
 msgid "Delete Bell"
 msgstr "Supprimer la cloche"
 
-#: src/bells.rs:601
+#: src/bells.rs:606
 msgid "Edit Bell"
 msgstr "Modifier la cloche"
 
-#: src/data_io.rs:26 src/preferences.rs:670
-msgid "File error"
-msgstr "Erreur de fichier"
-
-#: src/data_io.rs:27
-msgid "Database error"
-msgstr "Erreur de base de données"
-
-#: src/data_io.rs:28 src/labels.rs:256 src/preferences.rs:465
-msgid "Database unavailable"
-msgstr "Base de données indisponible"
-
 #: src/db/mod.rs:63
 #, rust-format
-msgid "«{name}» is already taken"
-msgstr "«{name}» est déjà pris"
-
-#: src/db/mod.rs:68 src/guided.rs:747 src/name_dialog.rs:19
-#: src/preferences.rs:447 src/preferences.rs:463
-msgid "Save failed"
-msgstr "Échec de l'enregistrement"
+msgid "«{name}» is already taken. Pick another name."
+msgstr "«{name}» est déjà pris. Choisissez un autre nom."
 
 #: src/db/mod.rs:69
-msgid "Delete failed"
-msgstr "Échec de la suppression"
+msgid ""
+"Couldn't save. Try again in a moment; if it keeps failing, free up storage."
+msgstr ""
+"Échec de l'enregistrement. Réessayez dans un instant ; si l'échec persiste, "
+"libérez de l'espace de stockage."
 
-#: src/db/mod.rs:118
+#: src/db/mod.rs:70
+msgid ""
+"Couldn't delete. Try again in a moment; if it keeps failing, free up storage."
+msgstr ""
+"Échec de la suppression. Réessayez dans un instant ; si l'échec persiste, "
+"libérez de l'espace de stockage."
+
+#. / What a failed read says. Rare: the page stays as it was.
+#: src/db/mod.rs:102
+msgid ""
+"Meditate can't read its data right now. Try again in a moment; if it keeps "
+"happening, restart Meditate."
+msgstr ""
+"Meditate ne peut pas lire ses données pour le moment. Réessayez dans un "
+"instant ; si cela continue, redémarrez Meditate."
+
+#: src/db/mod.rs:169
 msgid "Undo"
 msgstr "Annuler"
 
-#: src/format.rs:22 src/format.rs:29
+#: src/format.rs:51 src/format.rs:58
 #, rust-format
 msgid "{n}m"
 msgid_plural "{n}m"
 msgstr[0] "{n} min"
 msgstr[1] "{n} min"
 
-#: src/format.rs:24 src/format.rs:27
+#: src/format.rs:53 src/format.rs:56
 #, rust-format
 msgid "{n}h"
 msgid_plural "{n}h"
@@ -342,19 +342,19 @@ msgstr[1] "{n} h"
 #. Separate composition template so a locale can change
 #. the order or separator (e.g. "{m} {h}" or "{h}-{m}")
 #. without touching the per-unit strings.
-#: src/format.rs:34
+#: src/format.rs:63
 #, rust-format
 msgid "{h} {m}"
 msgstr "{h} {m}"
 
 #. / A number of seconds with the unit, "4s" / "4 с" (Android's msgid).
-#: src/format.rs:43
+#: src/format.rs:72
 #, rust-format
 msgid "{}s"
 msgstr "{} s"
 
 #. / A number of days with the unit, "5d" / "5 T.".
-#: src/format.rs:48
+#: src/format.rs:77
 #, rust-format
 msgid "{n}d"
 msgid_plural "{n}d"
@@ -362,19 +362,19 @@ msgstr[0] "{n} j"
 msgstr[1] "{n} j"
 
 #. Date with year, as a GLib date format: %b short month, %-d day without padding, %Y year. Put them in your language's order.
-#: src/format.rs:139
+#: src/format.rs:168
 msgid "%b %-d, %Y"
 msgstr "%-d %b %Y"
 
 #. Date without year, as a GLib date format: %b short month, %-d day without padding. Put them in your language's order.
-#: src/format.rs:142
+#: src/format.rs:171
 msgid "%b %-d"
 msgstr "%-d %b"
 
 #. / The date a screen reader speaks for a heatmap cell
 #. / ("Thursday, October 9").
 #. Date a screen reader speaks, as a GLib date format: %A weekday, %B month, %-d day without padding (%-m month number). Put them in your language's order.
-#: src/format.rs:151
+#: src/format.rs:180
 msgid "%A, %B %-d"
 msgstr "%A %-d %B"
 
@@ -382,98 +382,103 @@ msgstr "%A %-d %B"
 msgid "Choose Guided Meditation"
 msgstr "Choisir une méditation guidée"
 
-#: src/guided.rs:97
-#, rust-format
-msgid "File picker error: {error}"
-msgstr "Erreur du sélecteur de fichiers : {error}"
+#: src/guided.rs:98
+msgid "Couldn't open the file picker. Restart Meditate and try again."
+msgstr ""
+"Impossible d'ouvrir le sélecteur de fichiers. Redémarrez Meditate et "
+"réessayez."
 
-#: src/guided.rs:103
-msgid "Picked file has no local path"
-msgstr "Le fichier choisi n'a pas de chemin local"
+#: src/guided.rs:104
+msgid "This file can't be opened from there. Copy it to this computer first."
+msgstr ""
+"Ce fichier ne peut pas être ouvert depuis cet emplacement. Copiez-le d'abord "
+"sur cet ordinateur."
 
-#: src/guided.rs:145 src/name_dialog.rs:103 src/preferences.rs:191
-#: src/sounds.rs:369
+#: src/guided.rs:146 src/name_dialog.rs:103 src/preferences.rs:191
+#: src/sounds.rs:364
 msgid "Import"
 msgstr "Importer"
 
-#: src/guided.rs:160
+#: src/guided.rs:161
 msgid "Track name"
 msgstr "Nom de la piste"
 
-#: src/guided.rs:170
+#: src/guided.rs:171
 msgid "Import Guided File"
 msgstr "Importer un fichier guidé"
 
-#: src/guided.rs:171 src/sounds.rs:400
+#: src/guided.rs:172 src/sounds.rs:395
 #, rust-format
 msgid "Importing: {name}"
 msgstr "Import : {name}"
 
 #. / Why an imported file was refused: even compressed it's bigger than
 #. / sync carries.
-#: src/guided.rs:330
-msgid "Over 100 MB, too large to sync"
-msgstr "Plus de 100 Mo, non synchronisable"
+#: src/guided.rs:331
+msgid "Over 100 MB, too large to sync. Pick a smaller file."
+msgstr ""
+"Plus de 100 Mo, trop volumineux pour la synchronisation. Choisissez un "
+"fichier plus petit."
 
-#: src/guided.rs:363 data/ui/timer_view.blp:274
+#: src/guided.rs:364 data/ui/timer_view.blp:274
 msgid "Manage Imports"
 msgstr "Gérer les imports"
 
-#: src/guided.rs:447
+#: src/guided.rs:443
 msgid "Create new guided file…"
 msgstr "Créer un nouveau fichier guidé…"
 
-#: src/guided.rs:473 src/timer/imp.rs:1066 src/timer/imp.rs:2156
+#: src/guided.rs:469 src/timer/imp.rs:1058 src/timer/imp.rs:2149
 msgid "Reading length"
 msgstr "Lecture de la durée"
 
-#: src/guided.rs:526
+#: src/guided.rs:522
 msgid "Unstar: remove from home list"
 msgstr "Retirer des favoris : masquer de la liste d'accueil"
 
-#: src/guided.rs:528
+#: src/guided.rs:524
 msgid "Star: show in home list"
 msgstr "Ajouter aux favoris : afficher dans la liste d'accueil"
 
-#: src/guided.rs:546 src/vibration_editor.rs:523
+#: src/guided.rs:542 src/vibration_editor.rs:523
 msgid "Preview"
 msgstr "Aperçu"
 
-#: src/guided.rs:553 src/guided.rs:632 src/labels.rs:160 src/labels.rs:215
-#: src/presets.rs:361 src/presets.rs:412 src/sounds.rs:243 src/sounds.rs:691
+#: src/guided.rs:549 src/guided.rs:628 src/labels.rs:155 src/labels.rs:210
+#: src/presets.rs:355 src/presets.rs:406 src/sounds.rs:238 src/sounds.rs:686
 msgid "Rename"
 msgstr "Renommer"
 
-#: src/guided.rs:579
+#: src/guided.rs:575
 msgid "Delete file"
 msgstr "Supprimer le fichier"
 
-#: src/guided.rs:609
+#: src/guided.rs:605
 msgid "No guided files imported"
 msgstr "Aucun fichier guidé importé"
 
-#: src/guided.rs:632
+#: src/guided.rs:628
 msgid "Rename Guided File"
 msgstr "Renommer le fichier guidé"
 
-#: src/guided.rs:651
+#: src/guided.rs:647
 msgid "File renamed"
 msgstr "Fichier renommé"
 
-#: src/guided.rs:673
+#: src/guided.rs:669
 msgid "Delete Guided File?"
 msgstr "Supprimer le fichier guidé ?"
 
-#: src/guided.rs:676
+#: src/guided.rs:672
 msgid "This will permanently remove"
 msgstr "Ceci supprimera définitivement"
 
-#: src/guided.rs:678
+#: src/guided.rs:674
 msgid "Past sessions logged with this file stay in the log."
 msgstr ""
 "Les séances passées enregistrées avec ce fichier restent dans le journal."
 
-#: src/guided.rs:711 src/presets.rs:459 src/vibrations.rs:357
+#: src/guided.rs:707 src/presets.rs:453 src/vibrations.rs:355
 #, rust-format
 msgid "'{name}' deleted"
 msgstr "'{name}' supprimé"
@@ -482,67 +487,67 @@ msgstr "'{name}' supprimé"
 msgid "Choose Label"
 msgstr "Choisir une étiquette"
 
-#: src/labels.rs:93
+#: src/labels.rs:92
 msgid "Create new label…"
 msgstr "Créer une nouvelle étiquette…"
 
-#: src/labels.rs:181
+#: src/labels.rs:176
 msgid "Delete label"
 msgstr "Supprimer l'étiquette"
 
-#: src/labels.rs:200
+#: src/labels.rs:195
 msgid "Create Label"
 msgstr "Créer une étiquette"
 
-#: src/labels.rs:200
+#: src/labels.rs:195
 msgid "Label name"
 msgstr "Nom de l'étiquette"
 
-#: src/labels.rs:200 src/presets.rs:144
+#: src/labels.rs:195 src/presets.rs:142
 msgid "Create"
 msgstr "Créer"
 
-#: src/labels.rs:215
+#: src/labels.rs:210
 msgid "Rename Label"
 msgstr "Renommer l'étiquette"
 
-#: src/labels.rs:230
+#: src/labels.rs:225
 msgid "This label is not used by any sessions."
 msgstr "Aucune séance n'utilise cette étiquette."
 
-#: src/labels.rs:232
+#: src/labels.rs:227
 #, rust-format
 msgid "{n} session will lose the label."
 msgid_plural "{n} sessions will lose the label."
 msgstr[0] "{n} séance perdra l’étiquette."
 msgstr[1] "{n} séances perdront l’étiquette."
 
-#: src/labels.rs:235
+#: src/labels.rs:230
 #, rust-format
 msgid "{n} preset will lose the label."
 msgid_plural "{n} presets will lose the label."
 msgstr[0] "{n} préréglage perdra l’étiquette."
 msgstr[1] "{n} préréglages perdront l’étiquette."
 
-#: src/labels.rs:238
+#: src/labels.rs:233
 #, rust-format
 msgid "{n} session and {presets} will lose the label."
 msgid_plural "{n} sessions and {presets} will lose the label."
 msgstr[0] "{n} séance et {presets} perdront l’étiquette."
 msgstr[1] "{n} séances et {presets} perdront l’étiquette."
 
-#: src/labels.rs:240
+#: src/labels.rs:235
 #, rust-format
 msgid "{n} preset"
 msgid_plural "{n} presets"
 msgstr[0] "{n} préréglage"
 msgstr[1] "{n} préréglages"
 
-#: src/labels.rs:263
+#: src/labels.rs:258
 msgid "Delete Label?"
 msgstr "Supprimer l’étiquette ?"
 
-#: src/labels.rs:299
+#: src/labels.rs:294
 #, rust-format
 msgid ""
 "Two labels are named '{label}'. One was created independently on another "
@@ -551,22 +556,22 @@ msgstr ""
 "Deux étiquettes s'appellent '{label}'. L'une a été créée indépendamment sur "
 "un autre appareil."
 
-#: src/labels.rs:302
+#: src/labels.rs:297
 #, rust-format
 msgid "Merging moves {n} session and deletes the duplicate."
 msgid_plural "Merging moves {n} sessions and deletes the duplicate."
 msgstr[0] "La fusion déplace {n} séance et supprime le doublon."
 msgstr[1] "La fusion déplace {n} séances et supprime le doublon."
 
-#: src/labels.rs:309
+#: src/labels.rs:304
 msgid "Duplicate Label"
 msgstr "Étiquette en double"
 
-#: src/labels.rs:314
+#: src/labels.rs:309
 msgid "Keep Both"
 msgstr "Garder les deux"
 
-#: src/labels.rs:315
+#: src/labels.rs:310
 msgid "Merge"
 msgstr "Fusionner"
 
@@ -574,16 +579,20 @@ msgstr "Fusionner"
 msgid "Folder refreshed"
 msgstr "Dossier actualisé"
 
-#: src/local_folder.rs:47 src/local_folder.rs:312
-msgid "Folder not reachable"
-msgstr "Dossier inaccessible"
+#: src/local_folder.rs:47
+msgid "Folder not reachable. Check that it still exists, or choose it again."
+msgstr ""
+"Dossier inaccessible. Vérifiez qu'il existe toujours, ou choisissez-le à "
+"nouveau."
 
 #. / "File not found in the local folder" with Refresh, which walks the
 #. / folder as the page's refresh button does.
-#: src/local_folder.rs:99 src/local_folder.rs:272 src/timer/imp.rs:2117
-#: src/timer/imp.rs:2139
-msgid "File not found in the local folder"
-msgstr "Fichier introuvable dans le dossier local"
+#: src/local_folder.rs:99 src/local_folder.rs:272 src/timer/imp.rs:2110
+#: src/timer/imp.rs:2132
+msgid "File not found in the local folder. Refresh to look for it again."
+msgstr ""
+"Fichier introuvable dans le dossier local. Actualisez pour le rechercher à "
+"nouveau."
 
 #: src/local_folder.rs:99 src/local_folder.rs:308
 msgid "Refresh"
@@ -619,7 +628,7 @@ msgstr[1] "{n} fichiers"
 msgid "{n}%"
 msgstr "{n} %"
 
-#: src/local_folder.rs:234 src/timer/imp.rs:2126
+#: src/local_folder.rs:234 src/timer/imp.rs:2119
 msgid "Unstar"
 msgstr "Retirer l'étoile"
 
@@ -630,6 +639,10 @@ msgstr "Ajouter une étoile"
 #: src/local_folder.rs:301 src/local_folder.rs:330 data/ui/timer_view.blp:278
 msgid "Local Folder"
 msgstr "Dossier local"
+
+#: src/local_folder.rs:312
+msgid "Folder not reachable"
+msgstr "Dossier inaccessible"
 
 #: src/local_folder.rs:313
 msgid "Choose Again"
@@ -694,22 +707,36 @@ msgstr "Aucun fichier audio dans ce dossier"
 
 #: src/local_folder.rs:583
 #, rust-format
-msgid "{n} file couldn't be read"
-msgid_plural "{n} files couldn't be read"
-msgstr[0] "{n} fichier n'a pas pu être lu"
-msgstr[1] "{n} fichiers n'ont pas pu être lus"
+msgid "{n} file couldn't be read. Check it plays in another app, then refresh."
+msgid_plural ""
+"{n} files couldn't be read. Check they play in another app, then refresh."
+msgstr[0] ""
+"{n} fichier n'a pas pu être lu. Vérifiez qu'il se lit dans une autre app, "
+"puis actualisez."
+msgstr[1] ""
+"{n} fichiers n'ont pas pu être lus. Vérifiez qu'ils se lisent dans une autre "
+"app, puis actualisez."
 
 #: src/local_folder.rs:585
 #, rust-format
-msgid "{n} folder couldn't be read"
-msgid_plural "{n} folders couldn't be read"
-msgstr[0] "{n} dossier n'a pas pu être lu"
-msgstr[1] "{n} dossiers n'ont pas pu être lus"
+msgid "{n} folder couldn't be read. Check Meditate may open it, then refresh."
+msgid_plural ""
+"{n} folders couldn't be read. Check Meditate may open them, then refresh."
+msgstr[0] ""
+"{n} dossier n'a pas pu être lu. Vérifiez que Meditate a le droit de "
+"l'ouvrir, puis actualisez."
+msgstr[1] ""
+"{n} dossiers n'ont pas pu être lus. Vérifiez que Meditate a le droit de les "
+"ouvrir, puis actualisez."
 
 #: src/local_folder.rs:587
 #, rust-format
-msgid "{files} and {folders} couldn't be read"
-msgstr "{files} et {folders} n'ont pas pu être lus"
+msgid ""
+"{files} and {folders} couldn't be read. Check they open in another app, then "
+"refresh."
+msgstr ""
+"{files} et {folders} n'ont pas pu être lus. Vérifiez qu'ils s'ouvrent dans "
+"une autre app, puis actualisez."
 
 #: src/log/imp.rs:225
 msgid "All labels"
@@ -745,39 +772,39 @@ msgid_plural "{n} sessions deleted"
 msgstr[0] "{n} séance supprimée"
 msgstr[1] "{n} séances supprimées"
 
-#: src/log/imp.rs:648 src/timer/imp.rs:2942
+#: src/log/imp.rs:649 src/timer/imp.rs:2944
 msgid "Hours"
 msgstr "Heures"
 
-#: src/log/imp.rs:678
+#: src/log/imp.rs:679
 msgid "Date"
 msgstr "Date"
 
-#: src/log/imp.rs:695
+#: src/log/imp.rs:696
 msgid "Pick a Date"
 msgstr "Choisir une date"
 
-#: src/log/imp.rs:720
+#: src/log/imp.rs:721
 msgid "Hour"
 msgstr "Heure"
 
-#: src/log/imp.rs:725
+#: src/log/imp.rs:726
 msgid "Minute"
 msgstr "Minute"
 
-#: src/log/imp.rs:740 data/ui/timer_view.blp:393
+#: src/log/imp.rs:741 data/ui/timer_view.blp:393
 msgid "Selected"
 msgstr "Sélectionnée"
 
-#: src/log/imp.rs:755 data/ui/timer_view.blp:387 data/ui/window.blp:103
+#: src/log/imp.rs:756 data/ui/timer_view.blp:387 data/ui/window.blp:103
 msgid "Label"
 msgstr "Étiquette"
 
-#: src/log/imp.rs:756 data/ui/timer_view.blp:388
+#: src/log/imp.rs:757 data/ui/timer_view.blp:388
 msgid "Tag this session"
 msgstr "Étiqueter cette séance"
 
-#: src/log/imp.rs:814 src/timer/imp.rs:2898 src/vibration_editor.rs:177
+#: src/log/imp.rs:814 src/timer/imp.rs:2900 src/vibration_editor.rs:177
 #: data/ui/timer_view.blp:36 data/ui/timer_view.blp:369
 #: data/ui/timer_view.blp:531
 msgid "Duration"
@@ -808,13 +835,14 @@ msgstr "Modifier la séance"
 msgid "Add Session"
 msgstr "Ajouter une séance"
 
-#: src/log/imp.rs:935 src/timer/imp.rs:2448
+#: src/log/imp.rs:935 src/timer/imp.rs:2441
 msgid "(none, pick one)"
 msgstr "(aucune, choisissez-en une)"
 
 #: src/name_dialog.rs:18
-msgid "This name is already in use"
-msgstr "Ce nom est déjà utilisé"
+#
+msgid "This name is already in use. Pick another name."
+msgstr "Ce nom est déjà pris. Choisissez un autre nom."
 
 #: src/mpris.rs:105
 #, rust-format
@@ -933,7 +961,7 @@ msgstr "Migrer"
 msgid "Import sessions from another meditation app."
 msgstr "Importer des séances depuis une autre application de méditation."
 
-#: src/preferences.rs:200 src/preferences.rs:389
+#: src/preferences.rs:200 src/preferences.rs:390
 msgid "Import from Insight Timer"
 msgstr "Importer depuis Insight Timer"
 
@@ -945,7 +973,7 @@ msgstr "Importer un export CSV d’Insight Timer"
 msgid "Import Insight Timer CSV"
 msgstr "Importer le CSV Insight Timer"
 
-#: src/preferences.rs:201 src/preferences.rs:390
+#: src/preferences.rs:201 src/preferences.rs:391
 msgid "Import from Meditation Assistant"
 msgstr "Importer depuis Meditation Assistant"
 
@@ -1003,8 +1031,8 @@ msgid "_Test"
 msgstr "_Tester"
 
 #: src/preferences.rs:290
-msgid "Test failed"
-msgstr "Échec du test"
+msgid "The test couldn't run. Restart Meditate."
+msgstr "Le test n'a pas pu s'exécuter. Redémarrez Meditate."
 
 #: src/preferences.rs:310
 msgid "Connection OK"
@@ -1044,56 +1072,65 @@ msgstr "Supprime définitivement chaque séance enregistrée"
 msgid "_Delete All"
 msgstr "_Tout supprimer"
 
-#: src/preferences.rs:388
+#: src/preferences.rs:389
 msgid "Import Session Log"
 msgstr "Importer un journal de séances"
 
-#: src/preferences.rs:452
-msgid "Keyring write failed"
-msgstr "Échec de l'écriture dans le trousseau"
+#: src/preferences.rs:453
+msgid ""
+"The password couldn't be saved in the keyring. Unlock your keyring and try "
+"again."
+msgstr ""
+"Le mot de passe n'a pas pu être enregistré dans le trousseau. Déverrouillez "
+"votre trousseau et réessayez."
 
-#: src/preferences.rs:480
+#: src/preferences.rs:481
 msgid "Enter URL and username"
 msgstr "Saisissez l'URL et le nom d'utilisateur"
 
-#: src/preferences.rs:481
+#: src/preferences.rs:482
 msgid "Enter a password"
 msgstr "Saisissez un mot de passe"
 
-#: src/preferences.rs:482
-msgid "Keyring read failed"
-msgstr "Échec de la lecture du trousseau"
+#: src/preferences.rs:483
+msgid ""
+"The password couldn't be read from the keyring. Unlock your keyring and try "
+"again."
+msgstr ""
+"Le mot de passe n'a pas pu être lu depuis le trousseau. Déverrouillez votre "
+"trousseau et réessayez."
 
 #. Before sending anything: http would carry the password in the clear.
-#: src/preferences.rs:484
+#: src/preferences.rs:485
 msgid "URL must start with https://"
 msgstr "L'URL doit commencer par https://"
 
-#: src/preferences.rs:510
-msgid "Export Session Log"
-msgstr "Exporter le journal de séances"
-
-#: src/preferences.rs:519
+#: src/preferences.rs:516
 #, rust-format
 msgid "Exported 1 session"
 msgid_plural "Exported {n} sessions"
 msgstr[0] "{n} séance exportée"
 msgstr[1] "{n} séances exportées"
 
-#: src/preferences.rs:523
-#, rust-format
-msgid "Export failed: {error}"
-msgstr "Échec de l’export : {error}"
+#: src/preferences.rs:522
+msgid "Couldn't export. Choose another place to save it, or free up storage."
+msgstr ""
+"Échec de l'export. Choisissez un autre emplacement, ou libérez de l'espace "
+"de stockage."
 
 #: src/preferences.rs:530
+msgid "Export Session Log"
+msgstr "Exporter le journal de séances"
+
+#: src/preferences.rs:538
 msgid "CSV files"
 msgstr "Fichiers CSV"
 
-#: src/preferences.rs:625
+#: src/preferences.rs:630
 msgid "Delete Every Session?"
 msgstr "Supprimer toutes les séances ?"
 
-#: src/preferences.rs:626
+#: src/preferences.rs:631
 msgid ""
 "This permanently removes every session in your log. Export a backup first if "
 "you want to keep any history."
@@ -1101,71 +1138,66 @@ msgstr ""
 "Cela supprime définitivement toutes les séances du journal. Exportez une "
 "sauvegarde d’abord si vous souhaitez conserver l’historique."
 
-#: src/preferences.rs:631
+#: src/preferences.rs:636
 msgid "Delete All"
 msgstr "Tout supprimer"
 
-#: src/preferences.rs:639
+#: src/preferences.rs:644
 #, rust-format
 msgid "Deleted 1 session"
 msgid_plural "Deleted {n} sessions"
 msgstr[0] "{n} séance supprimée"
 msgstr[1] "{n} séances supprimées"
 
-#: src/preferences.rs:645
-#, rust-format
-msgid "Delete failed: {error}"
-msgstr "Échec de la suppression : {error}"
-
-#: src/preferences.rs:665 src/preferences.rs:670 src/preferences.rs:699
-#, rust-format
-msgid "Import failed: {error}"
-msgstr "Échec de l’import : {error}"
-
-#: src/preferences.rs:677
+#: src/preferences.rs:695
 msgid "Some Lines Can't Be Read"
 msgstr "Certaines lignes sont illisibles"
 
-#: src/preferences.rs:683
+#: src/preferences.rs:701
 msgid "Import the Rest"
 msgstr "Importer le reste"
 
-#: src/preferences.rs:693
+#: src/preferences.rs:711
 #, rust-format
 msgid "Imported 1 session"
 msgid_plural "Imported {n} sessions"
 msgstr[0] "{n} séance importée"
 msgstr[1] "{n} séances importées"
 
-#: src/preferences.rs:711
+#. / What a sessions file that can't be read says.
+#: src/preferences.rs:726
+msgid ""
+"Couldn't import this file. Check that it is a sessions export from Meditate, "
+"Insight Timer or Meditation Assistant."
+msgstr ""
+"Impossible d'importer ce fichier. Vérifiez qu'il s'agit d'un export de "
+"séances de Meditate, Insight Timer ou Meditation Assistant."
+
+#: src/preferences.rs:736
 #, rust-format
 msgid "Line {line}: the start time can't be read."
 msgstr "Ligne {line} : l’heure de début est illisible."
 
-#: src/preferences.rs:712
+#: src/preferences.rs:737
 #, rust-format
 msgid "Line {line}: the duration can't be read."
 msgstr "Ligne {line} : la durée est illisible."
 
-#: src/preferences.rs:716
+#: src/preferences.rs:741
 #, rust-format
 msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
 msgstr[0] "{n} autre ligne est également illisible."
 msgstr[1] "{n} autres lignes sont également illisibles."
 
-#: src/preferences.rs:721
-msgid "Nothing in this file can be imported."
-msgstr "Rien dans ce fichier ne peut être importé."
+#: src/preferences.rs:746
+msgid ""
+"Nothing in this file can be imported. Check that you picked the right format."
+msgstr ""
+"Rien dans ce fichier ne peut être importé. Vérifiez que vous avez choisi le "
+"bon format."
 
-#. ── Helpers ───────────────────────────────────────────────────────────────────
-#. / Setup can't read what it would show: it says so (one toast) and
-#. / loads again at its next show.
-#: src/preferences.rs:732 src/timer/imp.rs:2650
-msgid "Settings can't be read"
-msgstr "Les réglages sont illisibles"
-
-#: src/preset_subtitle.rs:18 src/timer/imp.rs:2692
+#: src/preset_subtitle.rs:18 src/timer/imp.rs:2694
 msgid "Stopwatch"
 msgstr "Chronomètre"
 
@@ -1191,68 +1223,68 @@ msgstr "Enregistrer le préréglage"
 msgid "Manage Presets"
 msgstr "Gérer"
 
-#: src/presets.rs:125
+#: src/presets.rs:123
 msgid "Create new preset…"
 msgstr "Créer un nouveau préréglage…"
 
-#: src/presets.rs:141
+#: src/presets.rs:139
 msgid "Create Preset"
 msgstr "Créer un préréglage"
 
-#: src/presets.rs:143
+#: src/presets.rs:141
 msgid "Preset name"
 msgstr "Nom du préréglage"
 
-#: src/presets.rs:243
+#: src/presets.rs:237
 #, rust-format
 msgid "'{name}' overridden"
 msgstr "'{name}' remplacé"
 
-#: src/presets.rs:271
+#: src/presets.rs:265
 msgid "Drag to reorder"
 msgstr "Glisser pour réorganiser"
 
-#: src/presets.rs:330
+#: src/presets.rs:324
 msgid "Remove from home list"
 msgstr "Retirer de la liste d'accueil"
 
-#: src/presets.rs:332
+#: src/presets.rs:326
 msgid "Pin to home list"
 msgstr "Épingler à la liste d'accueil"
 
-#: src/presets.rs:385
+#: src/presets.rs:379
 msgid "Delete preset"
 msgstr "Supprimer le préréglage"
 
-#: src/presets.rs:412
+#: src/presets.rs:406
 msgid "Rename Preset"
 msgstr "Renommer le préréglage"
 
-#: src/presets.rs:428
+#: src/presets.rs:422
 #, rust-format
 msgid "'{name}' will be removed from this device and any synced peers."
 msgstr ""
 "'{name}' sera supprimé de cet appareil et de tous les appareils synchronisés."
 
-#: src/presets.rs:431
+#: src/presets.rs:425
 msgid "Delete Preset?"
 msgstr "Supprimer le préréglage ?"
 
-#: src/presets.rs:477
+#: src/presets.rs:471
 #, rust-format
 msgid "Replace '{name}'s saved configuration with the current settings?"
 msgstr ""
 "Remplacer la configuration enregistrée de '{name}' par les réglages actuels ?"
 
-#: src/presets.rs:480
+#: src/presets.rs:474
 msgid "Override Preset?"
 msgstr "Remplacer le préréglage ?"
 
-#: src/presets.rs:486
+#: src/presets.rs:480
 msgid "Override"
 msgstr "Remplacer"
 
-#: src/preview_button.rs:94 src/volume_row.rs:155
+#: src/preview_button.rs:96 src/volume_row.rs:177
 msgid "Stop preview"
 msgstr "Arrêter l'aperçu"
 
@@ -1302,89 +1334,90 @@ msgstr ""
 msgid "Wipe Local Data"
 msgstr "Effacer les données locales"
 
-#: src/sound.rs:150
-msgid "This file has no audio track"
-msgstr "Ce fichier ne contient aucune piste audio"
+#: src/sound.rs:169
+msgid "This file has no audio track. Pick an audio file."
+msgstr "Ce fichier n'a pas de piste audio. Choisissez un fichier audio."
 
-#: src/sound.rs:152 src/sound.rs:156
-msgid "Import failed"
-msgstr "Échec de l'import"
+#: src/sound.rs:171 src/sound.rs:175
+msgid "Couldn't import this file. Try another audio file."
+msgstr "Impossible d'importer ce fichier. Essayez un autre fichier audio."
 
-#: src/sound.rs:153
-msgid "This file took too long to open"
-msgstr "L'ouverture de ce fichier a pris trop de temps"
+#: src/sound.rs:172
+msgid "This file took too long to open. Copy it to this device and try again."
+msgstr ""
+"Ce fichier a mis trop de temps à s'ouvrir. Copiez-le sur cet appareil et "
+"réessayez."
 
-#: src/sound.rs:241
-msgid "Couldn't play bell sound"
-msgstr "Impossible de jouer le son de cloche"
+#: src/sound.rs:257
+msgid ""
+"Couldn't play the bell sound. Check the sound output, or pick another sound."
+msgstr ""
+"Impossible de jouer le son de la cloche. Vérifiez la sortie audio, ou "
+"choisissez un autre son."
 
 #: src/sounds.rs:49
 msgid "Choose Bell Sound"
 msgstr "Choisir un son de cloche"
 
-#: src/sounds.rs:113
+#: src/sounds.rs:112
 msgid "Choose your own…"
 msgstr "Choisir le vôtre…"
 
-#: src/sounds.rs:153
+#: src/sounds.rs:148
 msgid "No sounds for this category yet"
 msgstr "Aucun son dans cette catégorie pour l'instant"
 
-#: src/sounds.rs:154
+#: src/sounds.rs:149
 msgid "Tap \"Choose your own…\" above to import one"
 msgstr "Touchez \"Choisir le vôtre…\" ci-dessus pour en importer un"
 
-#: src/sounds.rs:196 src/vibrations.rs:191
+#: src/sounds.rs:191 src/vibrations.rs:186
 msgid "Bundled"
 msgstr "Intégrés"
 
-#: src/sounds.rs:198 src/vibrations.rs:193
+#: src/sounds.rs:193 src/vibrations.rs:188
 msgid "Custom"
 msgstr "Personnalisés"
 
-#: src/sounds.rs:214
+#: src/sounds.rs:209
 msgid "Preview sound"
 msgstr "Écouter le son"
 
-#: src/sounds.rs:265
+#: src/sounds.rs:260
 msgid "Delete sound"
 msgstr "Supprimer le son"
 
-#: src/sounds.rs:288
+#: src/sounds.rs:283
 msgid "Choose Sound File"
 msgstr "Choisir un fichier audio"
 
-#: src/sounds.rs:329
-msgid "File is larger than 10 MB"
-msgstr "Le fichier dépasse 10 Mo"
+#: src/sounds.rs:324
+msgid "This sound is larger than 10 MB. Pick a shorter sound."
+msgstr "Ce son dépasse 10 Mo. Choisissez un son plus court."
 
-#: src/sounds.rs:340
+#: src/sounds.rs:335
 msgid "Audio files"
 msgstr "Fichiers audio"
 
-#: src/sounds.rs:399
+#: src/sounds.rs:394
 msgid "Import Sound"
 msgstr "Importer un son"
 
-#: src/sounds.rs:527
+#: src/sounds.rs:522
 msgid "Converting…"
 msgstr "Conversion…"
 
-#: src/sounds.rs:691
+#: src/sounds.rs:686
 msgid "Rename Sound"
 msgstr "Renommer le son"
 
-#: src/sounds.rs:708
+#: src/sounds.rs:703
 msgid "Delete Sound?"
 msgstr "Supprimer le son ?"
 
-#: src/sounds.rs:709
+#: src/sounds.rs:704
 msgid "Bells that reference this sound will lose their audio."
 msgstr "Les cloches qui utilisent ce son n'auront plus de son."
-
-#: src/stats/imp.rs:200
-msgid "Stats can't be read"
-msgstr "Les statistiques sont illisibles"
 
 #: src/stats/imp.rs:222
 #, rust-format
@@ -1517,268 +1550,291 @@ msgstr "Aucune séance pour l’instant"
 msgid "Complete a meditation to start seeing insights here"
 msgstr "Terminez une séance pour voir des analyses ici"
 
-#: src/stats/imp.rs:409 data/ui/stats_view.blp:182
+#: src/stats/imp.rs:408 data/ui/stats_view.blp:182
 msgid "Minutes / Day"
 msgstr "Minutes / jour"
 
-#: src/stats/imp.rs:410
+#: src/stats/imp.rs:409
 msgid "Minutes / Week"
 msgstr "Minutes / semaine"
 
-#: src/stats/imp.rs:411
+#: src/stats/imp.rs:410
 msgid "Minutes / Month"
 msgstr "Minutes / mois"
 
-#: src/stats/imp.rs:496
+#: src/stats/imp.rs:495
 #, rust-format
 msgid "{duration} · 1 session"
 msgid_plural "{duration} · {n} sessions"
 msgstr[0] "{duration} · {n} séance"
 msgstr[1] "{duration} · {n} séances"
 
-#: src/stats/imp.rs:648
+#: src/stats/imp.rs:647
 #, rust-format
 msgid "{date}: goal exceeded, {mins} minutes"
 msgstr "{date} : objectif dépassé, {mins} minutes"
 
-#: src/stats/imp.rs:650
+#: src/stats/imp.rs:649
 #, rust-format
 msgid "{date}: {mins} minutes"
 msgstr "{date} : {mins} minutes"
 
-#: src/timer/imp.rs:723
+#: src/timer/imp.rs:715
 msgid "Meditation session running"
 msgstr "Séance de méditation en cours"
 
-#: src/timer/imp.rs:726
-msgid "Couldn't keep the computer awake for the bells"
-msgstr "Impossible de garder l’ordinateur éveillé pour les cloches"
+#: src/timer/imp.rs:718
+msgid ""
+"Couldn't keep the computer awake for the bells. Turn off automatic suspend "
+"while you meditate."
+msgstr ""
+"Impossible de garder l'ordinateur éveillé pour les cloches. Désactivez la "
+"mise en veille automatique pendant que vous méditez."
 
-#: src/timer/imp.rs:803
+#: src/timer/imp.rs:795
 msgid "Bell Sound"
 msgstr "Son de cloche"
 
-#: src/timer/imp.rs:936
+#: src/timer/imp.rs:928 src/vibration.rs:87
 msgid "This device can't vibrate, so nothing plays"
 msgstr "Cet appareil ne peut pas vibrer, donc rien ne sera joué"
 
-#: src/timer/imp.rs:937
+#: src/timer/imp.rs:929
 msgid "This device can't vibrate, so only the sound plays"
 msgstr "Cet appareil ne peut pas vibrer, donc seul le son sera joué"
 
+#: src/timer/imp.rs:1090 src/timer/imp.rs:1141
+msgid ""
+"Couldn't start playback. Check the sound output and that the file still "
+"plays, then try again."
+msgstr ""
+"Impossible de lancer la lecture. Vérifiez la sortie audio et que le fichier "
+"se lit toujours, puis réessayez."
+
 #: src/timer/imp.rs:1098
-msgid "Couldn't start playback"
-msgstr "Impossible de démarrer la lecture"
+msgid ""
+"The session didn't start: Meditate can't read its data right now. Try again "
+"in a moment."
+msgstr ""
+"La séance n'a pas démarré : Meditate ne peut pas lire ses données pour le "
+"moment. Réessayez dans un instant."
 
-#: src/timer/imp.rs:1106
-msgid "Settings can't be read, the session didn't start"
-msgstr "Les réglages sont illisibles, la séance n'a pas démarré"
+#: src/timer/imp.rs:1133
+msgid ""
+"Guided audio stopped playing. Check the sound output, then start the session "
+"again."
+msgstr ""
+"L'audio guidé s'est arrêté. Vérifiez la sortie audio, puis relancez la "
+"séance."
 
-#: src/timer/imp.rs:1141
-msgid "Guided audio stopped playing"
-msgstr "L'audio guidé s'est arrêté"
-
-#: src/timer/imp.rs:1148
-#, rust-format
-msgid "Couldn't start playback: {error}"
-msgstr "Impossible de démarrer la lecture : {error}"
-
-#: src/timer/imp.rs:1341
+#: src/timer/imp.rs:1335
 msgid "Pause"
 msgstr "Pause"
 
-#: src/timer/imp.rs:1342
+#: src/timer/imp.rs:1336
 msgid "Resume"
 msgstr "Reprendre"
 
-#: src/timer/imp.rs:1343 src/vibration_editor.rs:134
+#: src/timer/imp.rs:1337 src/vibration_editor.rs:134
 msgid "Save"
 msgstr "Enregistrer"
 
-#: src/timer/imp.rs:1388
+#: src/timer/imp.rs:1382
 msgid "Meditation Complete"
 msgstr "Méditation terminée"
 
-#: src/timer/imp.rs:1389
+#: src/timer/imp.rs:1383
 #, rust-format
 msgid "Session: {duration}"
 msgstr "Séance : {duration}"
 
-#: src/timer/imp.rs:1450
-msgid "Couldn't save session: storage error"
-msgstr "Impossible d'enregistrer la séance : erreur de stockage"
+#: src/timer/imp.rs:1447
+msgid ""
+"Couldn't save the session. Try saving again in a moment; if it keeps "
+"failing, free up storage."
+msgstr ""
+"Impossible d'enregistrer la séance. Réessayez d'enregistrer dans un "
+"instant ; si l'échec persiste, libérez de l'espace de stockage."
 
-#: src/timer/imp.rs:1451
-msgid "Couldn't save session: storage unavailable"
-msgstr "Impossible d'enregistrer la séance : stockage indisponible"
+#: src/timer/imp.rs:1448
+msgid ""
+"Couldn't save the session. Restart Meditate: the session comes back to be "
+"saved."
+msgstr ""
+"Impossible d'enregistrer la séance. Redémarrez Meditate : la séance "
+"reviendra pour être enregistrée."
 
-#: src/timer/imp.rs:1476
+#: src/timer/imp.rs:1473
 msgid "Session saved"
 msgstr "Séance enregistrée"
 
-#: src/timer/imp.rs:1511
+#: src/timer/imp.rs:1508
 msgid "Discard Session?"
 msgstr "Abandonner la séance ?"
 
-#: src/timer/imp.rs:1512
+#: src/timer/imp.rs:1509
 msgid "Your note will be lost."
 msgstr "Votre note sera perdue."
 
-#: src/timer/imp.rs:1521 src/window/imp.rs:562
+#: src/timer/imp.rs:1518 src/window/imp.rs:565
 msgid "Discard"
 msgstr "Abandonner"
 
-#: src/timer/imp.rs:1796
+#: src/timer/imp.rs:1789
 msgid "Start your streak today"
 msgstr "Commencez votre série aujourd’hui"
 
-#: src/timer/imp.rs:1798
+#: src/timer/imp.rs:1791
 #, rust-format
 msgid "1 day streak"
 msgid_plural "{n} day streak"
 msgstr[0] "Série de {n} jour"
 msgstr[1] "Série de {n} jours"
 
-#: src/timer/imp.rs:1924
+#: src/timer/imp.rs:1917
 msgid "Tap Save Settings to create your first preset"
 msgstr "Touchez Enregistrer pour créer votre premier préréglage"
 
-#: src/timer/imp.rs:1997
+#: src/timer/imp.rs:1990
 msgid "No starred files"
 msgstr "Aucun fichier favori"
 
-#: src/timer/imp.rs:1999
+#: src/timer/imp.rs:1992
 msgid "Tap Open File then Import File, or star a file in Manage Imports"
 msgstr ""
 "Touchez Ouvrir un fichier puis Importer le fichier, ou ajoutez une étoile à "
 "un fichier dans Gérer les imports"
 
-#: src/timer/imp.rs:2100
+#: src/timer/imp.rs:2093
 msgid "not found"
 msgstr "introuvable"
 
-#: src/timer/imp.rs:2105
+#: src/timer/imp.rs:2098
 msgid "Local file"
 msgstr "Fichier local"
 
-#: src/timer/imp.rs:2161 src/timer/imp.rs:2162
+#: src/timer/imp.rs:2154 src/timer/imp.rs:2155
 msgid "Local folder"
 msgstr "Dossier local"
 
-#: src/timer/imp.rs:2175 data/ui/timer_view.blp:228
+#: src/timer/imp.rs:2168 data/ui/timer_view.blp:228
 msgid "No file selected"
 msgstr "Aucun fichier sélectionné"
 
-#: src/timer/imp.rs:2177 data/ui/timer_view.blp:229
+#: src/timer/imp.rs:2170 data/ui/timer_view.blp:229
 msgid "Tap Open File or pick from list below"
 msgstr "Touchez Ouvrir un fichier ou choisissez dans la liste"
 
-#: src/timer/imp.rs:2185
+#: src/timer/imp.rs:2178
 msgid "Open New File"
 msgstr "Ouvrir un nouveau fichier"
 
-#: src/timer/imp.rs:2187 data/ui/timer_view.blp:246
+#: src/timer/imp.rs:2180 data/ui/timer_view.blp:246
 msgid "Open File"
 msgstr "Ouvrir un fichier"
 
-#: src/timer/imp.rs:2342
-msgid "This preset can't be read"
-msgstr "Ce préréglage est illisible"
+#: src/timer/imp.rs:2335
+msgid "This preset was made by a newer Meditate. Update Meditate to use it."
+msgstr ""
+"Ce préréglage a été créé par une version plus récente de Meditate. Mettez "
+"Meditate à jour pour l'utiliser."
 
-#: src/timer/imp.rs:2373
+#: src/timer/imp.rs:2366
 #, rust-format
 msgid "'{name}' applied"
 msgstr "'{name}' appliqué"
 
-#: src/timer/imp.rs:2450
+#: src/timer/imp.rs:2443
 msgid "Off"
 msgstr "Désactivée"
 
-#. / One backup write, clear or retry, run by `backup_do` (boxed: the
-#. / retry runs `backup_do` again from inside it).
 #. / "+ MM:SS and Save" running-page button label. `{time}` is the
 #. / placeholder for the formatted overtime duration; translators can
 #. / position it anywhere in the localised string. Core returns the
 #. / formatted MM:SS via `format_time`; the shell owns word order via
 #. / this gettext template.
-#: src/timer/imp.rs:2684
+#: src/timer/imp.rs:2686
 #, rust-format
 msgid "+ {time} and Save"
 msgstr "+ {time} et enregistrer"
 
-#: src/timer/imp.rs:2694 data/ui/timer_view.blp:416
+#: src/timer/imp.rs:2696 data/ui/timer_view.blp:416
 msgid "Auto-Finish"
 msgstr "Terminer automatiquement"
 
-#: src/timer/imp.rs:2701
+#: src/timer/imp.rs:2703
 msgid "No bells"
 msgstr "Aucune cloche"
 
-#: src/timer/imp.rs:2704 data/ui/timer_view.blp:519
+#: src/timer/imp.rs:2706 data/ui/timer_view.blp:519
 msgid "Starting Bell"
 msgstr "Cloche de début"
 
-#: src/timer/imp.rs:2705
+#: src/timer/imp.rs:2707
 #, rust-format
 msgid "1 interval bell"
 msgid_plural "{n} interval bells"
 msgstr[0] "{n} cloche d'intervalle"
 msgstr[1] "{n} cloches d'intervalle"
 
-#: src/timer/imp.rs:2707 data/ui/timer_view.blp:564
+#: src/timer/imp.rs:2709 data/ui/timer_view.blp:564
 msgid "End Bell"
 msgstr "Cloche de fin"
 
-#: src/timer/imp.rs:2708 data/ui/timer_view.blp:594
+#: src/timer/imp.rs:2710 data/ui/timer_view.blp:594
 msgid "Cues during phases"
 msgstr "Signaux pendant les phases"
 
-#: src/timer/imp.rs:2719
+#: src/timer/imp.rs:2721
 msgid "None enabled"
 msgstr "Aucune active"
 
-#: src/timer/imp.rs:2720
+#: src/timer/imp.rs:2722
 #, rust-format
 msgid "1 enabled"
 msgid_plural "{n} enabled"
 msgstr[0] "{n} active"
 msgstr[1] "{n} actives"
 
-#: src/timer/imp.rs:2732 data/ui/timer_view.blp:600
+#: src/timer/imp.rs:2734 data/ui/timer_view.blp:600
 msgid "Inhale"
 msgstr "Inspirer"
 
-#: src/timer/imp.rs:2733
+#: src/timer/imp.rs:2735
 msgid "Hold (full)"
 msgstr "Retenir (plein)"
 
-#: src/timer/imp.rs:2734 data/ui/timer_view.blp:612
+#: src/timer/imp.rs:2736 data/ui/timer_view.blp:612
 msgid "Exhale"
 msgstr "Expirer"
 
-#: src/timer/imp.rs:2735
+#: src/timer/imp.rs:2737
 msgid "Hold (empty)"
 msgstr "Retenir (vide)"
 
-#: src/timer/imp.rs:2797
+#: src/timer/imp.rs:2799
 msgid "Decrease"
 msgstr "Diminuer"
 
-#: src/timer/imp.rs:2808
+#: src/timer/imp.rs:2810
 msgid "Increase"
 msgstr "Augmenter"
 
-#: src/timer/imp.rs:2969
+#: src/timer/imp.rs:2971
 msgid "Custom Time"
 msgstr "Temps personnalisé"
 
-#: src/timer/imp.rs:2970
+#: src/timer/imp.rs:2972
 msgid "Hours : Minutes"
 msgstr "Heures : Minutes"
 
-#: src/timer/imp.rs:2976
+#: src/timer/imp.rs:2978
 msgid "Set"
 msgstr "Définir"
+
+#: src/vibration.rs:89
+msgid "This pattern has nothing to play. Edit it, or pick another pattern."
+msgstr "Ce motif n'a rien à jouer. Modifiez-le, ou choisissez un autre motif."
 
 #. A bundled pattern is changed through a copy: a new
 #. pattern with its shape.
@@ -1795,7 +1851,7 @@ msgstr "Forme"
 msgid "Points"
 msgstr "Points"
 
-#: src/vibration_editor.rs:232 data/ui/bell_rows.blp:65
+#: src/vibration_editor.rs:232 data/ui/bell_rows.blp:80
 msgid "Pattern"
 msgstr "Motif"
 
@@ -1813,7 +1869,7 @@ msgstr ""
 "Cet appareil ne prend pas en charge la vibration. Les motifs se "
 "synchronisent avec les téléphones."
 
-#: src/vibration_editor.rs:312 src/vibrations.rs:254
+#: src/vibration_editor.rs:312 src/vibrations.rs:252
 msgid "Edit pattern"
 msgstr "Modifier le motif"
 
@@ -1821,7 +1877,7 @@ msgstr "Modifier le motif"
 msgid "New pattern"
 msgstr "Nouveau motif"
 
-#: src/vibration_editor.rs:673
+#: src/vibration_editor.rs:678
 #, rust-format
 msgid "Min 100 ms between points (up to {max} for this duration)"
 msgstr "Min. 100 ms entre les points (jusqu'à {max} pour cette durée)"
@@ -1830,28 +1886,28 @@ msgstr "Min. 100 ms entre les points (jusqu'à {max} pour cette durée)"
 msgid "Choose Vibration Pattern"
 msgstr "Choisir un motif de vibration"
 
-#: src/vibrations.rs:158
+#: src/vibrations.rs:153
 msgid "Create custom pattern…"
 msgstr "Créer un motif personnalisé…"
 
-#: src/vibrations.rs:210
+#: src/vibrations.rs:205
 msgid "Preview pattern"
 msgstr "Aperçu du motif"
 
-#: src/vibrations.rs:299
+#: src/vibrations.rs:297
 msgid "Delete pattern"
 msgstr "Supprimer le motif"
 
-#: src/vibrations.rs:330
+#: src/vibrations.rs:328
 #, rust-format
 msgid "'{name}' updated"
 msgstr "'{name}' mis à jour"
 
-#: src/vibrations.rs:378
+#: src/vibrations.rs:376
 msgid "Delete Pattern?"
 msgstr "Supprimer le motif ?"
 
-#: src/vibrations.rs:380
+#: src/vibrations.rs:378
 msgid ""
 "Bells and Box Breath phases that reference this pattern will lose their "
 "vibration."
@@ -1859,157 +1915,194 @@ msgstr ""
 "Les cloches et les phases de respiration carrée qui utilisent ce motif "
 "perdront leur vibration."
 
-#: src/volume_row.rs:147 src/volume_row.rs:149 src/volume_row.rs:177
+#: src/volume_row.rs:169 src/volume_row.rs:171 src/volume_row.rs:199
 msgid "Volume"
 msgstr "Volume"
 
-#: src/window/imp.rs:216
+#: src/window/imp.rs:219
 msgid "Meditating"
 msgstr "Méditation en cours"
 
-#: src/window/imp.rs:368 src/window/imp.rs:552
+#: src/window/imp.rs:371 src/window/imp.rs:555
 msgid "Box Breathing"
 msgstr "Respiration carrée"
 
-#: src/window/imp.rs:524
+#: src/window/imp.rs:527
 msgid "Breathe in"
 msgstr "Inspirez"
 
-#: src/window/imp.rs:525
+#: src/window/imp.rs:528
 msgid "Hold"
 msgstr "Retenez"
 
-#: src/window/imp.rs:526
+#: src/window/imp.rs:529
 msgid "Breathe out"
 msgstr "Expirez"
 
-#: src/window/imp.rs:816
+#: src/window/imp.rs:889
 msgid "Syncing with Nextcloud…"
 msgstr "Synchronisation avec Nextcloud…"
 
-#: src/window/imp.rs:817
+#: src/window/imp.rs:890
 msgid "Last sync failed"
 msgstr "La dernière synchronisation a échoué"
 
-#: src/window/imp.rs:818
+#: src/window/imp.rs:891
 msgid "Some files weren't synced"
 msgstr "Certains fichiers n'ont pas été synchronisés"
 
-#: src/window/imp.rs:819
+#: src/window/imp.rs:892
 msgid "No password saved"
 msgstr "Aucun mot de passe enregistré"
 
-#: src/window/imp.rs:821
+#: src/window/imp.rs:894
 msgid "Sync configured (waiting for first run)"
 msgstr "Synchronisation configurée (en attente du premier passage)"
 
-#: src/window/imp.rs:886
-msgid "Network error"
-msgstr "Erreur réseau"
+#: src/window/imp.rs:901
+msgid ""
+"No connection to the server. Check the internet connection, then sync again."
+msgstr ""
+"Pas de connexion au serveur. Vérifiez la connexion Internet, puis "
+"synchronisez à nouveau."
 
-#: src/window/imp.rs:887
-msgid "Authentication failed"
-msgstr "Échec de l'authentification"
+#: src/window/imp.rs:902
+msgid ""
+"The server refused the login. Check the username and app password in "
+"Preferences."
+msgstr ""
+"Le serveur a refusé la connexion. Vérifiez le nom d'utilisateur et le mot de "
+"passe d'application dans les Préférences."
 
-#: src/window/imp.rs:888
-msgid "Server error"
-msgstr "Erreur du serveur"
+#: src/window/imp.rs:903
+msgid "The server had a problem. Sync again later."
+msgstr "Le serveur a rencontré un problème. Synchronisez à nouveau plus tard."
 
-#: src/window/imp.rs:890
+#: src/window/imp.rs:905
 #, rust-format
-msgid "Server error ({status})"
-msgstr "Erreur du serveur ({status})"
+msgid "The server had a problem ({status}). Sync again later."
+msgstr ""
+"Le serveur a rencontré un problème ({status}). Synchronisez à nouveau plus "
+"tard."
 
-#: src/window/imp.rs:892
-msgid "The server redirected the address"
-msgstr "Le serveur a redirigé l'adresse"
+#: src/window/imp.rs:907
+msgid "The server redirected the address. Check the WebDAV URL in Preferences."
+msgstr ""
+"Le serveur a redirigé l'adresse. Vérifiez l'URL WebDAV dans les Préférences."
 
-#: src/window/imp.rs:893
-msgid "The server's reply can't be read"
-msgstr "La réponse du serveur est illisible"
+#: src/window/imp.rs:908
+msgid ""
+"The server's reply can't be read. Check the WebDAV URL in Preferences, or "
+"update Meditate."
+msgstr ""
+"La réponse du serveur est illisible. Vérifiez l'URL WebDAV dans les "
+"Préférences, ou mettez Meditate à jour."
 
-#: src/window/imp.rs:894
-msgid "Local database error"
-msgstr "Erreur de la base de données locale"
+#: src/window/imp.rs:909
+msgid ""
+"The synced data couldn't be stored on this device. Free up storage, then "
+"sync again."
+msgstr ""
+"Les données synchronisées n'ont pas pu être stockées sur cet appareil. "
+"Libérez de l'espace de stockage, puis synchronisez à nouveau."
 
-#: src/window/imp.rs:895
-msgid "A file couldn't be saved on this device"
-msgstr "Impossible d'enregistrer un fichier sur cet appareil"
+#: src/window/imp.rs:910
+msgid ""
+"A synced file couldn't be saved on this device. Free up storage, then sync "
+"again."
+msgstr ""
+"Un fichier synchronisé n'a pas pu être enregistré sur cet appareil. Libérez "
+"de l'espace de stockage, puis synchronisez à nouveau."
 
-#: src/window/imp.rs:896
-msgid "Not a WebDAV folder"
-msgstr "Pas un dossier WebDAV"
+#: src/window/imp.rs:911
+msgid "Not a WebDAV folder. Check the WebDAV URL."
+msgstr "Ce n'est pas un dossier WebDAV. Vérifiez l'URL WebDAV."
 
-#: src/window/imp.rs:897
-msgid "The password couldn't be read"
-msgstr "Impossible de lire le mot de passe"
+#: src/window/imp.rs:912
+msgid "The password couldn't be read. Unlock your keyring, then sync again."
+msgstr ""
+"Le mot de passe n'a pas pu être lu. Déverrouillez votre trousseau, puis "
+"synchronisez à nouveau."
 
-#: src/window/imp.rs:913
+#: src/window/imp.rs:928
 #, rust-format
-msgid "{name}: too large to sync"
-msgstr "{name} : trop volumineux pour la synchronisation"
+msgid "{name}: too large to sync. Import a smaller copy of it."
+msgstr ""
+"{name} : trop volumineux pour la synchronisation. Importez-en une copie plus "
+"petite."
 
-#: src/window/imp.rs:914
+#: src/window/imp.rs:929
 #, rust-format
-msgid "{name}: too large for the server"
-msgstr "{name} : trop volumineux pour le serveur"
+msgid ""
+"{name}: too large for the server. Ask its admin to raise the upload limit."
+msgstr ""
+"{name} : trop volumineux pour le serveur. Demandez à son administrateur "
+"d'augmenter la limite d'envoi."
 
-#: src/window/imp.rs:915
+#: src/window/imp.rs:930
 #, rust-format
-msgid "{name}: the server is full"
-msgstr "{name} : le serveur est plein"
+msgid "{name}: the server is full. Free up space on the server."
+msgstr "{name} : le serveur est plein. Libérez de l'espace sur le serveur."
 
-#: src/window/imp.rs:916
+#: src/window/imp.rs:931
 #, rust-format
-msgid "{name}: too large to download"
-msgstr "{name} : trop volumineux pour le téléchargement"
+msgid "{name}: too large to download. Import it on this device instead."
+msgstr ""
+"{name} : trop volumineux pour être téléchargé. Importez-le plutôt sur cet "
+"appareil."
 
-#: src/window/imp.rs:917
+#: src/window/imp.rs:932
 #, rust-format
-msgid "{name}: can't be read on this device"
-msgstr "{name} : illisible sur cet appareil"
-
-#: src/window/imp.rs:918
-#, rust-format
-msgid "{name}: couldn't be saved on this device"
-msgstr "{name} : impossible d'enregistrer sur cet appareil"
-
-#: src/window/imp.rs:920
-#, rust-format
-msgid "{name}: refused by the server ({status})"
-msgstr "{name} : refusé par le serveur ({status})"
+msgid "{name}: can't be read on this device. Import it again."
+msgstr "{name} : illisible sur cet appareil. Importez-le à nouveau."
 
 #: src/window/imp.rs:933
+#, rust-format
+msgid "{name}: couldn't be saved on this device. Free up storage."
+msgstr ""
+"{name} : n'a pas pu être enregistré sur cet appareil. Libérez de l'espace de "
+"stockage."
+
+#: src/window/imp.rs:935
+#, rust-format
+msgid ""
+"{name}: refused by the server ({status}). Check the folder's permissions on "
+"the server."
+msgstr ""
+"{name} : refusé par le serveur ({status}). Vérifiez les droits du dossier "
+"sur le serveur."
+
+#: src/window/imp.rs:948
 msgid "Synced just now"
 msgstr "Synchronisé à l'instant"
 
-#: src/window/imp.rs:935
+#: src/window/imp.rs:950
 #, rust-format
 msgid "Synced 1 minute ago"
 msgid_plural "Synced {n} minutes ago"
 msgstr[0] "Synchronisé il y a {n} minute"
 msgstr[1] "Synchronisé il y a {n} minutes"
 
-#: src/window/imp.rs:938
+#: src/window/imp.rs:953
 #, rust-format
 msgid "Synced 1 hour ago"
 msgid_plural "Synced {n} hours ago"
 msgstr[0] "Synchronisé il y a {n} heure"
 msgstr[1] "Synchronisé il y a {n} heures"
 
-#: src/window/imp.rs:941
+#: src/window/imp.rs:956
 #, rust-format
 msgid "Synced 1 day ago"
 msgid_plural "Synced {n} days ago"
 msgstr[0] "Synchronisé il y a {n} jour"
 msgstr[1] "Synchronisé il y a {n} jours"
 
-#: src/window/imp.rs:1242
+#: src/window/imp.rs:1281
 #, rust-format
 msgid "{rung} of {total}"
 msgstr "{rung} sur {total}"
 
-#: src/window/mod.rs:285
+#: src/window/mod.rs:287
 msgid "Note (optional)"
 msgstr "Note (facultative)"
 
@@ -2087,15 +2180,15 @@ msgstr "Séances"
 msgid "By label"
 msgstr "Par étiquette"
 
-#: data/ui/bell_rows.blp:8
+#: data/ui/bell_rows.blp:9
 msgid "Type"
 msgstr "Type"
 
-#: data/ui/bell_rows.blp:23 data/ui/timer_view.blp:499
+#: data/ui/bell_rows.blp:24 data/ui/timer_view.blp:499
 msgid "Vibration"
 msgstr "Vibration"
 
-#: data/ui/bell_rows.blp:28 data/ui/timer_view.blp:504
+#: data/ui/bell_rows.blp:29 data/ui/timer_view.blp:504
 msgid "Both"
 msgstr "Les deux"
 
@@ -3109,6 +3202,147 @@ msgstr ""
 msgid "Initial release."
 msgstr "Première version."
 
+#~ msgid "File error"
+#~ msgstr "Erreur de fichier"
+
+#~ msgid "Database error"
+#~ msgstr "Erreur de base de données"
+
+#~ msgid "Database unavailable"
+#~ msgstr "Base de données indisponible"
+
+#~ msgid "This name is already in use"
+#~ msgstr "Ce nom est déjà utilisé"
+
+#, rust-format
+#~ msgid ""
+#~ "The local database (version {db}) was written by a newer build than this "
+#~ "one (version {build}). Install a matching version, or move the file aside "
+#~ "to start fresh."
+#~ msgstr ""
+#~ "La base de données locale (version {db}) a été écrite par une version "
+#~ "plus récente que celle-ci (version {build}). Installez une version "
+#~ "correspondante, ou déplacez le fichier ailleurs pour repartir de zéro."
+
+#~ msgid ""
+#~ "An unexpected error prevented opening the local database. Check the "
+#~ "diagnostics log in About → Troubleshooting for details."
+#~ msgstr ""
+#~ "Une erreur inattendue a empêché l'ouverture de la base de données locale. "
+#~ "Consultez le journal de diagnostic dans À propos → Dépannage pour plus de "
+#~ "détails."
+
+#~ msgid "Open Data Folder"
+#~ msgstr "Ouvrir le dossier des données"
+
+#~ msgid "Sounds and patterns can't be read"
+#~ msgstr "Les sons et les motifs sont illisibles"
+
+#~ msgid "Save failed"
+#~ msgstr "Échec de l'enregistrement"
+
+#~ msgid "Delete failed"
+#~ msgstr "Échec de la suppression"
+
+#, rust-format
+#~ msgid "File picker error: {error}"
+#~ msgstr "Erreur du sélecteur de fichiers : {error}"
+
+#~ msgid "Picked file has no local path"
+#~ msgstr "Le fichier choisi n'a pas de chemin local"
+
+#, rust-format
+#~ msgid "{n} file couldn't be read"
+#~ msgid_plural "{n} files couldn't be read"
+#~ msgstr[0] "{n} fichier n'a pas pu être lu"
+#~ msgstr[1] "{n} fichiers n'ont pas pu être lus"
+
+#, rust-format
+#~ msgid "{n} folder couldn't be read"
+#~ msgid_plural "{n} folders couldn't be read"
+#~ msgstr[0] "{n} dossier n'a pas pu être lu"
+#~ msgstr[1] "{n} dossiers n'ont pas pu être lus"
+
+#~ msgid "Test failed"
+#~ msgstr "Échec du test"
+
+#~ msgid "Keyring write failed"
+#~ msgstr "Échec de l'écriture dans le trousseau"
+
+#~ msgid "Keyring read failed"
+#~ msgstr "Échec de la lecture du trousseau"
+
+#, rust-format
+#~ msgid "Export failed: {error}"
+#~ msgstr "Échec de l’export : {error}"
+
+#, rust-format
+#~ msgid "Delete failed: {error}"
+#~ msgstr "Échec de la suppression : {error}"
+
+#, rust-format
+#~ msgid "Import failed: {error}"
+#~ msgstr "Échec de l’import : {error}"
+
+#~ msgid "Settings can't be read"
+#~ msgstr "Les réglages sont illisibles"
+
+#~ msgid "Import failed"
+#~ msgstr "Échec de l'import"
+
+#~ msgid "Couldn't play bell sound"
+#~ msgstr "Impossible de jouer le son de cloche"
+
+#~ msgid "File is larger than 10 MB"
+#~ msgstr "Le fichier dépasse 10 Mo"
+
+#~ msgid "Stats can't be read"
+#~ msgstr "Les statistiques sont illisibles"
+
+#~ msgid "Couldn't start playback"
+#~ msgstr "Impossible de démarrer la lecture"
+
+#~ msgid "Settings can't be read, the session didn't start"
+#~ msgstr "Les réglages sont illisibles, la séance n'a pas démarré"
+
+#~ msgid "Guided audio stopped playing"
+#~ msgstr "L'audio guidé s'est arrêté"
+
+#, rust-format
+#~ msgid "Couldn't start playback: {error}"
+#~ msgstr "Impossible de démarrer la lecture : {error}"
+
+#~ msgid "Couldn't save session: storage error"
+#~ msgstr "Impossible d'enregistrer la séance : erreur de stockage"
+
+#~ msgid "Couldn't save session: storage unavailable"
+#~ msgstr "Impossible d'enregistrer la séance : stockage indisponible"
+
+#~ msgid "This preset can't be read"
+#~ msgstr "Ce préréglage est illisible"
+
+#~ msgid "Network error"
+#~ msgstr "Erreur réseau"
+
+#~ msgid "Authentication failed"
+#~ msgstr "Échec de l'authentification"
+
+#~ msgid "Server error"
+#~ msgstr "Erreur du serveur"
+
+#, rust-format
+#~ msgid "Server error ({status})"
+#~ msgstr "Erreur du serveur ({status})"
+
+#~ msgid "The server's reply can't be read"
+#~ msgstr "La réponse du serveur est illisible"
+
+#~ msgid "Local database error"
+#~ msgstr "Erreur de la base de données locale"
+
+#~ msgid "The password couldn't be read"
+#~ msgstr "Impossible de lire le mot de passe"
+
 #~ msgid "Session tagged with this label will be un-labelled:"
 #~ msgid_plural "Sessions tagged with this label will be un-labelled:"
 #~ msgstr[0] "La séance portant cette étiquette la perdra :"
@@ -3126,9 +3360,6 @@ msgstr "Première version."
 
 #~ msgid "length not read yet"
 #~ msgstr "durée pas encore lue"
-
-#~ msgid "Couldn't read audio file"
-#~ msgstr "Impossible de lire le fichier audio"
 
 #, rust-format
 #~ msgid "Couldn't read audio file: {error}"

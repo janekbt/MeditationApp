@@ -189,17 +189,17 @@ After a failed sync the status SHALL name a short reason in the app's language (
 
 #### Scenario: The disk is full while an audio file downloads
 - **WHEN** a pulled guided file can't be written on this device
-- **THEN** the sync fails with "A file couldn't be saved on this device", and this device's new sessions are still uploaded
+- **THEN** the sync fails with "A synced file couldn't be saved on this device. Free up storage, then sync again.", and this device's new sessions are still uploaded
 - **TEST** `meditate-core/src/sync/orchestrator.rs::a_file_that_cant_be_saved_names_this_device_and_still_pushes`
 
 #### Scenario: The folder is there but the file can't be written
 - **WHEN** a pulled guided file's folder exists but the file can't be written in it
-- **THEN** the sync fails with "A file couldn't be saved on this device"
+- **THEN** the sync fails with "A synced file couldn't be saved on this device. Free up storage, then sync again."
 - **TEST** `meditate-core/src/sync/orchestrator.rs::a_pulled_file_that_cant_be_written_names_this_device`
 
 #### Scenario: The disk is full and the upload fails too
 - **WHEN** a pulled guided file can't be written, and the upload that still runs answers 503
-- **THEN** the sync fails with "A file couldn't be saved on this device", not the server error
+- **THEN** the sync fails with "A synced file couldn't be saved on this device. Free up storage, then sync again.", not the server error
 - **TEST** `meditate-core/src/sync/orchestrator.rs::a_file_that_cant_be_saved_is_named_over_a_failed_upload`
 
 #### Scenario: The new reason in every Linux language
@@ -343,16 +343,16 @@ Each app SHALL start a sync after a local write that recorded a change for other
 - **MANUAL** on the laptop: change the Timer length to a starred preset's length, its row shows as active; change it back, the mark goes (GTK views can't run in host tests)
 
 ### Requirement: Sync Now says when it can't prepare
-When the user taps Sync Now and releasing the parked uploads fails, both apps SHALL show "Save failed" and still start the sync.
+When the user taps Sync Now and releasing the parked uploads fails, both apps SHALL show "Couldn't save. Try again in a moment; if it keeps failing, free up storage." and still start the sync.
 
 #### Scenario: The database is locked
 - **WHEN** Sync Now is tapped and the write fails
-- **THEN** "Save failed" shows
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows
 - **MANUAL** on the laptop: hard to force; checked in review that the result goes through `write_ok` (GTK views can't run in host tests)
 
 #### Scenario: The phone can't release
 - **WHEN** Sync Now is tapped on the phone and the release fails or the database can't be reached
-- **THEN** "Save failed" shows and the sync still starts
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows and the sync still starts
 - **TEST** `meditate-android/src/app.rs::refused_uploads_show_by_name_and_retry_sends_them_again`
 
 ### Requirement: A rate limit is waited out on every request
@@ -551,7 +551,7 @@ Creating a folder that exists (405, or 409 from servers that send it) SHALL coun
 - **TEST** `meditate-core/src/sync/webdav.rs::mkcol_sends_a_folder_path`
 
 ### Requirement: The connection test names the same reasons as the sync status
-The Test button SHALL show the reason the sync status would show for the same answer, and "Not a WebDAV folder" for a 404, in both apps.
+The Test button SHALL show the reason the sync status would show for the same answer, and "Not a WebDAV folder. Check the WebDAV URL." for a 404, in both apps.
 
 #### Scenario: Each answer
 - **WHEN** the test's listing works, answers 401, 404 or 503, can't connect or is redirected
@@ -560,7 +560,7 @@ The Test button SHALL show the reason the sync status would show for the same an
 
 #### Scenario: The toast on both apps
 - **WHEN** the user taps Test with a wrong password, on the phone and on Linux
-- **THEN** the toast reads like the status ("Authentication failed" on Linux), in full at phone width
+- **THEN** the toast reads like the status ("The server refused the login. Check the username and app password in Preferences." on Linux), in full at phone width
 - **MANUAL** the maintainer checks it on the Fairphone and the laptop; toasts can't run on the host
 
 ### Requirement: Audio files stream between the disk and the server
@@ -616,7 +616,7 @@ A server error on one audio download SHALL count against that file as on uploads
 
 #### Scenario: The upload fails too
 - **WHEN** a sound's download answers 500 and the upload of this device's sessions then answers 507, or loses the connection
-- **THEN** the sync fails with the upload's error ("Server error (507)", or "Network error", which is tried again a few seconds later)
+- **THEN** the sync fails with the upload's error ("Server error (507)", or "No connection to the server. Check the internet connection, then sync again.", which is tried again a few seconds later)
 - **TEST** `meditate-core/src/sync/orchestrator.rs::a_failed_upload_wins_over_a_failed_download`
 
 #### Scenario: The server never got the peer's file
@@ -626,12 +626,12 @@ A server error on one audio download SHALL count against that file as on uploads
 
 #### Scenario: A file this device can't save, in two syncs
 - **WHEN** a sound can't be saved on this device (a full disk) in two syncs, and a guided file waits behind it
-- **THEN** the first sync fails with "A file couldn't be saved on this device", also in a follow-up pass of that sync; the second saves the guided file, succeeds, and lists the sound as couldn't be saved on this device
+- **THEN** the first sync fails with "A synced file couldn't be saved on this device. Free up storage, then sync again.", also in a follow-up pass of that sync; the second saves the guided file, succeeds, and lists the sound as couldn't be saved on this device
 - **TEST** `meditate-core/src/sync/orchestrator.rs::a_file_that_cant_be_saved_in_two_syncs_is_listed`
 
 #### Scenario: A refused login on a download
 - **WHEN** a sound's download answers 401
-- **THEN** the sync stops with "Authentication failed" and no later file is requested
+- **THEN** the sync stops with "The server refused the login. Check the username and app password in Preferences." and no later file is requested
 - **TEST** `meditate-core/src/sync/orchestrator.rs::a_refused_login_on_a_download_stops_the_sync`
 
 #### Scenario: A peer's item with an id too long for a file name
@@ -675,7 +675,7 @@ When the account changes or the user picks "Push My Data", the device SHALL forg
 
 #### Scenario: The app says that "Push My Data" or "Wipe Local" couldn't start
 - **WHEN** preparing "Push My Data" or "Wipe Local" fails, or the database can't be reached
-- **THEN** both apps show "Save failed" and start no sync
+- **THEN** both apps show "Couldn't save. Try again in a moment; if it keeps failing, free up storage." and start no sync
 - **MANUAL** hard to force on a device (a full disk); checked in review that both apps' failure arms show the notice (GTK views and the Android glue can't run in host tests)
 
 #### Scenario: The reset for a new account is cut short
@@ -809,7 +809,7 @@ Both apps SHALL show the diagnostics log with a damaged line replaced, not an em
 - **TEST** `meditate-core/src/diag.rs::a_damaged_line_still_shows_the_rest_of_the_log`
 
 ### Requirement: A save that changes nothing doesn't wait for a sync
-A save that changes nothing SHALL finish without waiting for another connection's write, so it never fails with "Save failed" while a sync writes.
+A save that changes nothing SHALL finish without waiting for another connection's write, so it never fails with "Couldn't save. Try again in a moment; if it keeps failing, free up storage." while a sync writes.
 
 #### Scenario: Unchanged saves while a sync holds the write
 - **WHEN** another connection holds a write and the app saves a setting, a preset, an interval bell, a Box Breath phase, a vibration pattern, a guided file, a bell sound, a label and a Log entry each with the values they have, deletes a label and a preset that are already gone, drops a preset, a starred preset, a guided file and a Starred Files row on the place they have, and saves the Starting bell with its stored values

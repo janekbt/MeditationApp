@@ -43,9 +43,6 @@ msgstr "危险区域"
 msgid "Data"
 msgstr "数据"
 
-msgid "Database unavailable"
-msgstr "数据库不可用"
-
 msgid "Date"
 msgstr "日期"
 
@@ -196,9 +193,6 @@ msgstr "系统颜色"
 msgid "Teal"
 msgstr "青色"
 
-msgid "This file has no audio track"
-msgstr "此文件没有音轨"
-
 msgid "This week's practice"
 msgstr "本周练习"
 
@@ -240,9 +234,6 @@ msgstr "应用密码"
 
 msgid "Appearance"
 msgstr "外观"
-
-msgid "Authentication failed"
-msgstr "认证失败"
 
 msgid "BY LABEL"
 msgstr "按标签"
@@ -374,9 +365,6 @@ msgstr "请输入密码"
 msgid "Exhale"
 msgstr "呼气"
 
-msgid "Export failed"
-msgstr "导出失败"
-
 msgid "Finish"
 msgstr "完成"
 
@@ -407,9 +395,6 @@ msgstr "导入文件"
 msgid "Import Guided File"
 msgstr "导入引导文件"
 
-msgid "Import failed, see Diagnostics"
-msgstr "导入失败，请查看诊断"
-
 msgid "Import sound"
 msgstr "导入声音"
 
@@ -430,12 +415,6 @@ msgstr "随机幅度"
 
 msgid "Keep Screen Awake"
 msgstr "保持屏幕常亮"
-
-msgid "Keystore read failed"
-msgstr "读取 Keystore 失败"
-
-msgid "Keystore write failed"
-msgstr "写入 Keystore 失败"
 
 msgid "Kind"
 msgstr "类型"
@@ -470,17 +449,11 @@ msgstr "每天分钟数：驱动统计页的圆环。"
 msgid "Name"
 msgstr "名称"
 
-msgid "Network error"
-msgstr "网络错误"
-
 msgid "Nextcloud Sync"
 msgstr "Nextcloud 同步"
 
 msgid "No starred files"
 msgstr "没有已收藏的文件"
-
-msgid "Not a WebDAV folder"
-msgstr "不是 WebDAV 文件夹"
 
 msgid "Note"
 msgstr "备注"
@@ -563,9 +536,6 @@ msgstr "保存预设"
 msgid "Save Settings"
 msgstr "保存设置"
 
-msgid "Save failed"
-msgstr "保存失败"
-
 msgid "Seconds"
 msgstr "秒"
 
@@ -583,9 +553,6 @@ msgstr "WebDAV URL"
 
 msgid "Use the WebDAV address from Files > Files settings, and an app password from Personal settings > Security."
 msgstr "请使用“文件 > 文件设置”中的 WebDAV 地址，以及在“个人设置 > 安全”中创建的应用密码。"
-
-msgid "Server error"
-msgstr "服务器错误"
 
 msgid "Session log exported"
 msgstr "会话记录已导出"
@@ -819,18 +786,6 @@ msgstr[0] "已删除 {n} 个会话"
 msgid "All labels"
 msgstr "所有标签"
 
-msgid "Couldn't start playback"
-msgstr "无法开始播放"
-
-msgid "Couldn't save session: storage error"
-msgstr "无法保存会话：存储错误"
-
-msgid "Couldn't save session: storage unavailable"
-msgstr "无法保存会话：存储不可用"
-
-msgid "File is larger than 10 MB"
-msgstr "文件大于 10 MB"
-
 msgid "Missing"
 msgstr "缺失"
 
@@ -864,9 +819,6 @@ msgstr "此铃声将不再在会话期间响起。"
 msgid "Deleted {n} session"
 msgid_plural "Deleted {n} sessions"
 msgstr[0] "已删除 {n} 个会话"
-
-msgid "Delete failed"
-msgstr "删除失败"
 
 msgid "Week"
 msgstr "周"
@@ -1004,32 +956,8 @@ msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
 msgstr[0] "另有 {n} 行也无法读取。"
 
-msgid "Nothing in this file can be imported."
-msgstr "此文件中没有可导入的内容。"
-
-msgid "Over 100 MB, too large to sync"
-msgstr "超过 100 MB，无法同步"
-
-msgid "{}: too large to sync"
-msgstr "{}：太大，无法同步"
-
-msgid "{}: too large for the server"
-msgstr "{}：对服务器来说太大"
-
-msgid "{}: the server is full"
-msgstr "{}：服务器空间已满"
-
-msgid "{}: too large to download"
-msgstr "{}：太大，无法下载"
-
-msgid "{}: can't be read on this device"
-msgstr "{}：无法在此设备上读取"
-
-msgid "{}: couldn't be saved on this device"
-msgstr "{}：无法保存到此设备"
-
-msgid "{0}: refused by the server ({1})"
-msgstr "{0}：被服务器拒绝（{1}）"
+msgid "{0}: refused by the server ({1}). Check the folder's permissions on the server."
+msgstr "{0}：被服务器拒绝（{1}）。请检查服务器上该文件夹的权限。"
 
 msgid "Local folder"
 msgstr "本地文件夹"
@@ -1042,9 +970,6 @@ msgstr "本地文件"
 
 msgid "not found"
 msgstr "找不到"
-
-msgid "File not found in the local folder"
-msgstr "在本地文件夹中找不到该文件"
 
 
 
@@ -1062,10 +987,6 @@ msgstr[0] "{n} 个文件夹"
 msgid "{n} file"
 msgid_plural "{n} files"
 msgstr[0] "{n} 个文件"
-
-
-msgid "Couldn't read audio file"
-msgstr "无法读取音频文件"
 
 msgid "Unstar"
 msgstr "取消星标"
@@ -1123,9 +1044,6 @@ msgstr "文件夹已刷新"
 
 msgid "{}%"
 msgstr "{}%"
-
-msgid "Couldn't open the folder picker"
-msgstr "无法打开文件夹选择器"
 
 
 msgid "Every {n} s"
@@ -1230,24 +1148,6 @@ msgstr "输入密码"
 msgid "Sync Now"
 msgstr "立即同步"
 
-msgid "The server's reply can't be read"
-msgstr "无法读取服务器的回复"
-
-msgid "Local database error"
-msgstr "本地数据库错误"
-
-msgid "A file couldn't be saved on this device"
-msgstr "无法在此设备上保存文件"
-
-msgid "The password couldn't be read"
-msgstr "无法读取密码"
-
-msgid "Server error ({})"
-msgstr "服务器错误（{}）"
-
-msgid "The server redirected the address"
-msgstr "服务器重定向了该地址"
-
 msgid "{n} min left"
 msgid_plural "{n} min left"
 msgstr[0] "剩余 {n} 分钟"
@@ -1273,58 +1173,17 @@ msgstr "实验性"
 msgid "Turn the phone face down to pause, face up to continue. Shaking it finishes and saves the session. Each recognised gesture vibrates briefly. Only for meditation sitting or lying down: movement, as in walking meditation, sets it off."
 msgstr "将手机屏幕朝下可暂停，屏幕朝上可继续。摇动手机会结束并保存会话。每个识别到的手势都会短暂振动。仅适用于坐姿或卧姿冥想：移动（例如行禅）会触发手势。"
 
-msgid "This name is already in use"
-msgstr "此名称已被使用"
-
-msgid "Sounds and patterns can't be read"
-msgstr "无法读取声音和模式"
-
-msgid "Stats can't be read"
-msgstr "无法读取统计数据"
-
-msgid "This preset can't be read"
-msgstr "无法读取此预设"
-
 msgid "This preset no longer exists"
 msgstr "此预设已不存在"
 
 msgid "Opening file"
 msgstr "正在打开文件"
 
-msgid "Guided audio stopped playing"
-msgstr "引导音频已停止播放"
-
-msgid "This file took too long to open"
-msgstr "打开此文件用时过长"
-
-msgid "{n} file couldn't be read"
-msgid_plural "{n} files couldn't be read"
-msgstr[0] "{n} 个文件无法读取"
-
-msgid "{n} folder couldn't be read"
-msgid_plural "{n} folders couldn't be read"
-msgstr[0] "{n} 个文件夹无法读取"
-
-msgid "{0} and {1} couldn't be read"
-msgstr "{0}和{1}无法读取"
-
 msgid "Database damaged"
 msgstr "数据库已损坏"
 
 msgid "Meditate found damage in its database file. Export your sessions now as a backup."
 msgstr "Meditate 发现其数据库文件已损坏。请立即导出你的会话作为备份。"
-
-msgid "Some defaults couldn't be created. Meditate tries again at the next start."
-msgstr "无法创建部分默认设置。Meditate 将在下次启动时重试。"
-
-msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start."
-msgstr "无法保存崩溃前的会话。Meditate 将在下次启动时重试。"
-
-msgid "The local database (version {}) was written by a newer build than this one (version {}). Install a matching version."
-msgstr "本地数据库（版本 {}）由比当前版本（版本 {}）更新的构建写入。请安装匹配的版本。"
-
-msgid "An unexpected error prevented opening the local database. Diagnostics shows the details."
-msgstr "意外错误导致无法打开本地数据库。详情请见“诊断”。"
 
 msgid "Database is newer than this app"
 msgstr "数据库版本比本应用更新"
@@ -1359,12 +1218,6 @@ msgstr "冥想完成"
 msgid "Session: {0}"
 msgstr "会话：{0}"
 
-msgid "Settings can't be read"
-msgstr "无法读取设置"
-
-msgid "Settings can't be read, the session didn't start"
-msgstr "无法读取设置，会话未开始"
-
 msgid "{n} session will lose the label."
 msgid_plural "{n} sessions will lose the label."
 msgstr[0] "{n} 个会话将失去此标签。"
@@ -1380,3 +1233,149 @@ msgstr[0] "{n} 个预设将失去此标签。"
 msgid "{n} preset"
 msgid_plural "{n} presets"
 msgstr[0] "{n} 个预设"
+
+msgid "The password couldn't be saved. Try again; if it keeps failing, restart the phone."
+msgstr "无法保存密码。请重试；如果一直失败，请重启手机。"
+
+msgid "Couldn't save. Try again in a moment; if it keeps failing, free up storage."
+msgstr "无法保存。请稍后重试；如果一直失败，请释放存储空间。"
+
+msgid "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."
+msgstr "Meditate 暂时无法读取其数据。请稍后重试；如果问题持续，请重启 Meditate。"
+
+msgid "The password couldn't be read. Try again; if it keeps failing, restart the phone."
+msgstr "无法读取密码。请重试；如果一直失败，请重启手机。"
+
+msgid "Couldn't export. Choose another place to save it, or free up storage."
+msgstr "无法导出。请选择其他保存位置，或释放存储空间。"
+
+msgid "Some defaults couldn't be created. Free up storage; Meditate tries again at the next start."
+msgstr "无法创建部分默认设置。请释放存储空间；Meditate 将在下次启动时重试。"
+
+msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start; if this repeats, free up storage."
+msgstr "无法保存崩溃前的会话。Meditate 将在下次启动时重试；如果反复出现，请释放存储空间。"
+
+msgid "Couldn't import this file. Check that it is a sessions export from Meditate, Insight Timer or Meditation Assistant."
+msgstr "无法导入此文件。请确认它是从 Meditate、Insight Timer 或 Meditation Assistant 导出的会话文件。"
+
+msgid "Couldn't import this file. Try another audio file."
+msgstr "无法导入此文件。请尝试其他音频文件。"
+
+msgid "Nothing in this file can be imported. Check that you picked the right format."
+msgstr "此文件中没有可导入的内容。请检查你选择的格式是否正确。"
+
+msgid "Over 100 MB, too large to sync. Pick a smaller file."
+msgstr "超过 100 MB，太大无法同步。请选择更小的文件。"
+
+msgid "This device can't vibrate, so nothing plays"
+msgstr "此设备无法振动，因此不会播放任何提示"
+
+msgid "This pattern has nothing to play. Edit it, or pick another pattern."
+msgstr "此模式没有可播放的内容。请编辑它，或选择其他模式。"
+
+msgid "Couldn't start playback. Check the sound output and that the file still plays, then try again."
+msgstr "无法开始播放。请检查音频输出以及文件是否仍能播放，然后重试。"
+
+msgid "Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage."
+msgstr "无法保存会话。请稍后再次保存；如果一直失败，请释放存储空间。"
+
+msgid "Couldn't save the session. Restart Meditate: the session comes back to be saved."
+msgstr "无法保存会话。请重启 Meditate：该会话会重新出现以便保存。"
+
+msgid "This sound is larger than 10 MB. Pick a shorter sound."
+msgstr "此声音超过 10 MB。请选择更短的声音。"
+
+msgid "This preset was made by a newer Meditate. Update Meditate to use it."
+msgstr "此预设由较新版本的 Meditate 创建。请更新 Meditate 以使用它。"
+
+msgid "The session didn't start: Meditate can't read its data right now. Try again in a moment."
+msgstr "会话未开始：Meditate 暂时无法读取其数据。请稍后重试。"
+
+msgid "This file has no audio track. Pick an audio file."
+msgstr "此文件没有音轨。请选择音频文件。"
+
+msgid "The server refused the login. Check the username and app password in Preferences."
+msgstr "服务器拒绝了登录。请在“首选项”中检查用户名和应用密码。"
+
+msgid "Not a WebDAV folder. Check the WebDAV URL."
+msgstr "不是 WebDAV 文件夹。请检查 WebDAV URL。"
+
+msgid "No connection to the server. Check the internet connection, then sync again."
+msgstr "无法连接到服务器。请检查网络连接，然后重新同步。"
+
+msgid "The server had a problem. Sync again later."
+msgstr "服务器出现问题。请稍后重新同步。"
+
+msgid "The server had a problem ({}). Sync again later."
+msgstr "服务器出现问题（{}）。请稍后重新同步。"
+
+msgid "The server redirected the address. Check the WebDAV URL in Preferences."
+msgstr "服务器重定向了该地址。请在“首选项”中检查 WebDAV URL。"
+
+msgid "The server's reply can't be read. Check the WebDAV URL in Preferences, or update Meditate."
+msgstr "无法读取服务器的回复。请在“首选项”中检查 WebDAV URL，或更新 Meditate。"
+
+msgid "The synced data couldn't be stored on this device. Free up storage, then sync again."
+msgstr "无法在此设备上存储同步的数据。请释放存储空间，然后重新同步。"
+
+msgid "A synced file couldn't be saved on this device. Free up storage, then sync again."
+msgstr "无法在此设备上保存同步的文件。请释放存储空间，然后重新同步。"
+
+msgid "{}: too large to sync. Import a smaller copy of it."
+msgstr "{}：太大，无法同步。请导入它的较小副本。"
+
+msgid "{}: too large for the server. Ask its admin to raise the upload limit."
+msgstr "{}：对服务器来说太大。请让服务器管理员提高上传限制。"
+
+msgid "{}: the server is full. Free up space on the server."
+msgstr "{}：服务器空间已满。请释放服务器上的空间。"
+
+msgid "{}: too large to download. Import it on this device instead."
+msgstr "{}：太大，无法下载。请改为在此设备上导入。"
+
+msgid "{}: can't be read on this device. Import it again."
+msgstr "{}：无法在此设备上读取。请重新导入。"
+
+msgid "{}: couldn't be saved on this device. Free up storage."
+msgstr "{}：无法保存到此设备。请释放存储空间。"
+
+msgid "Couldn't delete. Try again in a moment; if it keeps failing, free up storage."
+msgstr "无法删除。请稍后重试；如果一直失败，请释放存储空间。"
+
+msgid "File not found in the local folder. Refresh to look for it again."
+msgstr "在本地文件夹中找不到该文件。请刷新以重新查找。"
+
+msgid "Folder not reachable. Check that it still exists, or choose it again."
+msgstr "无法访问文件夹。请检查它是否仍然存在，或重新选择。"
+
+msgid "{n} file couldn't be read. Check it plays in another app, then refresh."
+msgid_plural "{n} files couldn't be read. Check they play in another app, then refresh."
+msgstr[0] "{n} 个文件无法读取。请检查它们能否在其他应用中播放，然后刷新。"
+
+msgid "{n} folder couldn't be read. Check Meditate may open it, then refresh."
+msgid_plural "{n} folders couldn't be read. Check Meditate may open them, then refresh."
+msgstr[0] "{n} 个文件夹无法读取。请检查 Meditate 是否有权打开它们，然后刷新。"
+
+msgid "{0} and {1} couldn't be read. Check they open in another app, then refresh."
+msgstr "{0}和{1}无法读取。请检查它们能否在其他应用中打开，然后刷新。"
+
+msgid "This file took too long to open. Copy it to this device and try again."
+msgstr "打开此文件用时过长。请将其复制到此设备后重试。"
+
+msgid "Guided audio stopped playing. Check the sound output, then start the session again."
+msgstr "引导音频已停止播放。请检查音频输出，然后重新开始会话。"
+
+msgid "Couldn't read the audio files. Meditate tries again at the next refresh."
+msgstr "无法读取音频文件。Meditate 将在下次刷新时重试。"
+
+msgid "Couldn't open the file picker. Restart Meditate and try again."
+msgstr "无法打开文件选择器。请重启 Meditate 后重试。"
+
+msgid "This name is already in use. Pick another name."
+msgstr "此名称已被占用。请选择其他名称。"
+
+msgid "Your data was saved by a newer version of Meditate (database version {}, this app reads up to {}). Install the newest Meditate; your data stays as it is."
+msgstr "你的数据由较新版本的 Meditate 保存（数据库版本 {}，此应用最高可读取 {}）。请安装最新版 Meditate；你的数据会保持原样。"
+
+msgid "Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics."
+msgstr "请确认此设备有可用存储空间，然后重启 Meditate。如果仍然失败，请报告问题并附上诊断信息。"

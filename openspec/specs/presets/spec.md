@@ -8,21 +8,21 @@ restored with Undo, and they sync between devices.
 ## Requirements
 
 ### Requirement: A preset write that fails says so
-A failed preset write SHALL show "Save failed" or "Delete failed" in place of any success message or Undo.
+A failed preset write SHALL show "Couldn't save. Try again in a moment; if it keeps failing, free up storage." or "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." in place of any success message or Undo.
 
 #### Scenario: Override while a sync holds the database (laptop)
 - **WHEN** the user overrides a preset and the write fails
-- **THEN** "Save failed" shows, no "overridden" message, and the preset keeps its old setup
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows, no "overridden" message, and the preset keeps its old setup
 - **TEST** `meditate-gtk/src/db/mod.rs::no_write_result_is_dropped`
 
 #### Scenario: Delete fails on the phone
 - **WHEN** the user deletes a preset and the write fails
-- **THEN** "Delete failed" shows without Undo, the dialog closes and the preset stays listed
+- **THEN** "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." shows without Undo, the dialog closes and the preset stays listed
 - **TEST** `meditate-android/src/app.rs::failed_dialog_writes_say_so_and_close`
 
 #### Scenario: Override fails on the phone, then the user tries again
 - **WHEN** an override fails and the user opens the dialog again
-- **THEN** "Save failed" showed, and the dialog works on the second try
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." showed, and the dialog works on the second try
 - **TEST** `meditate-android/src/app.rs::failed_dialog_writes_say_so_and_close`
 
 ### Requirement: A preset carries Auto-Finish
@@ -269,7 +269,7 @@ The check and highlight of a starred preset SHALL treat a switched-off label as 
 - **TEST** `meditate-core/src/preset_config.rs::a_preset_saved_with_the_label_off_keeps_its_check`
 
 ### Requirement: Applying a preset lands whole or not at all
-Applying a preset SHALL write all of it, its length included, or nothing, and a failure SHALL say "Save failed" with the setup from before still in place.
+Applying a preset SHALL write all of it, its length included, or nothing, and a failure SHALL say "Couldn't save. Try again in a moment; if it keeps failing, free up storage." with the setup from before still in place.
 
 #### Scenario: A write fails halfway through a Timer preset
 - **WHEN** a preset with two interval bells is applied and adding the second bell fails
@@ -283,16 +283,16 @@ Applying a preset SHALL write all of it, its length included, or nothing, and a 
 
 #### Scenario: A failed apply on the phone is not written again
 - **WHEN** applying a preset fails on the phone
-- **THEN** "Save failed" shows and the app does not write the old setup again
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows and the app does not write the old setup again
 - **TEST** `meditate-android/src/app.rs::a_failed_preset_apply_is_not_written_twice`
 
 #### Scenario: A failed apply on the laptop is not written again
 - **WHEN** applying a preset fails on the laptop
-- **THEN** "Save failed" shows and the app does not write the old setup again
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows and the app does not write the old setup again
 - **TEST** `meditate-gtk/src/timer/imp.rs::a_failed_preset_apply_is_not_written_twice`
 
 ### Requirement: Saving the current setup never drops what it can't read
-Saving the current setup as a preset SHALL fail with "Save failed" when the setup can't be read, instead of storing a preset with parts missing.
+Saving the current setup as a preset SHALL fail with "Couldn't save. Try again in a moment; if it keeps failing, free up storage." when the setup can't be read, instead of storing a preset with parts missing.
 
 #### Scenario: The bell list can't be read during "Save current setup"
 - **WHEN** the interval bells or a setting can't be read while the setup is saved
@@ -328,7 +328,7 @@ Applying a preset saved with the label switch on and no label picked SHALL pick 
 - **TEST** `meditate-core/src/preset_config.rs::a_preset_saved_on_the_default_label_holds_that_label`
 
 ### Requirement: A preset that can't be read is not applied
-Tapping a preset that holds an entry this version can't read SHALL change nothing and show "This preset can't be read".
+Tapping a preset that holds an entry this version can't read SHALL change nothing and show "This preset was made by a newer Meditate. Update Meditate to use it.".
 
 #### Scenario: A preset from a newer version names an unknown bell kind
 - **WHEN** a Timer preset holds an interval bell of a kind this version doesn't know, and it is read to be applied
@@ -337,12 +337,12 @@ Tapping a preset that holds an entry this version can't read SHALL change nothin
 
 #### Scenario: The tap on the laptop says so
 - **WHEN** such a preset is tapped on the laptop
-- **THEN** "This preset can't be read" shows and the setup stays as it was
+- **THEN** "This preset was made by a newer Meditate. Update Meditate to use it." shows and the setup stays as it was
 - **TEST** `meditate-gtk/src/timer/imp.rs::an_unreadable_preset_says_so`
 
 #### Scenario: The tap on the phone says so
 - **WHEN** such a preset is tapped on the phone
-- **THEN** "This preset can't be read" shows, not "Save failed", and the setup stays as it was
+- **THEN** "This preset was made by a newer Meditate. Update Meditate to use it." shows, not "Couldn't save. Try again in a moment; if it keeps failing, free up storage.", and the setup stays as it was
 - **TEST** `meditate-android/src/app.rs::an_unreadable_preset_says_so`
 
 ### Requirement: Stored presets keep their form
@@ -396,7 +396,7 @@ On the phone, a tap on a widget row SHALL start the preset or file that row show
 - **MANUAL** on the emulator with the widget on the home screen; the launcher exists only on a device
 
 ### Requirement: A widget tap that can't start says why
-On the phone, a widget tap on a preset that can't start SHALL bring the app forward as it was, with any page or dialog left open, and say why: "This preset no longer exists" for one deleted on another device, "This preset can't be read" for one that can't be applied.
+On the phone, a widget tap on a preset that can't start SHALL bring the app forward as it was, with any page or dialog left open, and say why: "This preset no longer exists" for one deleted on another device, "This preset was made by a newer Meditate. Update Meditate to use it." for one that can't be applied.
 
 #### Scenario: The preset was deleted on the other device
 - **WHEN** the user taps a widget row whose preset was deleted by a sync since the widget was drawn
@@ -405,7 +405,7 @@ On the phone, a widget tap on a preset that can't start SHALL bring the app forw
 
 #### Scenario: The preset can't be applied
 - **WHEN** the tapped preset's settings can't be read, or the link names a Guided preset
-- **THEN** "This preset can't be read" shows and nothing starts
+- **THEN** "This preset was made by a newer Meditate. Update Meditate to use it." shows and nothing starts
 - **TEST** `meditate-android/src/app.rs::a_widget_tap_that_cannot_start_says_why`
 
 #### Scenario: The new text in every language

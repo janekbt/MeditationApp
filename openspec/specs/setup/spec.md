@@ -113,7 +113,7 @@ Both apps SHALL offer Start only when the session has something to count: Stopwa
 
 #### Scenario: A guided file whose length is 0 s
 - **WHEN** the chosen guided file's length reads as 0 s and the user taps Start
-- **THEN** Start could be tapped, "Couldn't start playback" shows and no session starts, in both apps
+- **THEN** Start could be tapped, "Couldn't start playback. Check the sound output and that the file still plays, then try again." shows and no session starts, in both apps
 - **TEST** `meditate-gtk/src/timer/mod.rs::an_empty_guided_file_says_playback_failed`
 
 #### Scenario: A media key in Guided without a file
@@ -131,12 +131,12 @@ On the phone, a settings switch SHALL report a change only when the user taps it
 
 #### Scenario: A failed save without the database
 - **WHEN** a Stopwatch, Cues or Box Breath cue change fails because the database can't be reached
-- **THEN** "Save failed" and "Settings can't be read" show, and no row is set from a default
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." and "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." show, and no row is set from a default
 - **TEST** `meditate-android/src/app.rs::an_unreadable_setup_keeps_the_page_and_says_so`
 
 #### Scenario: A read that fails on the phone
 - **WHEN** a label, an interval bell, a pattern or the interval bell list can't be read
-- **THEN** "Database unavailable" shows, the list keeps its rows and the open edit keeps its label
+- **THEN** "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." shows, the list keeps its rows and the open edit keeps its label
 - **TEST** `meditate-android/src/app.rs::a_failed_read_says_so_and_changes_nothing`
 
 #### Scenario: Stopwatch dims the end bell
@@ -145,26 +145,26 @@ On the phone, a settings switch SHALL report a change only when the user taps it
 - **MANUAL** emulator through the MCP server (the Slint UI has no host test runner)
 
 ### Requirement: An unreadable setup keeps what the page shows
-When the Timer page or its preset list can't read the stored settings, both apps SHALL say "Settings can't be read" once and keep every value, switch and active mark the page showed.
+When the Timer page or its preset list can't read the stored settings, both apps SHALL say "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." once and keep every value, switch and active mark the page showed.
 
 #### Scenario: Laptop, the page loads while the settings can't be read
 - **WHEN** the Timer page shows 25 minutes with Stopwatch Mode off and the setup is loaded again while the settings can't be read
-- **THEN** "Settings can't be read" shows and the page still shows 25 minutes with Stopwatch Mode off
+- **THEN** "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." shows and the page still shows 25 minutes with Stopwatch Mode off
 - **TEST** `meditate-gtk/src/timer/imp.rs::an_unreadable_setup_keeps_the_page_and_says_so`
 
 #### Scenario: Phone, the page loads while the settings can't be read
 - **WHEN** the phone's Timer page is loaded again (mode switch, sync, preset apply, spring-back) while the settings can't be read
-- **THEN** "Settings can't be read" shows once and no value, switch or bell row is set from a default
+- **THEN** "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." shows once and no value, switch or bell row is set from a default
 - **TEST** `meditate-android/src/app.rs::an_unreadable_setup_keeps_the_page_and_says_so`
 
 #### Scenario: The remembered mode and file can't be read at startup
 - **WHEN** the app starts and the mode and Guided file used last can't be read
-- **THEN** it opens in Timer with nothing chosen, says "Settings can't be read", and the stored choice is not overwritten
+- **THEN** it opens in Timer with nothing chosen, says "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate.", and the stored choice is not overwritten
 - **TEST** `meditate-gtk/src/timer/imp.rs::an_unreadable_setup_keeps_the_page_and_says_so`
 
 #### Scenario: The active check can't read the setup
 - **WHEN** a preset shows as active and the setup can't be read when the marks are refreshed
-- **THEN** the check reports the failure instead of "no preset is active", and both apps keep the mark and say "Settings can't be read"
+- **THEN** the check reports the failure instead of "no preset is active", and both apps keep the mark and say "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."
 - **TEST** `meditate-core/src/preset_config.rs::an_unreadable_setup_is_an_error_for_the_active_check`
 
 #### Scenario: Laptop, the marks stay when the setup can't be read

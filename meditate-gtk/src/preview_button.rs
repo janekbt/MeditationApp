@@ -107,7 +107,7 @@ pub fn add_preview_button(
     id: &str,
     tooltip: String,
     preview: &Preview,
-    play: impl Fn() -> RevertWhen + 'static,
+    play: impl Fn() -> Result<RevertWhen, String> + 'static,
 ) -> gtk::Button {
     let button = gtk::Button::builder()
         .css_classes(["flat", "circular"])
@@ -125,7 +125,7 @@ pub fn preview_button_for(
     id: &str,
     tooltip: String,
     preview: &Preview,
-    play: impl Fn() -> RevertWhen + 'static,
+    play: impl Fn() -> Result<RevertWhen, String> + 'static,
 ) {
     show_play(button, &tooltip);
     // A list rebuilt while this row's preview plays: the new button shows Stop.
@@ -144,7 +144,17 @@ pub fn preview_button_for(
             }
             return;
         };
-        let when = play();
+        // Nothing plays: Play stays, the preview it replaced stops too
+        // (as a play would stop it), and it says why.
+        let when = match play() {
+            Ok(when) => when,
+            Err(why) => {
+                preview.run_stop();
+                preview.state().toggle.timer_should_revert(generation);
+                crate::db::show_failure(btn, why);
+                return;
+            }
+        };
         show_stop(btn);
         preview.state().active = Some((btn.clone(), tooltip.clone()));
         // Only this play's own end reverts: a Stop or another row moved the generation on.
@@ -181,7 +191,7 @@ mod tests {
         crate::gtk_test::run(|| {
             let (preview, stops) = crate::gtk_test::recording_preview(|| true);
             let add = |row: &adw::ActionRow| {
-                add_preview_button(row, "a", "Preview".into(), &preview, || RevertWhen::After(Duration::from_secs(60)))
+                add_preview_button(row, "a", "Preview".into(), &preview, || Ok(RevertWhen::After(Duration::from_secs(60))))
             };
             add(&adw::ActionRow::new()).emit_clicked();
             let rebuilt = add(&adw::ActionRow::new());

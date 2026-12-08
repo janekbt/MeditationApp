@@ -104,9 +104,8 @@ fn rebuild_chooser_rows(
     play_slot: PlaySlot,
     preview: Preview,
 ) {
-    for row in rows.borrow_mut().drain(..) {
-        group.remove(&row);
-    }
+    // A failed read keeps the rows shown (rare: nothing changes).
+    let Some(patterns) = crate::db::read_then_clear("patterns.list", app.with_db(meditate_core::db::list_vibration_patterns_from_db), group, rows) else { return };
 
     // "Create custom pattern…" — synthetic, always at the top.
     // Pushes the editor in create-new mode; on_saved triggers a
@@ -123,10 +122,6 @@ fn rebuild_chooser_rows(
         preview: preview.clone(),
     };
 
-    let patterns = app
-        .with_db(meditate_core::db::list_vibration_patterns_from_db)
-        .and_then(std::result::Result::ok)
-        .unwrap_or_default();
     for pattern in patterns {
         let row = build_pattern_row(&pattern, app, rebuilder.clone(), &selection);
         group.add(&row);
@@ -210,9 +205,12 @@ fn build_pattern_row(
         gettext("Preview pattern"),
         &selection.preview,
         move || {
+            if let Some(why) = crate::vibration::PatternPlayback::cant_play(&app_for_play, playing.shape()) {
+                return Err(why);
+            }
             let handle = crate::vibration::PatternPlayback::play(&app_for_play, playing.shape());
             crate::vibration::replace_playback(&mut play_slot.borrow_mut(), Some(handle));
-            RevertWhen::After(std::time::Duration::from_millis(u64::from(playing.duration_ms)))
+            Ok(RevertWhen::After(std::time::Duration::from_millis(u64::from(playing.duration_ms))))
         },
     );
 
@@ -424,6 +422,8 @@ mod tests {
         use crate::gtk_test::PLAY;
         crate::gtk_test::run(|| {
             let (app, window, nav) = crate::gtk_test::chooser_host();
+            // A phone's motor: the preview plays.
+            gtk::subclass::prelude::ObjectSubclassIsExt::imp(&app).has_haptic.set(true).unwrap();
             push_vibrations_chooser(&nav, &app, None, |_| {});
             let playing = crate::gtk_test::delete_while_previewing(&window, &nav, "Mine A");
             assert_eq!(playing.icon_name().as_deref(), Some(PLAY), "stopped with its pattern");
@@ -450,6 +450,31 @@ mod tests {
                 assert_eq!(*stops.borrow(), if *doomed == uuid { vec![true] } else { vec![] });
             }
             assert_eq!(playing.icon_name().as_deref(), Some(PLAY));
+        });
+    }
+
+    /// #556: a preview that played nothing showed Stop for the
+    /// pattern's length and said nothing.
+    #[test]
+    fn a_preview_that_plays_nothing_says_so() {
+        use crate::gtk_test::PLAY;
+        crate::gtk_test::run(|| {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            push_vibrations_chooser(&nav, &app, None, |_| {});
+            // No motor on the host.
+            let button = crate::gtk_test::row_button(&nav, "Mine A", PLAY);
+            button.emit_clicked();
+            assert_eq!(button.icon_name().as_deref(), Some(PLAY), "stays on Play");
+            assert!(crate::db::shows_toast(&crate::db::page_overlay(&button).expect("the page's overlay"), "This device can't vibrate, so nothing plays"));
+            // The editor's Preview, the same way.
+            crate::vibration_editor::push_pattern_editor(&nav, &app, None, |_, _| {});
+            let page = nav.visible_page().expect("the editor");
+            let preview = crate::gtk_test::widgets_in(&page).into_iter()
+                .filter_map(|w| w.downcast::<gtk::Button>().ok())
+                .find(|b| b.tooltip_text().as_deref() == Some("Preview")).expect("its Preview");
+            preview.emit_clicked();
+            assert_eq!(preview.icon_name().as_deref(), Some(PLAY), "stays on Play");
+            assert!(crate::db::shows_toast(&crate::db::page_overlay(&preview).expect("the editor's overlay"), "This device can't vibrate, so nothing plays"));
         });
     }
 

@@ -43,9 +43,6 @@ msgstr "Gevarenzone"
 msgid "Data"
 msgstr "Gegevens"
 
-msgid "Database unavailable"
-msgstr "Database niet beschikbaar"
-
 msgid "Date"
 msgstr "Datum"
 
@@ -196,9 +193,6 @@ msgstr "Systeemkleuren"
 msgid "Teal"
 msgstr "Blauwgroen"
 
-msgid "This file has no audio track"
-msgstr "Dit bestand heeft geen audiospoor"
-
 msgid "This week's practice"
 msgstr "Praktijk deze week"
 
@@ -240,9 +234,6 @@ msgstr "App-wachtwoord"
 
 msgid "Appearance"
 msgstr "Uiterlijk"
-
-msgid "Authentication failed"
-msgstr "Aanmelden mislukt"
 
 msgid "BY LABEL"
 msgstr "PER LABEL"
@@ -375,9 +366,6 @@ msgstr "Voer een wachtwoord in"
 msgid "Exhale"
 msgstr "Uitademen"
 
-msgid "Export failed"
-msgstr "Exporteren mislukt"
-
 msgid "Finish"
 msgstr "Afronden"
 
@@ -408,9 +396,6 @@ msgstr "Bestand importeren"
 msgid "Import Guided File"
 msgstr "Begeleid bestand importeren"
 
-msgid "Import failed, see Diagnostics"
-msgstr "Importeren mislukt, zie Diagnostiek"
-
 msgid "Import sound"
 msgstr "Geluid importeren"
 
@@ -431,12 +416,6 @@ msgstr "Variatie"
 
 msgid "Keep Screen Awake"
 msgstr "Scherm aan houden"
-
-msgid "Keystore read failed"
-msgstr "Lezen uit Keystore mislukt"
-
-msgid "Keystore write failed"
-msgstr "Schrijven naar Keystore mislukt"
 
 msgid "Kind"
 msgstr "Soort"
@@ -471,17 +450,11 @@ msgstr "Minuten per dag: stuurt de ring op het tabblad Statistieken."
 msgid "Name"
 msgstr "Naam"
 
-msgid "Network error"
-msgstr "Netwerkfout"
-
 msgid "Nextcloud Sync"
 msgstr "Nextcloud-synchronisatie"
 
 msgid "No starred files"
 msgstr "Geen favoriete bestanden"
-
-msgid "Not a WebDAV folder"
-msgstr "Geen WebDAV-map"
 
 msgid "Note"
 msgstr "Notitie"
@@ -564,9 +537,6 @@ msgstr "Voorinstelling opslaan"
 msgid "Save Settings"
 msgstr "Opslaan"
 
-msgid "Save failed"
-msgstr "Opslaan mislukt"
-
 msgid "Seconds"
 msgstr "Seconden"
 
@@ -584,9 +554,6 @@ msgstr "WebDAV URL"
 
 msgid "Use the WebDAV address from Files > Files settings, and an app password from Personal settings > Security."
 msgstr "Gebruik het WebDAV-adres uit Bestanden > Instellingen voor bestanden en een app-wachtwoord uit Persoonlijke instellingen > Beveiliging."
-
-msgid "Server error"
-msgstr "Serverfout"
 
 msgid "Session log exported"
 msgstr "Sessielogboek geëxporteerd"
@@ -836,18 +803,6 @@ msgstr[1] "{n} sessies verwijderd"
 msgid "All labels"
 msgstr "Alle labels"
 
-msgid "Couldn't start playback"
-msgstr "Kan afspelen niet starten"
-
-msgid "Couldn't save session: storage error"
-msgstr "Kan sessie niet opslaan: opslagfout"
-
-msgid "Couldn't save session: storage unavailable"
-msgstr "Kan sessie niet opslaan: opslag niet beschikbaar"
-
-msgid "File is larger than 10 MB"
-msgstr "Bestand is groter dan 10 MB"
-
 msgid "Missing"
 msgstr "Ontbreekt"
 
@@ -882,9 +837,6 @@ msgid "Deleted {n} session"
 msgid_plural "Deleted {n} sessions"
 msgstr[0] "{n} sessie verwijderd"
 msgstr[1] "{n} sessies verwijderd"
-
-msgid "Delete failed"
-msgstr "Verwijderen mislukt"
 
 msgid "Week"
 msgstr "Week"
@@ -1026,32 +978,8 @@ msgid_plural "{n} more lines can't be read either."
 msgstr[0] "Nog {n} regel is ook niet leesbaar."
 msgstr[1] "Nog {n} regels zijn ook niet leesbaar."
 
-msgid "Nothing in this file can be imported."
-msgstr "Niets uit dit bestand kan worden geïmporteerd."
-
-msgid "Over 100 MB, too large to sync"
-msgstr "Boven 100 MB: niet te synchroniseren"
-
-msgid "{}: too large to sync"
-msgstr "{}: te groot om te synchroniseren"
-
-msgid "{}: too large for the server"
-msgstr "{}: te groot voor de server"
-
-msgid "{}: the server is full"
-msgstr "{}: de server is vol"
-
-msgid "{}: too large to download"
-msgstr "{}: te groot om te downloaden"
-
-msgid "{}: can't be read on this device"
-msgstr "{}: niet leesbaar op dit apparaat"
-
-msgid "{}: couldn't be saved on this device"
-msgstr "{}: kon niet op dit apparaat worden opgeslagen"
-
-msgid "{0}: refused by the server ({1})"
-msgstr "{0}: geweigerd door de server ({1})"
+msgid "{0}: refused by the server ({1}). Check the folder's permissions on the server."
+msgstr "{0}: geweigerd door de server ({1}). Controleer de rechten van de map op de server."
 
 msgid "Local folder"
 msgstr "Lokale map"
@@ -1064,9 +992,6 @@ msgstr "Lokaal bestand"
 
 msgid "not found"
 msgstr "niet gevonden"
-
-msgid "File not found in the local folder"
-msgstr "Bestand niet gevonden in de lokale map"
 
 
 
@@ -1087,10 +1012,6 @@ msgid "{n} file"
 msgid_plural "{n} files"
 msgstr[0] "{n} bestand"
 msgstr[1] "{n} bestanden"
-
-
-msgid "Couldn't read audio file"
-msgstr "Kan audiobestand niet lezen"
 
 msgid "Unstar"
 msgstr "Ster verwijderen"
@@ -1148,9 +1069,6 @@ msgstr "Map vernieuwd"
 
 msgid "{}%"
 msgstr "{}%"
-
-msgid "Couldn't open the folder picker"
-msgstr "Kan de mapkiezer niet openen"
 
 
 msgid "Every {n} s"
@@ -1259,24 +1177,6 @@ msgstr "Wachtwoord invoeren"
 msgid "Sync Now"
 msgstr "Nu synchroniseren"
 
-msgid "The server's reply can't be read"
-msgstr "Het antwoord van de server is onleesbaar"
-
-msgid "Local database error"
-msgstr "Fout in de lokale database"
-
-msgid "A file couldn't be saved on this device"
-msgstr "Een bestand kon niet worden opgeslagen op dit apparaat"
-
-msgid "The password couldn't be read"
-msgstr "Het wachtwoord kon niet worden gelezen"
-
-msgid "Server error ({})"
-msgstr "Serverfout ({})"
-
-msgid "The server redirected the address"
-msgstr "De server heeft het adres omgeleid"
-
 msgid "{n} min left"
 msgid_plural "{n} min left"
 msgstr[0] "Nog {n} min"
@@ -1306,60 +1206,17 @@ msgstr "Experimenteel"
 msgid "Turn the phone face down to pause, face up to continue. Shaking it finishes and saves the session. Each recognised gesture vibrates briefly. Only for meditation sitting or lying down: movement, as in walking meditation, sets it off."
 msgstr "Leg de telefoon met het scherm naar beneden om te pauzeren, naar boven om verder te gaan. Schudden beëindigt en bewaart de sessie. Elk herkend gebaar trilt kort. Alleen voor zittende of liggende meditatie: beweging, zoals bij loopmeditatie, activeert het."
 
-msgid "This name is already in use"
-msgstr "Deze naam is al in gebruik"
-
-msgid "Sounds and patterns can't be read"
-msgstr "Geluiden en patronen zijn niet leesbaar"
-
-msgid "Stats can't be read"
-msgstr "De statistieken zijn niet leesbaar"
-
-msgid "This preset can't be read"
-msgstr "Deze voorinstelling is niet leesbaar"
-
 msgid "This preset no longer exists"
 msgstr "Deze voorinstelling bestaat niet meer"
 
 msgid "Opening file"
 msgstr "Bestand openen"
 
-msgid "Guided audio stopped playing"
-msgstr "De begeleide audio speelt niet meer af"
-
-msgid "This file took too long to open"
-msgstr "Het openen van dit bestand duurde te lang"
-
-msgid "{n} file couldn't be read"
-msgid_plural "{n} files couldn't be read"
-msgstr[0] "{n} bestand kon niet worden gelezen"
-msgstr[1] "{n} bestanden konden niet worden gelezen"
-
-msgid "{n} folder couldn't be read"
-msgid_plural "{n} folders couldn't be read"
-msgstr[0] "{n} map kon niet worden gelezen"
-msgstr[1] "{n} mappen konden niet worden gelezen"
-
-msgid "{0} and {1} couldn't be read"
-msgstr "{0} en {1} konden niet worden gelezen"
-
 msgid "Database damaged"
 msgstr "Database beschadigd"
 
 msgid "Meditate found damage in its database file. Export your sessions now as a backup."
 msgstr "Meditate heeft schade gevonden in zijn databasebestand. Exporteer je sessies nu als back-up."
-
-msgid "Some defaults couldn't be created. Meditate tries again at the next start."
-msgstr "Sommige standaardwaarden konden niet worden aangemaakt. Meditate probeert het opnieuw bij de volgende start."
-
-msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start."
-msgstr "De sessie van vóór de crash kon niet worden opgeslagen. Meditate probeert het opnieuw bij de volgende start."
-
-msgid "The local database (version {}) was written by a newer build than this one (version {}). Install a matching version."
-msgstr "De lokale database (versie {}) is geschreven door een nieuwere build dan deze (versie {}). Installeer een passende versie."
-
-msgid "An unexpected error prevented opening the local database. Diagnostics shows the details."
-msgstr "Een onverwachte fout verhinderde het openen van de lokale database. ‘Diagnostiek’ toont de details."
 
 msgid "Database is newer than this app"
 msgstr "Database is nieuwer dan deze app"
@@ -1394,12 +1251,6 @@ msgstr "Meditatie voltooid"
 msgid "Session: {0}"
 msgstr "Sessie: {0}"
 
-msgid "Settings can't be read"
-msgstr "De instellingen zijn niet leesbaar"
-
-msgid "Settings can't be read, the session didn't start"
-msgstr "De instellingen zijn niet leesbaar, de sessie is niet gestart"
-
 msgid "{n} session will lose the label."
 msgid_plural "{n} sessions will lose the label."
 msgstr[0] "{n} sessie verliest het label."
@@ -1419,3 +1270,151 @@ msgid "{n} preset"
 msgid_plural "{n} presets"
 msgstr[0] "{n} voorinstelling"
 msgstr[1] "{n} voorinstellingen"
+
+msgid "The password couldn't be saved. Try again; if it keeps failing, restart the phone."
+msgstr "Het wachtwoord kon niet worden opgeslagen. Probeer het opnieuw; blijft het mislukken, start de telefoon dan opnieuw op."
+
+msgid "Couldn't save. Try again in a moment; if it keeps failing, free up storage."
+msgstr "Opslaan mislukt. Probeer het zo opnieuw; blijft het mislukken, maak dan opslagruimte vrij."
+
+msgid "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."
+msgstr "Meditate kan zijn gegevens nu niet lezen. Probeer het zo opnieuw; blijft het gebeuren, start Meditate dan opnieuw."
+
+msgid "The password couldn't be read. Try again; if it keeps failing, restart the phone."
+msgstr "Het wachtwoord kon niet worden gelezen. Probeer het opnieuw; blijft het mislukken, start de telefoon dan opnieuw op."
+
+msgid "Couldn't export. Choose another place to save it, or free up storage."
+msgstr "Exporteren mislukt. Kies een andere plek om op te slaan, of maak opslagruimte vrij."
+
+msgid "Some defaults couldn't be created. Free up storage; Meditate tries again at the next start."
+msgstr "Sommige standaardwaarden konden niet worden aangemaakt. Maak opslagruimte vrij; Meditate probeert het opnieuw bij de volgende start."
+
+msgid "The session from before the crash couldn't be saved. Meditate tries again at the next start; if this repeats, free up storage."
+msgstr "De sessie van vóór de crash kon niet worden opgeslagen. Meditate probeert het opnieuw bij de volgende start; gebeurt dit weer, maak dan opslagruimte vrij."
+
+msgid "Couldn't import this file. Check that it is a sessions export from Meditate, Insight Timer or Meditation Assistant."
+msgstr "Kan dit bestand niet importeren. Controleer of het een sessie-export is uit Meditate, Insight Timer of Meditation Assistant."
+
+msgid "Couldn't import this file. Try another audio file."
+msgstr "Kan dit bestand niet importeren. Probeer een ander audiobestand."
+
+msgid "Nothing in this file can be imported. Check that you picked the right format."
+msgstr "Niets uit dit bestand kan worden geïmporteerd. Controleer of je het juiste formaat hebt gekozen."
+
+msgid "Over 100 MB, too large to sync. Pick a smaller file."
+msgstr "Boven 100 MB, te groot om te synchroniseren. Kies een kleiner bestand."
+
+msgid "This device can't vibrate, so nothing plays"
+msgstr "Dit apparaat kan niet trillen, dus er klinkt niets"
+
+msgid "This pattern has nothing to play. Edit it, or pick another pattern."
+msgstr "Dit patroon heeft niets om af te spelen. Bewerk het, of kies een ander patroon."
+
+msgid "Couldn't start playback. Check the sound output and that the file still plays, then try again."
+msgstr "Kan het afspelen niet starten. Controleer de geluidsuitvoer en of het bestand nog afspeelt, en probeer het dan opnieuw."
+
+msgid "Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage."
+msgstr "Kan de sessie niet opslaan. Probeer het zo opnieuw; blijft het mislukken, maak dan opslagruimte vrij."
+
+msgid "Couldn't save the session. Restart Meditate: the session comes back to be saved."
+msgstr "Kan de sessie niet opslaan. Start Meditate opnieuw: de sessie komt terug om te worden opgeslagen."
+
+msgid "This sound is larger than 10 MB. Pick a shorter sound."
+msgstr "Dit geluid is groter dan 10 MB. Kies een korter geluid."
+
+msgid "This preset was made by a newer Meditate. Update Meditate to use it."
+msgstr "Deze voorinstelling is gemaakt door een nieuwere Meditate. Werk Meditate bij om haar te gebruiken."
+
+msgid "The session didn't start: Meditate can't read its data right now. Try again in a moment."
+msgstr "De sessie is niet gestart: Meditate kan zijn gegevens nu niet lezen. Probeer het zo opnieuw."
+
+msgid "This file has no audio track. Pick an audio file."
+msgstr "Dit bestand heeft geen audiospoor. Kies een audiobestand."
+
+msgid "The server refused the login. Check the username and app password in Preferences."
+msgstr "De server weigerde de aanmelding. Controleer de gebruikersnaam en het app-wachtwoord in Voorkeuren."
+
+msgid "Not a WebDAV folder. Check the WebDAV URL."
+msgstr "Geen WebDAV-map. Controleer de WebDAV URL."
+
+msgid "No connection to the server. Check the internet connection, then sync again."
+msgstr "Geen verbinding met de server. Controleer de internetverbinding en synchroniseer dan opnieuw."
+
+msgid "The server had a problem. Sync again later."
+msgstr "De server had een probleem. Synchroniseer later opnieuw."
+
+msgid "The server had a problem ({}). Sync again later."
+msgstr "De server had een probleem ({}). Synchroniseer later opnieuw."
+
+msgid "The server redirected the address. Check the WebDAV URL in Preferences."
+msgstr "De server heeft het adres omgeleid. Controleer de WebDAV URL in Voorkeuren."
+
+msgid "The server's reply can't be read. Check the WebDAV URL in Preferences, or update Meditate."
+msgstr "Het antwoord van de server kan niet worden gelezen. Controleer de WebDAV URL in Voorkeuren, of werk Meditate bij."
+
+msgid "The synced data couldn't be stored on this device. Free up storage, then sync again."
+msgstr "De gesynchroniseerde gegevens konden niet op dit apparaat worden opgeslagen. Maak opslagruimte vrij en synchroniseer dan opnieuw."
+
+msgid "A synced file couldn't be saved on this device. Free up storage, then sync again."
+msgstr "Een gesynchroniseerd bestand kon niet op dit apparaat worden opgeslagen. Maak opslagruimte vrij en synchroniseer dan opnieuw."
+
+msgid "{}: too large to sync. Import a smaller copy of it."
+msgstr "{}: te groot om te synchroniseren. Importeer er een kleinere kopie van."
+
+msgid "{}: too large for the server. Ask its admin to raise the upload limit."
+msgstr "{}: te groot voor de server. Vraag de beheerder om de uploadlimiet te verhogen."
+
+msgid "{}: the server is full. Free up space on the server."
+msgstr "{}: de server is vol. Maak ruimte vrij op de server."
+
+msgid "{}: too large to download. Import it on this device instead."
+msgstr "{}: te groot om te downloaden. Importeer het in plaats daarvan op dit apparaat."
+
+msgid "{}: can't be read on this device. Import it again."
+msgstr "{}: niet leesbaar op dit apparaat. Importeer het opnieuw."
+
+msgid "{}: couldn't be saved on this device. Free up storage."
+msgstr "{}: kon niet op dit apparaat worden opgeslagen. Maak opslagruimte vrij."
+
+msgid "Couldn't delete. Try again in a moment; if it keeps failing, free up storage."
+msgstr "Verwijderen mislukt. Probeer het zo opnieuw; blijft het mislukken, maak dan opslagruimte vrij."
+
+msgid "File not found in the local folder. Refresh to look for it again."
+msgstr "Bestand niet gevonden in de lokale map. Vernieuw om het opnieuw te zoeken."
+
+msgid "Folder not reachable. Check that it still exists, or choose it again."
+msgstr "Map niet bereikbaar. Controleer of hij nog bestaat, of kies hem opnieuw."
+
+msgid "{n} file couldn't be read. Check it plays in another app, then refresh."
+msgid_plural "{n} files couldn't be read. Check they play in another app, then refresh."
+msgstr[0] "{n} bestand kon niet worden gelezen. Controleer of het in een andere app afspeelt en vernieuw dan."
+msgstr[1] "{n} bestanden konden niet worden gelezen. Controleer of ze in een andere app afspelen en vernieuw dan."
+
+msgid "{n} folder couldn't be read. Check Meditate may open it, then refresh."
+msgid_plural "{n} folders couldn't be read. Check Meditate may open them, then refresh."
+msgstr[0] "{n} map kon niet worden gelezen. Controleer of Meditate hem mag openen en vernieuw dan."
+msgstr[1] "{n} mappen konden niet worden gelezen. Controleer of Meditate ze mag openen en vernieuw dan."
+
+msgid "{0} and {1} couldn't be read. Check they open in another app, then refresh."
+msgstr "{0} en {1} konden niet worden gelezen. Controleer of ze in een andere app openen en vernieuw dan."
+
+msgid "This file took too long to open. Copy it to this device and try again."
+msgstr "Het openen van dit bestand duurde te lang. Kopieer het naar dit apparaat en probeer het opnieuw."
+
+msgid "Guided audio stopped playing. Check the sound output, then start the session again."
+msgstr "De begeleide audio is gestopt met spelen. Controleer de geluidsuitvoer en start de sessie dan opnieuw."
+
+msgid "Couldn't read the audio files. Meditate tries again at the next refresh."
+msgstr "Kan de audiobestanden niet lezen. Meditate probeert het opnieuw bij de volgende vernieuwing."
+
+msgid "Couldn't open the file picker. Restart Meditate and try again."
+msgstr "Kan de bestandskiezer niet openen. Start Meditate opnieuw en probeer het nog eens."
+
+msgid "This name is already in use. Pick another name."
+msgstr "Deze naam is al in gebruik. Kies een andere naam."
+
+msgid "Your data was saved by a newer version of Meditate (database version {}, this app reads up to {}). Install the newest Meditate; your data stays as it is."
+msgstr "Je gegevens zijn opgeslagen door een nieuwere versie van Meditate (databaseversie {}, deze app leest tot {}). Installeer de nieuwste Meditate; je gegevens blijven zoals ze zijn."
+
+msgid "Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics."
+msgstr "Controleer of er vrije opslagruimte op dit apparaat is en start Meditate dan opnieuw. Lukt het nog steeds niet, meld het dan en voeg de diagnostiek toe."

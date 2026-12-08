@@ -151,7 +151,7 @@ The Local Folder refresh button SHALL spin while the folder or new file lengths 
 
 #### Scenario: A tapped refresh whose result could not be saved shows no success
 - **WHEN** the user taps refresh and saving the scan or a length fails, or the length reading can't start
-- **THEN** "Save failed" or "Couldn't read audio file" shows and no "Folder refreshed" message
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." or "Couldn't read audio file" shows and no "Folder refreshed" message
 - **TEST** `meditate-core/src/local_folder.rs::a_failed_write_reports_no_refresh`
 
 #### Scenario: A failure while no refresh waits doesn't silence a later one
@@ -170,16 +170,16 @@ The Local Folder refresh button SHALL spin while the folder or new file lengths 
 - **MANUAL** animation and timing need a real device
 
 ### Requirement: A guided file write that fails says so and keeps the audio
-A failed guided file write SHALL show "Save failed" or "Delete failed" and leave the file and its audio in place.
+A failed guided file write SHALL show "Couldn't save. Try again in a moment; if it keeps failing, free up storage." or "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." and leave the file and its audio in place.
 
 #### Scenario: Delete fails during a sync (laptop)
 - **WHEN** the user confirms deleting a guided file and the write fails
-- **THEN** "Delete failed" shows with no Undo, the file stays listed and still plays
+- **THEN** "Couldn't delete. Try again in a moment; if it keeps failing, free up storage." shows with no Undo, the file stays listed and still plays
 - **TEST** `meditate-gtk/src/guided.rs::a_failed_delete_keeps_the_audio_file`
 
 #### Scenario: Star or Undo fails (laptop)
 - **WHEN** starring a file or undoing its delete fails
-- **THEN** "Save failed" shows
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows
 - **TEST** `meditate-gtk/src/db/mod.rs::no_write_result_is_dropped`
 
 #### Scenario: Delete fails on the phone
@@ -189,12 +189,12 @@ A failed guided file write SHALL show "Save failed" or "Delete failed" and leave
 
 #### Scenario: Undo of a delete fails (laptop)
 - **WHEN** the user deletes a guided file, taps Undo, and the restore fails
-- **THEN** "Save failed" shows with Undo again, and the audio stays until that offer ends
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows with Undo again, and the audio stays until that offer ends
 - **TEST** `meditate-gtk/src/guided.rs::a_failed_delete_keeps_the_audio_file`
 
 #### Scenario: Undo of a delete fails (phone)
 - **WHEN** the user deletes a guided file, taps Undo, and the restore fails
-- **THEN** "Save failed" shows with Undo again, and the audio stays until that offer ends
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows with Undo again, and the audio stays until that offer ends
 - **TEST** `meditate-android/src/app.rs::a_failed_guided_undo_is_offered_again`
 
 ### Requirement: The selected guided file follows renames and deletes
@@ -274,7 +274,7 @@ On the phone, a guided track SHALL start only when Android grants it the audio, 
 
 #### Scenario: Starting a guided session during a call
 - **WHEN** the user starts a guided session while Android refuses the audio, as during a call
-- **THEN** "Couldn't start playback" shows and no session starts
+- **THEN** "Couldn't start playback. Check the sound output and that the file still plays, then try again." shows and no session starts
 - **TEST** `meditate-android/src/app.rs::a_refused_audio_focus_starts_no_track`
 
 #### Scenario: Bluetooth earbuds disconnect during a guided session
@@ -283,11 +283,11 @@ On the phone, a guided track SHALL start only when Android grants it the audio, 
 - **TEST** `meditate-android/src/app.rs::disconnected_headphones_pause_the_track`
 
 ### Requirement: A guided preview that can't play says so
-On the phone, Play in Manage Files SHALL show "Couldn't start playback" when the file does not play.
+On the phone, Play in Manage Files SHALL show "Couldn't start playback. Check the sound output and that the file still plays, then try again." when the file does not play.
 
 #### Scenario: Play on a file whose audio hasn't arrived yet
 - **WHEN** the user taps Play on a synced file whose audio is not on the phone yet
-- **THEN** "Couldn't start playback" shows and no row's button shows Stop, also when another row was playing
+- **THEN** "Couldn't start playback. Check the sound output and that the file still plays, then try again." shows and no row's button shows Stop, also when another row was playing
 - **TEST** `meditate-android/src/app.rs::a_guided_preview_that_fails_says_so`
 
 ### Requirement: Starred Files stand in the order the user gives them
@@ -525,7 +525,7 @@ On Linux, the length of a file picked with Open File SHALL be read off the main 
 - **MANUAL** on the Librem 5: the probe's speed depends on the device
 
 ### Requirement: A slow file says it is slow
-On Linux, a file picked with Open File or imported that takes more than 5 s to open SHALL say "This file took too long to open", not "This file has no audio track". (A Local Folder file's length read goes with the Local Folder job in core, P7 part 4.)
+On Linux, a file picked with Open File or imported that takes more than 5 s to open SHALL say "This file took too long to open. Copy it to this device and try again.", not "This file has no audio track. Pick an audio file.". (A Local Folder file's length read goes with the Local Folder job in core, P7 part 4.)
 
 #### Scenario: The probe times out
 - **WHEN** the probe's wait for the file runs out
@@ -533,7 +533,7 @@ On Linux, a file picked with Open File or imported that takes more than 5 s to o
 - **TEST** `meditate-gtk/src/guided.rs::a_probe_that_times_out_says_so`
 
 ### Requirement: Guided audio that fails mid-session pauses it
-In both apps, a playback error of the guided track during a session SHALL pause the session and say "Guided audio stopped playing".
+In both apps, a playback error of the guided track during a session SHALL pause the session and say "Guided audio stopped playing. Check the sound output, then start the session again.".
 
 #### Scenario: The track fails
 - **WHEN** the guided track's player reports an error while the session runs
@@ -543,7 +543,7 @@ In both apps, a playback error of the guided track during a session SHALL pause 
 
 #### Scenario: The track fails on the phone
 - **WHEN** the guided track's player on the phone reports an error while the session runs
-- **THEN** the session pauses and "Guided audio stopped playing" shows; no end bell rings
+- **THEN** the session pauses and "Guided audio stopped playing. Check the sound output, then start the session again." shows; no end bell rings
 - **TEST** `meditate-android/src/app.rs::a_track_error_pauses_the_session_and_says_so`
 
 #### Scenario: The output device goes away
@@ -579,7 +579,7 @@ Both apps SHALL walk the folder, read each unread length once per scan, and hand
 
 #### Scenario: A scan that can't be saved
 - **WHEN** the walk succeeds but storing it fails
-- **THEN** "Save failed" shows, no length is read and the folder is not called unreachable
+- **THEN** "Couldn't save. Try again in a moment; if it keeps failing, free up storage." shows, no length is read and the folder is not called unreachable
 - **TEST** `meditate-core/src/local_folder.rs::a_scan_that_cant_be_saved_reads_no_lengths`
 
 #### Scenario: A file changes again, is deleted, or the folder goes while lengths are read
@@ -657,12 +657,12 @@ On the phone, Start of a guided file SHALL open the file without blocking the ap
 
 #### Scenario: A file that can't be opened
 - **WHEN** the file fails to open, or doesn't open within 30 seconds
-- **THEN** "Couldn't start playback" or "This file took too long to open" shows and no session starts
+- **THEN** "Couldn't start playback. Check the sound output and that the file still plays, then try again." or "This file took too long to open. Copy it to this device and try again." shows and no session starts
 - **TEST** `meditate-android/src/app.rs::a_track_that_cant_open_starts_no_session`
 
 #### Scenario: The setup changes, the app leaves the screen or a call comes while the file opens
 - **WHEN** the user changes the mode, picks another file, plays a preview or leaves the app, or a call takes the audio, while Start shows "Opening file"
-- **THEN** the open is cancelled and no session starts; for the call, "Couldn't start playback" shows, as when Android refuses the audio at the tap
+- **THEN** the open is cancelled and no session starts; for the call, "Couldn't start playback. Check the sound output and that the file still plays, then try again." shows, as when Android refuses the audio at the tap
 - **TEST** `meditate-android/src/app.rs::changing_the_setup_while_opening_cancels_it`
 
 #### Scenario: A file from a cloud folder
@@ -680,7 +680,7 @@ When a Local Folder file can't be found where the last scan saw it at the start 
 
 #### Scenario: Linux starts a file deleted since the scan
 - **WHEN** the same happens on Linux
-- **THEN** no session starts, and the toast says the file was not found in the local folder instead of "Couldn't start playback"
+- **THEN** no session starts, and the toast says the file was not found in the local folder instead of "Couldn't start playback. Check the sound output and that the file still plays, then try again."
 - **TEST** `meditate-gtk/src/guided.rs::a_local_file_gone_since_the_scan_is_missing`
 
 #### Scenario: Refresh on the message refreshes the folder
@@ -782,24 +782,24 @@ A guided or bell file pick whose provider can't tell the file's name SHALL impor
 - **MANUAL** on the phone with a cloud provider offline; the provider exists only on a device
 
 ### Requirement: A Local Folder file that can't be read says why
-On the phone, when a tapped Local Folder file can't be read from the database, the app SHALL show "Database unavailable", select nothing, and leave a running folder refresh as it is.
+On the phone, when a tapped Local Folder file can't be read from the database, the app SHALL show "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate.", select nothing, and leave a running folder refresh as it is.
 
 #### Scenario: The database is locked during a refresh
 - **WHEN** the user taps a Local Folder file while a refresh runs and the read fails
-- **THEN** "Database unavailable" shows, not "Save failed", and the refresh still ends with its own message
+- **THEN** "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate." shows, not "Couldn't save. Try again in a moment; if it keeps failing, free up storage.", and the refresh still ends with its own message
 - **TEST** `meditate-android/src/app.rs::a_local_file_read_that_fails_says_so`
 
 #### Scenario: A row gone since the list was drawn
 - **WHEN** the user taps a Local Folder file whose row a refresh has just removed
-- **THEN** "File not found in the local folder" shows and nothing is selected
+- **THEN** "File not found in the local folder. Refresh to look for it again." shows and nothing is selected
 - **TEST** `meditate-android/src/app.rs::a_failed_read_says_so_and_changes_nothing`
 
 ### Requirement: The name dialog's import says why it can't start
-On the phone, when the name dialog's import can't start because the picked file, the app or its folder is missing, the app SHALL show "Import failed, see Diagnostics" and keep the picked file for another try.
+On the phone, when the name dialog's import can't start because the picked file, the app or its folder is missing, the app SHALL show "Couldn't import this file. Check that it is a sessions export from Meditate, Insight Timer or Meditation Assistant." and keep the picked file for another try.
 
 #### Scenario: The app folder is missing
 - **WHEN** the user confirms a name for a picked guided file and the app's folder can't be found
-- **THEN** "Import failed, see Diagnostics" shows and confirming again tries again
+- **THEN** "Couldn't import this file. Check that it is a sessions export from Meditate, Insight Timer or Meditation Assistant." shows and confirming again tries again
 - **TEST** `meditate-android/src/app.rs::the_name_dialog_import_says_why_it_cannot_start`
 
 ### Requirement: A file the scan can't look at keeps its place

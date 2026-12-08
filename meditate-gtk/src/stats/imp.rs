@@ -187,7 +187,7 @@ impl StatsView {
     }
 
     /// `read` on the database at the current time. A failure leaves the page as it
-    /// was, says "Stats can't be read" while Stats is on screen, and
+    /// was, says the read text while Stats is on screen, and
     /// marks Stats to re-read (and say it) on the next visit.
     fn read<T>(&self, tag: &str, read: impl FnOnce(&meditate_core::Database, i64) -> meditate_core::db::Result<T>) -> Option<T> {
         let app = self.get_app();
@@ -197,7 +197,7 @@ impl StatsView {
             failed => {
                 meditate_core::log(tag, &format!("failed: {:?}", failed.map(|r| r.err())));
                 if self.obj().is_mapped() {
-                    crate::db::show_in_view(gettext("Stats can't be read"));
+                    crate::db::show_failure_in_view(crate::db::read_failed_text());
                 }
                 if let Some(app) = app {
                     app.mark_stale(meditate_core::db::Refresh::STATS);
@@ -720,7 +720,7 @@ mod tests {
             // Said only while Stats is on screen: a window never shown maps
             // nothing.
             let code = crate::test_src::production("src/stats/imp.rs");
-            assert!(code.contains("if self.obj().is_mapped() {\n                    crate::db::show_in_view(gettext(\"Stats can't be read\"));"));
+            assert!(code.contains("if self.obj().is_mapped() {\n                    crate::db::show_failure_in_view(crate::db::read_failed_text());"));
             gtk::prelude::GtkWindowExt::destroy(&window);
         });
         // The toggle names are the periods' own, so going back selects one.

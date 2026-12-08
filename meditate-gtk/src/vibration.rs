@@ -9,6 +9,8 @@ use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 
+use crate::i18n::gettext;
+
 use meditate_core::vibration::{build_master_envelope, split_into_chunks};
 
 /// Probe whether the device exposes feedbackd's `Haptic` interface:
@@ -79,6 +81,17 @@ pub struct PatternPlayback {
 }
 
 impl PatternPlayback {
+    /// Why a preview of `shape` would play nothing, or `None` when it plays (#556).
+    pub fn cant_play(app: &crate::application::MeditateApplication, shape: meditate_core::vibration::Shape) -> Option<String> {
+        if !app.has_haptic() {
+            Some(gettext("This device can't vibrate, so nothing plays"))
+        } else if shape.plays_nothing() {
+            Some(gettext("This pattern has nothing to play. Edit it, or pick another pattern."))
+        } else {
+            None
+        }
+    }
+
     /// Play a pattern's shape through feedbackd. Returns a handle
     /// whose Drop / stop() cancels mid-playback. No-op when
     /// `app.has_haptic()` is false: the laptop stays off the bus.

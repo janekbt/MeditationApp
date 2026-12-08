@@ -21,8 +21,9 @@ impl LogView {
 
     /// Delete the rows still waiting for Undo, for a window close: the
     /// toast's own dismiss then finds no app and would drop them.
-    pub fn commit_all_pending(&self) {
-        self.imp().commit_all_pending();
+    /// False when the delete failed (said, the cards are back).
+    pub fn commit_all_pending(&self) -> bool {
+        self.imp().commit_all_pending()
     }
 
     pub fn show_add_dialog(&self) {
@@ -91,6 +92,35 @@ mod tests {
     /// The dropdown row the filter shows `id` at.
     fn row_of(log: &super::LogView, id: i64) -> u32 {
         log.imp().filter_label_ids.borrow().iter().position(|&i| i == id).expect("shown") as u32 + 1
+    }
+
+    /// #545: a failed read showed an empty page with "No sessions
+    /// yet", as if every session were gone.
+    #[test]
+    fn a_failed_log_read_keeps_the_rows_and_says_so() {
+        crate::gtk_test::run(|| {
+            let (app, window) = log_host();
+            let log = window.log_view();
+            add_session(&app, "2025-06-01T08:00:00", 600, Some("one"), None);
+            add_session(&app, "2025-06-02T08:00:00", 600, Some("two"), None);
+            log.refresh();
+            let shown = cards(&log);
+            assert_eq!(shown.len(), 2);
+            app.mark_stale(Refresh::LOG);
+            crate::gtk_test::without_db(&app, || log.refresh());
+            assert_eq!(cards(&log), shown, "the rows stay");
+            assert!(crate::gtk_test::says(&window, "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."));
+            // Try again, as it says: the next show reads.
+            assert!(app.take_log_dirty(), "marked to read again");
+            window.destroy();
+            // A first read that fails: no "No sessions yet".
+            let (app, window) = log_host();
+            let log = window.log_view();
+            app.mark_stale(Refresh::LOG);
+            crate::gtk_test::without_db(&app, || log.refresh());
+            assert!(!shown_text(&*log.imp().view_stack).contains("No sessions yet"), "not shown as empty");
+            window.destroy();
+        });
     }
 
     /// #505: a filter change reads the Log at once; it doesn't mark
@@ -288,8 +318,8 @@ mod tests {
             // A failed read is no deleted label.
             crate::gtk_test::without_db(&app, || log.refresh());
             assert!(log.imp().filter.get().has_active(), "kept");
-            assert!(cards(&log).is_empty() && !log.imp().load_more_btn.get_visible(), "a failed read is an empty page (#545)");
-            assert!(crate::test_src::production("src/log/imp.rs").contains("meditate_core::log(\"log.labels\""), "and logged (#545)");
+            assert!(feed(&log).contains("at dusk"), "a failed read keeps the rows (#545)");
+            assert!(crate::test_src::production("src/log/imp.rs").contains("read_or_say(\"log.labels\""), "and said (#545)");
 
             // A sync while the popover is open: the list it shows follows.
             window.imp().log_filter_btn.set_active(true);
@@ -345,7 +375,7 @@ mod tests {
             assert!(!log.imp().load_more_btn.get_visible(), "every session loaded: Load more stays hidden");
             // A re-read that fails after the write keeps the mark: only the
             // read can't fail alone in a test.
-            assert!(crate::test_src::production("src/log/imp.rs").contains("(loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE)) {\n                        app.mark_stale(Refresh::LOG);"));
+            assert!(crate::test_src::production("src/log/imp.rs").contains("(loaded as u32).max(meditate_core::db::LOG_PAGE_SIZE), false) {\n                        app.mark_stale(Refresh::LOG);"));
 
             // A mark set before the save (a rename in the chooser, a
             // sync) re-reads everything on close.
@@ -447,7 +477,7 @@ mod tests {
                 log.commit_all_pending();
                 settle();
             });
-            assert!(crate::db::shows_toast(&window.overlay_in_view(), "Delete failed"), "said");
+            assert!(crate::db::shows_toast(&window.overlay_in_view(), "Couldn't delete. Try again in a moment; if it keeps failing, free up storage."), "said");
             assert!(feed(&log).contains("still here"), "the card is back");
             assert!(crate::test_src::production("src/log/imp.rs").contains("app.with_db_in_log(|db| db.delete_sessions(&pending))"), "all in one write (#335)");
             assert!(app.take_log_dirty(), "and the Log reads again");
