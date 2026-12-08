@@ -391,6 +391,118 @@ mod gtk_test {
         r
     }
 
+    /// Timer at 25 min, Stopwatch `stopwatch`, and a starred preset
+    /// "Twenty-five" of that setup.
+    pub fn seed_twenty_five(db: &meditate_core::db::Database, stopwatch: bool) {
+        use meditate_core::SessionMode;
+        meditate_core::settings_keys::set_timer_session_secs(db, 1500).unwrap();
+        db.set_setting(meditate_core::settings_keys::stopwatch_key_for_mode(SessionMode::Timer), meditate_core::format_bool(stopwatch)).unwrap();
+        let setup = meditate_core::preset_config::current_setup(db, SessionMode::Timer).unwrap();
+        db.insert_preset_with_uuid("p-25", "Twenty-five", SessionMode::Timer, true, &setup.to_json()).unwrap();
+    }
+
+    type Host = (crate::application::MeditateApplication, crate::window::MeditateWindow, crate::timer::TimerView);
+
+    /// The main window of the seeded and started app (`seeded_app`,
+    /// `start`), never shown, on Setup (`seed_twenty_five`, no Stopwatch),
+    /// then `seed`, then Setup read once.
+    pub fn timer_host_with(seed: impl FnOnce(&meditate_core::db::Database)) -> Host {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let app = seeded_app();
+        app.with_db(|db| {
+            seed_twenty_five(db, false);
+            seed(db);
+        }).unwrap();
+        start(&app);
+        let window = crate::window::MeditateWindow::new(&app);
+        let view = window.timer_view();
+        view.imp().load_setup();
+        (app, window, view)
+    }
+
+    pub fn timer_host() -> Host {
+        timer_host_with(|_| {})
+    }
+
+    /// `timer_host` with a Timer started and `secs` in.
+    pub fn started_timer(secs: u64) -> Host {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let host = timer_host();
+        host.2.imp().on_start();
+        assert_eq!(host.2.imp().ui_state(), meditate_core::session::UiState::Running);
+        host.2.imp().advance(std::time::Duration::from_secs(secs));
+        host
+    }
+
+    /// The setting `key` stored as `value`.
+    pub fn set(app: &crate::application::MeditateApplication, key: &str, value: &str) {
+        app.with_db(|db| db.set_setting(key, value)).unwrap().unwrap();
+    }
+
+    /// The setting `key` as stored; `None` when never set.
+    pub fn setting(app: &crate::application::MeditateApplication, key: &str) -> Option<String> {
+        Some(app.with_db(|db| db.get_setting(key, "")).unwrap().unwrap()).filter(|v| !v.is_empty())
+    }
+
+    /// The Starting bell on, at `percent`.
+    pub fn starting_bell(db: &meditate_core::db::Database, percent: f64) {
+        let edit = meditate_core::bells::SlotEdit { on: Some(true), volume: Some(meditate_core::bell_volume::BellVolume::from_percent(percent)), ..Default::default() };
+        meditate_core::bells::edit_slot_bell(db, meditate_core::bell_volume::BellSlot::Starting, &edit).unwrap();
+    }
+
+    /// The running page, while a session has one.
+    pub fn running(window: &crate::window::MeditateWindow) -> Option<adw::NavigationPage> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        window.imp().nav_view.find_page("running")
+    }
+
+    /// Whether the page in view shows the plain toast `text`.
+    pub fn says(window: &crate::window::MeditateWindow, text: &str) -> bool {
+        crate::db::shows_toast(&window.overlay_in_view(), text)
+    }
+
+    /// Whether `media` is set to `percent`'s bell level.
+    pub fn plays_at(media: &gtk::MediaFile, percent: f64) -> bool {
+        use gtk::prelude::MediaStreamExt;
+        (media.volume() - meditate_core::bell_volume::BellVolume::from_percent(percent).relative_gain()).abs() < 1e-9
+    }
+
+    /// The seeded sound named `name`; with `None`, a bundled one.
+    pub fn bell_sound(app: &crate::application::MeditateApplication, name: Option<&str>) -> meditate_core::db::BellSound {
+        app.with_db(|db| db.list_bell_sounds().unwrap()).unwrap().into_iter()
+            .find(|s| name.map_or(s.is_bundled, |n| s.name == n)).expect("seeded")
+    }
+
+    /// Where "My Chime", the seeded custom bell, keeps its audio.
+    pub fn my_chime_file(app: &crate::application::MeditateApplication) -> std::path::PathBuf {
+        match meditate_core::audio_files::bell_sound_file(&bell_sound(app, Some("My Chime")), &crate::sync_runner::local_sounds_dir(), crate::db::bundled_bell_resource) {
+            Some(meditate_core::audio_files::BellSoundFile::Local(path)) => path,
+            _ => panic!("a custom bell's file"),
+        }
+    }
+
+    /// `bytes` written to `path`, its folders made.
+    pub fn write_file(path: &std::path::Path, bytes: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// A silent WAV of `secs`.
+    pub fn silent_wav(secs: u32) -> Vec<u8> {
+        use meditate_core::lead_in::{wav, RATE};
+        wav(&vec![0; (RATE * secs) as usize], RATE)
+    }
+
+    /// A silent track of `secs` in the test data folder, picked on
+    /// `view`'s Setup as an opened guided file named `name`.
+    pub fn pick_silent_track(view: &crate::timer::TimerView, name: &str, secs: u32) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let path = crate::data_dir().join(format!("{name}.wav"));
+        write_file(&path, &silent_wav(secs));
+        view.imp().select_local_pick(crate::guided::GuidedPick::from_open_file(name.into(), path.to_string_lossy().into_owned(), secs));
+    }
+
+
     /// Session `id` as stored.
     pub fn stored(app: &crate::application::MeditateApplication, id: i64) -> meditate_core::db::Session {
         app.with_db(|db| meditate_core::db::list_sessions_from_db(db).unwrap()).unwrap()
@@ -489,6 +601,15 @@ mod gtk_test {
                 crate::format::use_24_hours();
                 for (job, done) in rx {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                    // No session, window, bell in a slot nor file reaches the next test.
+                    for window in gtk::Window::list_toplevels().into_iter().filter_map(|w| gtk::prelude::Cast::downcast::<gtk::Window>(w).ok()) {
+                        if let Some(main) = gtk::prelude::Cast::downcast_ref::<crate::window::MeditateWindow>(&window) {
+                            gtk::subclass::prelude::ObjectSubclassIsExt::imp(&main.timer_view()).end_session();
+                        }
+                        gtk::prelude::GtkWindowExt::destroy(&window);
+                    }
+                    crate::sound::stop_all();
+                    let _ = std::fs::remove_dir_all(crate::data_dir());
                     // No test's started app (`start`) is the next one's.
                     // SAFETY: gio's documented way to unset the default; no safe binding exists.
                     unsafe { gtk::gio::ffi::g_application_set_default(std::ptr::null_mut()) };

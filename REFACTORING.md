@@ -12,7 +12,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 |:---:|---|---|---|
 | [x] | P14. GTK structure (five parts, the Timer page, the choosers, vibration, the window with Preferences, and the keychain with the small ones, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook, gtk-window-prefs and gtk-keychain-and-small-ones 2026-12-06) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
 | [x] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232; part 2a in core-sync-statements 2026-12-06: #219, #232, #494, #503, most of #221 and #223; part 2b in core-names-as-data 2026-12-06: the rest of #221, #238's reclaim item; part 2c in core-one-rebuild 2026-12-07: #223, #227, #238; part 3a in core-settings-readers 2026-12-07: #299, #502, #522, bug #308, the daily goal cap; part 3b in core-preset-labels 2026-12-07: #504, bugs #498, #499; part 3c in core-kept-items 2026-12-07: #303, #487, #289, bug #309) | #303, #487, #289 (three kept items, from P6) |  |
-| [ ] | P16. Tests (part a, core, done in core-tests 2026-12-07: #224, #233, #240, #262, #276, #290, #304; part b1, GTK helpers, deletes and function tests, done in gtk-tests-functions 2026-12-07; part b2, widget tests for Log, Stats, labels, Preferences and a test host that starts its app, done in gtk-tests-widgets 2026-12-07; b3 timer, bells, sound, guided turns the remaining greps into widget tests) | #322, #339, #361, #380, #432 | with each package that touches them |
+| [ ] | P16. Tests (part a, core, done in core-tests 2026-12-07: #224, #233, #240, #262, #276, #290, #304; part b1, GTK helpers, deletes and function tests, done in gtk-tests-functions 2026-12-07; part b2, widget tests for Log, Stats, labels, Preferences and a test host that starts its app, done in gtk-tests-widgets 2026-12-07; part b3, widget tests for timer, bells, sound, guided, done in gtk-tests-timer-sound 2026-12-08; c, Android, left) | #432 | with each package that touches them |
 | [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
 
 ## Hardware tests after the refactoring
@@ -96,37 +96,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 ## Findings
 
-### Slice 8: gtk `timer/`, `timer_view.blp` (swept 2026-11-10 at 3c845d9)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are under `meditate-gtk/` unless named. Ordered by gain.
-
-#### #322 Tests
-- Some `timer/mod.rs` tests check only `window/imp.rs` or `application.rs`.
-- Most tests grep source text (exact signatures, counts of `.duration_value_label`), so a refactor breaks them without a behaviour change. Where a decision moves to core, replace the grep with a core unit test.
-
-### Slice 9: gtk window, log, stats, application, gtk `db/`, their `.blp` (swept 2026-11-10 at 9c72061)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are under `meditate-gtk/` unless named. Ordered by gain.
-
-#### #339 Tests
-- `application.rs` tests that still read other files: the timer and bell ones (`the_active_preset_is_marked`, `guided_track_stops_on_cores_signal`, `overtime_hero_reads_core`, `a_deleted_bell_takes_its_file`, part b3) and `startup_clears_orphaned_audio_before_the_first_sync`. Related: #322.
-
-### Slice 10: gtk preferences, presets, bells, sounds (swept 2026-11-10 at 9c72061)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are under `meditate-gtk/src/` unless named. Ordered by gain.
-
-#### #361 Tests
-- `volume_row.rs` and `bells.rs` tests assert exact source substrings and their order, so #353 to #358 each need test rewrites without a behaviour change. The volume decision is a unit-tested `Slider` now; its controller and play-step wiring are still greps. Related: #322, #339.
-
-### Slice 11: gtk vibrations, vibration editor, guided, labels, keychain, local folder, the rest (swept 2026-11-10 at 9c72061)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Files: `vibrations.rs`, `vibration_editor.rs`, `vibration.rs`, `guided.rs`, `labels.rs`, `keychain.rs`, `local_folder.rs`, `announcement.rs`, `config.rs`, `data_io.rs`, `format.rs`, `i18n.rs`, `main.rs`, `mpris.rs`, `recovery_dialog.rs`, `sound.rs`, `sync_runner.rs`, `time.rs`, `data/ui/shortcuts.ui`. Paths are under `meditate-gtk/src/` unless named. Ordered by gain.
-
-#### #380 Tests
-- Related: #432 (Android's source-text tests).
-- Source-grep tests: `sync_runner.rs` (the Sync Now wiring: core keeps the refused list `pub(crate)`), `sound.rs` (the lead-in wiring), `guided.rs`. They pin code shape and break on the refactors above; replace each with a test of a function, in core where the logic moves there.
-- Related: #322, #339, #361.
-
 ### Slice 12: android `ui.rs` lines 1-5627 (swept 2026-11-10 at 9c72061)
 
 /simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the session shape (#272), the saved session and snapshot built separately (#312, done in gtk-timer-page). Ordered by gain.
@@ -142,15 +111,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 #### #432 Tests
 - Related: #438 (the JNI table and its source parser), #441 (`alarm_volume.rs` source tests).
 - Where: about 250 of 255 tests check the text of ui.rs, main.slint, Kotlin, `.po` and `res/` (about 600 `.contains`, call counts like `code.matches("end_session(").count() == 4` at 2282). They break on renames and miss regressions spelled differently. They reopen files inline (`Path::new(env!("CARGO_MANIFEST_DIR"))` 112 times, `read_to_string` 181 times) next to the helpers `slint_code`, `ui_code`, `res`, `source`/`code` (5052, 5461, 5821, 5988); `ui_code` and about 25 tests split ui.rs on `#[cfg(test)]\nmod tests`, which ui.rs doesn't have; the nine languages are listed about 8 times; byte-offset slices (`&slint[at - 300..at]`, 1720, 1891, 1895, 2058, 2063, 2071, 3077, 3080, 4760, 4837) panic when the offset lands in a multibyte character (`─`, `→`, `·` are in these files); a test's doc sits on the wrong test (2538, belongs to 4117).
-- Fix: lift each guarded decision (end steps, failure reporting, snapshot order) into a function in app.rs or core and test its behaviour; move the remaining real structure rules (JNI table 5934, no long dash, translations) into their own `source_rules.rs` with one `source(rel)` helper and one language list; slice on char boundaries. Related: #322, #339, #361, #380.
-
-### Slice 17: android `main.slint`, lines 5136-9540 (swept 2026-11-10 at 9c72061)
-
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Covers `MainWindow` from the Edit-Session overlay to the end: pickers, app and navigation bars, the running page, every slide-over page, the dialogs and the snackbar. Paths are `meditate-android/ui/main.slint` unless named. Ordered by gain.
-
-### Slice 18: across apps, logic in both shells that belongs in core (swept 2026-11-10 at 9c72061)
-
-/simplify (four angles) and /code-review (high, asked for places where the apps decide the same thing differently); every item re-checked against the code. `gtk` is `meditate-gtk/src/`, `android` is `meditate-android/src/`. Only items earlier slices didn't have, or a deeper form of one. Ordered by gain.
+- Fix: lift each guarded decision (end steps, failure reporting, snapshot order) into a function in app.rs or core and test its behaviour; move the remaining real structure rules (JNI table 5934, no long dash, translations) into their own `source_rules.rs` with one `source(rel)` helper and one language list; slice on char boundaries.
 
 ## Bugs found
 

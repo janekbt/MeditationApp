@@ -802,7 +802,6 @@ mod tests {
             app.with_db(|db| db.delete_guided_file("guided-a")).unwrap().unwrap();
             log.refresh();
             assert!(file_line(&log).is_some(), "kept its last name");
-            window.destroy();
         });
     }
 
@@ -823,7 +822,6 @@ mod tests {
             let dialog = window.visible_dialog().expect("the editor");
             assert!(!crate::gtk_test::button_in(&dialog, "_Add").is_sensitive(), "no 0-second session");
             dialog.close();
-            window.destroy();
         });
     }
 
@@ -852,7 +850,6 @@ mod tests {
             let overlay = crate::db::first_overlay(dialog.upcast_ref()).unwrap();
             assert!(crate::db::shows_toast(&overlay, "Save failed"), "and says so");
             dialog.close();
-            window.destroy();
         });
     }
 
@@ -884,9 +881,17 @@ mod tests {
     /// Deleting a custom bell left its audio on disk.
     #[test]
     fn a_deleted_bell_takes_its_file() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let sounds = std::fs::read_to_string(root.join("src/sounds.rs")).unwrap();
-        assert!(sounds.contains("db.delete_bell_sound_with_files(&uuid, &crate::sync_runner::local_sounds_dir())"));
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            use crate::gtk_test::{row_button, respond, DELETE};
+            let (app, window, nav) = crate::gtk_test::chooser_host();
+            let path = crate::gtk_test::my_chime_file(&app);
+            crate::gtk_test::write_file(&path, b"chime");
+            crate::sounds::push_sounds_chooser(&nav, &app, meditate_core::db::BellSoundCategory::General, None, Default::default(), |_| {});
+            row_button(&nav, "My Chime", DELETE).emit_clicked();
+            respond(&window, "delete");
+            assert!(!path.exists(), "its audio went with it");
+        });
     }
 
     /// The sync Test toast showed core's English text; Russian Discard
@@ -924,22 +929,32 @@ mod tests {
     /// Setup write re-checks it.
     #[test]
     fn the_active_preset_is_marked() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let timer = std::fs::read_to_string(root.join("src/timer/imp.rs")).unwrap();
-        let at = timer.find("pub fn rebuild_starred_presets_list(&self) {").unwrap();
-        let body = &timer[at..at + timer[at..].find("\n    }\n").unwrap()];
-        assert!(body.contains("meditate_core::preset_config::active_presets(db, session_mode, &presets)"));
-        assert!(body.contains("check.add_css_class(\"selected-check\");"));
-        assert!(body.contains("row.add_css_class(\"accent\");"));
-        assert!(body.contains("gtk::accessible::State::Selected(Some(true))"));
-        let app = std::fs::read_to_string(root.join("src/application.rs")).unwrap();
-        let wrote = &app[app.find("fn wrote(&self, changed: Refresh)").unwrap()..];
-        let wrote = &wrote[..wrote.find("\n    }\n").unwrap()];
-        // A write that changed nothing does nothing; one that did syncs,
-        // marks Log and Stats, and re-marks the presets after Setup writes.
-        for step in ["if !changed.any() {", "self.mark_stale(changed);", "timer_view.imp().queue_presets_rebuild()", "self.trigger_sync();"] {
-            assert!(wrote.contains(step), "{step}");
-        }
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, _window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            let marked = || {
+                let row = crate::gtk_test::widgets_in(&*imp.presets_group).into_iter().find(|w| w.widget_name() == "p-25").expect("its row");
+                row.has_css_class("accent") && crate::gtk_test::widgets_in(&row).iter().any(|w| w.has_css_class("selected-check"))
+            };
+            assert!(marked(), "Setup matches it");
+            // A Setup write re-marks the presets, once its rebuild runs.
+            app.take_setup_dirty();
+            imp.stopwatch_mode_row.set_active(true);
+            assert!(marked(), "the rebuild waits for more writes");
+            assert!(crate::gtk_test::pump_until(|| !marked()), "Setup no longer matches");
+            assert!(app.take_setup_dirty(), "the write marks what it changed");
+            // A write that changed nothing marks nothing.
+            app.take_log_dirty();
+            app.take_stats_dirty();
+            app.with_db(|db| db.set_setting(meditate_core::settings_keys::stopwatch_key_for_mode(meditate_core::SessionMode::Timer), "true")).unwrap().unwrap();
+            assert!(!app.take_setup_dirty() && !app.take_log_dirty() && !app.take_stats_dirty());
+            // Its sync needs an account.
+            let src = crate::test_src::production("src/application.rs");
+            let wrote = crate::test_src::method(&src, "    fn wrote(&self, changed: Refresh) {");
+            assert!(wrote.contains("if !changed.any() {\n            return;") && wrote.contains("self.trigger_sync();"));
+        });
     }
 
     /// The guided track stops when core says so (`StopGuidedAudio`,
@@ -947,30 +962,38 @@ mod tests {
     /// ceremony that runs after the bell already fired.
     #[test]
     fn guided_track_stops_on_cores_signal() {
-        let src = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/timer/imp.rs"),
-        )
-        .unwrap();
-        let dispatch = src.find("fn dispatch_session_effects(").expect("dispatcher");
-        let dispatch = &src[dispatch..dispatch + src[dispatch..].find("\n    }\n").unwrap()];
-        let arm = dispatch.find("CoreSessionEffect::StopGuidedAudio").expect("dispatcher handles it");
-        assert!(dispatch[arm..].contains("guided_playback.borrow_mut() = None"), "and drops the track");
+        crate::gtk_test::run(|| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (_app, _window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            imp.mode_toggle_group.set_active_name(Some("guided"));
+            crate::gtk_test::pick_silent_track(&view, "Quiet", 3);
+            imp.on_start();
+            assert!(imp.guided_track(), "the track plays");
+            // Core's end of a 3 s file, before the file itself ends.
+            imp.advance(std::time::Duration::from_secs(3));
+            assert!(!imp.guided_track(), "stopped at core's end");
+            assert!(crate::sound::slots().end.is_some(), "with the end bell");
+        });
     }
 
     /// The Overtime hero shows core's planned length (the file length
     /// for guided), not the Timer setup's target.
     #[test]
     fn overtime_hero_reads_core() {
-        let src = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/timer/imp.rs"),
-        )
-        .unwrap();
-        // The time is redrawn from core's `display_secs`, which freezes at
-        // the planned length in overtime (meditate-core session tests).
-        let react = src.find("fn react(").unwrap();
-        let react = &src[react..react + src[react..].find("\n    }\n").unwrap()];
-        assert!(!react.contains("countdown_target_secs"), "the Timer target is wrong for guided");
-        assert!(react.contains("label.set_label(&format_time(Duration::from_secs(self.current_display_secs())))"));
+        crate::gtk_test::run(|| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (_app, window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            imp.mode_toggle_group.set_active_name(Some("guided"));
+            crate::gtk_test::pick_silent_track(&view, "Short", 3);
+            imp.on_start();
+            imp.advance(std::time::Duration::from_secs(10));
+            assert_eq!(imp.ui_state(), meditate_core::session::UiState::Overtime);
+            let page = crate::gtk_test::running(&window).unwrap();
+            let shown = crate::gtk_test::shown_text(&page);
+            assert!(shown.contains("00:03") && !shown.contains("25:00"), "the file's length, not the Timer's: {shown}");
+        });
     }
 
     /// The About dialog shows the metainfo's release history through

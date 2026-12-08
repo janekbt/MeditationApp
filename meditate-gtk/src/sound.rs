@@ -328,6 +328,9 @@ fn swap_and_play(media: gtk::MediaFile) -> Duration {
 fn start(media: &gtk::MediaFile) -> Duration {
     // A preview still ringing (restarted by its slider) waits silent too.
     media.set_playing(false);
+    // A test run plays nothing on the speakers.
+    #[cfg(test)]
+    media.set_muted(true);
     lead_in(media).unwrap_or_else(|| {
         media.set_playing(true);
         Duration::ZERO
@@ -414,6 +417,25 @@ fn wake(noise: &gtk::MediaFile) {
 #[cfg(test)]
 pub fn previewing() -> bool {
     PREVIEW_MEDIA.with(|cell| cell.borrow().is_some())
+}
+
+/// The players in the session slots and the preview slot.
+#[cfg(test)]
+pub struct Slots {
+    pub starting: Option<gtk::MediaFile>,
+    pub end: Option<gtk::MediaFile>,
+    pub interval: Vec<gtk::MediaFile>,
+    pub preview: Option<gtk::MediaFile>,
+}
+
+#[cfg(test)]
+pub fn slots() -> Slots {
+    Slots {
+        starting: STARTING_MEDIA.with(|c| c.borrow().clone()),
+        end: CURRENT_MEDIA.with(|c| c.borrow().clone()),
+        interval: INTERVAL_MEDIA.with(|c| c.borrow().clone()),
+        preview: PREVIEW_MEDIA.with(|c| c.borrow().clone()),
+    }
 }
 
 /// Whether `media` is still in one of the slots.
@@ -565,17 +587,29 @@ mod tests {
     }
     use crate::test_src::{fn_body, method, source};
 
+    /// An app and one of its bundled bells.
+    fn bell_host() -> (MeditateApplication, BellSound) {
+        let app = crate::gtk_test::seeded_app();
+        let sound = crate::gtk_test::bell_sound(&app, None);
+        (app, sound)
+    }
+
     /// A player in the error state never plays again, so restarting it
     /// would leave the bell silent; one another preview took over is
     /// no longer this row's to restart.
     #[test]
     fn only_a_healthy_player_still_in_the_preview_slot_restarts() {
-        let src = source("src/sound.rs");
-        let body = fn_body(&src, "fn restart_preview(");
-        assert!(body.contains(".error().is_some()"), "a failed player is rebuilt");
-        assert!(body.find("return false").unwrap() < body.find("seek(0)").unwrap());
-        assert!(body.contains("PREVIEW_MEDIA"), "only the player still previewing");
-        assert!(body.find("seek(0)").unwrap() < body.find("start(media)").unwrap());
+        crate::gtk_test::run(|| {
+            let (_app, sound) = bell_host();
+            let first = play_preview(&sound, BellVolume::default());
+            assert!(restart_preview(&first, BellVolume::from_percent(30.0)), "still the preview");
+            assert!(first.is_playing() && crate::gtk_test::plays_at(&first, 30.0), "playing at the new level");
+            let second = play_preview(&sound, BellVolume::default());
+            assert!(!restart_preview(&first, BellVolume::default()), "another preview took over");
+            assert!(!first.is_playing());
+            gtk::prelude::MediaStreamExtManual::set_error(&second, gtk::glib::Error::new(gtk::gio::IOErrorEnum::Failed, "broken"));
+            assert!(!restart_preview(&second, BellVolume::default()), "a failed player is rebuilt");
+        });
     }
 
     /// With the wake-up lead-in on and a Bluetooth default output, a
@@ -706,14 +740,20 @@ mod tests {
     /// `start`, so a Bluetooth output gets its lead-in first (#390).
     #[test]
     fn every_preview_plays_through_one_slot() {
-        let src = source("src/sound.rs");
-        let slot = fn_body(&src, "fn play_in_preview_slot(");
-        assert!(slot.contains("old.set_playing(false);\n            // One still waiting for its lead-in never played; its row hears it.\n            old.notify(\"playing\");"));
-        assert!(slot.contains("start(media);"));
-        assert!(fn_body(&src, "fn play_preview(").contains("play_in_preview_slot(&media);"));
-        assert!(fn_body(&src, "fn play_guided_preview(").contains("play_in_preview_slot(&media);"));
-        assert_eq!(src.matches("PREVIEW_MEDIA.with(|cell| {\n        if let Some(old) = cell.replace(").count(), 1, "one slot swap");
-        assert!(source("src/guided.rs").contains("crate::sound::play_guided_preview(&playing)"));
+        crate::gtk_test::run(|| {
+            let (app, sound) = bell_host();
+            let bell = play_preview(&sound, BellVolume::default());
+            let heard = std::rc::Rc::new(std::cell::Cell::new(false));
+            let told = heard.clone();
+            bell.connect_notify_local(Some("playing"), move |_, _| told.set(true));
+            let file = app.with_db(|db| meditate_core::db::list_guided_files_from_db(db).unwrap()).unwrap().remove(0);
+            let guided = play_guided_preview(&file);
+            assert!(!bell.is_playing() && heard.get(), "the replaced one stopped, and its row heard it");
+            assert_eq!(slots().preview.as_ref(), Some(&guided), "one slot");
+            assert!(guided.is_muted(), "started through `start`, as every player");
+            // Its row in the guided chooser plays through here.
+            assert!(source("src/guided.rs").contains("crate::sound::play_guided_preview(&playing)"));
+        });
     }
 
     /// Every bell player comes from `media_for_bell_sound`, which applies
@@ -737,22 +777,38 @@ mod tests {
             creators.iter().all(|f| ["media_for_bell_sound", "play_guided_preview", "lead_in"].contains(f)),
             "MediaFile created outside media_for_bell_sound: {creators:?}",
         );
-        assert!(
-            fn_body(code, "fn media_for_bell_sound(").contains("set_volume(volume.relative_gain())"),
-            "media_for_bell_sound must apply the bell's own volume",
-        );
+        crate::gtk_test::run(|| {
+            let (_app, sound) = bell_host();
+            let media = play_preview(&sound, BellVolume::from_percent(40.0));
+            assert!(crate::gtk_test::plays_at(&media, 40.0), "the bell's own volume");
+        });
     }
 
     /// Each session bell plays at the volume its effect carries.
     #[test]
     fn every_session_bell_plays_at_its_own_volume() {
-        let imp = source("src/timer/imp.rs");
-        let route = fn_body(&imp, "fn dispatch_fire(");
-        for play in ["play_interval_sound(", "play_starting_uuid(", "play_end_bell_uuid("] {
-            let at = route.find(play).unwrap_or_else(|| panic!("{play} missing"));
-            let call = route[at..].split_once(';').unwrap().0;
-            assert!(call.contains("cue.volume"), "{call}");
-        }
+        crate::gtk_test::run(|| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            use meditate_core::bell_volume::BellSlot;
+            use meditate_core::bells::{edit_slot_bell, SlotEdit};
+            let (_app, _window, view) = crate::gtk_test::timer_host_with(|db| {
+                crate::gtk_test::starting_bell(db, 30.0);
+                let end = SlotEdit { on: Some(true), volume: Some(BellVolume::from_percent(90.0)), ..Default::default() };
+                edit_slot_bell(db, BellSlot::End(meditate_core::SessionMode::Timer), &end).unwrap();
+                db.set_setting(meditate_core::settings_keys::INTERVAL_BELLS_ACTIVE_KEY, "true").unwrap();
+                let mut every_5_min = db.list_interval_bells().unwrap().remove(0);
+                every_5_min.volume = BellVolume::from_percent(60.0);
+                db.update_interval_bell(&every_5_min).unwrap();
+            });
+            let imp = view.imp();
+            imp.on_start();
+            let at = |m: Option<gtk::MediaFile>, p| m.is_some_and(|m| crate::gtk_test::plays_at(&m, p));
+            assert!(at(slots().starting, 30.0), "the starting bell");
+            imp.advance(std::time::Duration::from_secs(300));
+            assert!(at(slots().interval.pop(), 60.0), "the interval bell");
+            imp.advance(std::time::Duration::from_secs(1200));
+            assert!(at(slots().end, 90.0), "the end bell");
+        });
     }
 
     #[test]

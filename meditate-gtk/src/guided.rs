@@ -1059,7 +1059,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.ogg"), b"x").unwrap();
         let root = dir.path().to_str().unwrap().to_string();
-        let local = |rel: &str| GuidedPick {
+        let local = move |rel: &str| GuidedPick {
             name: rel.into(),
             path: rel.into(),
             duration_secs: 60,
@@ -1071,13 +1071,18 @@ mod tests {
         assert!(local_file_gone(&local("a.ogg")), "deleted since the scan");
         let open_file = GuidedPick::from_open_file("b".into(), "/nowhere/b.ogg".into(), 60);
         assert!(!local_file_gone(&open_file), "only Local Folder files");
-        // Start checks it before the player, and stops with the message.
-        let imp = include_str!("timer/imp.rs");
-        let gone = imp.find("crate::guided::local_file_gone(pick)").expect("Start checks the file");
-        let play = imp.find("crate::guided::GuidedPlayback::start(").expect("the player");
-        assert!(gone < play, "before \"Couldn't start playback\" can come");
-        let check = &imp[gone..play];
-        assert!(check.contains("show_file_missing(&app)") && check.contains("return;"));
+        // Start checks it before the player: no session, the message.
+        crate::gtk_test::run(move || {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (_app, window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            imp.mode_toggle_group.set_active_name(Some("guided"));
+            imp.select_local_pick(local("a.ogg"));
+            imp.on_start();
+            assert_eq!(imp.ui_state(), meditate_core::session::UiState::Idle);
+            assert!(!imp.guided_track(), "no player");
+            assert!(crate::db::shows_slot(&window.overlay_in_view(), "file-missing"), "File not found in the local folder");
+        });
     }
 
     #[test]
@@ -1244,21 +1249,37 @@ mod tests {
     fn a_failed_delete_keeps_the_audio_file() {
         // #52: the audio goes only with its row. A delete that fails
         // (a sync holding the database) says so and offers no Undo,
-        // whose natural end would remove the file.
-        let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/guided.rs")).unwrap();
-        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
-        let at = code.find("fn present_delete_dialog(").unwrap();
-        let body = &code[at..at + code[at..].find("\n}\n").unwrap()];
-        // Core keeps the audio for Undo; a failed delete offers none.
-        let delete = body.find("meditate_core::guided::delete_for_undo(").expect("the delete through core");
-        let failed = body[delete..].find("failed => {").expect("a failed delete") + delete;
-        assert!(body[failed..].starts_with("failed => {\n                write_ok(") && body[failed..failed + 200].contains("return;"));
-        assert!(!body.contains("std::fs::remove_file("));
-        // Undo through core; a restore that fails otherwise is offered again.
-        let at = code.find("fn offer_guided_undo(").expect("one place offers the Undo");
-        let offer = &code[at..at + code[at..].find("\n}\n").unwrap()];
-        assert!(offer.contains("meditate_core::guided::undo_delete(db, &file)") && offer.contains("meditate_core::guided::drop_deleted(&ended)"));
-        let again = offer.find("failed => {").expect("a failed restore");
-        assert!(offer[again..].contains("offer_guided_undo(") && offer[again..].contains("gettext(\"Save failed\")"));
+        // whose natural end would remove the file. Undo through core;
+        // a restore that fails is offered again.
+        use crate::gtk_test::{button_in, page_anchor, respond};
+        crate::gtk_test::run(|| {
+            let (app, window, nav) = crate::gtk_test::chooser_host();
+            window.set_content(None::<&gtk::Widget>);
+            let overlay = adw::ToastOverlay::new();
+            overlay.set_child(Some(&nav));
+            window.set_content(Some(&overlay));
+            let audio = meditate_core::audio_files::guided_file_path(&crate::sync_runner::local_guided_dir(), "guided-a");
+            crate::gtk_test::write_file(&audio, b"talk");
+            let stored = || app.with_db(|db| meditate_core::db::find_guided_file_by_uuid_from_db(db, "guided-a")).unwrap().unwrap().is_some();
+            let delete = || {
+                present_delete_dialog(&page_anchor(&nav), &app, "guided-a", "Body Scan", Rc::new(|| {}), &overlay, crate::preview_button::Preview::new(|| {}));
+                respond(&window, "delete");
+            };
+            crate::gtk_test::without_db(&app, delete);
+            assert!(crate::db::shows_toast(&overlay, "Delete failed") && audio.exists() && stored(), "said, nothing gone");
+            assert!(crate::gtk_test::widgets_in(&overlay).iter().all(|w| w.downcast_ref::<gtk::Button>().and_then(|b| b.label()).as_deref() != Some("Undo")), "no Undo");
+            overlay.dismiss_all();
+            crate::gtk_test::settle();
+            delete();
+            assert!(!stored() && audio.exists(), "the audio waits for the Undo");
+            crate::gtk_test::without_db(&app, || button_in(&overlay, "Undo").emit_clicked());
+            crate::gtk_test::settle();
+            button_in(&overlay, "Undo").emit_clicked();
+            assert!(stored() && audio.exists(), "restored on the second try");
+            delete();
+            overlay.dismiss_all();
+            crate::gtk_test::settle();
+            assert!(!audio.exists(), "gone once the Undo time ends");
+        });
     }
 }

@@ -57,7 +57,7 @@ enum Choose {
 /// A Setup-view bell block; the end bell's edits the current mode's
 /// end bell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SetupBell {
+pub(super) enum SetupBell {
     Starting,
     End,
     Cue(Phase),
@@ -1051,7 +1051,7 @@ impl TimerView {
 // ── Timer state machine ───────────────────────────────────────────────────────
 
 impl TimerView {
-    fn on_start(&self) {
+    pub(crate) fn on_start(&self) {
         // Space, a media key or the widget skip the greyed Start: a
         // length still being read starts nothing, before anything else goes.
         if self.guided_reading(self.current_mode()) {
@@ -1295,7 +1295,8 @@ impl TimerView {
             player.update(shown);
             return;
         }
-        let Some(conn) = self.get_app().and_then(|app| app.dbus_connection()) else { return; };
+        // A test run puts no player in the desktop's media controls.
+        let Some(conn) = self.get_app().and_then(|app| app.dbus_connection()).filter(|_| !cfg!(test)) else { return; };
         let weak = self.obj().downgrade();
         let toggle = move || {
             if let Some(obj) = weak.upgrade() {
@@ -1379,7 +1380,10 @@ impl TimerView {
         }
         let n = gtk::gio::Notification::new(&gettext("Meditation Complete"));
         n.set_body(Some(&gettext("Session: {duration}").replace("{duration}", &format_time(Duration::from_secs(planned_secs)))));
-        app.send_notification(Some("timer-done"), &n);
+        // A test run shows nothing on the desktop.
+        if !cfg!(test) {
+            app.send_notification(Some("timer-done"), &n);
+        }
         super::COMPLETE_SENT.set(true);
     }
 
@@ -1670,11 +1674,7 @@ impl TimerView {
         // clock's whole seconds, which preparation's end and Resume shift.
         // GLib cuts a wait to whole ms from its cached loop time: without
         // the 5 ms it fires just before the second, then again on it.
-        let now = self.elapsed_since_start();
-        let wait = match self.core_session.borrow().as_ref() {
-            Some(s) if s.mode() != SessionMode::BoxBreath => s.until_next_second(now) + Duration::from_millis(5),
-            _ => Duration::from_millis(200),
-        };
+        let wait = tick_wait(self.core_session.borrow().as_ref(), self.elapsed_since_start());
         let source_id = glib::timeout_add_local_once(wait, move || {
             let imp = obj.imp();
             // This source is done; the next tick is a new one.
@@ -2667,6 +2667,15 @@ fn library_pick(f: &crate::db::GuidedFile) -> crate::guided::GuidedPick {
 /// retry runs `backup_do` again from inside it).
 type BackupOp<'a> = Box<dyn FnOnce(&mut meditate_core::session::BackupRetry, &meditate_core::db::Database, Duration) -> meditate_core::db::Result<bool> + 'a>;
 
+/// How long the next tick waits at `now`: Box Breath (or no session)
+/// every 200 ms, the others just after the session's next second.
+pub(super) fn tick_wait(session: Option<&CoreSession>, now: Duration) -> Duration {
+    match session {
+        Some(s) if s.mode() != SessionMode::BoxBreath => s.until_next_second(now) + Duration::from_millis(5),
+        _ => Duration::from_millis(200),
+    }
+}
+
 /// "+ MM:SS and Save" running-page button label. `{time}` is the
 /// placeholder for the formatted overtime duration; translators can
 /// position it anywhere in the localised string. Core returns the
@@ -3004,7 +3013,74 @@ pub(super) fn inhibit_flags(keep_screen_on: bool) -> gtk::ApplicationInhibitFlag
 
 #[cfg(test)]
 mod tests {
+    use adw::prelude::*;
+    use gtk::subclass::prelude::ObjectSubclassIsExt;
     use crate::test_src::{method, production};
+    use crate::gtk_test::says;
+
+    /// What tests in other files drive and read of the Timer page.
+    impl super::TimerView {
+        /// `by` more of the session, then one tick.
+        pub(crate) fn advance(&self, by: std::time::Duration) {
+            self.shift(by);
+            self.session_tick();
+        }
+
+        /// `by` more of the session, with no tick.
+        pub(crate) fn shift(&self, by: std::time::Duration) {
+            self.start_boot_time.set(self.start_boot_time.get().map(|t| t.saturating_sub(by)));
+        }
+
+        /// The suspend block held: its cookie, 0 for none.
+        pub(crate) fn suspend_cookie(&self) -> u32 {
+            self.screen_awake_cookie.get()
+        }
+
+        /// Whether the next tick is set.
+        pub(crate) fn ticking(&self) -> bool {
+            self.tick_source.borrow().is_some()
+        }
+
+        /// Whether the crash backup's heartbeat runs.
+        pub(crate) fn heartbeat(&self) -> bool {
+            self.snapshot_tick_source.borrow().is_some()
+        }
+
+        /// The start text the running session's Start fixed.
+        pub(crate) fn start_text(&self) -> Option<String> {
+            self.started.borrow().as_ref().map(|s| s.start_iso.clone())
+        }
+
+        /// Make `text` the running session's start text.
+        pub(crate) fn fix_start_text(&self, text: &str) {
+            if let Some(started) = self.started.borrow_mut().as_mut() {
+                started.start_iso = text.into();
+            }
+        }
+
+        /// Whether a guided track plays for the session.
+        pub(crate) fn guided_track(&self) -> bool {
+            self.guided_playback.borrow().is_some()
+        }
+
+        /// Whether a Save write is in flight.
+        pub(crate) fn is_saving(&self) -> bool {
+            self.saving.get()
+        }
+
+        /// The Volume row of bell `key`.
+        pub(in crate::timer) fn volume_row(&self, key: super::SetupBell) -> crate::volume_row::VolumeRow {
+            self.volume_rows.borrow().iter().find(|(k, _)| *k == key).unwrap().1.clone()
+        }
+
+        /// End a session left running (the test runner, after each test).
+        pub(crate) fn end_session(&self) {
+            if self.core_session.borrow().is_some() {
+                self.stop_active_signals();
+                self.reset_mode(true);
+            }
+        }
+    }
     /// Start greys by core's rule on the real Setup page (#459): a
     /// Timer at 0:00 without Stopwatch or Guided without a file can't
     /// start; Stopwatch or a length can.
@@ -3057,7 +3133,6 @@ mod tests {
             assert!(!view.imp().stopwatch_mode_row.is_active(), "Guided's default shows");
             view.imp().mode_toggle_group.set_active_name(Some("timer"));
             assert_eq!(settings(), before, "loading wrote a setting");
-            window.destroy();
         });
     }
 
@@ -3090,7 +3165,6 @@ mod tests {
             app.with_db(|db| db.clear_session_in_progress("2026-12-06T08:00:00")).unwrap().unwrap();
             imp.save_snapshot_now();
             assert!(backup().is_some(), "the ended session is held for its Save");
-            window.destroy();
         });
     }
 
@@ -3140,7 +3214,6 @@ mod tests {
             assert!(app.take_setup_dirty(), "the rename marks Setup");
             imp.load_setup();
             assert_eq!(imp.setup_label_chooser_row.subtitle().as_deref(), Some("Dawn"));
-            window.destroy();
         });
     }
 
@@ -3151,13 +3224,19 @@ mod tests {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let app = crate::application::MeditateApplication::new();
         let db = meditate_core::db::Database::open_in_memory().unwrap();
-        meditate_core::settings_keys::set_timer_session_secs(&db, 1500).unwrap();
-        db.set_setting(meditate_core::settings_keys::stopwatch_key_for_mode(super::SessionMode::Timer), "true").unwrap();
-        let setup = meditate_core::preset_config::current_setup(&db, super::SessionMode::Timer).unwrap();
-        db.insert_preset_with_uuid("p-25", "Twenty-five", super::SessionMode::Timer, true, &setup.to_json()).unwrap();
+        crate::gtk_test::seed_twenty_five(&db, true);
         *app.imp().db.lock().unwrap() = Some(db);
+        crate::gtk_test::start(&app);
         let window = crate::window::MeditateWindow::new(&app);
         (app, window)
+    }
+
+    fn preset_row(imp: &super::TimerView, uuid: &str) -> adw::ActionRow {
+        imp.starred_preset_rows.borrow().iter().find(|(_, u)| u == uuid).expect("the preset's row").0.clone()
+    }
+
+    fn pending_events(app: &crate::application::MeditateApplication) -> usize {
+        app.with_db(|db| db.pending_events().unwrap().len()).unwrap()
     }
 
     #[test]
@@ -3170,56 +3249,76 @@ mod tests {
             let imp = view.imp();
             // A start whose stored mode and file can't be read: Timer,
             // nothing chosen, said, and no remembering this run.
-            let db = app.imp().db.lock().unwrap().take();
-            imp.restore_last_choice();
-            assert!(!imp.choice_restored.get(), "nothing remembered this run");
-            assert_eq!(imp.current_mode(), super::SessionMode::Timer);
-            assert!(imp.guided.borrow().pick().is_none(), "nothing chosen");
-            assert!(app.take_setup_dirty(), "said, and tried again");
-            *app.imp().db.lock().unwrap() = db;
+            crate::gtk_test::without_db(&app, || {
+                imp.restore_last_choice();
+                assert!(!imp.choice_restored.get(), "nothing remembered this run");
+                assert_eq!(imp.current_mode(), super::SessionMode::Timer);
+                assert!(imp.guided.borrow().pick().is_none(), "nothing chosen");
+                assert!(app.take_setup_dirty(), "said, and tried again");
+            });
             imp.restore_last_choice();
             assert!(imp.choice_restored.get(), "read back: remembered from now on");
             imp.load_setup();
             assert_eq!(imp.countdown_target_secs.get(), 1500);
-            *app.imp().db.lock().unwrap() = None;
-            imp.load_setup();
-            assert_eq!(imp.countdown_target_secs.get(), 1500, "never the 10-minute default");
-            assert!(imp.stopwatch_mode_row.is_active(), "never the default off");
-            assert!(!imp.preparation_time_secs_row.property::<bool>("sensitive"), "no step from a length never read");
-            assert!(imp.volume_rows.borrow().iter().all(|(_, row)| !row.is_sensitive()), "no key or wheel step from a level never read");
-            assert!(app.take_setup_dirty(), "the next show tries again");
+            crate::gtk_test::without_db(&app, || {
+                imp.load_setup();
+                assert_eq!(imp.countdown_target_secs.get(), 1500, "never the 10-minute default");
+                assert!(imp.stopwatch_mode_row.is_active(), "never the default off");
+                assert!(!imp.preparation_time_secs_row.property::<bool>("sensitive"), "no step from a length never read");
+                assert!(imp.volume_rows.borrow().iter().all(|(_, row)| !row.is_sensitive()), "no key or wheel step from a level never read");
+                assert!(app.take_setup_dirty(), "the next show tries again");
+            });
             // A good load frees them again.
-            let db = app.imp().db.lock().unwrap().take();
-            *app.imp().db.lock().unwrap() = Some(meditate_core::db::Database::open_in_memory().unwrap());
             imp.load_setup();
             assert!(imp.preparation_time_secs_row.property::<bool>("sensitive"), "a good load frees the length again");
             assert!(imp.volume_rows.borrow().iter().all(|(_, row)| row.is_sensitive()));
-            *app.imp().db.lock().unwrap() = db;
             // A switch goes ahead: the layout follows, the values stay as shown.
-            imp.mode_toggle_group.set_active_name(Some("breathing"));
-            assert_eq!(imp.current_mode(), super::SessionMode::BoxBreath);
-            assert!(imp.boxbreath_inputs.property::<bool>("visible"), "Box Breath's rows show");
-            let code = production("src/timer/imp.rs");
-            let load = method(&code, "pub fn load_setup(&self)");
-            // Every write and choice reads the store; a refusal says why.
-            let tap = method(&code, "fn on_preset_row_activated(&self");
-            assert!(tap.contains("if preset.mode != want_session_mode {\n            settings_unreadable(&app);") && tap.contains("Some(Ok(None)) => return,\n            _ => {\n                settings_unreadable(&app);"), "{tap}");
-            let label = method(&code, "self.setup_label_chooser_row.connect_activated(");
-            assert!(label.contains("let Some(current) = setup_read(&app, |db| meditate_core::labels::resolve_label_for_mode(db, mode)) else { return; };"), "{label}");
-            // Core's rule (a file only once the mode read): `restore_last`.
-            let restore = method(&code, "pub fn restore_last_choice(&self)");
-            assert!(restore.contains("restore_last(db, Some(&dir))") && restore.contains("self.choice_restored.set(whole);"), "{restore}");
-            assert!(method(&code, "fn show_custom_time_dialog(&self)").contains("let Some(secs) = setup_read(&app, |db| meditate_core::settings_keys::length_secs_from_db(db, mode)) else { return; };"), "the dialog starts from the stored length");
-            let start = method(&code, "fn on_start(&self)");
-            let guard = start.find("if mode == SessionMode::Guided && self.guided.borrow().pick().is_none() {").expect("Guided without a file");
-            assert!(["crate::sound::stop_preview();", "self.flush_volume_rows();", "window.dismiss_toasts();", "CoreSessionSettings::start_from_db("].iter().all(|f| guard < start.find(f).unwrap()), "nothing goes, nothing is read");
-            assert!(start.contains("} else {\n                    // A page that offered Start shows what is stored.\n                    self.load_setup();"));
+            crate::gtk_test::without_db(&app, || {
+                imp.mode_toggle_group.set_active_name(Some("breathing"));
+                assert_eq!(imp.current_mode(), super::SessionMode::BoxBreath);
+                assert!(imp.boxbreath_inputs.property::<bool>("visible"), "Box Breath's rows show");
+            });
+            // Every choice reads the store; a refusal says why and changes nothing.
+            imp.mode_toggle_group.set_active_name(Some("timer"));
+            // Custom Time is the length's: Stopwatch off.
+            imp.stopwatch_mode_row.set_active(false);
+            crate::gtk_test::settle();
+            crate::gtk_test::without_db(&app, || {
+            window.dismiss_toasts();
+            imp.load_setup();
+            assert!(says(&window, "Settings can't be read"), "a failed load says so");
+            window.dismiss_toasts();
+            adw::prelude::ActionRowExt::activate(&preset_row(imp, "p-25"));
+            assert!(says(&window, "Settings can't be read"), "a preset");
+            assert_eq!(imp.countdown_target_secs.get(), 1500);
+            window.dismiss_toasts();
+            let pages = window.imp().nav_view.navigation_stack().n_items();
+            adw::prelude::ActionRowExt::activate(&*imp.setup_label_chooser_row);
+            assert!(says(&window, "Settings can't be read"), "the label row");
+            assert_eq!(window.imp().nav_view.navigation_stack().n_items(), pages, "no chooser on a label never read");
+            window.dismiss_toasts();
+            imp.time_btn.emit_clicked();
+            assert!(says(&window, "Settings can't be read"), "Custom Time");
+            assert!(window.visible_dialog().is_none(), "no dialog from a length never read");
+            // Guided without a file: nothing goes, nothing is read.
+            imp.mode_toggle_group.set_active_name(Some("guided"));
+            crate::gtk_test::settle();
+            window.dismiss_toasts();
+            assert!(crate::db::show_in_view("Up".to_string()));
+            crate::gtk_test::settle();
+            imp.on_start();
+            assert!(says(&window, "Up") && !says(&window, "Settings can't be read"), "nothing goes, nothing is read");
+            });
+            // A page that offered Start shows what is stored: here 0:00.
+            imp.mode_toggle_group.set_active_name(Some("timer"));
+            imp.stopwatch_mode_row.set_active(false);
+            crate::gtk_test::set(&app, meditate_core::settings_keys::TIMER_SESSION_SECS_KEY, "0");
+            imp.on_start();
+            assert_eq!(imp.ui_state(), meditate_core::session::UiState::Idle);
+            assert_eq!(imp.duration_value_label.label(), "00:00", "the stored length shows");
+            // The running page follows the session's own mode (a window line).
             let window_src = crate::test_src::source("src/window/imp.rs");
-            assert!(window_src.contains("match self.timer_view.session_shape() {") && window_src.contains("if self.timer_view.session_shape().is_some_and(|s| s.mode() == crate::db::SessionMode::BoxBreath) {"), "the running page follows the session");
-            assert!(load.contains("setup_read(&app, |db| meditate_core::preset_config::SetupValues::from_db(db, mode))"), "says so");
-            assert!(method(&code, "pub(crate) fn setup_read<").contains("settings_unreadable(app);"));
-            assert!(method(&code, "pub(crate) fn settings_unreadable(").contains("show_in_view(gettext(\"Settings can't be read\"))"));
-            window.destroy();
+            assert!(window_src.contains("if self.timer_view.session_shape().is_some_and(|s| s.mode() == crate::db::SessionMode::BoxBreath) {"), "the running page follows the session");
         });
     }
 
@@ -3237,31 +3336,24 @@ mod tests {
             *app.imp().db.lock().unwrap() = None;
             imp.rebuild_starred_presets_list();
             assert!(marked(), "the mark stays");
-            window.destroy();
         });
     }
 
     #[test]
     fn a_start_with_unreadable_settings_starts_nothing() {
         crate::gtk_test::run(|| {
-            use gtk::prelude::*;
             use gtk::subclass::prelude::ObjectSubclassIsExt;
-            let (app, window) = setup_host();
-            let view = window.timer_view();
+            let (app, window, view) = crate::gtk_test::timer_host();
             let imp = view.imp();
-            imp.load_setup();
-            *app.imp().db.lock().unwrap() = None;
-            imp.on_start();
+            crate::gtk_test::without_db(&app, || imp.on_start());
             assert!(imp.core_session.borrow().is_none(), "no session runs");
             assert_eq!(imp.ui_state(), meditate_core::session::UiState::Idle, "Setup stays");
-            let code = production("src/timer/imp.rs");
-            let start = method(&code, "fn on_start(&self)");
-            assert!(start.contains("show_in_view(gettext(\"Settings can't be read, the session didn't start\"))"), "says so");
-            // An unreadable bell says so wherever it is read.
-            assert!(method(&code, "fn setup_slot_bell(").contains("setup_read(app, "));
+            assert!(says(&window, "Settings can't be read, the session didn't start"), "says so");
             // The shape as stored, never the page's cells.
-            assert!(start.contains("CoreSessionSettings::start_from_db(db, mode, guided_secs)") && !start.contains("countdown_target_secs") && !start.contains("stopwatch_mode_row"));
-            window.destroy();
+            app.with_db(|db| meditate_core::settings_keys::set_timer_session_secs(db, 600)).unwrap().unwrap();
+            assert_eq!(imp.countdown_target_secs.get(), 1500, "the page still shows 25 min");
+            imp.on_start();
+            assert_eq!(view.session_shape().and_then(|s| s.target_secs()), Some(600));
         });
     }
 
@@ -3350,37 +3442,38 @@ mod tests {
         // #191: a Timer page setting that fails to save says "Save
         // failed", and the page shows the saved value again, on the
         // next main-loop turn (spin rows are mid-change in the handler).
-        let code = production("src/timer/imp.rs");
-        let at = code.find("pub(crate) fn setting_saved<").expect("setting_saved");
-        let saved = &code[at..at + code[at..].find("\n}\n").unwrap()];
-        let failed = saved.find("crate::db::write_ok(").expect("the failure message");
-        let reload = saved.find("idle_add_local_once").expect("reload on the next turn");
-        assert!(failed < reload && saved[reload..].contains(".load_setup()"));
-        assert_eq!(code.matches("crate::db::write_ok(").count(), 4, "every write goes through setting_saved, but the Undo of an auto-save and the two memory writes");
-        // The memory of the last mode and file has no Setup value to show
-        // again: a failure says so without the reload, which would refresh
-        // the selected row, write again and fail again without end.
-        for tag in ["\"mode.remember\"", "\"guided.remember\""] {
-            let at = code.find(tag).expect(tag);
-            assert!(code[..at].rfind("crate::db::write_ok(").is_some_and(|w| at - w < 40), "{tag}");
-        }
-
-        let load = method(&code, "pub fn load_setup(&self)");
-        for f in ["SetupValues::from_db(db, mode)", "self.refresh_volume_rows()"] {
-            assert!(load.contains(f), "{f}");
-        }
-        // A volume that didn't save plays no preview: `save` gives no sound.
-        let volume = method(&code, "let save = move |&slot: &BellSlot, volume|");
-        assert!(volume.contains("setting_saved(") && volume.contains("return None"));
-        // A failed save says so on the Bells page while it shows (#20).
-        assert!(volume.contains("setting_saved(key.expander(this.imp()),"));
-        // A preset's length is saved inside core's apply; the widgets
-        // follow without a second write that could fail on its own.
-        let apply = method(&code, "fn apply_config(&self");
-        assert!(!apply.contains("set_countdown_target(") && !apply.contains("set_breathing_duration_secs("));
-        assert!(!apply.contains("PresetTiming::"), "the reload shows the stored length");
-        assert!(apply.contains("self.load_setup();"));
-        assert!(method(&code, "fn set_countdown_target(&self, secs: u32) -> bool").contains("setting_saved("));
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            // The Session page is in the window while its rows change.
+            window.push_page(&imp.session_page);
+            crate::gtk_test::without_db(&app, || imp.stopwatch_mode_row.set_active(true));
+            assert!(says(&window, "Save failed"));
+            assert!(!imp.stopwatch_mode_row.is_active(), "back to the stored value");
+            window.dismiss_toasts();
+            assert!(!crate::gtk_test::without_db(&app, || imp.set_countdown_target(600)), "a length");
+            assert!(says(&window, "Save failed"));
+            assert_eq!(imp.countdown_target_secs.get(), 1500, "back to the stored length");
+            window.dismiss_toasts();
+            // A volume that didn't save plays no preview, and springs back.
+            window.imp().nav_view.pop();
+            window.push_page(&imp.bells_page);
+            let row = imp.volume_row(super::SetupBell::End);
+            crate::gtk_test::without_db(&app, || {
+                row.scale().set_value(30.0);
+                row.flush();
+            });
+            assert!(says(&window, "Save failed"));
+            assert!(!crate::sound::previewing(), "no preview of a level that wasn't saved");
+            assert_eq!(row.scale().value(), 50.0, "the stored level shows again");
+            // The memory of the last mode has no Setup value to show again:
+            // its failure says so without a reload, which would write again.
+            let code = production("src/timer/imp.rs");
+            let at = code.find("\"mode.remember\"").unwrap();
+            assert!(code[..at].rfind("crate::db::write_ok(").is_some_and(|w| at - w < 40));
+        });
     }
 
     #[test]
@@ -3388,74 +3481,119 @@ mod tests {
         // #20 review: a sync pull and closing Preferences only call
         // load_setup, so the rows' summaries must follow there; the
         // Bells page holds Volume rows, so leaving it stops a preview.
-        let code = production("src/timer/imp.rs");
-        assert!(method(&code, "    pub fn load_setup(&self)").contains("self.refresh_stopwatch_dependent_ui();"));
-        assert!(method(&code, "    fn refresh_stopwatch_dependent_ui(&self)").contains("self.refresh_setup_summaries();"));
-        let hidden = code.find("page.connect_hidden(").expect("the pages refresh when left");
-        assert!(code[hidden..hidden + 300].contains("crate::sound::stop_preview()"));
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, _window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            let before = imp.bells_summary_row.subtitle();
+            crate::gtk_test::set(&app, meditate_core::settings_keys::STARTING_BELL_ACTIVE_KEY, "true");
+            imp.load_setup();
+            assert_ne!(imp.bells_summary_row.subtitle(), before, "the summary follows the stored bells");
+            let sound = crate::gtk_test::bell_sound(&app, None);
+            crate::sound::play_preview(&sound, meditate_core::bell_volume::BellVolume::default());
+            assert!(crate::sound::previewing());
+            imp.bells_page.emit_by_name::<()>("hidden", &[]);
+            assert!(!crate::sound::previewing(), "leaving the Bells page stops it");
+        });
     }
 
     #[test]
     fn a_failed_preset_apply_is_not_written_twice() {
         // K3 #193: core applies a preset whole or not at all, so a
         // failure leaves the setup from before; writing it again could
-        // fail on the same lock and leave half of it.
+        // fail on the same lock and leave half of it. A write that
+        // fails while reads work can't be made in a test: read.
         let code = production("src/timer/imp.rs");
         let apply = method(&code, "fn apply_config(&self");
         assert_eq!(apply.matches("apply(db, ").count(), 1, "one apply");
         assert!(!apply.contains("snapshot_current_setup"), "nothing to put back");
-        assert!(apply.contains("setting_saved("), "a failure says Save failed");
+        crate::gtk_test::run(|| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            let cfg = meditate_core::preset_config::current_setup(app.imp().db.lock().unwrap().as_ref().unwrap(), super::SessionMode::Timer).unwrap();
+            let before = pending_events(&app);
+            assert!(!crate::gtk_test::without_db(&app, || imp.apply_config(&cfg)));
+            assert!(says(&window, "Save failed"), "a failure says Save failed");
+            assert_eq!(pending_events(&app), before, "and writes nothing later");
+        });
     }
 
     #[test]
     fn an_unreadable_preset_says_so() {
         // A preset with an entry this version can't read (a newer
         // version's, over sync) changes nothing and says so.
-        let code = production("src/timer/imp.rs");
-        let tap = method(&code, "fn on_preset_row_activated(&self");
-        let read = &tap[tap.find("PresetConfig::from_json(").unwrap()..];
-        let failed = &read[read.find("Err(").unwrap()..];
-        let failed = &failed[..failed.find("};").unwrap()];
-        assert!(failed.contains("gettext(\"This preset can't be read\")"), "{failed}");
-        assert!(failed.contains("return"), "nothing is applied");
+        crate::gtk_test::run(|| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window, view) = crate::gtk_test::timer_host_with(|db| db.insert_preset_with_uuid("p-new", "Newer", super::SessionMode::Timer, true, "{\"timer_secs\": \"soon\"}").map(drop).unwrap());
+            let imp = view.imp();
+            let before = pending_events(&app);
+            // What its row's tap runs.
+            imp.on_preset_row_activated("p-new");
+            assert!(says(&window, "This preset can't be read"));
+            assert_eq!(pending_events(&app), before, "nothing applied");
+            assert_eq!(imp.countdown_target_secs.get(), 1500);
+        });
     }
 
     #[test]
     fn showing_a_saved_signal_mode_writes_nothing() {
         // #191 review: the reload after a failed save puts the saved
         // Sound / Vibration / Both back; that must not write again (it
-        // would wait on the same lock a second time).
-        let code = production("src/timer/imp.rs");
-        let cues = method(&code, "fn setup_cues_signal_mode_toggle(&self)");
-        assert!(cues.contains("if imp.loading.get() { return; }"), "Cues");
-        assert!(cues.contains("let Some(name) = tg.active_name() else { return; };"), "no choice, nothing saved");
-        assert!(method(&code, "fn save_slot(&self").contains("setting_saved(key.expander(self),"), "a failed save says so on the Bells page");
-        // Every switch saves through one helper, which loading skips,
-        // and says a failure on the page of the switch.
-        let switch = method(&code, "fn save_switch(&self");
-        assert!(switch.contains("if self.loading.get() { return; }") && switch.contains("setting_saved(row,"), "{switch}");
-        let buttons = method(&code, "fn setup_buttons(&self)");
-        assert_eq!(buttons.matches("this.imp().save_switch(row, ").count(), 2, "the mode's switches and the shared ones");
-        let spin = &code[code.find("self.preparation_time_secs_row.connect_notify_local(").unwrap()..];
-        let spin = &spin[..spin.find("\n        );").unwrap()];
-        assert!(spin.contains("if imp.loading.get() { return; }") && spin.contains("setting_saved(row,"), "{spin}");
-        assert!(method(&code, "fn save_bell(&self").contains("if self.loading.get() { return; }"), "every bell's switch and Type");
-        let bells = method(&code, "fn setup_bells(&self)");
-        assert!(bells.contains("rows.connect_signal(") && bells.matches("this.imp().save_bell(key,").count() == 2, "{bells}");
+        // would wait on the same lock a second time). Every switch,
+        // Cues and bell choice shows its stored value quietly: Timer's
+        // own values, then Box Breath's never-set defaults, write nothing.
+        crate::gtk_test::run(|| {
+            use meditate_core::settings_keys as k;
+            let (app, _window, view) = crate::gtk_test::timer_host();
+            let timer = super::SessionMode::Timer;
+            app.with_db(|db| {
+                db.set_setting(k::keep_screen_awake_key_for_mode(timer), "true").unwrap();
+                db.set_setting(k::auto_finish_key_for_mode(timer), "true").unwrap();
+                db.set_setting(k::signal_mode_key_for_mode(timer), "vibration").unwrap();
+                db.set_setting(k::end_bell_signal_mode_key_for_mode(timer), "both").unwrap();
+                db.set_setting(k::end_bell_active_key_for_mode(timer), "false").unwrap();
+                db.set_setting(k::stopwatch_key_for_mode(timer), "true").unwrap();
+            }).unwrap();
+            view.imp().load_setup();
+            let before = pending_events(&app);
+            view.imp().mode_toggle_group.set_active_name(Some("breathing"));
+            view.imp().mode_toggle_group.set_active_name(Some("timer"));
+            assert_eq!(pending_events(&app), before, "showing writes nothing");
+            // The preparation length is shared by the modes: its guard is read.
+            let code = production("src/timer/imp.rs");
+            let spin = &code[code.find("self.preparation_time_secs_row.connect_notify_local(").unwrap()..];
+            assert!(spin[..spin.find("\n        );").unwrap()].contains("if imp.loading.get() { return; }"));
+        });
     }
 
     /// A new day or a pull under a paused session put the Setup target
     /// over the session's time.
     #[test]
     fn setup_re_reads_only_while_no_session_runs() {
-        let code = production("src/timer/imp.rs");
-        let streak = method(&code, "    pub fn load_setup(&self)");
-        let guard = streak.find("if self.ui_state() != UiState::Idle {").expect("only the chip while a session runs");
-        let load = streak.find("SetupValues::from_db(db, mode)").unwrap();
-        let session = &streak[guard..load];
-        assert!(guard < load && session.contains("return;"));
-        // The label row and summaries don't touch the time: they follow.
-        assert!(session.contains("self.refresh_setup_label_chooser_subtitle();") && session.contains("self.refresh_setup_summaries();"));
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, _window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            imp.on_start();
+            imp.on_pause();
+            let label = app.with_db(|db| meditate_core::db::list_labels_from_db(db).unwrap()).unwrap().remove(0);
+            app.with_db(|db| {
+                use meditate_core::settings_keys as k;
+                k::set_timer_session_secs(db, 600).unwrap();
+                db.set_setting(k::STARTING_BELL_ACTIVE_KEY, "true").unwrap();
+                db.set_setting(k::label_active_key_for_mode(super::SessionMode::Timer), "true").unwrap();
+                db.set_setting(k::label_uuid_key_for_mode(super::SessionMode::Timer), label.uuid.as_str()).unwrap();
+            }).unwrap();
+            let summary = imp.bells_summary_row.subtitle();
+            imp.load_setup();
+            assert_eq!(imp.countdown_target_secs.get(), 1500, "the session's time stays");
+            assert_ne!(imp.bells_summary_row.subtitle(), summary, "the summaries follow");
+            assert_eq!(imp.setup_label_chooser_row.subtitle().as_deref(), Some(label.name.as_str()), "and the label");
+            imp.on_discard();
+            assert_eq!(imp.countdown_target_secs.get(), 600, "read once it ended");
+        });
     }
 
     /// What can change the bell inputs while Manage Bells is open (its
@@ -3465,13 +3603,20 @@ mod tests {
     /// freshly opened Manage Bells would build it twice (#353).
     #[test]
     fn an_open_manage_bells_follows_the_bell_inputs() {
-        let code = production("src/timer/imp.rs");
-        let refresh = method(&code, "    pub(crate) fn refresh_setup_summaries(&self)");
-        assert!(refresh.contains("intervals_count_subtitle(summaries.intervals)") && !refresh.contains("manage_bells"));
-        let length = method(&code, "    fn set_countdown_target(&self, secs: u32) -> bool");
-        assert!(length.contains("self.refresh_setup_summaries();\n            self.rebuild_open_manage_bells();"));
-        let load = method(&code, "    pub fn load_setup(&self)");
-        assert!(load.contains("self.refresh_stopwatch_dependent_ui();") && load.contains("self.rebuild_open_manage_bells();"));
+        crate::gtk_test::run(|| {
+            let (_app, _window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            let built = std::rc::Rc::new(std::cell::Cell::new(0));
+            let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let count = built.clone();
+            imp.manage_bells.replace(crate::Rebuilder::new(&page, move |_| count.set(count.get() + 1)));
+            assert!(imp.set_countdown_target(240));
+            assert_eq!(built.get(), 1, "a new length");
+            imp.load_setup();
+            assert_eq!(built.get(), 2, "a reload");
+            imp.refresh_setup_summaries();
+            assert_eq!(built.get(), 2, "not the summaries");
+        });
     }
 
     #[test]
@@ -3479,82 +3624,131 @@ mod tests {
         // #6: with Auto-Finish the countdown saves itself (note
         // included, same path as Save), then "Session saved" offers
         // Undo; a failed Undo says "Delete failed".
-        let code = production("src/timer/imp.rs");
-        // Every tick and the track end go through one reaction, which
-        // saves at once when core's end says so.
-        assert!(method(&code, "fn session_tick(&self)").contains("self.react(&effects)"));
-        assert!(code.contains("                    imp.react(&effects);\n"), "the track end too");
-        let auto = method(&code, "pub(crate) fn react(&self, effects: &[CoreSessionEffect])");
-        let now = auto.find("if CoreSessionEffect::saves_now(effects) {").expect("Auto-Finish saves at once");
-        assert!(auto[now..].contains("self.on_save(true)"));
-        assert!(auto.contains("CoreSessionEffect::completed_secs(effects)") && auto.contains("self.notify_complete(planned)"), "the notification still goes out");
-        let save = &code[code.find("fn on_save(&self, auto: bool)").unwrap()..];
-        let save = &save[..save.find("\n    fn ").unwrap()];
-        let ok = save.find("reset_mode(false)").unwrap();
-        assert!(save.contains("gettext(\"Session saved\")"));
-        assert!(save.contains("undo_session_save(&uuid, local_file_id)"));
-        assert!(save.contains("crate::db::Failed::Delete"));
-        // Away from the window no toast is left waiting.
-        assert!(save[ok..].contains("if auto && win.is_active() {"), "only after the write landed");
-        // Undo also puts the streak chip under it back, and an open Log follows at once.
-        let undo = &save[save.find("undo_session_save(&uuid, local_file_id)").unwrap()..];
-        assert!(undo[..undo.find("post_toast(&win, Some(\"session.saved\"), toast)").unwrap()].contains("data_changed(Refresh::ALL)"));
-        // The switch: per mode, written like every other setting.
-        assert!(method(&code, "pub fn load_setup(&self)").contains("self.auto_finish_row.set_active(v.auto_finish);"));
-        let row = method(&code, "fn refresh_stopwatch_dependent_ui(&self)");
-        assert!(row.contains("auto_finish_row.set_sensitive(") && !code.contains("auto_finish_row.set_visible("), "greyed out, not hidden");
-        assert!(code.contains("(&*self.auto_finish_row, auto_finish_key_for_mode)"));
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (app, window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            imp.auto_finish_row.set_active(true);
+            imp.on_start();
+            super::super::COMPLETE_SENT.set(false);
+            imp.advance(std::time::Duration::from_secs(1500));
+            assert!(crate::gtk_test::pump_until(|| imp.ui_state() == meditate_core::session::UiState::Idle), "saved itself");
+            assert_eq!(crate::gtk_test::stored(&app, 1).duration_secs, 1500);
+            assert_eq!(imp.ui_state(), meditate_core::session::UiState::Idle, "back on Setup");
+            assert!(super::super::COMPLETE_SENT.get(), "the notification still goes out");
+            // Away from the window (never shown here) no toast is left waiting.
+            assert!(!says(&window, "Session saved"));
+            // The toast with Undo needs an active window.
+            let code = production("src/timer/imp.rs");
+            let save = method(&code, "    fn on_save(&self, auto: bool) {");
+            assert!(save.find("obj.imp().reset_mode(false);") < save.find("if auto && win.is_active() {"), "only after the write landed");
+            assert!(code.contains("crate::db::write_ok(&win_for_undo, \"session.auto_finish.undo\", deleted, crate::db::Failed::Delete);\n                            app_for_undo.data_changed(Refresh::ALL);"));
+            // The switch greys out, not hidden, under Stopwatch.
+            imp.stopwatch_mode_row.set_active(true);
+            assert!(!imp.auto_finish_row.is_sensitive() && imp.auto_finish_row.get_visible());
+        });
     }
 
     #[test]
     fn the_add_button_says_that_it_saves() {
         assert_eq!(super::overtime_add_button_label(std::time::Duration::from_secs(180)), "+ 03:00 and Save");
         // Two lines where one doesn't fit.
-        let code = production("src/timer/imp.rs");
-        let refresh = method(&code, "fn refresh_end_buttons(&self)");
-        assert!(refresh.contains("set_wrap(true)") && refresh.contains("Justification::Center"));
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            let (_app, _window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            imp.on_start();
+            imp.advance(std::time::Duration::from_secs(1680));
+            let add = imp.running_controls.borrow().as_ref().unwrap().second.clone();
+            assert_eq!(add.label().as_deref(), Some("+ 03:00 and Save"));
+            let text = add.child().and_downcast::<gtk::Label>().unwrap();
+            assert!(text.wraps() && text.justify() == gtk::Justification::Center);
+        });
     }
 
     #[test]
     fn an_auto_save_lets_the_end_bell_ring() {
         // #6 review: the save silenced everything, so the end bell
-        // that Auto-Finish just rang was cut at once.
-        let code = production("src/timer/imp.rs");
-        let save = &code[code.find("fn on_save(&self, auto: bool)").unwrap()..];
-        let save = &save[..save.find("\n    fn ").unwrap()];
-        let stop = save.find("self.stop_active_signals();").expect("a tapped Save silences what rings");
-        assert!(save[..stop].ends_with("if !auto {\n            "), "only a tapped Save");
+        // that Auto-Finish just rang was cut at once. A tapped Save
+        // still silences it.
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, _window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            imp.auto_finish_row.set_active(true);
+            imp.on_start();
+            imp.advance(std::time::Duration::from_secs(1500));
+            assert!(crate::gtk_test::pump_until(|| imp.ui_state() == meditate_core::session::UiState::Idle));
+            assert_eq!(crate::gtk_test::stored_count(&app), 1, "saved itself");
+            assert!(crate::sound::slots().end.is_some_and(|m| m.is_playing()), "the end bell rings on");
+            imp.auto_finish_row.set_active(false);
+            imp.on_start();
+            imp.advance(std::time::Duration::from_secs(1500));
+            assert!(crate::sound::slots().end.is_some_and(|m| m.is_playing()), "overtime: the end bell rings");
+            imp.end_button_clicked(0);
+            assert!(crate::sound::slots().end.is_none(), "a tapped Save silences it");
+            assert!(crate::gtk_test::pump_until(|| crate::gtk_test::stored_count(&app) == 2));
+        });
     }
 
     #[test]
     fn a_discard_question_closes_when_the_session_saves_itself() {
         // #6 review: Discard asked, the time ran out, the session saved
         // itself behind the dialog, and the later "Discard" did nothing.
-        let code = production("src/timer/imp.rs");
-        let auto = method(&code, "pub(crate) fn react(&self, effects: &[CoreSessionEffect])");
-        let auto = &auto[auto.find("if CoreSessionEffect::saves_now(effects) {").unwrap()..];
-        assert!(auto.contains("self.discard_dialog.take()") && auto.contains(".close()"));
-        // Asking silences nothing: Cancel leaves a ringing bell ringing.
-        let discard = method(&code, "pub(crate) fn on_discard(&self)");
-        let ask = discard.find("AlertDialog::builder()").unwrap();
-        assert!(!discard[..ask].contains("stop_active_signals"));
-        assert_eq!(discard.matches("self.stop_active_signals();").count() + discard.matches("obj.imp().stop_active_signals();").count(), 2, "on confirm, and without a note");
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, _window, view) = crate::gtk_test::timer_host_with(|db| crate::gtk_test::starting_bell(db, 50.0));
+            let imp = view.imp();
+            imp.auto_finish_row.set_active(true);
+            let note = |text: &str| imp.running_controls.borrow().as_ref().unwrap().note_view.buffer().set_text(text);
+            imp.on_start();
+            note("a note");
+            imp.on_discard();
+            assert!(imp.discard_dialog.borrow().is_some(), "asked");
+            // Asking silences nothing: Cancel leaves a ringing bell ringing.
+            assert!(crate::sound::slots().starting.is_some_and(|m| m.is_playing()), "the starting bell rings on");
+            imp.advance(std::time::Duration::from_secs(1500));
+            assert!(imp.discard_dialog.borrow().is_none(), "the question goes with the session");
+            assert!(crate::gtk_test::pump_until(|| imp.ui_state() == meditate_core::session::UiState::Idle));
+            assert_eq!(crate::gtk_test::stored_count(&app), 1, "saved itself");
+            // Discard confirmed silences the bells.
+            imp.on_start();
+            note("a note");
+            imp.on_discard();
+            let dialog = imp.discard_dialog.borrow().clone().unwrap();
+            crate::gtk_test::answer(&dialog, "discard");
+            assert!(crate::sound::slots().starting.is_none(), "silenced");
+            assert_eq!(imp.ui_state(), meditate_core::session::UiState::Idle);
+        });
     }
 
     #[test]
     fn setup_rereads_bell_rows_when_shown_again() {
         // #84: back from a chooser where the bell's sound or pattern
         // was renamed or deleted, Setup shows the new name or "Missing".
-        let code = production("src/timer/imp.rs");
-        let constructed = method(&code, "fn constructed(&self)");
-        let shown = &constructed[constructed.find("self.bells_page.connect_shown(").expect("the Bells page re-reads when shown again")..];
-        assert!(shown[..shown.find("});").unwrap()].contains("refresh_bell_row_names()"));
-        let names = method(&code, "fn refresh_bell_row_names(&self)");
-        assert!(names.contains("for key in SetupBell::ALL {") && names.contains("self.refresh_bell(key);"));
-        let refresh = method(&code, "fn refresh_bell(&self");
-        assert!(refresh.contains("self.slot_sound_name(slot)") && refresh.contains("self.slot_pattern_name(slot)"));
-        // A failed read keeps the rows as shown, names too.
-        assert!(refresh.contains("let Some(bell) = setup_slot_bell(&app, slot) else { return; };") && refresh.matches("rows.show(").count() == 1, "{refresh}");
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, _window, view) = crate::gtk_test::timer_host_with(|db| {
+                let mine = db.list_bell_sounds().unwrap().into_iter().find(|s| s.name == "My Chime").unwrap();
+                let edit = meditate_core::bells::SlotEdit { sound_uuid: Some(mine.uuid), ..Default::default() };
+                meditate_core::bells::edit_slot_bell(db, super::BellSlot::Starting, &edit).unwrap();
+            });
+            let mine = crate::gtk_test::bell_sound(&app, Some("My Chime"));
+            let imp = view.imp();
+            let sound = || imp.bell(super::SetupBell::Starting).sound_row.subtitle().unwrap_or_default().to_string();
+            assert_eq!(sound(), "My Chime");
+            app.with_db(|db| db.rename_bell_sound(mine.uuid.as_str(), "Our Chime")).unwrap().unwrap();
+            imp.bells_page.emit_by_name::<()>("shown", &[]);
+            assert_eq!(sound(), "Our Chime", "renamed");
+            app.with_db(|db| db.delete_bell_sound(mine.uuid.as_str())).unwrap().unwrap();
+            imp.bells_page.emit_by_name::<()>("shown", &[]);
+            let missing = sound();
+            assert_ne!(missing, "Our Chime", "deleted: {missing}");
+            // A failed read keeps the rows as shown, names too.
+            crate::gtk_test::without_db(&app, || imp.bells_page.emit_by_name::<()>("shown", &[]));
+            assert_eq!(sound(), missing);
+        });
     }
 
     #[test]
@@ -3562,29 +3756,52 @@ mod tests {
         // #124: a selected file deleted or renamed in Manage Files, or
         // by a sync pull, is cleared or renamed on Setup, never during
         // a session or on Done (Save reads the selection).
-        let code = production("src/timer/imp.rs");
-        let manage = method(&code, "self.manage_guided_files_btn.connect_clicked(");
-        assert!(manage.contains("follow_selected_guided_file()"), "Manage Files changes");
-        let streak = method(&code, "pub fn load_setup(&self)");
-        assert!(streak.contains("follow_selected_guided_file()"), "after a sync pull");
-        let follow = method(&code, "fn follow_selected_guided_file(&self)");
-        let guard = follow.find("UiState::Idle").expect("only on Setup");
-        assert!(guard < follow.find("self.guided").unwrap());
-        assert!(follow.contains(".follow(db, &dir)"), "the rule lives in core");
-        assert!(follow.contains("refresh_guided_selected_row()") && follow.contains("refresh_hero_for_idle()"));
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, _window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            imp.mode_toggle_group.set_active_name(Some("guided"));
+            let file = app.with_db(|db| meditate_core::db::list_guided_files_from_db(db).unwrap()).unwrap().into_iter().find(|f| f.name == "Body Scan").unwrap();
+            imp.guided.borrow_mut().select(Some(super::library_pick(&file)));
+            let picked = || imp.guided.borrow().pick().map(|p| p.name.clone());
+            app.with_db(|db| db.rename_guided_file("guided-a", "Body Scan 2")).unwrap().unwrap();
+            imp.load_setup();
+            assert_eq!(picked().as_deref(), Some("Body Scan 2"), "after a pull");
+            assert_eq!(imp.guided_selected_row.title(), "Body Scan 2");
+            // During a session the selection stays (Save reads it).
+            imp.mode_toggle_group.set_active_name(Some("timer"));
+            imp.on_start();
+            app.with_db(|db| db.delete_guided_file("guided-a")).unwrap().unwrap();
+            imp.follow_selected_guided_file();
+            assert_eq!(picked().as_deref(), Some("Body Scan 2"), "not during a session");
+            imp.on_discard();
+            imp.mode_toggle_group.set_active_name(Some("guided"));
+            assert_eq!(picked(), None, "deleted: cleared on Setup");
+            // Back from Manage Files it follows too (the chooser's callback).
+            let code = production("src/timer/imp.rs");
+            assert!(method(&code, "self.manage_guided_files_btn.connect_clicked(").contains("follow_selected_guided_file()"));
+        });
     }
 
     #[test]
     fn a_failed_guided_track_pauses_and_says_so() {
-        let code = production("src/timer/imp.rs");
-        let start = method(&code, "fn on_start(&self)");
-        let on_error = &start[start.find("move || {\n                    // A track that fails mid-session").expect("the error callback")..];
-        let on_error = &on_error[..on_error.find("\n                },").unwrap()];
-        let dropped = on_error.find("*imp.guided_playback.borrow_mut() = None;").expect("the broken player goes");
-        assert!(dropped < on_error.find("imp.on_pause();").expect("the session pauses"), "so Resume can't restart it");
-        assert!(on_error.contains("show_in_view(gettext(\"Guided audio stopped playing\"))"));
-        // A start that skips the greyed button while the length is read.
-        let guard = start.find("if self.guided_reading(self.current_mode()) {").expect("waits for the length");
-        assert!(guard < start.find("window.dismiss_toasts();").unwrap() && guard < start.find("GuidedPlayback::start(").unwrap(), "before the toasts go");
+        crate::gtk_test::run(|| {
+            let (_app, window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            imp.mode_toggle_group.set_active_name(Some("guided"));
+            // A start that skips the greyed button while the length is read.
+            imp.guided.borrow_mut().open_file("Talk".into(), "/nonexistent/talk.ogg".into());
+            imp.on_start();
+            assert!(says(&window, "Reading length"));
+            assert_eq!(imp.ui_state(), meditate_core::session::UiState::Idle);
+            // A track that breaks mid-session: paused, the player gone, said.
+            let path = crate::data_dir().join("broken.ogg");
+            crate::gtk_test::write_file(&path, b"not audio at all, only some junk bytes");
+            imp.select_local_pick(crate::guided::GuidedPick::from_open_file("Broken".into(), path.to_string_lossy().into_owned(), 60));
+            imp.on_start();
+            assert!(crate::gtk_test::pump_until(|| imp.ui_state() == meditate_core::session::UiState::Paused), "paused");
+            assert!(imp.guided_playback.borrow().is_none(), "so Resume can't restart it");
+            assert!(says(&window, "Guided audio stopped playing"));
+        });
     }
 }

@@ -331,6 +331,12 @@ impl VolumeRow {
         self.scale.property("sensitive")
     }
 
+    /// The slider, as the user moves it.
+    #[cfg(test)]
+    pub fn scale(&self) -> &gtk::Scale {
+        &self.scale
+    }
+
     /// Show a stored level without saving or playing it.
     pub fn set_volume(&self, volume: BellVolume) {
         self.loading.set(true);
@@ -410,41 +416,63 @@ mod tests {
         assert!(changed.contains("if let Some(id) = replaced {\n                id.remove();"), "the replaced timer is cancelled");
     }
 
-    /// The settle timer skipped its whole body, the save included,
-    /// once the bell page was gone (#53). GTK needs a display, so the
-    /// play step is read from the source.
     #[test]
     fn a_volume_is_saved_even_when_the_page_has_closed() {
-        let source = crate::test_src::production("src/volume_row.rs");
-        let at = source.find("let preview: Rc<dyn Fn").unwrap();
-        let settled = &source[at..source.find("let release = gtk::EventControllerLegacy").unwrap()];
-        assert!(!settled.contains("#[weak] stop"), "a closed page doesn't skip the save");
-        let save = settled.find("save(").expect("the settled level is saved");
-        let preview = settled.find("stop.upgrade()").expect("the preview needs the page");
-        assert!(save < preview, "save first, then the preview");
-        // The Stop button is hidden until a preview plays, so asking
-        // whether it was on screen silenced every preview. Off screen
-        // needs no check: the unmap below cancels the timer.
-        assert!(!settled.contains("is_mapped"), "no on-screen check before the preview");
-        // A save landing after the page closed would write the page's
-        // whole stale bell over a change made in the list meanwhile, and
-        // quitting within 0.4 s lost it: saved, unplayed, once the row leaves the screen.
-        let unmap = &source[source.find(".connect_unmap(").expect("saved as the row leaves the screen")..];
-        let unmap = &unmap[..unmap.find("));").unwrap()];
-        assert!(unmap.contains("pressed = false") && unmap.contains("flush();"));
-        // Clicking levels quickly dropped one player per click, and
-        // GStreamer's player thread crashed the app on such a drop: the
-        // row restarts its own bell, and only a new player gets a handler.
-        let restart = settled.find("restart_preview(").expect("the ringing bell restarts");
-        let fresh = settled.find("play_bell_preview(").unwrap();
-        assert!(restart < fresh, "restart is tried before a new player is built");
-        assert!(settled.find("connect_notify_local(").unwrap() > fresh, "one handler per player");
-        assert!(settled.contains("last.replace(Some((sound, media)))"), "a new player is kept to restart");
-        assert!(settled[..restart].contains("*uuid == sound"), "another bell sound gets its own player");
-        let restarted = &settled[restart..fresh];
-        assert!(restarted.find("stop.set_visible(true)").unwrap() < restarted.find("return").unwrap(), "a restarted bell shows Stop");
-        // A target-less step must not cancel the level still waiting.
-        let changed = &source[source.find("this.scale.connect_value_changed").unwrap()..];
-        assert!(changed.find("target() else").unwrap() < changed.find(".changed(target, volume").unwrap());
+        // The settle timer skipped its whole body, the save included,
+        // once the bell page was gone (#53). Clicking levels quickly
+        // dropped one player per click, and GStreamer's player thread
+        // crashed the app on such a drop: the row restarts its own bell,
+        // with its Stop button; another bell sound gets its own player.
+        use std::{cell::{Cell, RefCell}, rc::Rc};
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let app = crate::gtk_test::seeded_app();
+            // The preview finds its bell through the running app.
+            crate::gtk_test::start(&app);
+            let bundled: Vec<String> = app.with_db(|db| db.list_bell_sounds().unwrap()).unwrap().into_iter().filter(|s| s.is_bundled).map(|s| s.uuid.into_string()).collect();
+            let saved = Rc::new(RefCell::new(Vec::new()));
+            let bell = Rc::new(RefCell::new(bundled[0].clone()));
+            let aimed = Rc::new(Cell::new(true));
+            let install = |page: &adw::PreferencesGroup| {
+                let row = adw::PreferencesRow::new();
+                page.add(&row);
+                let (saved, bell, aimed) = (saved.clone(), bell.clone(), aimed.clone());
+                super::VolumeRow::install(&row, move || aimed.get().then_some("end"), move |_, v| { saved.borrow_mut().push(v.percent()); Some(bell.borrow().clone()) })
+            };
+            // Closed before the level rests: still saved.
+            let page = adw::PreferencesGroup::new();
+            let row = install(&page);
+            row.scale().set_value(30.0);
+            drop(page);
+            assert!(crate::gtk_test::pump_until(|| !saved.borrow().is_empty()), "saved after the page closed");
+            assert_eq!(*saved.borrow(), [30]);
+            // Two levels in a row ring the same player, Stop showing.
+            let page = adw::PreferencesGroup::new();
+            let row = install(&page);
+            let stop = crate::gtk_test::widgets_in(&page).into_iter().find_map(|w| w.downcast::<gtk::Button>().ok()).unwrap();
+            row.scale().set_value(40.0);
+            assert!(crate::gtk_test::pump_until(crate::sound::previewing));
+            let first = crate::sound::slots().preview.unwrap();
+            row.scale().set_value(60.0);
+            assert!(crate::gtk_test::pump_until(|| saved.borrow().last() == Some(&60)));
+            assert_eq!(crate::sound::slots().preview, Some(first.clone()), "restarted, not a new player");
+            assert!(crate::gtk_test::plays_at(&first, 60.0));
+            assert!(stop.get_visible(), "a restarted bell shows Stop");
+            // Another bell sound: a player of its own.
+            *bell.borrow_mut() = bundled[1].clone();
+            row.scale().set_value(70.0);
+            assert!(crate::gtk_test::pump_until(|| crate::sound::slots().preview.is_some_and(|m| m != first)), "its own player");
+            // A step with nothing to aim at (a failed read) keeps the level waiting.
+            row.scale().set_value(80.0);
+            aimed.set(false);
+            row.scale().set_value(85.0);
+            row.flush();
+            assert_eq!(saved.borrow().last(), Some(&80), "the waiting level is saved");
+            // Saved as the row leaves the screen, let go (a mapped row, so read).
+            let source = crate::test_src::production("src/volume_row.rs");
+            let unmap = &source[source.find(".connect_unmap(").unwrap()..];
+            let unmap = &unmap[..unmap.find("));").unwrap()];
+            assert!(unmap.contains("pressed = false") && unmap.contains("flush();"));
+        });
     }
 }

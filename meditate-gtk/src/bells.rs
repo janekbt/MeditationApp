@@ -891,55 +891,84 @@ mod tests {
         assert_eq!(bell_title(&b(IntervalBellKind::FixedFromEnd, s(30), NONE, NONE)), "30 s before end");
     }
 
-    fn production_fn(head: &str) -> String {
-        crate::test_src::fn_body(&crate::test_src::production("src/bells.rs"), head).to_string()
-    }
-
     #[test]
     fn bell_pages_reread_names_when_shown() {
         // #84: a sound or pattern renamed or deleted in a chooser
-        // shows its new name (or "Missing") on coming back.
-        let list = production_fn("pub(crate) fn push_bells_page<");
-        let shown = list.find("page.connect_showing(").expect("the list re-reads as it starts to show");
-        assert!(list[shown..].contains(".rebuild()"), "by rebuilding its rows");
-        // #353: built once per showing, not again after the push or on
-        // every edit-page change; the library once per rebuild.
-        assert_eq!(list.matches(".rebuild()").count(), 1, "one build when opened");
-        assert!(!production_fn("fn write_back_bell(").contains(".rebuild()"), "an edit doesn't rebuild the hidden list");
-        assert_eq!(production_fn("fn rebuild_list(").matches("list_bell_sounds").count(), 1);
-        let edit = production_fn("fn push_edit_page(");
-        let shown = edit.find("page.connect_shown(").expect("the edit page re-reads when shown");
-        let after = &edit[shown..];
-        assert!(after.contains("sound_name(") && after.contains("pattern_name("));
-        // A failure on either page must show on that page.
-        assert!(list.contains("adw::ToastOverlay::new()") && edit.contains("adw::ToastOverlay::new()"));
+        // shows its new name (or "Missing") on coming back. A failure
+        // on either page shows on that page.
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            let mine = crate::gtk_test::bell_sound(&app, Some("My Chime"));
+            let mut bell = app.with_db(|db| db.list_interval_bells().unwrap()).unwrap().remove(0);
+            bell.sound_uuid = mine.uuid.clone();
+            app.with_db(|db| db.update_interval_bell(&bell)).unwrap().unwrap();
+            let timer: crate::timer::TimerView = gtk::glib::Object::new();
+            push_bells_page(&nav, &app, &timer.build_start_bar(), || {});
+            let list = nav.visible_page().unwrap();
+            let title = bell_title(&bell);
+            let row = crate::gtk_test::row(&nav, &title);
+            assert_eq!(row.subtitle().as_deref(), Some("My Chime"));
+            push_edit_page(&nav, &app, bell.uuid.as_str(), || {});
+            let edit = nav.visible_page().unwrap();
+            let sound = crate::gtk_test::row(&nav, "Sound");
+            assert_eq!(sound.subtitle().as_deref(), Some("My Chime"));
+            app.with_db(|db| db.rename_bell_sound(mine.uuid.as_str(), "Our Chime")).unwrap().unwrap();
+            edit.emit_by_name::<()>("shown", &[]);
+            assert_eq!(sound.subtitle().as_deref(), Some("Our Chime"), "the edit page re-reads");
+            nav.pop();
+            crate::gtk_test::settle();
+            assert_eq!(crate::gtk_test::row(&nav, &title).subtitle().as_deref(), Some("Our Chime"), "the list re-reads");
+            for page in [&list, &edit] {
+                assert!(crate::gtk_test::widgets_in(page).iter().any(|w| w.is::<adw::ToastOverlay>()), "its own overlay");
+            }
+        });
     }
 
     #[test]
     fn an_unreadable_bell_list_keeps_its_rows() {
         // A failed read emptied Manage Bells as if every bell was gone.
-        let list = production_fn("fn rebuild_list(");
-        let read = list.find("let read = crate::timer::setup_read(app, |db| Ok((db.list_interval_bells()?, ").expect("one read of the bells and their limits, said");
-        let drain = list.find(".drain(..)").unwrap();
-        assert!(read < drain && list[read..drain].contains("if read.is_none() && !rows.borrow().is_empty() {\n        return;"), "a first build keeps its Create row: {list}");
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            let bell = app.with_db(|db| db.list_interval_bells().unwrap()).unwrap().remove(0);
+            let timer: crate::timer::TimerView = gtk::glib::Object::new();
+            let rebuild = push_bells_page(&nav, &app, &timer.build_start_bar(), || {});
+            let row = crate::gtk_test::row(&nav, &bell_title(&bell));
+            crate::gtk_test::without_db(&app, || rebuild.rebuild());
+            assert_eq!(crate::gtk_test::row(&nav, &bell_title(&bell)), row, "the rows stay as shown");
+            // A first build that can't read still offers Create.
+            nav.pop();
+            crate::gtk_test::without_db(&app, || push_bells_page(&nav, &app, &timer.build_start_bar(), || {}));
+            let shown = crate::gtk_test::shown_text(&nav.visible_page().unwrap());
+            assert!(!shown.contains(&bell_title(&bell)) && crate::gtk_test::widgets_in(&nav.visible_page().unwrap()).iter().filter(|w| w.is::<adw::ActionRow>()).count() == 1, "{shown}");
+        });
     }
 
     #[test]
     fn an_unreadable_sound_library_says_so_once() {
         // #365: a failed read leaves the names empty and says so on the
-        // page in view; the same toast replaces itself, so a refresh
-        // that fails at every row shows it once.
-        let read = production_fn("pub(crate) fn library_read<");
-        assert!(read.contains("show_in_view(gettext(\"Sounds and patterns can't be read\"))"));
-        let list = production_fn("fn rebuild_list(");
-        assert!(list.contains("library_read(app.with_db(super::db::Database::list_bell_sounds))"));
-        assert!(production_fn("fn build_bell_row(").contains("library.map("), "no library, no name");
-        for f in ["fn sound_name(", "fn pattern_name("] {
-            assert!(production_fn(f).contains("name_text("), "{f}");
-        }
-        let setup = crate::test_src::production("src/timer/imp.rs");
-        assert!(!setup.contains("resolve_sound_name(db, &uuid)"), "Setup reads names through its slot");
-        assert!(setup.contains("crate::bells::name_text(app.with_db(|db| meditate_core::bells::slot_sound_name(db, slot)))"), "Setup's bell rows");
-        assert!(setup.contains("set_subtitle(&self.slot_sound_name(slot))") && setup.contains("set_subtitle(&self.slot_pattern_name(slot))"), "every bell block, each name on its own");
+        // page in view; the same toast replaces itself (AdwToast), so a
+        // refresh that fails at every row shows it once.
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            let (app, window, _view) = crate::gtk_test::timer_host();
+            let failed: Option<Result<meditate_core::bells::ResolvedName, &str>> = Some(Err("locked"));
+            assert_eq!(name_text(failed), "", "no name, never \"Missing\"");
+            assert!(crate::gtk_test::says(&window, "Sounds and patterns can't be read"));
+            // No library: the row shows no name.
+            let bell = app.with_db(|db| db.list_interval_bells().unwrap()).unwrap().remove(0);
+            let limits = app.with_db(meditate_core::bells::RingLimits::from_db).unwrap().unwrap();
+            let nav = crate::gtk_test::nav_view("Bells");
+            let row = build_bell_row(&bell, &app, &nav, Rebuilder::default(), || {}, limits, None);
+            assert_eq!(row.subtitle().unwrap_or_default(), "");
+            // The list and both pages read names through these (the list
+            // and the library can't fail apart in a test).
+            let code = crate::test_src::production("src/bells.rs");
+            assert!(crate::test_src::fn_body(&code, "fn rebuild_list(").contains("library_read(app.with_db("));
+            for f in ["fn sound_name(", "fn pattern_name("] {
+                assert!(crate::test_src::fn_body(&code, f).contains("name_text("), "{f}");
+            }
+        });
     }
 }

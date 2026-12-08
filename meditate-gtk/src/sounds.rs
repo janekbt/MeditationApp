@@ -794,10 +794,22 @@ mod tests {
             }
             assert_eq!(playing.icon_name().as_deref(), Some(PLAY));
         });
-        use crate::test_src::{fn_body, source};
-        let src = source("src/sounds.rs");
-        assert!(!fn_body(&src, "fn rebuild_chooser_rows(").contains("Preview::new("));
-        assert_eq!(fn_body(&src, "fn push_sounds_chooser(").matches("Preview::new(").count(), 1);
+        // One preview per page: after a rebuild (another sound's
+        // delete) the page still knows what plays.
+        crate::gtk_test::run(|| {
+            use crate::gtk_test::{respond, row_button, DELETE};
+            let (app, window, nav) = crate::gtk_test::chooser_host();
+            crate::gtk_test::write_file(&crate::gtk_test::my_chime_file(&app), &crate::gtk_test::silent_wav(3));
+            app.with_db(|db| db.insert_bell_sound_with_uuid("gong-b", "Gong B", "/nonexistent/x.ogg", false, "audio/ogg", BellSoundCategory::General)).unwrap().unwrap();
+            push_sounds_chooser(&nav, &app, BellSoundCategory::General, None, Default::default(), |_| {});
+            row_button(&nav, "My Chime", PLAY).emit_clicked();
+            row_button(&nav, "Gong B", DELETE).emit_clicked();
+            respond(&window, "delete");
+            assert!(crate::sound::previewing(), "another sound's delete leaves it");
+            row_button(&nav, "My Chime", DELETE).emit_clicked();
+            respond(&window, "delete");
+            assert!(!crate::sound::previewing(), "the rebuilt page still stops it");
+        });
     }
 
     #[test]

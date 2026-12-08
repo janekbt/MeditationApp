@@ -195,7 +195,15 @@ pub(crate) fn first_overlay(w: &gtk::Widget) -> Option<adw::ToastOverlay> {
 /// Whether `overlay` shows the plain toast `text` (`show_toast`).
 #[cfg(test)]
 pub(crate) fn shows_toast(overlay: &adw::ToastOverlay, text: &str) -> bool {
-    let key = format!("{:p}/plain:{text}", overlay.as_ptr());
+    shows_slot(overlay, &format!("plain:{text}"))
+}
+
+/// Whether `overlay` shows the toast posted in `slot`.
+#[cfg(test)]
+pub(crate) fn shows_slot(overlay: &adw::ToastOverlay, slot: &str) -> bool {
+    // A toast goes up on the next main-loop turn (`post_in_view`).
+    crate::gtk_test::settle();
+    let key = format!("{:p}/{slot}", overlay.as_ptr());
     LAST.with(|l| l.borrow().get(&key).and_then(|w| w.upgrade()).is_some())
 }
 
