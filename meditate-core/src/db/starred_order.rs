@@ -148,7 +148,7 @@ impl Database {
             let upper = rows.get(end).and_then(StarredGuided::key).map(str::to_string);
             let mut last = lower.clone();
             let fits = rows[start..end].iter().all(|r| {
-                let ok = r.key().is_some_and(|k| last.as_deref().map_or(true, |l| l < k) && upper.as_deref().map_or(true, |u| k < u));
+                let ok = r.key().is_some_and(|k| last.as_deref().is_none_or(|l| l < k) && upper.as_deref().is_none_or(|u| k < u));
                 last = r.key().map(str::to_string);
                 ok
             });

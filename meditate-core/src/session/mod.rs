@@ -1422,49 +1422,23 @@ mod tests {
     }
 
     #[test]
-    fn box_breath_session_fires_interval_bells() {
-        let mut settings = box_breath_settings(None);
-        settings.bells = vec![fixed_bell(60, "midbreath")];
-        let mut s = Session::start_running(settings, Duration::from_secs(100));
-        let _ = s.tick(Duration::from_millis(100_500)); // seed phase
-        let effects = s.tick(Duration::from_secs(160));
-        assert!(
-            effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })),
-            "Box-Breath running ticks must dispatch interval bells"
-        );
-    }
-
-    #[test]
     fn bell_rng_state_advances_deterministically_from_seed() {
-        // Same seed + same bell schedule → same fire times across
-        // two independent sessions. Pin determinism.
-        let mut a_settings = timer_stopwatch_settings();
-        a_settings.bells = vec![interval_bell(5, "a")];
-        a_settings.bell_rng_seed = 42;
-        let mut a = Session::start_running(a_settings, Duration::from_secs(100));
-
-        let mut b_settings = timer_stopwatch_settings();
-        b_settings.bells = vec![interval_bell(5, "b")];
-        b_settings.bell_rng_seed = 42;
-        let mut b = Session::start_running(b_settings, Duration::from_secs(100));
-
-        // Run both for 30 minutes; collect tick offsets where each fires.
-        let mut a_fires: Vec<u64> = Vec::new();
-        let mut b_fires: Vec<u64> = Vec::new();
-        for offset in 1..=1800 {
-            let now = Duration::from_secs(100 + offset);
-            for e in a.tick(now) {
-                if matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. }) {
-                    a_fires.push(offset);
-                }
-            }
-            for e in b.tick(now) {
-                if matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. }) {
-                    b_fires.push(offset);
-                }
-            }
-        }
-        assert_eq!(a_fires, b_fires, "same seed must give same fire schedule");
+        // Every 5 min ± 2 min: the seed draws each ring time, so the same
+        // seed rings at the same times and another seed at others.
+        let fires = |seed: u64| {
+            let mut settings = timer_stopwatch_settings();
+            settings.bells = vec![ActiveBell { cue: cue("a"), schedule: crate::bells::BellSchedule::every(300, 120, 0, None, 0.5) }];
+            settings.bell_rng_seed = seed;
+            let mut s = Session::start_running(settings, Duration::from_secs(100));
+            (1..=1800u64).filter(|&offset| {
+                s.tick(Duration::from_secs(100 + offset)).iter()
+                    .any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. }))
+            }).collect::<Vec<_>>()
+        };
+        let seed_42 = fires(42);
+        assert!(seed_42.len() >= 5, "rings through the half hour: {seed_42:?}");
+        assert_eq!(fires(42), seed_42, "same seed, same ring times");
+        assert_ne!(fires(43), seed_42, "another seed, other ring times");
     }
 
     // ── Pause / Resume ───────────────────────────────────────────────

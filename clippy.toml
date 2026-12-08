@@ -1,8 +1,8 @@
 # Pin clippy's MSRV so it stops suggesting fixes that use APIs
-# stable past our floor. `Option::is_none_or` (1.82) and
-# `Result::inspect_err` (1.76) both got auto-fix suggestions
-# despite Cargo.toml `rust-version = "1.75"`.
-msrv = "1.75"
+# stable past our floor: the Linux app's `rust-version` in
+# meditate-gtk/Cargo.toml (1.92, the highest any locked crate needs),
+# which core must build at too; keep the two equal.
+msrv = "1.92"
 
 # GTK widget-glue helpers (rebuild_chooser_rows, present_*_dialog,
 # wire_boxbreath_phase, …) naturally take many widget + callback

@@ -921,7 +921,7 @@ pub(crate) fn show_no_vibration_note(toggle_group: &adw::ToggleGroup) {
     let Some(row) = toggle_group.ancestor(adw::ActionRow::static_type()).and_downcast::<adw::ActionRow>() else {
         return;
     };
-    let haptic = crate::application::MeditateApplication::get().map_or(true, |app| app.has_haptic());
+    let haptic = crate::application::MeditateApplication::get().is_none_or(|app| app.has_haptic());
     let note = no_vibration_note(super::bell_rows::choice(toggle_group), haptic);
     row.set_subtitle(&match note {
         None => String::new(),

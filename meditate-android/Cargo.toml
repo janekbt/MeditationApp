@@ -78,8 +78,3 @@ android-activity = "0.6"
 [build-dependencies]
 slint-build = "1.13"
 
-# Android manifest config lives in `manifest.yaml` at the package
-# root, NOT here — current xbuild (LAGonauta fork tracking PR #224)
-# reads `<package_root>/manifest.yaml`, never the
-# `[package.metadata.android]` Cargo metadata table. A legacy
-# cargo-apk-era block previously sat here and was silently ignored.

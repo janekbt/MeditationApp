@@ -235,22 +235,21 @@ fn on_state_changed(
                     screen::set_keep_awake(app, true);
                 }
             }
-        } else if was_active && !is_active {
-            if let Some(app) = android_app() {
-                service::stop(app);
-                // Every session-end path (Stop / Finish / Add /
-                // tick-finish) routes through here, so this is
-                // the one place that guarantees the guided track
-                // is released. No-op for Timer/BoxBreath (no
-                // guided player running).
-                guided::stop(app);
-                // Release the keep-screen-awake inhibitor on
-                // every end path, unconditionally (clearing a
-                // flag that was never set is harmless) — mirrors
-                // GTK releasing the inhibitor on any
-                // timer-stopped emission.
-                screen::set_keep_awake(app, false);
-            }
+        } else if was_active && !is_active
+            && let Some(app) = android_app() {
+            service::stop(app);
+            // Every session-end path (Stop / Finish / Add /
+            // tick-finish) routes through here, so this is
+            // the one place that guarantees the guided track
+            // is released. No-op for Timer/BoxBreath (no
+            // guided player running).
+            guided::stop(app);
+            // Release the keep-screen-awake inhibitor on
+            // every end path, unconditionally (clearing a
+            // flag that was never set is harmless) — mirrors
+            // GTK releasing the inhibitor on any
+            // timer-stopped emission.
+            screen::set_keep_awake(app, false);
         }
     }
 }
@@ -408,23 +407,17 @@ fn dispatch_effects(effects: &[meditate_core::session::Effect]) {
         } else {
             0
         };
-        if cue.signal_mode.includes_vibration() {
-            if let Some(db) = lock_db() {
-                if let Ok(Some(p)) =
-                    meditate_core::db::find_vibration_pattern_by_uuid_from_db(
-                        &db,
-                        cue.vibration_pattern_uuid.as_str(),
-                    )
-                {
-                    // With a lead-in the sound starts late; the buzz waits for it.
-                    let generation = SIGNAL_GEN.get();
-                    slint::Timer::single_shot(Duration::from_millis(wait as u64), move || {
-                        if SIGNAL_GEN.get() == generation {
-                            vibrate_pattern(app, p.shape());
-                        }
-                    });
+        if cue.signal_mode.includes_vibration()
+            && let Some(db) = lock_db()
+            && let Ok(Some(p)) = meditate_core::db::find_vibration_pattern_by_uuid_from_db(&db, cue.vibration_pattern_uuid.as_str())
+        {
+            // With a lead-in the sound starts late; the buzz waits for it.
+            let generation = SIGNAL_GEN.get();
+            slint::Timer::single_shot(Duration::from_millis(wait as u64), move || {
+                if SIGNAL_GEN.get() == generation {
+                    vibrate_pattern(app, p.shape());
                 }
-            }
+            });
         }
         meditate_core::log(
             channel.log_tag(*phase),
@@ -799,11 +792,10 @@ fn select_mode(ui: &MainWindow, mode: meditate_core::SessionMode) {
 /// or being read again, says so and starts nothing.
 fn start_guided_from_widget(ui: &MainWindow, id: &meditate_core::local_folder::StarredGuidedId) {
     // Gone since the widget was drawn: said, and what the user has open stays.
-    if let meditate_core::local_folder::StarredGuidedId::Library(uuid) = id {
-        if guided_file_by_uuid(uuid).is_none() {
-            show_notice(ui, ui.global::<Tr>().invoke_file_not_found(), None, 4);
-            return;
-        }
+    if let meditate_core::local_folder::StarredGuidedId::Library(uuid) = id
+        && guided_file_by_uuid(uuid).is_none() {
+        show_notice(ui, ui.global::<Tr>().invoke_file_not_found(), None, 4);
+        return;
     }
     // The Starred Files tap: it selects the file, or says why it can't
     // (a local file not found or without a length, a failed read).
@@ -2762,13 +2754,12 @@ fn apply(ui: &MainWindow, state: &Rc<RefCell<AppState>>, f: impl FnOnce(&mut App
         on_auto_finish(ui, &effects);
     }
     on_state_changed(ui, was_active, is_active, mode);
-    if was_active && is_active && was_paused != is_paused {
-        if let Some(app) = android_app() {
-            if mode == meditate_core::SessionMode::Guided {
-                guided_follows_pause(app, &s);
-            }
-            wake_follows_pause(app, &s, mode);
+    if was_active && is_active && was_paused != is_paused
+        && let Some(app) = android_app() {
+        if mode == meditate_core::SessionMode::Guided {
+            guided_follows_pause(app, &s);
         }
+        wake_follows_pause(app, &s, mode);
     }
     refresh(ui, &s, now);
 }
@@ -3522,10 +3513,9 @@ fn open_duration(ui: &MainWindow, hours: i32, minutes: i32, max_hours: u32) {
 /// A waiting Start is off: the mode or the file changed, or the app
 /// left the screen. No session, no message.
 fn cancel_opening() {
-    if guided::opening_session().is_some() {
-        if let Some(app) = android_app() {
-            guided::stop(app);
-        }
+    if guided::opening_session().is_some()
+        && let Some(app) = android_app() {
+        guided::stop(app);
     }
 }
 
@@ -3878,10 +3868,9 @@ fn build_ui(startup: Startup) -> MainWindow {
                 // A crash backup write or clear that failed, again.
                 // ponytail: an attempt runs on the UI thread and can wait out the busy timeout while a sync holds the lock.
                 let now = meditate_core::time::boot_time_now();
-                if BACKUP.with_borrow(|b| b.due(now)) {
-                    if let Some(db) = lock_db() {
-                        backup_written(BACKUP.with_borrow_mut(|b| b.retry(&db, now)));
-                    }
+                if BACKUP.with_borrow(|b| b.due(now))
+                    && let Some(db) = lock_db() {
+                    backup_written(BACKUP.with_borrow_mut(|b| b.retry(&db, now)));
                 }
                 // Midnight passed (or the phone woke up after it):
                 // "today" on Stats and the Log headers are stale.
@@ -4144,11 +4133,10 @@ fn build_ui(startup: Startup) -> MainWindow {
                     // Saved: the insert cleared the held snapshot in
                     // the same write.
                     Ok(saved) => {
-                        if auto && APP_IN_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed) {
-                            if let Some(uuid) = saved {
-                                // Undo takes back the play it counted too (#324).
-                                show_notice(&ui, ui.global::<Tr>().invoke_session_saved(), Some(app::PendingUndo::Recovery(uuid, local_file)), 8);
-                            }
+                        if auto && APP_IN_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed)
+                            && let Some(uuid) = saved {
+                            // Undo takes back the play it counted too (#324).
+                            show_notice(&ui, ui.global::<Tr>().invoke_session_saved(), Some(app::PendingUndo::Recovery(uuid, local_file)), 8);
                         }
                     }
                     Err(kind) => {
@@ -4578,10 +4566,9 @@ fn build_ui(startup: Startup) -> MainWindow {
                 refresh_local_page(&ui);
                 return;
             }
-            if let Ok(id) = key.parse() {
-                if select_local_file(&ui, &guided_sel, id) {
-                    close_page(&ui, Page::Local);
-                }
+            if let Ok(id) = key.parse()
+                && select_local_file(&ui, &guided_sel, id) {
+                close_page(&ui, Page::Local);
             }
         });
     }
@@ -6637,11 +6624,10 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_edit_label_toggled(move |on| {
             let Some(ui) = weak.upgrade() else { return; };
-            if on && ui.get_edit_label_id() == 0 {
-                if let Some((id, name)) = first_label(&ui) {
-                    ui.set_edit_label_id(id as i32);
-                    ui.set_edit_label_name(name.into());
-                }
+            if on && ui.get_edit_label_id() == 0
+                && let Some((id, name)) = first_label(&ui) {
+                ui.set_edit_label_id(id as i32);
+                ui.set_edit_label_name(name.into());
             }
         });
     }
@@ -6841,13 +6827,11 @@ fn build_ui(startup: Startup) -> MainWindow {
     {
         let weak = ui.as_weak();
         ui.on_bell_volume_changed(move |slot, percent| {
-            if let Some(ui) = weak.upgrade() {
-                if ui.get_volume_previewing() == slot {
-                    if let Some(app) = android_app() {
-                        let volume = meditate_core::bell_volume::BellVolume::from_percent(percent.into());
-                        audio::set_volume(app, &bell_levels(volume));
-                    }
-                }
+            if let Some(ui) = weak.upgrade()
+                && ui.get_volume_previewing() == slot
+                && let Some(app) = android_app() {
+                let volume = meditate_core::bell_volume::BellVolume::from_percent(percent.into());
+                audio::set_volume(app, &bell_levels(volume));
             }
         });
     }
@@ -7072,28 +7056,26 @@ fn build_ui(startup: Startup) -> MainWindow {
     {
         let weak = ui.as_weak();
         ui.on_diag_copy_tap(move || {
-            if let Some(ui) = weak.upgrade() {
-                if let Some(app) = android_app() {
-                    about::copy_text(
-                        app,
-                        "meditate-diagnostics",
-                        ui.get_diag_text().as_str(),
-                    );
-                }
+            if let Some(ui) = weak.upgrade()
+                && let Some(app) = android_app() {
+                about::copy_text(
+                    app,
+                    "meditate-diagnostics",
+                    ui.get_diag_text().as_str(),
+                );
             }
         });
     }
     {
         let weak = ui.as_weak();
         ui.on_diag_share_tap(move || {
-            if let Some(ui) = weak.upgrade() {
-                if let Some(app) = android_app() {
-                    about::share_text(
-                        app,
-                        ui.global::<Tr>().invoke_diag_share_subject().as_str(),
-                        ui.get_diag_text().as_str(),
-                    );
-                }
+            if let Some(ui) = weak.upgrade()
+                && let Some(app) = android_app() {
+                about::share_text(
+                    app,
+                    ui.global::<Tr>().invoke_diag_share_subject().as_str(),
+                    ui.get_diag_text().as_str(),
+                );
             }
         });
     }
@@ -7199,8 +7181,8 @@ fn build_ui(startup: Startup) -> MainWindow {
         });
     }
 
-    // Bottom NavigationBar selection changed — Rust-side
-    // refresh of the page-specific state (just Log for now).
+    // Bottom NavigationBar selection changed: reload what the tab
+    // shows (Timer after a failed Setup read, Stats, Log).
     {
         let weak = ui.as_weak();
         ui.on_nav_changed(move |idx| {
@@ -7843,10 +7825,9 @@ fn toggle_preview(ui: &MainWindow, kind: PreviewKind, id: &str) {
             let weak = ui.as_weak();
             kind.when_ends(ms, move || {
                 // Not if the user stopped it or started another since.
-                if kind.toggle().with_borrow_mut(|p| p.timer_should_revert(generation)) {
-                    if let Some(ui) = weak.upgrade() {
-                        kind.show(&ui, "");
-                    }
+                if kind.toggle().with_borrow_mut(|p| p.timer_should_revert(generation))
+                    && let Some(ui) = weak.upgrade() {
+                    kind.show(&ui, "");
                 }
             });
         }

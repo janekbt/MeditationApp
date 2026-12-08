@@ -55,7 +55,7 @@ impl BackupRetry {
     /// Something failed and `RETRY_AFTER` passed, so a caller polling
     /// often takes the database only then.
     pub fn due(&self, now: Duration) -> bool {
-        self.pending() && !self.failed_at.is_some_and(|at| now < at + RETRY_AFTER)
+        self.pending() && self.failed_at.is_none_or(|at| now >= at + RETRY_AFTER)
     }
 
     /// Save stored the session: its failed write is moot. (An Undo of

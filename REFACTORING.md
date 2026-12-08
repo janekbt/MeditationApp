@@ -13,7 +13,7 @@ Every item gets done; this is only the order. A package is one /spec change, or 
 | [x] | P14. GTK structure (five parts, the Timer page, the choosers, vibration, the window with Preferences, and the keychain with the small ones, done in gtk-timer-page, gtk-choosers-free, vibration-one-rulebook, gtk-window-prefs and gtk-keychain-and-small-ones 2026-12-06) | #376, #379, #302 | MM (#393, #529), II; bugs #307, #382 |
 | [x] | P15. Core speed and smaller ones (part 1 done in core-one-write-path 2026-12-06: #495, #501, #229, #239, most of #232; part 2a in core-sync-statements 2026-12-06: #219, #232, #494, #503, most of #221 and #223; part 2b in core-names-as-data 2026-12-06: the rest of #221, #238's reclaim item; part 2c in core-one-rebuild 2026-12-07: #223, #227, #238; part 3a in core-settings-readers 2026-12-07: #299, #502, #522, bug #308, the daily goal cap; part 3b in core-preset-labels 2026-12-07: #504, bugs #498, #499; part 3c in core-kept-items 2026-12-07: #303, #487, #289, bug #309) | #303, #487, #289 (three kept items, from P6) |  |
 | [ ] | P16. Tests (part a, core, done in core-tests 2026-12-07: #224, #233, #240, #262, #276, #290, #304; part b1, GTK helpers, deletes and function tests, done in gtk-tests-functions 2026-12-07; part b2, widget tests for Log, Stats, labels, Preferences and a test host that starts its app, done in gtk-tests-widgets 2026-12-07; part b3, widget tests for timer, bells, sound, guided, done in gtk-tests-timer-sound 2026-12-08; c, Android, left) | #432 | with each package that touches them |
-| [ ] | P17. Cleanup from the old list | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
+| [x] | P17. Cleanup from the old list (done in cleanup-old-list 2026-12-08) | #58, #61, #85, #157, #167, #171, #175, #197, R12 |  |
 
 ## Hardware tests after the refactoring
 
@@ -27,6 +27,8 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - guided-choice (2026-11-28): Linux, a guided session over USB or Bluetooth headphones, unplug or switch them off: the audio moves to the speakers, or the session pauses with "Guided audio stopped playing"; Resume goes on without sound.
 - guided-choice (2026-11-28): Linux, lead-in on, a session with interval bells: connect Bluetooth headphones during it: from the second bell after the switch on, each bell has its lead-in.
 - guided-choice (2026-11-28): Librem 5: preview a 10 s pattern in the pattern chooser and tap Back, and in the pattern editor tap Cancel: the vibration stops at once.
+- cleanup-old-list (2026-12-08): Linux with Orca: Tab and arrow through a bell block on the Bells page: Sound and Pattern read their name and sound, nothing extra like "list, 1 item".
+- cleanup-old-list (2026-12-08): Librem 5 and FP5: edit a session's note in the Log and Save, add a session by hand, end a session and Save: no visible hitch (each now waits for the disk).
 - local-folder-job (2026-11-28): phone, a Local Folder on Nextcloud or Drive with a file not yet on the phone: tap Start: the app stays usable, Start says "Opening file", and the session starts once the file plays (or "This file took too long to open" after 30 s).
 - local-folder-job (2026-11-28): phone, a guided session from a Local Folder on an SD card or a cloud folder: pull the card or cut the network: the session pauses with "Guided audio stopped playing", no end bell; Resume goes on without sound.
 - local-folder-job (2026-11-28): phone, a guided session with Bluetooth earbuds: a call comes in, and the earbuds disconnect: the session pauses each time.
@@ -102,7 +104,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 
 ### Slice 13: android `ui.rs` lines 5628-10584 (swept 2026-11-10 at 9c72061)
 
-/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), page booleans (#404), the bell category `u8` (done in library-files), the `SyncSettingsError` mapping twice (Linux done in gtk-window-prefs), and the dead `let _ = weak.clone();` lines (#58). Ordered by gain.
+/simplify (four angles) and /code-review (high); every item re-checked against the code. Paths are `meditate-android/src/ui.rs` unless named. Already covered and only linked: the interval-bell insert, find, update (#354, bug #422), page booleans (#404), the bell category `u8` (done in library-files), the `SyncSettingsError` mapping twice (Linux done in gtk-window-prefs), and the dead `let _ = weak.clone();` lines (gone). Ordered by gain.
 
 ### Slice 14: android `app.rs` (swept 2026-11-10 at 9c72061)
 
@@ -116,46 +118,6 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 ## Bugs found
 
 The bugs the sweep turned up moved to OPEN-ISSUES.md on 2026-11-10, in batches CC to MM and the existing K3, Q, T and W; their numbers stay. "Checked and not kept" findings are at the end of OPEN-ISSUES.md.
-
-## S. Cleanup (moved from OPEN-ISSUES.md on 2026-11-10)
-
-Re-checked against 9d3ecf6 (2026-10-22); line numbers below are current. Base suites green then (core 1390, android 261, gtk 162). Open decisions before a proposal: #197 plain show/hide without the slide; #85 whether a ringing end bell keeps ringing when its settings change; #171 comment only or `synchronous=FULL` around Save and Edit; #167/#175 protected files (ask). Proposed to drop: merging the five `(Context)V` JNI helpers (the batch-R JNI table test only sees `helper(app, "method")` calls and would need a rewrite), moving `snapshot_setup` timing to core (Android reads the UI and a Cell, core the DB), and `tick_mode` (not dead: read at `timer/imp.rs:2313, 2814`).
-
-### #58 Dead and duplicated code (core and Android)
-- Related: #438 (`service.rs::call` and every other JNI bridge).
-- core `settings::clear_nextcloud_account` (`sync/settings.rs:104`) has no caller (gtk `keychain::delete_password` went in gtk-keychain-and-small-ones).
-- `service.rs::call` (105-152) repeats `jni_call::load_class` (112-125).
-
-### #61 GTK dead code
-- Dead: in `bells.rs` the `populating` guards at 760 and 872 can only fire on re-entry (it is set at 770/773 for the guard at 788). `chart_h` (`stats/imp.rs:443, 474`); `area` (`stats/imp.rs:669, 679`, caller 101); `let _ = BellSoundCategory::General` (`db/mod.rs:431`; check the import). Half-deleted "Throwaway" comments at `timer/imp.rs:1175-1180` and 153 (`setup_vibration_proto` no longer exists).
-
-### #85 Dead code, duplicates and a test that cannot fail
-- Core: `tick_running` rings `ring_due_bells` for Box Breath too, though core never gives Box Breath bells (test `box_breath_session_fires_interval_bells` 1541 injects them). `Stopwatch` serde derives (`timer.rs:5-12`) and the restart test (86-113) are unused and assert a false claim (`Stopwatch` is `Copy` since one-session-end). `list_box_breath_phases` (`box_breath_phases.rs:17-48`) repeats `get_box_breath_phase` (52-76; the readers of all four use the list since one-breath-rule); seed uuids hard-coded at 142, 144 (use `seeds::BUNDLED_BOWL_UUID`, `BUNDLED_PATTERN_PULSE_UUID`). `list_bell_sounds_for_category` (`bell_sounds.rs:240-264`) copies `list_bell_sounds` (206-233) except the WHERE. `count_labels_from_db` (`labels.rs:65`, export `db/mod.rs:80`) is test-only.
-- Test: `bell_rng_state_advances_deterministically_from_seed` (`mod.rs:1553-1584`) uses `jitter_secs: 0` (helper at 1090), so the RNG never moves a ring time; set a jitter and assert a different seed differs, or delete it.
-
-### #157 Wrong or misplaced docs and comments
-- `orchestrator.rs:373` says the batch file is `<batch_uuid>.json`; it is `<min_lamport:014>__<batch_uuid>.json` (as the header at 7 says).
-- core `db/mod.rs:191` says `busy_timeout=8s`; the app uses `APP_BUSY_TIMEOUT` = 1 s (33), 8 s is sync's (35).
-- android `ui.rs`, docs on the wrong item: 492-496 (an in-flight session struct that no longer exists: delete), 803-823 (belongs on `try_widget_deep_link` 865; also say it drops the tap on an unsaved ended session and brings Timer forward), 1488-1492 (belongs on `present_guided_import_dialog` 1551), 3130-3135 (belongs on `delete_label_impact_text` 3168). False claims: 1805-1806 (sync is real, uses `is_in_flight`), 1862-1867 (renders through `Tr`), 4123-4129 (Timer length persists to the DB), 4274-4275 (Guided ships), 6189-6192 (keep-awake is real, `screen.rs:23`), 6226-6229 (the engines exist), 10077-10078 (asset paths done, `sounds.rs:166`).
-
-### #167 Linux packaging: a Rust floor that's too low
-- Where: `build.sh:77-78` (accepts 1.85); `meditate-gtk/Cargo.toml:6` (`rust-version = "1.75"`); `clippy.toml:1-5` (`msrv = "1.75"`, also in its comment).
-- Problem: the locked gtk4 0.11.2, glib and gio 0.22.5 need 1.92, so the build fails halfway. The toolchain pin is 1.95, so nothing else moves.
-- Fix: 1.92 in all three (Cargo.toml: ask first).
-
-### #197 GTK: bell rows in a revealer warn on GNOME 51
-- Where: `meditate-gtk/data/ui/bell_rows.blp`: the Sound, Volume and Pattern rows sit in `Gtk.Revealer`s, loaded once per bell by `BellRows` (`src/timer/bell_rows.rs`) into the six Setup expanders (`setup_bells`, `timer/imp.rs`) and the interval-bell editor (`bells.rs`, since one-bell-block 2026-11-27): 21 revealers, 14 of them around an `AdwActionRow`.
-- Problem: libadwaita in GNOME 51 logs "AdwActionRow placed into GtkRevealer, can only be placed into GtkListBox" at every start and every editor open. GNOME 50 has no such check.
-- Fix (keeping the slide instead, from /simplify of one-bell-block): a plain `Gtk.ListBox` inside each revealer with the row as its direct child, as `AdwExpanderRow` does inside; activation, keyboard and screen reader are then native, and `attach_revealer_row_click`, the Enter shortcut, `speak_for` and the focus moves go (about -45 lines; check the separators on screen). Without the slide: in `BellRows`, the rows themselves go into the list and `set_visible` replaces the revealers; then `attach_revealer_row_click`, `fit_list_row`'s Enter shortcut and label copy, `reveal` and `hide_if_shut` all go (each existed only to make a revealer row behave like a list row), and the bell_rows tests follow. Loses the 220 ms slide.
-
-### #171 The `synchronous=NORMAL` comment promises safety it doesn't have
-- Where: `meditate-core/src/db/mod.rs:235-248` (pragma 249).
-- Problem: "events are append-only and idempotent on re-sync" is only true for events already uploaded; a power cut can roll back a just-saved session that exists nowhere else.
-- Fix: correct the comment; or, if wanted, `PRAGMA synchronous=FULL` around Save and Edit only.
-
-### #175 Leftover config
-- `meditate-android/manifest.yaml` is read by nothing (build.sh, rust-build.sh, Gradle, CI, F-Droid metadata); mentioned in `meditate-android/Cargo.toml:81-85`, `android/app/build.gradle:5` and AGENTS.md's protected list. `meditate-gtk/src/meson.build:3-9` sets `cargo_profile_args`, never used. `build-aux/io.github.janekbt.Meditate.json:25-26` talk to the Notifications services directly, but the app only uses `gio::Notification` (`timer/imp.rs:2426-2433`), which goes through the portal in Flatpak.
-- Fix: delete them and check that notifications still show in the Flatpak. Cargo.toml, build.gradle and manifest.yaml are protected build environment: ask first.
 
 ## Deferred refactors
 
@@ -176,7 +138,6 @@ Only together with other work in the same area; none has a bug behind it.
 - **#524, GTK bell subtitles from the bell already read** (2026-11-27, /simplify of change one-breath-rule; widened by one-bell-block): `refresh_bell` (`timer/imp.rs`) reads a Setup bell's slot once for its Type and again inside `slot_sound_name` and `slot_pattern_name`, three reads per bell, eighteen per Bells-page show. Naming the sound and pattern from the slot in hand (`resolve_sound_name`, `resolve_pattern_name`), as Android's `refresh_boxbreath_cues` does, removes twelve; the failed-read toast must stay. Page refresh only, never per tick.
 - **#526, Android bell volume range as a global** (2026-11-27, /simplify of change one-bell-block): the four `SignalBody` users (`main.slint` Starting Bell, End Bell, the phase `for`, the interval editor) each pass `volume-min/max/step: root.bell-volume-*` and the same stop callback; `RevealVolume` is now used only inside `SignalBody`. An `export global BellVolume { min, max, step }` set once in `ui.rs` drops 3 properties from `SignalBody`, 3 from `MainWindow` and 12 binding lines. Keep the per-tag `volume-changed`/`volume-released` call sites: `the_ui_uses_only_known_volume_slots` reads them.
 - **#528, Android: one "target's cue" for the choosers** (2026-11-27, /simplify of change one-chooser-category): `refill_bell_chooser`, `open_pattern_chooser` and `chooser_bell_volume` (`ui.rs`) each match `ChooserTarget` into "the Setup slot's stored cue" (`setup_slot_bell(slot).cue`) or "the editor's staged `ie_*` property". One `chooser_cue(ui, target)` returning sound, pattern and volume folds the three matches, so a new editor field or slot read changes one place. Related: #527 (the pattern chooser's target and refill, the natural moment for it).
-- **R12, one blob routine for sounds and guided files** (the runner half moved to core in batch F): about -90 in the orchestrator; the remote paths must stay byte-identical.
 
 
 ## Considered and rejected

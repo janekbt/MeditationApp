@@ -188,6 +188,10 @@ impl Database {
     ) -> Result<(i64, Session)> {
         let notes = super::sessions::note_or_none(&session.notes).map(str::to_owned);
         let session = Session { notes, ..session.clone() };
+        self.durably(|| self.save_ended(session, local_file_id))
+    }
+
+    fn save_ended(&self, session: Session, local_file_id: Option<i64>) -> Result<(i64, Session)> {
         let tx = self.tx()?;
         let (rowid, uuid) = self.insert_new_session(&session)?;
         self.conn.execute(
@@ -234,7 +238,7 @@ impl Database {
     pub fn finalize_session_in_progress(&self) -> Result<Option<FinalizedSession>> {
         let mut finalized = None;
         // Nothing to recover (every clean start): a read, no lock.
-        self.write_if(|| self.get_session_in_progress(), |_, snapshot| {
+        self.durably(|| self.write_if(|| self.get_session_in_progress(), |_, snapshot| {
             // Killed before a second was counted: nothing to recover.
             if snapshot.accumulated_secs > 0 {
                 let session = Session {
@@ -252,7 +256,7 @@ impl Database {
             }
             self.conn.execute("DELETE FROM session_in_progress WHERE id = 1", [])?;
             Ok(())
-        })?;
+        }))?;
         Ok(finalized)
     }
 }

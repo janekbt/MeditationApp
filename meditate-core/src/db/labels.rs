@@ -84,7 +84,8 @@ pub fn label_session_count_from_db(db: &Database, id: i64) -> Result<i64> {
     )?)
 }
 
-pub fn count_labels_from_db(db: &Database) -> Result<i64> {
+#[cfg(test)]
+pub(super) fn count_labels_from_db(db: &Database) -> Result<i64> {
     Ok(db
         .conn
         .query_row("SELECT COUNT(*) FROM labels", [], |row| row.get(0))?)

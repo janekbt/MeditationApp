@@ -99,9 +99,9 @@ impl Database {
         let enabled = v["enabled"].as_bool().unwrap_or(false);
         let signal_mode = v["signal_mode"].as_str().unwrap_or("sound");
         let sound_uuid = v["sound_uuid"].as_str()
-            .unwrap_or("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0001");
+            .unwrap_or(crate::seeds::BUNDLED_BOWL_UUID);
         let pattern_uuid = v["pattern_uuid"].as_str()
-            .unwrap_or("7e9c4d2f-5a8b-4f1d-9e3c-2d6f7a8b0001");
+            .unwrap_or(crate::seeds::BUNDLED_PATTERN_PULSE_UUID);
         // Events from builds before per-bell volumes carry none.
         let volume = v["volume"].as_f64().map_or_else(BellVolume::default, BellVolume::from_percent);
 

@@ -371,7 +371,7 @@ impl<'a, W: WebDav> Sync<'a, W> {
     /// doesn't have yet.
     ///
     /// **What it mutates.** The remote: creates the folders unless a
-    /// pull of this sync listed them, PUTs one `<batch_uuid>.json`
+    /// pull of this sync listed them, PUTs one `<min_lamport:014>__<batch_uuid>.json`
     /// holding every pending event, then each audio file. The local DB:
     /// flips `events.synced` to 1 for every event in the batch and
     /// records the batch as known, in one write, after the PUT returned

@@ -97,16 +97,6 @@ pub fn adopt_account(db: &Database, url: &str, username: &str) -> Result<()> {
     tx.commit()
 }
 
-/// Wipe the stored account. After this `nextcloud_account_from_db` returns
-/// `None`. The keychain entry for the password is the caller's
-/// responsibility — clearing the account doesn't touch libsecret
-/// (the user might want to keep the password for later).
-pub fn clear_nextcloud_account(db: &Database) -> Result<()> {
-    db.set_sync_state(KEY_URL, "")?;
-    db.set_sync_state(KEY_USERNAME, "")?;
-    Ok(())
-}
-
 /// Why the last sync failed, as stored. 26.11's formats stay: the two
 /// bare strings, JSON of a reason, or empty for an error stored before
 /// reasons existed; so either release reads what the other wrote.

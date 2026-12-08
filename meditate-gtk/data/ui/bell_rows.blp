@@ -3,7 +3,8 @@ using Adw 1;
 
 // One bell's Type, Sound, Volume and Pattern rows, loaded once per
 // bell (`src/timer/bell_rows.rs`). Sound, Volume and Pattern sit in revealers
-// so they slide in and out with the Type choice.
+// so they slide in and out with the Type choice, each in a list of its own,
+// so the row behaves as a list row (and GNOME 51 doesn't warn).
 Adw.ActionRow type_row {
   title: _("Type");
 
@@ -35,14 +36,19 @@ Gtk.Revealer sound_revealer {
   transition-duration: 220;
   reveal-child: true;
 
-  Adw.ActionRow sound_row {
-    activatable: true;
-    use-markup: false;
+  Gtk.ListBox {
+    selection-mode: none;
+    styles ["bell-reveal"]
 
-    [suffix]
-    Gtk.Image {
-      icon-name: "go-next-symbolic";
-      styles ["dim-label"]
+    Adw.ActionRow sound_row {
+      activatable: true;
+      use-markup: false;
+
+      [suffix]
+      Gtk.Image {
+        icon-name: "go-next-symbolic";
+        styles ["dim-label"]
+      }
     }
   }
 }
@@ -53,7 +59,12 @@ Gtk.Revealer volume_revealer {
   transition-duration: 220;
   reveal-child: true;
 
-  Adw.PreferencesRow volume_row {}
+  Gtk.ListBox {
+    selection-mode: none;
+    styles ["bell-reveal"]
+
+    Adw.PreferencesRow volume_row {}
+  }
 }
 
 Gtk.Revealer pattern_revealer {
@@ -61,15 +72,20 @@ Gtk.Revealer pattern_revealer {
   transition-duration: 220;
   reveal-child: false;
 
-  Adw.ActionRow pattern_row {
-    title: _("Pattern");
-    activatable: true;
-    use-markup: false;
+  Gtk.ListBox {
+    selection-mode: none;
+    styles ["bell-reveal"]
 
-    [suffix]
-    Gtk.Image {
-      icon-name: "go-next-symbolic";
-      styles ["dim-label"]
+    Adw.ActionRow pattern_row {
+      title: _("Pattern");
+      activatable: true;
+      use-markup: false;
+
+      [suffix]
+      Gtk.Image {
+        icon-name: "go-next-symbolic";
+        styles ["dim-label"]
+      }
     }
   }
 }

@@ -461,7 +461,7 @@ impl Database {
     }
 
     pub fn insert_session(&self, session: &Session) -> Result<i64> {
-        Ok(self.insert_new_session(session)?.0)
+        self.durably(|| Ok(self.insert_new_session(session)?.0))
     }
 
     /// Insert `session` under a new uuid and record it; returns
@@ -567,6 +567,10 @@ impl Database {
     /// no-ops AND emit no event — peers would otherwise receive an update
     /// referencing a uuid we don't have.
     pub fn update_session(&self, id: i64, session: &Session) -> Result<()> {
+        self.durably(|| self.update_session_now(id, session))
+    }
+
+    fn update_session_now(&self, id: i64, session: &Session) -> Result<()> {
         let change = || {
             let Some(stored) = session_by_id(self, id)? else { return Ok(None) };
             let (label_id, label_uuid) = self.session_label(session.label_id)?;
@@ -678,6 +682,63 @@ impl Database {
 mod tests {
     use super::*;
     use crate::db::test_helpers::*;
+
+    // ── Saves written through (#171) ────────────────────────────────────────
+
+    fn on_disk() -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("meditate.db")).unwrap();
+        (dir, db)
+    }
+
+    #[test]
+    fn saving_a_session_writes_it_through_to_disk() {
+        let (_dir, db) = on_disk();
+        db.set_setting("daily_goal_mins", "20").unwrap();
+        assert_eq!(db.durable_commits.get(), 0, "a setting stays fast");
+        db.insert_session_counting_local_play(&timer_session("2026-12-01T08:00:00", 600), None).unwrap();
+        assert_eq!(db.durable_commits.get(), 1, "Save at the end");
+        db.set_session_in_progress(&crate::db::SessionInProgress {
+            start_iso: "2026-12-02T08:00:00".into(), accumulated_secs: 300, mode: SessionMode::Timer,
+            guided_file_name: None, label_id: None, guided_file_uuid: None,
+        }).unwrap();
+        assert_eq!(db.durable_commits.get(), 1, "the crash snapshot stays fast");
+        db.finalize_session_in_progress().unwrap().unwrap();
+        assert_eq!(db.durable_commits.get(), 2, "a session recovered after a crash");
+        let id = db.insert_session(&timer_session("2026-12-03T08:00:00", 600)).unwrap();
+        assert_eq!(db.durable_commits.get(), 3, "a session added by hand");
+        db.insert_imported(&[], &[(timer_session("2026-12-04T08:00:00", 600), None)]).unwrap();
+        db.delete_sessions(&[id]).unwrap();
+        assert_eq!(db.durable_commits.get(), 3, "an import and a delete stay fast");
+        assert_eq!(db.synchronous().unwrap(), 1, "the next writes are fast again");
+        sql(&db, "BEGIN"); // left open by an undo that failed
+        db.insert_session(&timer_session("2026-12-06T08:00:00", 600)).unwrap();
+        assert_eq!(db.durable_commits.get(), 4, "a save after a failed undo");
+        sql(&db, "CREATE TRIGGER refuse BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        assert!(db.insert_session(&timer_session("2026-12-05T08:00:00", 600)).is_err());
+        assert_eq!((db.durable_commits.get(), db.synchronous().unwrap()), (4, 1), "a failed save leaves the writes fast");
+    }
+
+    #[test]
+    fn saving_an_edit_writes_it_through_to_disk() {
+        let (_dir, db) = on_disk();
+        let session = timer_session("2026-12-01T08:00:00", 600);
+        let id = db.insert_session(&session).unwrap();
+        let mut edited = Session { notes: Some("calm".into()), ..session };
+        db.update_session(id, &edited).unwrap();
+        assert_eq!(db.durable_commits.get(), 2, "an edit");
+        let events = unsent(&db);
+        db.update_session(id, &edited).unwrap();
+        assert_eq!((db.durable_commits.get(), unsent(&db)), (2, events), "an edit that changes nothing writes nothing");
+        let (a, b) = (db.insert_label("Sitting").unwrap(), db.insert_label("Walking").unwrap());
+        edited.label_id = Some(a.id);
+        db.update_session(id, &edited).unwrap();
+        assert_eq!(db.durable_commits.get(), 3);
+        assert_eq!(db.merge_labels(a.id, b.id).unwrap(), 1, "the edit inside a merge still lands");
+        assert_eq!(db.durable_commits.get(), 3, "a label merge stays fast");
+        assert_eq!(session_by_id(&db, id).unwrap().unwrap().label_id, Some(b.id));
+        assert_eq!(db.synchronous().unwrap(), 1, "the next writes are fast again");
+    }
 
     // ── Guided file name ────────────────────────────────────────────────────
 
@@ -2244,7 +2305,6 @@ mod tests {
         let names: Vec<String> =
             crate::db::list_labels_from_db(&db).unwrap().into_iter().map(|l| l.name).collect();
         assert_eq!(names, vec!["Morning"]);
-        assert_eq!(crate::db::count_labels_from_db(&db).unwrap(), 1);
     }
 
     #[test]
@@ -2603,7 +2663,7 @@ mod tests {
         let path = dir.path().join("test.db");
         let db = Database::open(&path).unwrap();
         db.insert_label("Morning").unwrap();
-        assert_eq!(crate::db::count_labels_from_db(&db).unwrap(), 1);
+        assert_eq!(crate::db::labels::count_labels_from_db(&db).unwrap(), 1);
     }
 
     #[test]

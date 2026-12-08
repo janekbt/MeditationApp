@@ -374,3 +374,9 @@ button.preset-chip.preset-chip-active:hover {
 row.expander row.expander image.expander-row-arrow {
     opacity: 0;
 }
+
+/* A bell's Sound, Volume and Pattern rows each sit in a list of their own
+   inside a revealer (bell_rows.blp): the card shows through. */
+list.bell-reveal {
+    background: none;
+}

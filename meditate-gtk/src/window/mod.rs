@@ -228,7 +228,7 @@ fn select_number_on_click(window: &impl IsA<gtk::Widget>) {
 /// `number_pressed`. Shift+click extends a selection: GTK's.
 fn number_under(events: &gtk::EventControllerLegacy, event: &gtk::gdk::Event) -> Option<gtk::Text> {
     use gtk::{gdk, prelude::*};
-    let primary = event.downcast_ref::<gdk::ButtonEvent>().map_or(true, |b| b.button() == gdk::BUTTON_PRIMARY);
+    let primary = event.downcast_ref::<gdk::ButtonEvent>().is_none_or(|b| b.button() == gdk::BUTTON_PRIMARY);
     if !primary || event.modifier_state().contains(gdk::ModifierType::SHIFT_MASK) { return None; }
     let (x, y) = event.position()?;
     let native = events.widget()?.native()?;

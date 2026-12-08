@@ -296,7 +296,7 @@ pub fn log_days(rows: impl IntoIterator<Item = (i64, i64, bool)>) -> Vec<LogDay>
     for (i, (start_unix, secs, hidden)) in rows.into_iter().enumerate() {
         if hidden { continue; }
         let key = date_group_key(start_unix);
-        if days.last().map_or(true, |(k, _)| *k != key) {
+        if days.last().is_none_or(|(k, _)| *k != key) {
             days.push((key, LogDay { start_unix, rows: Vec::new(), total_secs: 0 }));
         }
         let (_, day) = days.last_mut().expect("pushed above");
@@ -365,7 +365,7 @@ pub fn group_digits(n: i64, sep: &str) -> String {
         out.push('-');
     }
     for (i, c) in raw.chars().enumerate() {
-        if i > 0 && (raw.len() - i) % 3 == 0 {
+        if i > 0 && (raw.len() - i).is_multiple_of(3) {
             out.push_str(sep);
         }
         out.push(c);

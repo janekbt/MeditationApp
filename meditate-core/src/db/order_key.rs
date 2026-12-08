@@ -38,7 +38,7 @@ pub(crate) fn key_between(before: Option<&str>, after: Option<&str>, uuid: &str)
     let tail: String = uuid.chars().rev().filter_map(|c| c.to_digit(16)).take(8)
         .flat_map(|v| [char::from(b'1' + (v / 9) as u8), char::from(b'1' + (v % 9) as u8)]).collect();
     let key = core + &tail;
-    (before.map_or(true, |lo| lo < key.as_str()) && after.map_or(true, |hi| key.as_str() < hi)).then_some(key)
+    (before.is_none_or(|lo| lo < key.as_str()) && after.is_none_or(|hi| key.as_str() < hi)).then_some(key)
 }
 
 /// Move `list[from]` to `to` and return its new key, between the keys

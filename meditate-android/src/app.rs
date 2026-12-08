@@ -6393,7 +6393,7 @@ mod tests {
         assert!(handler(&code, "rename_label_tap").contains("let Some(Some(label)) = find_label(&ui, i64::from(id)) else { return; };"));
         // The Local Folder page stays open when nothing was selected.
         let tap = handler(&code, "local_row_tap");
-        assert!(tap.contains("if select_local_file(&ui, &guided_sel, id) {\n                    close_page(&ui, Page::Local);"), "{tap}");
+        assert!(tap.contains("&& select_local_file(&ui, &guided_sel, id) {\n                close_page(&ui, Page::Local);"), "{tap}");
         // A failed toggle puts the switch back even when the list can't be read again.
         let toggle = handler(&code, "interval_bell_toggled");
         let back = toggle.find("if !write_ok(&ui, \"interval_bell.toggle\"").expect("{toggle}");
@@ -6826,7 +6826,7 @@ mod tests {
         assert!(lib.contains("audio::play_bell(app, app::bell_channel_slot(*channel), &path, &bell_levels(cue.volume), &lead_in())"));
         assert!(lib.contains("slint::Timer::single_shot(Duration::from_millis(wait as u64), move || {"));
         // A Stop meanwhile drops the waiting buzz.
-        assert!(lib.contains("if SIGNAL_GEN.get() == generation {\n                            vibrate_pattern(app, p.shape());"));
+        assert!(lib.contains("if SIGNAL_GEN.get() == generation {\n                    vibrate_pattern(app, p.shape());"));
         assert!(lib.contains("if matches!(effect, Effect::StopActiveSignals) {\n            SIGNAL_GEN.set(SIGNAL_GEN.get().wrapping_add(1));"));
         assert_eq!(lib.matches("audio::play(app, ").count(), lib.matches(", &lead_in())").count() - 1, "every preview passes the lead-in");
         let lead = ui_fn(&lib, "fn lead_in() -> Rc<Vec<i16>> {");

@@ -179,7 +179,7 @@ pub enum ScanReport {
 pub fn walk_at_start(db: &Database) -> bool {
     let open = || -> Result<bool> {
         let Some(root) = crate::db::local_folder_from_db(db)? else { return Ok(false) };
-        Ok(crate::db::local_refresh_open_from_db(db)?.map_or(true, |open| open == root))
+        Ok(crate::db::local_refresh_open_from_db(db)?.is_none_or(|open| open == root))
     };
     open().unwrap_or(true)
 }

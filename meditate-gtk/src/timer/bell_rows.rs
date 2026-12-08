@@ -38,8 +38,6 @@ impl BellRows {
             showing: Rc::default(),
         };
         rows.sound_row.set_title(sound_title);
-        attach_revealer_row_click(&rows.sound_row);
-        attach_revealer_row_click(&rows.pattern_row);
         for revealer in [&rows.sound_revealer, &rows.volume_revealer, &rows.pattern_revealer] {
             revealer.connect_child_revealed_notify(hide_if_shut);
         }
@@ -57,9 +55,13 @@ impl BellRows {
     /// Add the four rows, in order, with `add` (a list's append).
     pub fn add_to(&self, add: impl Fn(&gtk::Widget)) {
         add(self.type_row.upcast_ref());
-        for revealer in [&self.sound_revealer, &self.volume_revealer, &self.pattern_revealer] {
+        for (revealer, inner) in [
+            (&self.sound_revealer, self.sound_row.upcast_ref()),
+            (&self.volume_revealer, &self.volume_row),
+            (&self.pattern_revealer, self.pattern_row.upcast_ref()),
+        ] {
             add(revealer.upcast_ref());
-            fit_list_row(revealer);
+            fit_list_row(revealer, inner);
         }
     }
 
@@ -81,40 +83,15 @@ impl BellRows {
     }
 }
 
-/// AdwActionRow's `activated` signal only fires when the row is a
-/// direct GtkListBox child — wrapping it in a Gtk.Revealer breaks
-/// the chain. Attach a primary-button click gesture that calls
-/// `widget.activate()` on the row, re-firing the activated signal
-/// so existing `connect_activated` handlers still work.
-fn attach_revealer_row_click(row: &adw::ActionRow) {
-    use gtk::prelude::WidgetExt;
-    let click = gtk::GestureClick::new();
-    click.set_button(gtk::gdk::BUTTON_PRIMARY);
-    let row_weak = row.downgrade();
-    click.connect_released(move |gesture, _n_press, _x, _y| {
-        if let Some(row) = row_weak.upgrade() {
-            // ActionRowExt::activate (NOT WidgetExt::activate) is what
-            // emits the row's "activated" signal — the listbox-driven
-            // path that connect_activated hooks. WidgetExt::activate
-            // calls the generic activate-default handler instead and
-            // wouldn't reach our listener.
-            adw::prelude::ActionRowExt::activate(&row);
-        }
-        gesture.set_state(gtk::EventSequenceState::Claimed);
-    });
-    row.add_controller(click);
-}
-
 /// A list wraps each revealer in a row of its own, and that row takes
 /// the keyboard focus and speaks for the row inside: Enter and Space on
 /// it open that row, which keeps the hover and gives up its Tab stop.
-fn fit_list_row(revealer: &gtk::Revealer) {
+fn fit_list_row(revealer: &gtk::Revealer, inner: &adw::PreferencesRow) {
     let Some(wrapper) = list_row(revealer) else { return; };
     wrapper.set_activatable(false);
     hide_if_shut(revealer);
-    let Some(inner) = revealer.child().and_downcast::<adw::PreferencesRow>() else { return; };
     inner.set_focusable(false);
-    speak_for(&wrapper, &inner);
+    speak_for(&wrapper, inner);
     let props: &[&str] = if inner.is::<adw::ActionRow>() { &["title", "subtitle"] } else { &["title"] };
     for prop in props {
         let wrapper = wrapper.downgrade();
@@ -215,6 +192,40 @@ mod tests {
             rows.pattern_row.set_subtitle("Pulse <2>");
             assert!(crate::gtk_test::shown_text(&rows.sound_row).contains("Rain & Thunder"));
             assert!(crate::gtk_test::shown_text(&rows.pattern_row).contains("Pulse <2>"));
+        });
+    }
+
+    /// Each revealed row sits in a list of its own inside its revealer
+    /// (GNOME 51 warns about a row placed straight into a revealer),
+    /// and that list activates it, as a click does.
+    #[test]
+    fn a_bells_rows_sit_in_lists_inside_their_revealers() {
+        crate::gtk_test::run(|| {
+            init();
+            let rows = BellRows::new("Sound");
+            let list = gtk::ListBox::new();
+            rows.add_to(|row| list.append(row));
+            let revealed: [(&gtk::Revealer, gtk::ListBoxRow); 3] = [
+                (&rows.sound_revealer, rows.sound_row.clone().upcast()),
+                (&rows.volume_revealer, rows.volume_row.clone().upcast()),
+                (&rows.pattern_revealer, rows.pattern_row.clone().upcast()),
+            ];
+            for (revealer, row) in &revealed {
+                let inner = row.parent().and_downcast::<gtk::ListBox>().unwrap_or_else(|| panic!("{}: not in a list", row.widget_name()));
+                assert_eq!(inner.parent().as_ref(), Some(revealer.upcast_ref::<gtk::Widget>()));
+                assert_eq!(inner.selection_mode(), gtk::SelectionMode::None);
+                assert!(inner.has_css_class("bell-reveal"), "the card shows through (dark style)");
+            }
+            for row in [&rows.sound_row, &rows.pattern_row] {
+                let opened = Rc::new(Cell::new(0));
+                row.connect_activated({
+                    let opened = opened.clone();
+                    move |_| opened.set(opened.get() + 1)
+                });
+                // The list's activation, where a click ends.
+                WidgetExt::activate(row);
+                assert_eq!(opened.get(), 1, "{} opens", row.title());
+            }
         });
     }
 

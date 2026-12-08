@@ -397,7 +397,7 @@ impl BellTime {
 
     /// Whole minutes show in min, anything else in s.
     fn from_secs(secs: u32) -> Self {
-        let unit = if secs > 0 && secs % 60 == 0 { TimeUnit::Min } else { TimeUnit::Sec };
+        let unit = if secs > 0 && secs.is_multiple_of(60) { TimeUnit::Min } else { TimeUnit::Sec };
         Self { secs, unit }
     }
 }
@@ -434,7 +434,7 @@ fn ringing_jitter(time: BellTime, jitter: BellTime) -> BellTime {
         return jitter;
     }
     let half = time.secs / 2;
-    let unit = if jitter.unit == TimeUnit::Min && half % 60 == 0 { TimeUnit::Min } else { TimeUnit::Sec };
+    let unit = if jitter.unit == TimeUnit::Min && half.is_multiple_of(60) { TimeUnit::Min } else { TimeUnit::Sec };
     BellTime { secs: half, unit }
 }
 
@@ -857,7 +857,7 @@ impl RingLimits {
             && match kind {
                 IntervalBellKind::Interval => self
                     .end
-                    .map_or(true, |end| earliest_ring_secs(u64::from(time.secs), ringing_jitter(time, jitter).secs) < end),
+                    .is_none_or(|end| earliest_ring_secs(u64::from(time.secs), ringing_jitter(time, jitter).secs) < end),
                 IntervalBellKind::FixedFromStart => fixed_from_start_target_secs(time.secs, self.end).is_some(),
                 IntervalBellKind::FixedFromEnd => self.end.is_some_and(|end| fixed_from_end_target_secs(time.secs, end).is_some()),
             }

@@ -2,10 +2,8 @@ cargo_bin = find_program('cargo')
 
 if get_option('buildtype') == 'release'
   rust_target = 'release'
-  cargo_profile_args = ['--release']
 else
   rust_target = 'debug'
-  cargo_profile_args = []
 endif
 
 cargo_env = {

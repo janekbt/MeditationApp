@@ -22,8 +22,8 @@
 //!
 //! No GTK dependencies; an Android shell consumes this crate
 //! verbatim. Mechanism conventions (per-connection PRAGMAs, the
-//! 8-second busy_timeout, prepare_cached for hot loops) live
-//! inside `init`.
+//! busy_timeout of 1 s for the app and 8 s for sync, prepare_cached
+//! for hot loops) live in `open_waiting` and `init`.
 
 use rusqlite::Connection;
 
@@ -87,7 +87,7 @@ pub use local_changes::{LocalChangeWatch, LocalChanges};
 #[cfg(test)]
 pub(crate) use labels::find_label_by_name_from_db;
 pub use labels::{
-    count_labels_from_db, find_label_by_id_from_db, is_label_name_taken_from_db, label_color_places_from_db, LABEL_COLOR_COUNT,
+    find_label_by_id_from_db, is_label_name_taken_from_db, label_color_places_from_db, LABEL_COLOR_COUNT,
     label_names_from_db, label_session_count_from_db, list_labels_from_db, Label,
 };
 pub use presets::{
@@ -157,6 +157,9 @@ pub struct Database {
     broken: std::cell::Cell<bool>,
     /// This database's device id, read once at open (`device_id`).
     device_id: String,
+    /// Outermost commits that ran written through to disk (`durably`).
+    #[cfg(test)]
+    pub(crate) durable_commits: std::cell::Cell<u32>,
 }
 
 impl std::fmt::Debug for Database {
@@ -187,8 +190,12 @@ impl Tx<'_> {
             // Drop undoes all of it.
             return Err(aborted("a part of this write could not be undone"));
         }
+        #[cfg(test)]
+        let durable = self.outer && self.db.synchronous()? == 2;
         self.db.run(if self.outer { "COMMIT" } else { "RELEASE w" })?;
         self.committed = true;
+        #[cfg(test)]
+        self.db.durable_commits.set(self.db.durable_commits.get() + u32::from(durable));
         if self.outer {
             let changed = self.db.changed.take();
             if changed.any() {
@@ -337,9 +344,10 @@ impl Database {
         // hot-loop write. WAL+NORMAL fsyncs only on checkpoint and
         // the WAL header on commit, two orders of magnitude cheaper.
         // Durability tradeoff: a power loss between commit and
-        // checkpoint may roll back a small number of recently
-        // committed transactions. Acceptable here — events are
-        // append-only and idempotent on re-sync.
+        // checkpoint may roll back the last few commits, and a write
+        // not synced yet exists nowhere else. So a saved or edited
+        // session is written through (`durably`); settings, labels and
+        // the rest may lose their last change.
         //
         // In-memory `open_in_memory` skips this — WAL on `:memory:` is
         // a no-op (the journal is also in memory) and synchronous
@@ -402,7 +410,7 @@ impl Database {
         // headroom at negligible memory.
         conn.set_prepared_statement_cache_capacity(128);
         let device_id = device::seed_device(&conn)?;
-        let db = Self { device_id, conn, local_changes: LocalChanges::default(), changed: std::cell::Cell::default(), committed: std::cell::Cell::default(), depth: std::cell::Cell::new(0), broken: std::cell::Cell::new(false) };
+        let db = Self { device_id, conn, local_changes: LocalChanges::default(), changed: std::cell::Cell::default(), committed: std::cell::Cell::default(), depth: std::cell::Cell::new(0), broken: std::cell::Cell::new(false), #[cfg(test)] durable_commits: std::cell::Cell::new(0) };
         db.rebuild_events_from_older_builds()?;
         db.rename_unrebuilt_kansho()?;
         // A move that fails waits for the next open; the data stays.
@@ -453,11 +461,8 @@ impl Database {
     /// (SQLITE_BUSY) when another connection writes in between.
     pub(crate) fn tx(&self) -> Result<Tx<'_>> {
         let outer = self.outermost();
-        if outer && !self.conn.is_autocommit() {
-            // Left open by an undo that failed (its write already said
-            // so); nesting in it would lose every later write.
-            crate::diag::log("db.tx", "ending a transaction no write owns");
-            self.run("ROLLBACK")?;
+        if outer {
+            self.end_unowned_tx()?;
         }
         if !outer && self.conn.is_autocommit() {
             // SQLite undid the write this one is part of (disk full);
@@ -467,6 +472,40 @@ impl Database {
         self.run(if outer { "BEGIN IMMEDIATE" } else { "SAVEPOINT w" })?;
         self.depth.set(self.depth.get() + 1);
         Ok(Tx { db: self, outer, changed_before: self.changed.get(), committed: false })
+    }
+
+    /// SQLite's `synchronous` now: 1 NORMAL, 2 FULL.
+    #[cfg(test)]
+    pub(crate) fn synchronous(&self) -> rusqlite::Result<i64> {
+        self.conn.query_row("PRAGMA synchronous", [], |r| r.get(0))
+    }
+
+    /// End a transaction an undo that failed left open (its write
+    /// already said so): nesting in it would lose every later write.
+    fn end_unowned_tx(&self) -> Result<()> {
+        if !self.conn.is_autocommit() {
+            crate::diag::log("db.tx", "ending a transaction no write owns");
+            self.run("ROLLBACK")?;
+        }
+        Ok(())
+    }
+
+    /// Run `write` written through to disk: a power cut right after it
+    /// returns can't roll it back. For a session that exists nowhere
+    /// else yet. SQLite can't change this inside a transaction, so only
+    /// the outermost write switches; a nested one runs at its level.
+    pub(super) fn durably<T>(&self, write: impl FnOnce() -> Result<T>) -> Result<T> {
+        if !self.outermost() {
+            return write();
+        }
+        self.end_unowned_tx()?;
+        self.run("PRAGMA synchronous=FULL")?;
+        let result = write();
+        // Left at FULL, later writes are only slower.
+        if let Err(e) = self.run("PRAGMA synchronous=NORMAL") {
+            crate::diag::log("db.durably", &format!("back to NORMAL failed: {e}"));
+        }
+        result
     }
 
     /// Run one statement without parameters, parsed once per connection.

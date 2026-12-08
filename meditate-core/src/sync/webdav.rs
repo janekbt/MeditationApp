@@ -388,9 +388,8 @@ impl WebDav for HttpWebDav {
         )?;
         // 10 MB, lossy UTF-8.
         let body = resp.body_mut().read_to_string().map_err(network)?;
-        parse_multistatus_filenames(&body, path).map_err(|e| {
+        parse_multistatus_filenames(&body, path).inspect_err(|_| {
             crate::diag::log("sync.http", &format!("malformed listing body={}", error_excerpt(&body)));
-            e
         })
     }
 }

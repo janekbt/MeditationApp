@@ -658,7 +658,6 @@ fn push_edit_page(
     let step_row_clone = step_row.clone();
     let populating_for_kind = populating.clone();
     kind_row.connect_selected_notify(move |row| {
-        if populating_for_kind.get() { return; }
         let new_kind = IntervalBellKind::from_index(row.selected().into());
         {
             let mut s = snap_for_kind.borrow_mut();

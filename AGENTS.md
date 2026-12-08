@@ -89,7 +89,6 @@ only ships the APK while its own rebuild matches it byte for byte.
 Don't change any of these without asking:
 `meditate-android/android/rust-build.sh`, anything Gradle in
 `meditate-android/android/`, `meditate-android/build.rs`,
-`meditate-android/manifest.yaml`,
 `meditate-android/android/app/src/main/AndroidManifest.xml`,
 `meditate-android/src/main.rs`, `third_party/`,
 `meditate-android/material-1.0/`, `rust-toolchain.toml`, `Cargo.toml`

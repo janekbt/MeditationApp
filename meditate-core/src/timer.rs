@@ -2,14 +2,11 @@
 //!
 //! Pause-aware elapsed-time clock used inside
 //! `meditate_core::session::Session` (which owns the higher-level
-//! phase/state machine). Stays a small leaf module so the
-//! `serde::{Serialize, Deserialize}` derive can ride through to
-//! crash-recovery persistence without dragging the Session types in.
+//! phase/state machine).
 
-use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy)]
 pub enum Stopwatch {
     Running {
         running_since: Duration,
@@ -75,16 +72,5 @@ mod tests {
             .paused_at(Duration::from_secs(110))
             .resumed_at(Duration::from_secs(200));
         assert_eq!(stopwatch.elapsed(Duration::from_secs(210)), Duration::from_secs(20));
-    }
-
-    #[test]
-    fn running_stopwatch_round_trips_through_json() {
-        let original = Stopwatch::started_at(Duration::from_secs(100));
-        let json = serde_json::to_string(&original).unwrap();
-        let restored: Stopwatch = serde_json::from_str(&json).unwrap();
-        assert_eq!(
-            restored.elapsed(Duration::from_secs(110)),
-            Duration::from_secs(10)
-        );
     }
 }

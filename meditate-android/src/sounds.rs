@@ -47,11 +47,10 @@ pub fn extract(data_dir: &Path) -> bool {
     for (file, bytes) in BYTES {
         let p = dir.join(file);
         let up_to_date = std::fs::metadata(&p).is_ok_and(|m| m.len() == bytes.len() as u64);
-        if !up_to_date {
-            if let Err(e) = std::fs::write(&p, bytes) {
-                meditate_core::log("sounds.extract", &format!("write {p:?} FAILED: {e:?}"));
-                all = false;
-            }
+        if !up_to_date
+            && let Err(e) = std::fs::write(&p, bytes) {
+            meditate_core::log("sounds.extract", &format!("write {p:?} FAILED: {e:?}"));
+            all = false;
         }
     }
     all

@@ -15,7 +15,7 @@ impl StatsView {
     /// the flag prevents that from re-issuing 10+ DB queries every time.
     pub fn refresh(&self) {
         // No app handle yet (early startup): still populate once.
-        if self.imp().get_app().map_or(true, |app| app.take_stats_dirty()) {
+        if self.imp().get_app().is_none_or(|app| app.take_stats_dirty()) {
             self.imp().reload_all();
         }
     }

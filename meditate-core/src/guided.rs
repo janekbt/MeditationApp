@@ -183,7 +183,7 @@ impl GuidedChoice {
     /// The length of Open File pick `path` was read (`Some`) or
     /// couldn't be. True when that pick was the one waiting.
     pub fn open_file_read(&mut self, path: &str, secs: Option<u32>) -> bool {
-        if !self.reading.as_ref().is_some_and(|r| r.path == path) {
+        if self.reading.as_ref().is_none_or(|r| r.path != path) {
             return false;
         }
         let Some(read) = self.reading.take() else { return false };

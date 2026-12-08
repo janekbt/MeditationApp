@@ -3,7 +3,7 @@ name = "meditate"
 version = "26.11.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
-rust-version = "1.75"
+rust-version = "1.92"
 
 [[bin]]
 name = "meditate"

@@ -2,7 +2,7 @@
 // generated (gradle/mod.rs) — namespace/applicationId, the SDK
 // levels, version. No `assetPacks` (the OGGs are include_bytes!'d
 // in src/sounds.rs — the asset-pack path was always dead) and no
-// `dependencies` (manifest.yaml declared none).
+// `dependencies`.
 //
 // Additions over the xbuild template, all required to replace
 // what xbuild did implicitly / what its manifest struct couldn't
