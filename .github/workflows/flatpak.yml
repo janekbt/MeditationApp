@@ -66,10 +66,10 @@ jobs:
         run: cargo clippy -p meditate-core -p meditate-android --lib -- -D warnings
 
   # Android APK — release-config, debug-keystore-signed: a sideload
-  # test build, NOT the release artifact. It builds on JDK 21 without
-  # build-tools 31.0.0, so rust-build.sh falls back to a newer dexer
-  # and the APK isn't the reproducible one F-Droid verifies (releases
-  # are built locally on JDK 17 — see RELEASE.md). The runner image
+  # test build, NOT the release artifact. It builds on JDK 17 like a
+  # release, but without build-tools 31.0.0, so rust-build.sh falls
+  # back to a newer dexer and the APK isn't the reproducible one F-Droid
+  # verifies (releases are built locally, see RELEASE.md). The runner image
   # ships the Android SDK; we add the pinned NDK and let the committed
   # gradle wrapper drive rust-build.sh (which needs only
   # ANDROID_NDK_ROOT / ANDROID_HOME when env.sh is absent).
@@ -81,7 +81,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android

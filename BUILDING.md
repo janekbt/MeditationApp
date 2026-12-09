@@ -183,7 +183,7 @@ build-aux/check-specs.sh                                 # every test named in a
 ## Android
 
 The APK is built by the hand-maintained Gradle project in
-`meditate-android/android/` (AGP 9.5, Gradle 9.6 via the committed wrapper,
+`meditate-android/android/` (AGP 9.5, Gradle 9.9.3 via the committed wrapper,
 compileSdk/targetSdk 34, minSdk 26, arm64-v8a). Its `cargoNdkBuild` task runs
 `rust-build.sh`, which compiles the Rust library with plain
 `cargo build --target aarch64-linux-android` (not cargo-ndk, whose 4.x

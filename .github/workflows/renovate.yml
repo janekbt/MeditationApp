@@ -26,7 +26,7 @@ jobs:
       - uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
         with:
           configurationFile: .github/renovate-config.json5
-          renovate-version: 45.23.2
+          renovate-version: 45.24.7
           token: ${{ secrets.GITHUB_TOKEN }}
           additional-env-list: LOG_FILE
         env:

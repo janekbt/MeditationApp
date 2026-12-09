@@ -23,7 +23,11 @@
   packageRules: [
     // JDK 17: the dexer Slint's Java helper is pinned to (build-tools
     // 31.0.0, as on F-Droid's buildserver) rejects newer class files.
-    { matchDepNames: ["java"], allowedVersions: "/^17\\./" },
+    // Both pins (setup-android.sh and CI's setup-java) use it.
+    { matchPackageNames: ["java-jdk"], allowedVersions: "/^17(\\.|$)/" },
+    // ureq: held at ~3.5 (reason in meditate-core/Cargo.toml); a later
+    // release shows up on purpose, to check it again.
+    { matchDepNames: ["ureq"], allowedVersions: "!/^3\\.6\\./" },
     { matchDepNames: ["ghcr.io/flathub-infra/flatpak-github-actions"], versioning: "regex:^gnome-(?<major>\\d+)$" },
   ],
 
