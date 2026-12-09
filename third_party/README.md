@@ -15,14 +15,23 @@ and `i-slint-core 1.19.1` with four fixes merged into Slint's master after
 - **A tap on the cursor handle shows the text menu** (#14843, merge
   d600063). Backend only.
 
+And one open pull request, applied unchanged at its head d206b114:
+
+- **A text that changes after the start is measured again**
+  (slint-ui/slint#15414 for issue #15205, Meditate #563). Core
+  `item_rendering.rs`, `properties.rs`; its Skia test is left out. If
+  upstream merges another fix for #15205 instead (#15411 is the
+  alternative), that one counts.
+
 The Java helper is compiled into the APK (the crate's `build.rs` runs
 javac and d8), so a change here is a change to the shipped app: run the
 repro probe after touching either crate. `diff -r` against the registry
 copies shows only these fixes (`androidwindowadapter.rs`, `javahelper.rs`,
-`java/SlintAndroidJavaHelper.java`; core `input.rs`, `window.rs`).
+`java/SlintAndroidJavaHelper.java`; core `input.rs`, `window.rs`,
+`item_rendering.rs`, `properties.rs`).
 
 Delete these directories and the `[patch.crates-io]` entries in the
-workspace `Cargo.toml` once a Slint release carries all four fixes; both
+workspace `Cargo.toml` once a Slint release carries all five fixes; both
 crates must stay on the same version (the backend pins `=x.y.z` on core).
 
 ### Refreshing after a Slint upgrade
@@ -36,7 +45,9 @@ crates must stay on the same version (the backend pins `=x.y.z` on core).
 then reapply whichever fix the release doesn't have yet (in a Slint
 checkout: cherry-pick the merges onto the release tag, then `git diff
 <tag> -- internal/core internal/backends/android-activity` applied with
-`patch -p1` inside each copy), and regenerate `build-aux/cargo-sources.json`.
+`patch -p1` inside each copy; for the open #15414, apply the `internal/core`
+hunks of `gh pr diff 15414 -R slint-ui/slint` at d206b114 without its
+Skia test), and regenerate `build-aux/cargo-sources.json`.
 
 ## meditate-android/material-1.0
 

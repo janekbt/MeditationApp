@@ -27,7 +27,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
 | [ ] | KK. Android screen recreate and widget | #553 (done: #406 in android-tick-loop) | rotation, recreate and widget taps |
-| [ ] | T. Text that doesn't fit | #159, #452, #436, #563 (done: #462 in guided-log-wrap, #463 in shared-rows, #434 in android-tick-loop) | information the user can't see |
+| [ ] | T. Text that doesn't fit | #159, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows, #434 in android-tick-loop) | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #476, #511, #147 (done: #517, #477 in editors; #363 in gtk-window-prefs) | controls some users can't reach |
 | [ ] | MM. Linux small ones | #350 (waits for libadwaita 1.8) (done: #348, #492 in gtk-window-prefs; #393, #529 in gtk-keychain-and-small-ones) | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
@@ -143,12 +143,6 @@ What breaks when Android rebuilds the screen, and the home-screen widget. #445, 
 - Fix: a widget tap leaves an open Name dialog alone (or keeps its converted file), and shows the session once it closes.
 
 ## T. Text that doesn't fit
-
-### #563 Android: text measured too small, the diagnostics log shows one line and buttons break words
-- Seen on the emulator (API 35) with the library-majors build, 2026-12-09; that change touches no UI, so it is older. Maybe Slint 1.19.1 (095670b1), not checked on the previous build.
-- Diagnostics: the page shows only the first line of the log. The text arrives in full (65,456 characters), but its `WrapText` is measured one line high (13 px), so the Flickable has nothing to scroll. A 12 KB log looks the same, so it is the line breaks, not the length.
-- Running session: once the bell counter shows, the Pause and Resume buttons narrow (186 to 165 px) and their labels break inside the word ("Pau / se", "Res / ume").
-- Fix: find why a wrapping Text's preferred height and width come out too small (Slint text layout or our `WrapText` with `min-width: 0px`), check on the FP5, then fix both places.
 
 ### #159 Text cut off or shortened with "…", found one screenshot at a time
 - Rule (Janek, 2026-10-10): every text shows in full at phone width (360 px) in all nine languages. Cut off is not acceptable, and neither is "…": both hide information.
