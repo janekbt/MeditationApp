@@ -231,7 +231,10 @@ The tarballs are what FlatPark installs: its package downloads them at
 install time and finds new releases twice a day by the
 `linux-<arch>.tar.gz` names. Don't rename them or change their layout
 (one `meditate/` directory holding the `/app` tree) without updating the
-package in github.com/flatpark/flatpark first.
+package in github.com/flatpark/flatpark first. A `finish-args` change
+in `build-aux/io.github.janekbt.Meditate.json` reaches that package
+(and its `flatpark.yml` permission list) by a pull request after the
+release that carries it.
 
 - Do NOT cancel the step 4 run on the release commit, even when later
   pushes make it look redundant. Its artifacts are the release. If it was cancelled,

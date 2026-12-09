@@ -112,3 +112,11 @@ Once a week, one GitHub issue SHALL list every newer version of the libraries an
 - **WHEN** that run finds newer versions
 - **THEN** each is listed in the issue on its own line (the indirect crates as one lock-file line), and no branch, pull request or commit appears on the repository
 - **MANUAL** after the run, `git ls-remote origin` shows no `renovate/` branch and `gh pr list` shows no new pull request; same reason
+
+### Requirement: The Linux app asks only for what no portal gives
+The Linux app's Flatpak manifest SHALL grant no bus name that a portal or Flatpak's own defaults already cover.
+
+#### Scenario: Media control, notification and password without the dropped grants
+- **WHEN** the beta Flatpak runs without the MPRIS, Secret Service and notification bus names, and a session ends while its window is not focused
+- **THEN** the running session shows in the desktop's media control, its end shows the notification, and the Nextcloud password is kept after a restart
+- **MANUAL** Janek on the laptop, with a temporary user override; only an installed Flatpak on a real desktop shows what its sandbox lets through

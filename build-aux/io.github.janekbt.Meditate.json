@@ -23,8 +23,7 @@
     "--socket=wayland",
     "--device=dri",
     "--socket=pulseaudio",
-    "--talk-name=org.sigxcpu.Feedback",
-    "--own-name=org.mpris.MediaPlayer2.io.github.janekbt.Meditate"
+    "--talk-name=org.sigxcpu.Feedback"
   ],
   "build-options": {
     "append-path": "/usr/lib/sdk/rust-stable/bin",

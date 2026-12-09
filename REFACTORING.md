@@ -99,6 +99,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - failures-say-the-fix (2026-12-08): laptop, Manage Patterns, Play on a pattern: "This device can't vibrate, so nothing plays", the button stays on Play. Phone, the pattern editor with every point deleted, Preview: "This pattern has nothing to play. Edit it, or pick another pattern." (German), the button stays on Play.
 - rust-1-100 (2026-12-09): phone, light and dark: in Preferences pick Green, Teal, Purple, Rose and Amber in turn: the app starts, the colours (2025 spec, third role and dark surfaces change most) look right, text is readable everywhere; Blue and System look as before.
 - android-gradle-9 (2026-12-09): phone, the debug APK built with AGP 9.5: the app starts; a short timer session rings its bells and ends; the home-screen widget shows the presets and starts one; Guided "Open File" opens the picker and plays a file. All as before (only the build tools changed; the widget was not tried on the emulator).
+- flatpak-portals (2026-12-09): laptop, the beta Flatpak with `flatpak override --user --no-talk-name=` for org.mpris.MediaPlayer2.io.github.janekbt.Meditate, org.freedesktop.secrets, org.freedesktop.Notifications and org.gtk.Notifications (delete the override file afterwards): a 1-minute session shows in the media control with its time; ending while another window is in front shows the notification; the Nextcloud password is still there after a restart. Before the FlatPark pull request goes out after the next release.
 
 ## Findings
 
