@@ -151,9 +151,10 @@ pub fn restore_step(saved: Option<i32>, set: Option<i32>, max: i32, current: i32
 /// The decisions above for `MeditateAudio.kt`'s `external fun`s.
 #[cfg(target_os = "android")]
 pub mod native {
+    use jni::errors::LogErrorAndDefault;
     use jni::objects::{JClass, JIntArray};
-    use jni::sys::{jint, jintArray, jlong};
-    use jni::JNIEnv;
+    use jni::sys::{jint, jlong};
+    use jni::EnvUnowned;
 
     /// `-1` is none on the Kotlin side.
     fn some(v: jint) -> Option<i32> {
@@ -161,31 +162,32 @@ pub mod native {
     }
 
     /// `args`: [raised, takenOver, lastSet, current, savedSet, moved, want].
-    pub extern "system" fn raise(env: JNIEnv, _: JClass, args: JIntArray) -> jintArray {
-        let mut a = [0; 7];
-        if env.get_int_array_region(&args, 0, &mut a).is_err() {
-            return std::ptr::null_mut();
-        }
-        let [raised, taken_over, last_set, current, saved_set, moved, want] = a;
-        let hold = super::Hold { raised: raised != 0, taken_over: taken_over != 0, last_set };
-        let r = super::raise(hold, current, some(saved_set), moved != 0, want);
-        let none = |v: Option<i32>| v.unwrap_or(-1);
-        let out = [i32::from(r.hold.raised), i32::from(r.hold.taken_over), r.hold.last_set, none(r.restore), none(r.set), none(r.volume)];
-        // A failed array is null: Kotlin's runCatching logs it and sets nothing.
-        env.new_int_array(out.len() as jint)
-            .and_then(|array| env.set_int_array_region(&array, 0, &out).map(|()| array.into_raw()))
-            .unwrap_or(std::ptr::null_mut())
+    pub extern "system" fn raise<'local>(mut env: EnvUnowned<'local>, _: JClass<'local>, args: JIntArray<'local>) -> JIntArray<'local> {
+        // A failure is logged and returns null: Kotlin's runCatching logs it and sets nothing.
+        env.with_env(|env| -> jni::errors::Result<_> {
+            let mut a = [0; 7];
+            args.get_region(env, 0, &mut a)?;
+            let [raised, taken_over, last_set, current, saved_set, moved, want] = a;
+            let hold = super::Hold { raised: raised != 0, taken_over: taken_over != 0, last_set };
+            let r = super::raise(hold, current, some(saved_set), moved != 0, want);
+            let none = |v: Option<i32>| v.unwrap_or(-1);
+            let out = [i32::from(r.hold.raised), i32::from(r.hold.taken_over), r.hold.last_set, none(r.restore), none(r.set), none(r.volume)];
+            let array = env.new_int_array(out.len())?;
+            array.set_region(env, 0, &out)?;
+            Ok(array)
+        })
+        .resolve::<LogErrorAndDefault>()
     }
 
-    pub extern "system" fn restore_step(_: JNIEnv, _: JClass, saved: jint, set: jint, max: jint, current: jint) -> jint {
+    pub extern "system" fn restore_step(_: EnvUnowned, _: JClass, saved: jint, set: jint, max: jint, current: jint) -> jint {
         super::restore_step(some(saved), some(set), max, current).unwrap_or(-1)
     }
 
-    pub extern "system" fn lead_rate(_: JNIEnv, _: JClass) -> jint {
+    pub extern "system" fn lead_rate(_: EnvUnowned, _: JClass) -> jint {
         meditate_core::lead_in::RATE as jint
     }
 
-    pub extern "system" fn late_ms(_: JNIEnv, _: JClass) -> jlong {
+    pub extern "system" fn late_ms(_: EnvUnowned, _: JClass) -> jlong {
         jlong::from(meditate_core::lead_in::LATE_MS)
     }
 }

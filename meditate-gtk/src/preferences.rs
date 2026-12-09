@@ -450,10 +450,7 @@ async fn save_sync_settings(app: &MeditateApplication, url: String, username: St
     let plan = off_main("keychain", crate::db::failed_text(crate::db::Failed::Save), move || {
         let plan = prepare_save(&url, &username, &typed, || stored_password(&url, &username)).map_err(settings_error_text)?;
         if let PasswordAction::Store(password) = &plan.password {
-            crate::keychain::store_password(&plan.url, &plan.username, password).map_err(|e| {
-                meditate_core::log("keychain", &format!("store failed: {e:?}"));
-                gettext("The password couldn't be saved in the keyring. Unlock your keyring and try again.")
-            })?;
+            crate::keychain::store_password(&plan.url, &plan.username, password).map_err(store_error_text)?;
         }
         Ok(plan)
     })
@@ -469,10 +466,37 @@ async fn save_sync_settings(app: &MeditateApplication, url: String, username: St
 }
 
 /// The stored password for the trimmed fields; a failed read is logged.
-fn stored_password(url: &str, username: &str) -> Result<Option<String>, ()> {
-    crate::keychain::read_password(url.trim(), username.trim()).map_err(|e| {
+fn stored_password(url: &str, username: &str) -> Result<Option<String>, meditate_core::sync::credentials::KeyringError> {
+    crate::keychain::read_password(url.trim(), username.trim()).inspect_err(|e| {
         meditate_core::log("keychain", &format!("read failed: {e:?}"));
     })
+}
+
+/// What Save says when the password couldn't be stored; the cause is logged.
+fn store_error_text(e: meditate_core::sync::credentials::KeyringError) -> String {
+    use meditate_core::sync::credentials::KeyringError;
+    match e {
+        KeyringError::NoKeyring => no_keyring_text(),
+        KeyringError::Failed(e) => {
+            meditate_core::log("keychain", &format!("store failed: {e}"));
+            gettext("The password couldn't be saved in the keyring. Unlock your keyring and try again.")
+        }
+    }
+}
+
+/// What Save, Test and the sync status say when there is no keyring.
+pub(crate) fn no_keyring_text() -> String {
+    no_keyring_text_in(oo7::ashpd::is_sandboxed())
+}
+
+/// Inside Flatpak the app may only use the desktop's secret portal, so
+/// that is what is missing, not a keyring.
+fn no_keyring_text_in(flatpak: bool) -> String {
+    if flatpak {
+        gettext("No secret portal found to keep the password safe. Your desktop needs one for Meditate to sync.")
+    } else {
+        gettext("No keyring found to keep the password safe. Install a keyring service, then try again.")
+    }
 }
 
 /// What a Test or Save that can't start says.
@@ -482,6 +506,7 @@ fn settings_error_text(e: meditate_core::sync::credentials::SyncSettingsError) -
         SyncSettingsError::EmptyUrl | SyncSettingsError::EmptyUsername => gettext("Enter URL and username"),
         SyncSettingsError::NoPassword => gettext("Enter a password"),
         SyncSettingsError::KeyringFailed => gettext("The password couldn't be read from the keyring. Unlock your keyring and try again."),
+        SyncSettingsError::NoKeyring => no_keyring_text(),
         // Before sending anything: http would carry the password in the clear.
         SyncSettingsError::InsecureUrl => gettext("URL must start with https://"),
     }
@@ -1050,5 +1075,30 @@ mod tests {
             dialog.close();
             window.destroy();
         });
+    }
+
+    /// Phosh's portal hands out an empty key: Save and Test say how to
+    /// get a keyring, not "unlock it". (Save stops before the account is
+    /// stored; the keyring itself can't run here.)
+    #[test]
+    fn no_keyring_says_how_to_fix_it() {
+        use meditate_core::sync::credentials::{KeyringError, SyncSettingsError};
+        assert_eq!(
+            super::no_keyring_text_in(false),
+            "No keyring found to keep the password safe. Install a keyring service, then try again.",
+        );
+        // The text for where the tests run, in or outside Flatpak.
+        let text = super::no_keyring_text();
+        assert_eq!(super::settings_error_text(SyncSettingsError::NoKeyring), text, "a read for Test or Save");
+        assert_eq!(super::store_error_text(KeyringError::NoKeyring), text, "Save's store");
+        assert_eq!(
+            super::store_error_text(KeyringError::Failed("locked".into())),
+            "The password couldn't be saved in the keyring. Unlock your keyring and try again.",
+        );
+        // Inside Flatpak only the desktop's secret portal may keep it.
+        assert_eq!(
+            super::no_keyring_text_in(true),
+            "No secret portal found to keep the password safe. Your desktop needs one for Meditate to sync.",
+        );
     }
 }

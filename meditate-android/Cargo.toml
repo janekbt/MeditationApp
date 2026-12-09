@@ -69,7 +69,7 @@ material-colors = "0.4.2"
 # linked on android-targets via the cfg gate in `src/service.rs`;
 # host (`cargo run`) builds skip the dependency at link time.
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
 # android-activity exposes the AndroidApp's vm()+activity() pointers
 # we need for the JNI bridge. Pin to whatever slint-1.13's
 # `backend-android-activity-06` feature resolves to (0.6.x).

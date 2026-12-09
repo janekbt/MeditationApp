@@ -24,7 +24,6 @@
     "--device=dri",
     "--socket=pulseaudio",
     "--talk-name=org.sigxcpu.Feedback",
-    "--talk-name=org.freedesktop.secrets",
     "--own-name=org.mpris.MediaPlayer2.io.github.janekbt.Meditate"
   ],
   "build-options": {

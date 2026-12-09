@@ -82,18 +82,18 @@ pub mod native {
 
     use jni::objects::JClass;
     use jni::sys::{jfloat, jint, jlong};
-    use jni::JNIEnv;
+    use jni::EnvUnowned;
 
     fn detector() -> MutexGuard<'static, Option<super::Detector>> {
         static DETECTOR: Mutex<Option<super::Detector>> = Mutex::new(None);
         DETECTOR.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub extern "system" fn feed(_: JNIEnv, _: JClass, t_ms: jlong, x: jfloat, y: jfloat, z: jfloat) -> jint {
+    pub extern "system" fn feed(_: EnvUnowned, _: JClass, t_ms: jlong, x: jfloat, y: jfloat, z: jfloat) -> jint {
         detector().get_or_insert_with(Default::default).feed(t_ms, x, y, z).map_or(-1, |tap| tap.code())
     }
 
-    pub extern "system" fn reset(_: JNIEnv, _: JClass) {
+    pub extern "system" fn reset(_: EnvUnowned, _: JClass) {
         *detector() = None;
     }
 }

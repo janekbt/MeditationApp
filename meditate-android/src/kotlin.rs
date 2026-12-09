@@ -6,7 +6,12 @@
 pub struct Method {
     pub class: &'static str,
     pub name: &'static str,
+    /// For the test against Kotlin; the app uses `jni`.
+    #[cfg(test)]
     pub sig: &'static str,
+    /// `name` and `sig` as JNI wants them, checked when compiling.
+    #[cfg(target_os = "android")]
+    pub jni: (&'static jni::strings::JNIStr, jni::signature::MethodSignature<'static, 'static>),
 }
 
 const ABOUT: &str = "io.github.janekbt.Meditate.MeditateAbout";
@@ -25,7 +30,14 @@ const WIDGET: &str = "io.github.janekbt.Meditate.MeditateWidget";
 
 macro_rules! methods {
     ($($id:ident = $class:ident $name:literal $sig:literal $(=> $native:path)?;)*) => {
-        $(pub const $id: Method = Method { class: $class, name: $name, sig: $sig };)*
+        $(pub const $id: Method = Method {
+            class: $class,
+            name: $name,
+            #[cfg(test)]
+            sig: $sig,
+            #[cfg(target_os = "android")]
+            jni: (jni::jni_str!($name), jni::jni_sig!($sig)),
+        };)*
         #[cfg(test)]
         pub const ALL: &[Method] = &[$($id),*];
         /// The Rust functions behind Kotlin's `external fun`s, each with its method.

@@ -42,7 +42,7 @@ pub fn data_dir() -> std::path::PathBuf {
 }
 
 /// Tests never reach the user's data (database, sounds, guided files,
-/// keychain fallback): a folder of their own.
+/// the old key files): a folder of their own.
 #[cfg(test)]
 pub fn data_dir() -> std::path::PathBuf {
     std::env::temp_dir().join("meditate-gtk-tests")
@@ -97,7 +97,9 @@ fn select_gsk_renderer() {
 fn setup_gettext() {
     use gettextrs::{bind_textdomain_codeset, bindtextdomain, setlocale, textdomain, LocaleCategory};
 
-    setlocale(LocaleCategory::LcAll, "");
+    // SAFETY: main calls this before gtk::init and before any thread starts,
+    // so nothing reads the locale while it changes.
+    unsafe { setlocale(LocaleCategory::LcAll, "") };
     let bound = bindtextdomain(config::GETTEXT_DOMAIN, config::locale_dir())
         .map_err(|e| ("bindtextdomain", e))
         .and_then(|_| {

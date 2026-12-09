@@ -21,7 +21,7 @@ pub fn set_keep_awake(app: &AndroidApp, on: bool) {
 /// Close the app's screen (the database error page's Quit).
 pub fn finish(app: &AndroidApp) {
     let result = crate::jni_call::with_env(app, |env, activity| {
-        env.call_method(activity, "finish", "()V", &[])?;
+        env.call_method(activity, jni::jni_str!("finish"), jni::jni_sig!("()V"), &[])?;
         Ok(())
     });
     if let Err(e) = result {

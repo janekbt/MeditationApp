@@ -16,9 +16,7 @@ pub fn run_sync_attempt(
     new_sync: &mut bool,
     changed: impl FnMut(meditate_core::db::Refresh),
 ) -> Result<SyncStats, RunError> {
-    run_attempt(db_path, local_sounds_dir(), local_guided_dir(), new_sync, |url, username| {
-        crate::keychain::read_password(url, username).map_err(|e| e.to_string())
-    }, changed)
+    run_attempt(db_path, local_sounds_dir(), local_guided_dir(), new_sync, crate::keychain::read_password, changed)
 }
 
 /// Canonical local directory for custom-imported bell-sound audio

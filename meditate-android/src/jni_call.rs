@@ -6,17 +6,17 @@
 //! [`with_env`], which handles the two things a bridge on the
 //! long-lived UI thread must never forget:
 //!
-//! - **Pending exceptions.** jni-rs returns `Err(JavaException)` when
-//!   a Java call throws but leaves the exception pending. A bridge
-//!   that propagates the error with `?` never reaches its own
-//!   cleanup, and the next JNI call on this thread (any bridge, or
-//!   Slint's own) then runs with an exception pending: an abort in
-//!   a debuggable build, undefined behaviour in release. `with_env`
-//!   prints and clears it on every path, success or error.
+//! - **Pending exceptions.** A Java call that throws leaves the
+//!   exception pending; the next JNI call on this thread (any bridge,
+//!   or Slint's own) would then run with it: an abort in a debuggable
+//!   build, undefined behaviour in release. jni's
+//!   `attach_current_thread` clears it and returns it, stack trace
+//!   included, as `CaughtJavaException`. One already pending before
+//!   the call is put back as it was, not hidden.
 //! - **Local references.** The UI thread is attached for the life of
 //!   the process, so local refs (the class loader, strings, the
-//!   class) are never freed by a detach. `with_env` runs the call in
-//!   its own local frame, which frees them on return.
+//!   class) are never freed by a detach. `attach_current_thread` runs
+//!   the call in its own local frame, which frees them on return.
 //!
 //! The closure gets the env and the activity (the `Context` every
 //! Kotlin helper takes). It must return plain Rust values: Java
@@ -27,34 +27,24 @@
 use std::sync::Mutex;
 
 use android_activity::AndroidApp;
-use jni::objects::{GlobalRef, JClass, JFloatArray, JIntArray, JObject, JString, JValue, JValueOwned};
-use jni::{JNIEnv, JavaVM};
+use jni::objects::{Global, JClass, JFloatArray, JIntArray, JObject, JObjectArray, JString, JValue, JValueOwned};
+use jni::{Env, JavaVM};
 
 use crate::kotlin::Method;
 
-/// Room for the handful of refs one bridge call makes (class loader,
-/// class name, class, a few argument strings, the result). The JVM
-/// grows the frame if a call needs more.
-const LOCAL_FRAME_CAPACITY: i32 = 16;
-
 pub fn with_env<T>(
     app: &AndroidApp,
-    f: impl FnOnce(&mut JNIEnv, &JObject) -> Result<T, jni::errors::Error>,
+    f: impl FnOnce(&mut Env, &JObject) -> Result<T, jni::errors::Error>,
 ) -> Result<T, jni::errors::Error> {
     // SAFETY: `vm_as_ptr` is the JavaVM android-activity received at
     // process start and stays valid for the process lifetime.
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }?;
-    let mut env = vm.attach_current_thread()?;
-    // SAFETY: android-activity holds a global ref to the activity
-    // for as long as the AndroidApp lives.
-    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-    let result = env.with_local_frame(LOCAL_FRAME_CAPACITY, |env| f(env, &activity));
-    if env.exception_check().unwrap_or(false) {
-        // Stack trace to logcat, then clear so the next call is clean.
-        let _ = env.exception_describe();
-        let _ = env.exception_clear();
-    }
-    result
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    vm.attach_current_thread(|env| {
+        // SAFETY: android-activity holds a global ref to the activity
+        // for as long as the AndroidApp lives.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        f(env, &activity)
+    })
 }
 
 /// One argument of a Kotlin call. `Ctx` is the activity, passed as
@@ -76,58 +66,58 @@ pub enum Arg<'a> {
 
 /// What a Kotlin method returns, read into Rust before its frame ends.
 pub trait Ret: Sized {
-    fn read(env: &mut JNIEnv, value: JValueOwned) -> Result<Self, jni::errors::Error>;
+    fn read(env: &mut Env, value: JValueOwned) -> Result<Self, jni::errors::Error>;
 }
 
 impl Ret for () {
-    fn read(_: &mut JNIEnv, value: JValueOwned) -> Result<Self, jni::errors::Error> {
+    fn read(_: &mut Env, value: JValueOwned) -> Result<Self, jni::errors::Error> {
         value.v()
     }
 }
 
 impl Ret for bool {
-    fn read(_: &mut JNIEnv, value: JValueOwned) -> Result<Self, jni::errors::Error> {
+    fn read(_: &mut Env, value: JValueOwned) -> Result<Self, jni::errors::Error> {
         value.z()
     }
 }
 
 impl Ret for i32 {
-    fn read(_: &mut JNIEnv, value: JValueOwned) -> Result<Self, jni::errors::Error> {
+    fn read(_: &mut Env, value: JValueOwned) -> Result<Self, jni::errors::Error> {
         value.i()
     }
 }
 
 impl Ret for i64 {
-    fn read(_: &mut JNIEnv, value: JValueOwned) -> Result<Self, jni::errors::Error> {
+    fn read(_: &mut Env, value: JValueOwned) -> Result<Self, jni::errors::Error> {
         value.j()
     }
 }
 
 /// A Kotlin `String?`: null is None.
 impl Ret for Option<String> {
-    fn read(env: &mut JNIEnv, value: JValueOwned) -> Result<Self, jni::errors::Error> {
+    fn read(env: &mut Env, value: JValueOwned) -> Result<Self, jni::errors::Error> {
         let object = value.l()?;
         if object.is_null() {
             return Ok(None);
         }
-        Ok(Some(env.get_string(&JString::from(object))?.into()))
+        Ok(Some(env.cast_local::<JString>(object)?.try_to_string(env)?))
     }
 }
 
 impl Ret for Vec<f32> {
-    fn read(env: &mut JNIEnv, value: JValueOwned) -> Result<Self, jni::errors::Error> {
-        let array = JFloatArray::from(value.l()?);
-        let mut out = vec![0.0; env.get_array_length(&array)? as usize];
-        env.get_float_array_region(&array, 0, &mut out)?;
+    fn read(env: &mut Env, value: JValueOwned) -> Result<Self, jni::errors::Error> {
+        let array = env.cast_local::<JFloatArray>(value.l()?)?;
+        let mut out = vec![0.0; array.len(env)?];
+        array.get_region(env, 0, &mut out)?;
         Ok(out)
     }
 }
 
 impl Ret for Vec<i32> {
-    fn read(env: &mut JNIEnv, value: JValueOwned) -> Result<Self, jni::errors::Error> {
-        let array = JIntArray::from(value.l()?);
-        let mut out = vec![0; env.get_array_length(&array)? as usize];
-        env.get_int_array_region(&array, 0, &mut out)?;
+    fn read(env: &mut Env, value: JValueOwned) -> Result<Self, jni::errors::Error> {
+        let array = env.cast_local::<JIntArray>(value.l()?)?;
+        let mut out = vec![0; array.len(env)?];
+        array.get_region(env, 0, &mut out)?;
         Ok(out)
     }
 }
@@ -148,32 +138,32 @@ pub fn call<T: Ret>(app: &AndroidApp, m: &Method, args: &[Arg]) -> Option<T> {
                 Arg::OptStr(None) => JValueOwned::Object(JObject::null()),
                 Arg::Int(i) => JValueOwned::Int(i),
                 Arg::Long(l) => JValueOwned::Long(l),
-                Arg::Bool(b) => JValueOwned::Bool(u8::from(b)),
+                Arg::Bool(b) => JValueOwned::Bool(b),
                 Arg::Floats(a) => {
-                    let array = env.new_float_array(a.len() as i32)?;
-                    env.set_float_array_region(&array, 0, a)?;
+                    let array = env.new_float_array(a.len())?;
+                    array.set_region(env, 0, a)?;
                     JValueOwned::Object(array.into())
                 }
                 Arg::Shorts(a) => {
-                    let array = env.new_short_array(a.len() as i32)?;
-                    env.set_short_array_region(&array, 0, a)?;
+                    let array = env.new_short_array(a.len())?;
+                    array.set_region(env, 0, a)?;
                     JValueOwned::Object(array.into())
                 }
                 Arg::Ints(a) => {
-                    let array = env.new_int_array(a.len() as i32)?;
-                    env.set_int_array_region(&array, 0, a)?;
+                    let array = env.new_int_array(a.len())?;
+                    array.set_region(env, 0, a)?;
                     JValueOwned::Object(array.into())
                 }
                 Arg::Longs(a) => {
-                    let array = env.new_long_array(a.len() as i32)?;
-                    env.set_long_array_region(&array, 0, a)?;
+                    let array = env.new_long_array(a.len())?;
+                    array.set_region(env, 0, a)?;
                     JValueOwned::Object(array.into())
                 }
                 Arg::Strs(a) => {
-                    let array = env.new_object_array(a.len() as i32, "java/lang/String", JObject::null())?;
+                    let array = JObjectArray::<JString>::new(env, a.len(), JString::null())?;
                     for (i, s) in a.iter().enumerate() {
                         let js = env.new_string(s)?;
-                        env.set_object_array_element(&array, i as i32, js)?;
+                        array.set_element(env, i, &js)?;
                     }
                     JValueOwned::Object(array.into())
                 }
@@ -182,13 +172,13 @@ pub fn call<T: Ret>(app: &AndroidApp, m: &Method, args: &[Arg]) -> Option<T> {
         }
         let jargs: Vec<JValue> = values.iter().map(|v| v.as_ref().map_or(JValue::Object(activity), JValueOwned::borrow)).collect();
         let class = class(env, activity, m.class)?;
-        let value = env.call_static_method(<&JClass>::from(class.as_obj()), m.name, m.sig, &jargs)?;
+        let value = env.call_static_method(&class, m.jni.0, &m.jni.1, &jargs)?;
         T::read(env, value)
     });
     result
         .map_err(|e| {
             let class = m.class.rsplit('.').next().unwrap_or(m.class);
-            meditate_core::log("jni", &format!("{class}.{} FAILED: {e:?}", m.name));
+            meditate_core::log("jni", &format!("{class}.{} FAILED: {e}", m.name));
         })
         .ok()
 }
@@ -206,14 +196,15 @@ pub fn register_natives(app: &AndroidApp) {
     let _ = with_env(app, |env, activity| {
         // One by one, so one that fails leaves the others working.
         for (m, fn_ptr) in crate::kotlin::natives() {
-            let result = class(env, activity, m.class).and_then(|class| {
-                let method = jni::NativeMethod { name: m.name.into(), sig: m.sig.into(), fn_ptr };
-                env.register_native_methods(<&JClass>::from(class.as_obj()), &[method])
-            });
+            // SAFETY: `natives()` pairs each method with the Rust function
+            // written for its signature (`kotlin.rs`).
+            let method = unsafe { jni::NativeMethod::from_raw_parts(m.jni.0, m.jni.1.sig(), fn_ptr) };
+            // SAFETY: as above, the pointer matches the signature.
+            let result = class(env, activity, m.class).and_then(|class| unsafe { env.register_native_methods(&class, &[method]) });
             if let Err(e) = result {
                 // Cleared before the next, or every later call would see it.
-                let _ = env.exception_clear();
-                meditate_core::log("jni", &format!("register {} FAILED: {e:?}", m.name));
+                env.exception_clear();
+                meditate_core::log("jni", &format!("register {} FAILED: {e}", m.name));
             }
         }
         Ok(())
@@ -222,19 +213,20 @@ pub fn register_natives(app: &AndroidApp) {
 
 /// The app class `dotted`, loaded once through the activity's class
 /// loader: `FindClass` on a native-attached thread only sees system
-/// classes. A global ref, so it outlives the frame and the activity.
-fn class(env: &mut JNIEnv, activity: &JObject, dotted: &'static str) -> Result<GlobalRef, jni::errors::Error> {
-    static CLASSES: Mutex<Vec<(&str, GlobalRef)>> = Mutex::new(Vec::new());
+/// classes. Kept as a global ref, so it outlives the frame and the
+/// activity; handed out as a local one.
+fn class<'local>(env: &mut Env<'local>, activity: &JObject, dotted: &'static str) -> Result<JClass<'local>, jni::errors::Error> {
+    static CLASSES: Mutex<Vec<(&str, Global<JClass<'static>>)>> = Mutex::new(Vec::new());
     let mut classes = CLASSES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, class)) = classes.iter().find(|(name, _)| *name == dotted) {
-        return Ok(class.clone());
+        return env.new_local_ref(class);
     }
-    let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+    let loader = env.call_method(activity, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])?.l()?;
     let name = env.new_string(dotted)?;
     let class = env
-        .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[(&name).into()])?
+        .call_method(&loader, jni::jni_str!("loadClass"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"), &[(&name).into()])?
         .l()?;
-    let class = env.new_global_ref(class)?;
-    classes.push((dotted, class.clone()));
+    let class = env.cast_local::<JClass>(class)?;
+    classes.push((dotted, env.new_global_ref(&class)?));
     Ok(class)
 }

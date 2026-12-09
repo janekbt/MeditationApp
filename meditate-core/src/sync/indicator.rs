@@ -64,6 +64,8 @@ pub enum SyncFailureKey {
     /// The connection test's 404: the address isn't a WebDAV folder.
     NotWebDavRoot,
     Keyring,
+    /// No keyring to keep the password safe (Linux only).
+    NoKeyring,
 }
 
 /// The one map from a server error to the reason the status and the

@@ -57,6 +57,19 @@ pub enum SyncSettingsError {
     /// Shell logs the underlying error to diag before returning it;
     /// the toast just signals the user to try again.
     KeyringFailed,
+    /// No keyring to keep the password safe (Linux only).
+    NoKeyring,
+}
+
+/// A failed keyring call, as the apps report it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyringError {
+    /// No keyring to keep the password safe (Linux only): in Flatpak no
+    /// secret portal, or one that hands out an empty key (Phosh);
+    /// outside it no Secret Service.
+    NoKeyring,
+    /// Any other failure (locked, dismissed); the text is for the log.
+    Failed(String),
 }
 
 /// What the shell should do with the password row's contents after
@@ -86,11 +99,11 @@ pub struct SaveSyncPlan {
 /// `NoPassword`, so a changed URL can't leave sync without one. The
 /// keychain write + DB update + `trigger_sync` ordering stays in the
 /// shell (it owns the keychain transport + the threading model).
-pub fn prepare_save<E>(
+pub fn prepare_save(
     url: &str,
     username: &str,
     typed_password: &str,
-    stored_password: impl FnOnce() -> std::result::Result<Option<String>, E>,
+    stored_password: impl FnOnce() -> std::result::Result<Option<String>, KeyringError>,
 ) -> std::result::Result<SaveSyncPlan, SyncSettingsError> {
     let creds = prepare_test(url, username, typed_password, stored_password)?;
     let password = if typed_password.is_empty() {
@@ -116,14 +129,13 @@ pub struct Credentials {
 /// `stored_password` is the shell's keychain read, deferred behind a
 /// closure so it only fires when actually needed (typed password
 /// empty). `Ok(Some)` is a found entry, `Ok(None)` becomes
-/// `NoPassword`, any `Err` becomes `KeyringFailed`. The shell is
-/// expected to log the underlying error to diag before returning
-/// `Err` — `KeyringFailed` discards the specific cause by design.
-pub fn prepare_test<E>(
+/// `NoPassword`, `NoKeyring` stays itself, any other `Err` becomes
+/// `KeyringFailed`; the shell logs its cause.
+pub fn prepare_test(
     url: &str,
     username: &str,
     typed_password: &str,
-    stored_password: impl FnOnce() -> std::result::Result<Option<String>, E>,
+    stored_password: impl FnOnce() -> std::result::Result<Option<String>, KeyringError>,
 ) -> std::result::Result<Credentials, SyncSettingsError> {
     let url = url.trim();
     if url.is_empty() {
@@ -142,7 +154,8 @@ pub fn prepare_test<E>(
         match stored_password() {
             Ok(Some(p)) => p,
             Ok(None) => return Err(SyncSettingsError::NoPassword),
-            Err(_) => return Err(SyncSettingsError::KeyringFailed),
+            Err(KeyringError::NoKeyring) => return Err(SyncSettingsError::NoKeyring),
+            Err(KeyringError::Failed(_)) => return Err(SyncSettingsError::KeyringFailed),
         }
     } else {
         typed_password.to_string()
@@ -238,7 +251,7 @@ mod tests {
 
     #[test]
     fn prepare_save_keep_when_password_empty() {
-        let plan = prepare_save("https://nx.example", "user", "", || -> Result<Option<String>, FakeKeyringErr> {
+        let plan = prepare_save("https://nx.example", "user", "", || -> Result<Option<String>, KeyringError> {
             Ok(Some("stored".into()))
         })
         .unwrap();
@@ -284,21 +297,15 @@ mod tests {
             Err(SyncSettingsError::InsecureUrl),
         );
         assert_eq!(
-            prepare_test("http://nx", "user", "", || -> Result<Option<String>, FakeKeyringErr> {
+            prepare_test("http://nx", "user", "", || -> Result<Option<String>, KeyringError> {
                 panic!("an http URL must not reach the keyring")
             }),
             Err(SyncSettingsError::InsecureUrl),
         );
     }
 
-    /// Test-only stand-in for whatever keychain-error type a shell
-    /// passes through. The closure-generic `E` is exercised here so
-    /// the signature compiles for non-trivial error types.
-    #[derive(Debug)]
-    struct FakeKeyringErr;
-
-    fn ok_none() -> Result<Option<String>, FakeKeyringErr> { Ok(None) }
-    fn err_keyring() -> Result<Option<String>, FakeKeyringErr> { Err(FakeKeyringErr) }
+    fn ok_none() -> Result<Option<String>, KeyringError> { Ok(None) }
+    fn err_keyring() -> Result<Option<String>, KeyringError> { Err(KeyringError::Failed("locked".into())) }
 
     #[test]
     fn prepare_test_rejects_empty_url() {
@@ -320,7 +327,7 @@ mod tests {
     fn prepare_test_uses_typed_password_directly() {
         let creds = prepare_test(
             "https://nx", "user", "typed",
-            || -> Result<Option<String>, FakeKeyringErr> {
+            || -> Result<Option<String>, KeyringError> {
                 panic!("should not be called when typed_pw is non-empty")
             },
         ).unwrap();
@@ -331,7 +338,7 @@ mod tests {
     fn prepare_test_falls_back_to_stored_password_when_typed_empty() {
         let creds = prepare_test(
             "https://nx", "user", "",
-            || -> Result<Option<String>, FakeKeyringErr> {
+            || -> Result<Option<String>, KeyringError> {
                 Ok(Some("from-keyring".into()))
             },
         ).unwrap();
@@ -352,5 +359,14 @@ mod tests {
             prepare_test("https://nx", "user", "", err_keyring),
             Err(SyncSettingsError::KeyringFailed),
         );
+    }
+
+    /// Phosh's portal hands out an empty key: Save and Test say how to
+    /// get a keyring instead of "unlock it".
+    #[test]
+    fn no_keyring_is_its_own_error() {
+        let none = || -> Result<Option<String>, KeyringError> { Err(KeyringError::NoKeyring) };
+        assert_eq!(prepare_test("https://nx", "user", "", none), Err(SyncSettingsError::NoKeyring));
+        assert_eq!(prepare_save("https://nx", "user", "", none), Err(SyncSettingsError::NoKeyring));
     }
 }

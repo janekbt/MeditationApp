@@ -15,7 +15,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 
 | Done | Batch | Items | Why this place |
 |:---:|---|---|---|
-| [ ] | DD. The sync password (later, with the password topic: maintainer, 2026-12-08) | #451, #387 (done: #497 in vibration-one-rulebook; #558 already fixed, pinned by `save_then_close_at_once`) | what the user typed goes missing or lies in a file |
+| [ ] | DD. The sync password (later, with the password topic: maintainer, 2026-12-08) | #451, #562 (done: #497 in vibration-one-rulebook; #387 in library-majors; #558 already fixed, pinned by `save_then_close_at_once`) | what the user typed goes missing or lies in a file |
 | [x] | K3. Presets and multi-step writes all or nothing | #193, #306, #291, #292, #325, #324 | a preset or pattern that lands halfway |
 | [x] | EE. Failures nobody sees: core and Linux | #347, #366, #247, #344, #365, #556, #559, #525, #527, #545 (done in failures-say-the-fix 2026-12-08; #489 was already fixed; #251 is covered by #556) | the user thinks it worked |
 | [x] | FF. Failures nobody sees: Android | #560 dropped 2026-12-08 (done: #409, #551, #552 in android-tick-loop) | the user thinks it worked |
@@ -27,20 +27,19 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
 | [ ] | KK. Android screen recreate and widget | #553 (done: #406 in android-tick-loop) | rotation, recreate and widget taps |
-| [ ] | T. Text that doesn't fit | #159, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows, #434 in android-tick-loop) | information the user can't see |
+| [ ] | T. Text that doesn't fit | #159, #452, #436, #563 (done: #462 in guided-log-wrap, #463 in shared-rows, #434 in android-tick-loop) | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #476, #511, #147 (done: #517, #477 in editors; #363 in gtk-window-prefs) | controls some users can't reach |
 | [ ] | MM. Linux small ones | #350 (waits for libadwaita 1.8) (done: #348, #492 in gtk-window-prefs; #393, #529 in gtk-keychain-and-small-ones) | stale screens, leaks, warnings |
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
 | [ ] | X. Release pipeline (ask first) | #168, #169, #201, #209 | builds that aren't what F-Droid or users get |
 | [ ] | Y2. Slint text fields (upstream) | #196, #198 (done: #210 in slint-1-19) | a long press that selects nothing, a key that does nothing |
-| [ ] | AA. Library major versions (Android ones: ask first) | #204-#208 | crates stuck on an old major get no more fixes |
+| [ ] | AA. Library major versions (Android ones: ask first) | #208 (waits for #209; done: #204-#207 in library-majors) | crates stuck on an old major get no more fixes |
 
 ---
 
 ## Decisions only the maintainer can make
 
 Answer these once; each batch waits only for its own.
-- #387 (DD): when the Linux keyring can't be opened, keep the file fallback (and how to protect it), or refuse and ask the user?
 - #452 (T): may a widget row be cut (as the Log card note is after two lines, #434), or must it show in full?
 - #436 (T): should pt-PT get the pt_BR translation, and zh-Hant/zh-TW the zh_CN one, or stay English?
 - #164 (W): should a newer peer's unknown value keep blocking the pull on purpose, or be skipped and kept for a later build?
@@ -57,11 +56,10 @@ The sync password goes missing or lands in a file. Waits for the password topic 
 ### #451 A crash while saving the sync password loses it
 - `MeditateKeychain.storePassword` truncates and rewrites `sync_secret.json` in place (55-58); `MeditateDropFile.write` already writes a temp file and renames. A full disk or a kill mid-write leaves an unreadable file, sync stops and the user must enter the password again.
 
-### #387 One failed keyring open moves the sync password into a file whose key sits next to it
-- Where: `keychain.rs:214-240`: when a store can't open the portal or D-Bus Secret Service, it switches to the self-keyed file backend (`nextcloud-sync.keyring` plus `nextcloud-sync.master` in the same folder); once the master file exists, every later launch uses that backend (220-224) and never tries the keyring again. Only logged.
-- Scenario: the Secret Service starts slowly after login and the user saves sync settings in that moment: the app password is stored in a file that anyone with the user's files can decrypt, from then on, with no notice. Against the "never a password in a plain file" rule.
-- Also on Phosh (PureOS, Flatpak): the portal is there but gives an empty key, so the same file backend is used every time (`is_weak_key`, keychain.rs). Janek 2026-12-08: later, its own change.
-- Fix (maintainer decision): drop the fallback and tell the user the keyring isn't reachable (retry later), or at least ask before using it and move back to the keyring once it opens.
+### #562 Linux Flatpak: an unreadable portal keyring says "unlock your keyring" for ever
+- Where: `meditate-gtk/src/keychain.rs` `open_portal`: any failure of `oo7::Keyring::sandboxed()` after a good key is `Failed`.
+- Scenario: the portal's secret changed (a keyring reset) or `keyrings/default.keyring` is damaged; oo7 0.7 checks every item on load, so every Save, Test and sync fails with "Unlock your keyring", which the user can't act on. Found in the library-majors review (2026-12-09), older than it.
+- Fix: tell `IncorrectSecret` and file damage apart and say what fixes it (enter the password again), or open with oo7's unchecked load and drop broken items.
 
 ## K3. Presets and multi-step writes all or nothing
 
@@ -146,6 +144,12 @@ What breaks when Android rebuilds the screen, and the home-screen widget. #445, 
 
 ## T. Text that doesn't fit
 
+### #563 Android: text measured too small, the diagnostics log shows one line and buttons break words
+- Seen on the emulator (API 35) with the library-majors build, 2026-12-09; that change touches no UI, so it is older. Maybe Slint 1.19.1 (095670b1), not checked on the previous build.
+- Diagnostics: the page shows only the first line of the log. The text arrives in full (65,456 characters), but its `WrapText` is measured one line high (13 px), so the Flickable has nothing to scroll. A 12 KB log looks the same, so it is the line breaks, not the length.
+- Running session: once the bell counter shows, the Pause and Resume buttons narrow (186 to 165 px) and their labels break inside the word ("Pau / se", "Res / ume").
+- Fix: find why a wrapping Text's preferred height and width come out too small (Slint text layout or our `WrapText` with `min-width: 0px`), check on the FP5, then fix both places.
+
 ### #159 Text cut off or shortened with "…", found one screenshot at a time
 - Rule (Janek, 2026-10-10): every text shows in full at phone width (360 px) in all nine languages. Cut off is not acceptable, and neither is "…": both hide information.
 - Seen so far: Android's guided-import dialog title ("Geführte Meditation importi", `main.slint` guided-import card, a 22 px Text with no wrap); GTK's import toast (fixed in batch E with a shorter text); Android's import-question buttons (stacked in batch D); GTK's Type rows squeezing their choices (pinned in batch C).
@@ -221,7 +225,7 @@ Z (#147, small touch targets) is part of this package.
 ### #209 The pinned toolchain is behind, and two crates wait for it
 - Where: `rust-toolchain.toml`, `build-aux/setup-android.sh` (`PINNED_NDK`, `PINNED_GRADLE`, `PINNED_KOTLIN`), `meditate-android/android/build.gradle` (Kotlin plugin), the Gradle wrapper, the CI APK's own JDK 21 and NDK (`.github/workflows/flatpak.yml:73-81`, and its JDK rule in `.github/renovate-config.json5`); F-Droid's recipe pins Rust and the NDK as well.
 - Problem: the update list (#21) shows newer Rust, Gradle and Kotlin; AGP is #201. The NDK went to r30 with Slint 1.19 (slint-1-19, 2026-12-08): the next release's fdroiddata MR adds its build entry with `ndk: r30` (and the full commit hash) and lands with the tag, our APK live first; with the old `ndk: r27c` copied by the bot, F-Droid's rebuild differs and fails to load. Two crates are held in `Cargo.lock` for them: kstring 2.0.2 (2.0.5 needs Rust 1.96) and cc 1.2.60 (it compiles the APK's C code; only F-Droid's own rebuild can show that a newer one keeps the bytes).
-- Fix: one toolchain step at a time, each with the repro probe, and a fdroiddata MR that changes the recipe in the same release; then lift the two holds (`cargo update -p kstring -p cc`). Until then a bare `cargo update` moves them too: re-hold both with `--precise` afterwards. For kstring, `rust-version = "1.95"` on the workspace crates (meditate-gtk says 1.92) with Cargo's `incompatible-rust-versions = "fallback"` would hold it and any later crate by itself. Build environment: ask first. Found with the first update list, 2026-11-03.
+- Fix: one toolchain step at a time, each with the repro probe, and a fdroiddata MR that changes the recipe in the same release; then lift the two holds (`cargo update -p kstring -p cc`). Until then a bare `cargo update` moves them too: re-hold both with `--precise` afterwards. For kstring, `rust-version = "1.95"` on the workspace crates (meditate-gtk has it since library-majors, core has none) with Cargo's `incompatible-rust-versions = "fallback"` would hold it and any later crate by itself. Build environment: ask first. Found with the first update list, 2026-11-03.
 
 ## Y2. Slint text fields (upstream)
 
@@ -239,30 +243,11 @@ Z (#147, small touch targets) is part of this package.
 
 Found with the first update list (#21), 2026-11-03. Each is its own change: read the crate's changelog, adapt the code, run the suites, and test on a device. The ones in the Android build change the APK, so they need a go and the repro probe.
 
-### #204 jni 0.21 -> 0.22 (Android)
-- Where: every JNI call in `meditate-android/src/`.
-- Problem: one major behind on the bridge to the Kotlin services.
-- Fix: test every Android feature that crosses JNI on the phone (sessions in the background, bells, vibration, the keychain, the widget, file picking).
-
-### #205 oo7 0.4 -> 0.6 (Linux)
-- Where: `meditate-gtk/src/keychain.rs`, `meditate-gtk/Cargo.toml`.
-- Problem: two minors behind (0.x, so breaking) on the keyring client that stores the Nextcloud app password.
-- Fix: test that an existing stored password is still found after the update, in the Flatpak and the native build.
-
-### #206 gettext-rs 0.7 -> 0.8 (Linux)
-- Where: `meditate-gtk/src/main.rs`, `meditate-gtk/src/i18n.rs`, `meditate-gtk/Cargo.toml`.
-- Problem: one breaking release behind on the Linux translations.
-- Fix: run `cargo test -p meditate i18n::` and start the app in two languages.
-
-### #207 roxmltree 0.20 -> 0.21 (Android too)
-- Where: `meditate-core/src/sync/webdav.rs` (WebDAV PROPFIND replies), `meditate-core/Cargo.toml`.
-- Problem: one breaking release behind on the XML parser for server replies.
-- Fix: the sync tests cover the parsing.
-
 ### #208 material-colors 0.4 -> 0.5 (Android)
 - Where: `meditate-android/src/theme.rs`, `meditate-android/Cargo.toml`.
 - Problem: one breaking release behind on the library that turns the system colour into the Material palette.
 - Fix: compare screenshots of light and dark mode before and after.
+- Waits for #209: 0.5 needs Rust 1.97 (library-majors, 2026-12-09).
 
 ---
 

@@ -170,7 +170,7 @@ Clicking or tapping the sync symbol SHALL show the current sync state, the reaso
 - **MANUAL** the maintainer checks it on the Fairphone and the laptop; layout and taps can't run on the host
 
 ### Requirement: A failed sync names its reason in the user's language
-After a failed sync the status SHALL name a short reason in the app's language (no connection, login refused, a server error with its status, a redirect, an unreadable reply, a local database error, a file that couldn't be saved on this device, an unreadable password) and SHALL show no reason line for an error stored before reasons existed.
+After a failed sync the status SHALL name a short reason in the app's language (no connection, login refused, a server error with its status, a redirect, an unreadable reply, a local database error, a file that couldn't be saved on this device, an unreadable password, no keyring on Linux) and SHALL show no reason line for an error stored before reasons existed.
 
 #### Scenario: The connection fails
 - **WHEN** a sync fails because the server can't be reached
@@ -178,7 +178,7 @@ After a failed sync the status SHALL name a short reason in the app's language (
 - **TEST** `meditate-core/src/sync/runner.rs::a_network_failure_records_its_reason`
 
 #### Scenario: The server answers with an error status
-- **WHEN** a sync fails with status 503, 404, 409 or 429, a redirect, an unreadable reply, a 401, a local database error, a local file error or an unreadable keyring
+- **WHEN** a sync fails with status 503, 404, 409 or 429, a redirect, an unreadable reply, a 401, a local database error, a local file error, an unreadable keyring or no keyring at all
 - **THEN** the status shows the matching reason, with the status number for every server error, and a redirect as a redirect
 - **TEST** `meditate-core/src/sync/runner.rs::each_failure_records_its_reason`
 
@@ -202,9 +202,14 @@ After a failed sync the status SHALL name a short reason in the app's language (
 - **THEN** the sync fails with "A synced file couldn't be saved on this device. Free up storage, then sync again.", not the server error
 - **TEST** `meditate-core/src/sync/orchestrator.rs::a_file_that_cant_be_saved_is_named_over_a_failed_upload`
 
+#### Scenario: No keyring on Linux
+- **WHEN** a sync on Linux fails because there is no usable keyring
+- **THEN** the status reads "No keyring found to keep the password safe. Install a keyring service, then try again.", or the secret portal text in Flatpak
+- **TEST** `meditate-gtk/src/window/imp.rs::the_status_says_what_happened`
+
 #### Scenario: The new reason in every Linux language
 - **WHEN** the Linux app runs in any of the nine languages
-- **THEN** the local-file reason is translated
+- **THEN** the local-file and no-keyring reasons are translated
 - **TEST** `meditate-gtk/src/i18n.rs::every_language_translates_every_text`
 
 #### Scenario: The new reason in every Android language
@@ -758,14 +763,6 @@ The sync symbol SHALL show neutral sync arrows while an account is set up but no
 - **THEN** the sync symbol shows the check
 - **TEST** `meditate-core/src/sync/indicator.rs::the_sync_symbol_claims_success_only_after_a_sync`
 
-### Requirement: Only saving the password may switch to the app's own key file when the keyring won't open
-When the keyring can't be opened at all, the Linux app SHALL move to its own key file only to save a password, never to read one.
-
-#### Scenario: The keyring can't be opened while a password is read
-- **WHEN** the keyring can't be opened (a cancelled unlock prompt) while the app reads the sync password
-- **THEN** the read fails, no key file of the app's own is created, and the next launch still reads the keyring
-- **TEST** `meditate-gtk/src/keychain.rs::only_a_store_may_fall_back_to_the_own_key_file`
-
 ### Requirement: A restarted keyring is reached again without a second prompt
 When a call on the keyring connection the Linux app kept fails, the app SHALL try it once more on a fresh connection, unless the user dismissed the unlock prompt or the keyring stayed locked.
 
@@ -920,3 +917,21 @@ A vibration pattern point from another device below 0 or above 1 SHALL be stored
 - **WHEN** a peer sends a pattern with the points -0.5, 0.4 and 1e300
 - **THEN** it is stored with the points 0, 0.4 and 1, and a later edit here sends those three points
 - **TEST** `meditate-core/src/db/vibration_patterns.rs::a_peers_points_out_of_range_are_clamped`
+
+### Requirement: The Linux app keeps the sync password only in the keyring
+The Linux app SHALL store and read the sync password only in the system keyring: the Secret Service outside Flatpak, only the secret portal inside it. It SHALL refuse with a message that says how to fix it when that keyring is not usable.
+
+#### Scenario: The portal hands out an empty key (Phosh), or there is none
+- **WHEN** the app runs in Flatpak and the desktop has no secret portal, or it returns a key shorter than 4 bytes
+- **THEN** opening the keyring fails as "no keyring", and no file holding the password or a key is written; any other portal failure says to try again
+- **TEST** `meditate-gtk/src/keychain.rs::an_empty_portal_key_is_no_keyring`
+
+#### Scenario: Save with no keyring
+- **WHEN** there is no usable keyring and the user taps Save, or Test with the password field empty
+- **THEN** a toast reads "No keyring found to keep the password safe. Install a keyring service, then try again.", in Flatpak "No secret portal found to keep the password safe. Your desktop needs one for Meditate to sync.", and nothing is saved
+- **TEST** `meditate-gtk/src/preferences.rs::no_keyring_says_how_to_fix_it`
+
+#### Scenario: The old key files of an older release
+- **WHEN** the app's data folder still holds the key file and keyring file of an older release, and the app first uses the keyring
+- **THEN** both files are deleted unread, so the password is only looked for in the keyring; with a usable keyring the next sync asks the user to enter it there
+- **TEST** `meditate-gtk/src/keychain.rs::the_old_key_files_are_deleted_unread`

@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-08 11:44+0100\n"
+"POT-Creation-Date: 2026-12-09 09:37+0100\n"
 "PO-Revision-Date: 2026-04-20 18:28+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: Russian\n"
@@ -127,10 +127,10 @@ msgstr "Этот колокол больше не будет звучать во
 #. without the underscore rendering literally. Return and Esc
 #. still cover the common activations.
 #: src/bells.rs:297 src/guided.rs:180 src/guided.rs:679 src/labels.rs:263
-#: src/name_dialog.rs:165 src/preferences.rs:635 src/preferences.rs:700
+#: src/name_dialog.rs:165 src/preferences.rs:661 src/preferences.rs:723
 #: src/presets.rs:430 src/presets.rs:479 src/recovery_dialog.rs:42
 #: src/recovery_dialog.rs:98 src/sounds.rs:400 src/sounds.rs:708
-#: src/timer/imp.rs:1517 src/timer/imp.rs:2977 src/vibration_editor.rs:133
+#: src/timer/imp.rs:1517 src/timer/imp.rs:2982 src/vibration_editor.rs:133
 #: src/vibrations.rs:383
 msgid "Cancel"
 msgstr "Отмена"
@@ -225,77 +225,77 @@ msgstr "{n} с"
 msgid "Missing"
 msgstr "Отсутствует"
 
-#: src/bells.rs:435
+#: src/bells.rs:429
 msgid "s"
 msgstr "с"
 
-#: src/bells.rs:435 src/vibration_editor.rs:178 data/ui/timer_view.blp:532
+#: src/bells.rs:429 src/vibration_editor.rs:178 data/ui/timer_view.blp:532
 msgid "Seconds"
 msgstr "Секунды"
 
 #. Lowercase in source; the .log-unit CSS class renders it uppercase
 #. (HIG forbids all-caps in source text).
-#: src/bells.rs:436 src/log/imp.rs:325
+#: src/bells.rs:430 src/log/imp.rs:328
 msgid "min"
 msgstr "мин"
 
-#: src/bells.rs:436 src/log/imp.rs:662 src/timer/imp.rs:2951
+#: src/bells.rs:430 src/log/imp.rs:665 src/timer/imp.rs:2956
 msgid "Minutes"
 msgstr "Минуты"
 
-#: src/bells.rs:500
+#: src/bells.rs:494
 msgid "Saved as a new bell, your presets keep the old one"
 msgstr "Сохранено как новый колокол, ваши пресеты сохраняют старый"
 
-#: src/bells.rs:537
+#: src/bells.rs:531
 msgid "Repeating"
 msgstr "Повторяющийся"
 
-#: src/bells.rs:538
+#: src/bells.rs:532
 msgid "At time from start"
 msgstr "Через время от начала"
 
-#: src/bells.rs:539
+#: src/bells.rs:533
 msgid "Before end"
 msgstr "До конца"
 
-#: src/bells.rs:543
+#: src/bells.rs:537
 msgid "Kind"
 msgstr "Вид"
 
 #. Time — common to all kinds; its meaning shifts with kind.
-#: src/bells.rs:550
+#: src/bells.rs:544
 msgid "Time"
 msgstr "Время"
 
-#: src/bells.rs:556
+#: src/bells.rs:550
 msgid "Jitter"
 msgstr "Разброс"
 
-#: src/bells.rs:557
+#: src/bells.rs:551
 msgid "Random shift of each ring"
 msgstr "Случайный сдвиг каждого удара"
 
-#: src/bells.rs:564
+#: src/bells.rs:558
 msgid "Step"
 msgstr "Шаг"
 
-#: src/bells.rs:565
+#: src/bells.rs:559
 msgid "Added to the gap after each ring"
 msgstr "Добавляется к интервалу после каждого удара"
 
 #. Type, Sound, Volume and Pattern: the Setup bells' rows. The
 #. Volume row is wired below once the snapshot exists.
-#: src/bells.rs:574 src/timer/imp.rs:794 data/ui/bell_rows.blp:19
+#: src/bells.rs:568 src/timer/imp.rs:794 data/ui/bell_rows.blp:19
 #: data/ui/timer_view.blp:494
 msgid "Sound"
 msgstr "Звук"
 
-#: src/bells.rs:588
+#: src/bells.rs:582
 msgid "Delete Bell"
 msgstr "Удалить колокол"
 
-#: src/bells.rs:606
+#: src/bells.rs:600
 msgid "Edit Bell"
 msgstr "Изменить колокол"
 
@@ -319,7 +319,7 @@ msgstr ""
 "освободите место в памяти."
 
 #. / What a failed read says. Rare: the page stays as it was.
-#: src/db/mod.rs:102
+#: src/db/mod.rs:105
 msgid ""
 "Meditate can't read its data right now. Try again in a moment; if it keeps "
 "happening, restart Meditate."
@@ -327,7 +327,7 @@ msgstr ""
 "Meditate сейчас не может прочитать свои данные. Попробуйте ещё раз чуть "
 "позже; если это повторяется, перезапустите Meditate."
 
-#: src/db/mod.rs:169
+#: src/db/mod.rs:173
 msgid "Undo"
 msgstr "Отменить"
 
@@ -595,24 +595,24 @@ msgid "Folder not reachable. Check that it still exists, or choose it again."
 msgstr ""
 "Папка недоступна. Проверьте, что она ещё существует, или выберите её заново."
 
-#. / "File not found in the local folder" with Refresh, which walks the
-#. / folder as the page's refresh button does.
-#: src/local_folder.rs:99 src/local_folder.rs:272 src/timer/imp.rs:2110
-#: src/timer/imp.rs:2132
+#. / What a Local Folder file that is gone says.
+#: src/local_folder.rs:98
 msgid "File not found in the local folder. Refresh to look for it again."
 msgstr ""
 "Файл не найден в локальной папке. Нажмите «Обновить», чтобы поискать его "
 "снова."
 
-#: src/local_folder.rs:99 src/local_folder.rs:308
+#. / "File not found in the local folder" with Refresh, which walks the
+#. / folder as the page's refresh button does.
+#: src/local_folder.rs:104 src/local_folder.rs:314
 msgid "Refresh"
 msgstr "Обновить"
 
-#: src/local_folder.rs:175
+#: src/local_folder.rs:181
 msgid "never played"
 msgstr "ни разу не прослушано"
 
-#: src/local_folder.rs:176
+#: src/local_folder.rs:182
 #, rust-format
 msgid "played once"
 msgid_plural "played {n} times"
@@ -620,7 +620,7 @@ msgstr[0] "прослушано {n} раз"
 msgstr[1] "прослушано {n} раза"
 msgstr[2] "прослушано {n} раз"
 
-#: src/local_folder.rs:181
+#: src/local_folder.rs:187
 #, rust-format
 msgid "1 folder"
 msgid_plural "{n} folders"
@@ -628,7 +628,7 @@ msgstr[0] "{n} папка"
 msgstr[1] "{n} папки"
 msgstr[2] "{n} папок"
 
-#: src/local_folder.rs:185
+#: src/local_folder.rs:191
 #, rust-format
 msgid "1 file"
 msgid_plural "{n} files"
@@ -636,40 +636,40 @@ msgstr[0] "{n} файл"
 msgstr[1] "{n} файла"
 msgstr[2] "{n} файлов"
 
-#: src/local_folder.rs:216
+#: src/local_folder.rs:222
 #, rust-format
 msgid "{n}%"
 msgstr "{n} %"
 
-#: src/local_folder.rs:234 src/timer/imp.rs:2119
+#: src/local_folder.rs:240 src/timer/imp.rs:2119
 msgid "Unstar"
 msgstr "Убрать из избранного"
 
-#: src/local_folder.rs:234
+#: src/local_folder.rs:240
 msgid "Star"
 msgstr "Добавить в избранное"
 
-#: src/local_folder.rs:301 src/local_folder.rs:330 data/ui/timer_view.blp:278
+#: src/local_folder.rs:307 src/local_folder.rs:336 data/ui/timer_view.blp:278
 msgid "Local Folder"
 msgstr "Локальная папка"
 
-#: src/local_folder.rs:312
+#: src/local_folder.rs:318
 msgid "Folder not reachable"
 msgstr "Папка недоступна"
 
-#: src/local_folder.rs:313
+#: src/local_folder.rs:319
 msgid "Choose Again"
 msgstr "Выбрать снова"
 
-#: src/local_folder.rs:372 src/local_folder.rs:415
+#: src/local_folder.rs:378 src/local_folder.rs:421
 msgid "Choose Folder"
 msgstr "Выбрать папку"
 
-#: src/local_folder.rs:424
+#: src/local_folder.rs:430
 msgid "No Local Folder"
 msgstr "Нет локальной папки"
 
-#: src/local_folder.rs:426
+#: src/local_folder.rs:432
 msgid ""
 "Choose a folder of guided meditations. Meditate plays the files where they "
 "are and doesn't copy them. They stay on this device and don't sync."
@@ -678,47 +678,47 @@ msgstr ""
 "лежат, и не копирует их. Они остаются на этом устройстве и не "
 "синхронизируются."
 
-#: src/local_folder.rs:465
+#: src/local_folder.rs:471
 msgid "Folder"
 msgstr "Папка"
 
-#: src/local_folder.rs:469
+#: src/local_folder.rs:475
 msgid "Change"
 msgstr "Изменить"
 
-#: src/local_folder.rs:483
+#: src/local_folder.rs:489
 msgid "Folders"
 msgstr "Папки"
 
-#: src/local_folder.rs:484
+#: src/local_folder.rs:490
 msgid "List"
 msgstr "Список"
 
-#: src/local_folder.rs:501 src/vibration_editor.rs:154
+#: src/local_folder.rs:507 src/vibration_editor.rs:154
 msgid "Name"
 msgstr "Название"
 
-#: src/local_folder.rs:501
+#: src/local_folder.rs:507
 msgid "Length"
 msgstr "Длительность"
 
-#: src/local_folder.rs:501
+#: src/local_folder.rs:507
 msgid "Most played"
 msgstr "Чаще всего"
 
-#: src/local_folder.rs:501
+#: src/local_folder.rs:507
 msgid "Least played"
 msgstr "Реже всего"
 
-#: src/local_folder.rs:504
+#: src/local_folder.rs:510
 msgid "Sort by"
 msgstr "Сортировка"
 
-#: src/local_folder.rs:573
+#: src/local_folder.rs:579
 msgid "No audio files in this folder"
 msgstr "В этой папке нет аудиофайлов"
 
-#: src/local_folder.rs:583
+#: src/local_folder.rs:589
 #, rust-format
 msgid "{n} file couldn't be read. Check it plays in another app, then refresh."
 msgid_plural ""
@@ -733,7 +733,7 @@ msgstr[2] ""
 "Не удалось прочитать {n} файлов. Проверьте, воспроизводятся ли они в другом "
 "приложении, затем обновите."
 
-#: src/local_folder.rs:585
+#: src/local_folder.rs:591
 #, rust-format
 msgid "{n} folder couldn't be read. Check Meditate may open it, then refresh."
 msgid_plural ""
@@ -748,7 +748,7 @@ msgstr[2] ""
 "Не удалось прочитать {n} папок. Проверьте, что у Meditate есть доступ к ним, "
 "затем обновите."
 
-#: src/local_folder.rs:587
+#: src/local_folder.rs:593
 #, rust-format
 msgid ""
 "{files} and {folders} couldn't be read. Check they open in another app, then "
@@ -757,27 +757,27 @@ msgstr ""
 "Не прочитано: {files} и {folders}. Проверьте, открываются ли они в другом "
 "приложении, затем обновите."
 
-#: src/log/imp.rs:225
+#: src/log/imp.rs:228
 msgid "All labels"
 msgstr "Все метки"
 
-#: src/log/imp.rs:373
+#: src/log/imp.rs:376
 msgid "No note added"
 msgstr "Без заметки"
 
-#: src/log/imp.rs:415
+#: src/log/imp.rs:418
 msgid "Delete Session"
 msgstr "Удалить сессию"
 
-#: src/log/imp.rs:522
+#: src/log/imp.rs:525
 msgid "Today"
 msgstr "Сегодня"
 
-#: src/log/imp.rs:523
+#: src/log/imp.rs:526
 msgid "Yesterday"
 msgstr "Вчера"
 
-#: src/log/imp.rs:534
+#: src/log/imp.rs:537
 #, rust-format
 msgid "1 session"
 msgid_plural "{n} sessions"
@@ -785,7 +785,7 @@ msgstr[0] "{n} сессия"
 msgstr[1] "{n} сессии"
 msgstr[2] "{n} сессий"
 
-#: src/log/imp.rs:552
+#: src/log/imp.rs:555
 #, rust-format
 msgid "Session deleted"
 msgid_plural "{n} sessions deleted"
@@ -793,75 +793,75 @@ msgstr[0] "Удалена {n} сессия"
 msgstr[1] "Удалены {n} сессии"
 msgstr[2] "Удалено {n} сессий"
 
-#: src/log/imp.rs:649 src/timer/imp.rs:2944
+#: src/log/imp.rs:652 src/timer/imp.rs:2949
 msgid "Hours"
 msgstr "Часы"
 
-#: src/log/imp.rs:679
+#: src/log/imp.rs:682
 msgid "Date"
 msgstr "Дата"
 
-#: src/log/imp.rs:696
+#: src/log/imp.rs:699
 msgid "Pick a Date"
 msgstr "Выбрать дату"
 
-#: src/log/imp.rs:721
+#: src/log/imp.rs:724
 msgid "Hour"
 msgstr "Час"
 
-#: src/log/imp.rs:726
+#: src/log/imp.rs:729
 msgid "Minute"
 msgstr "Минута"
 
-#: src/log/imp.rs:741 data/ui/timer_view.blp:393
+#: src/log/imp.rs:744 data/ui/timer_view.blp:393
 msgid "Selected"
 msgstr "Выбрано"
 
-#: src/log/imp.rs:756 data/ui/timer_view.blp:387 data/ui/window.blp:103
+#: src/log/imp.rs:759 data/ui/timer_view.blp:387 data/ui/window.blp:103
 msgid "Label"
 msgstr "Метка"
 
-#: src/log/imp.rs:757 data/ui/timer_view.blp:388
+#: src/log/imp.rs:760 data/ui/timer_view.blp:388
 msgid "Tag this session"
 msgstr "Отметьте эту сессию"
 
-#: src/log/imp.rs:814 src/timer/imp.rs:2900 src/vibration_editor.rs:177
+#: src/log/imp.rs:817 src/timer/imp.rs:2905 src/vibration_editor.rs:177
 #: data/ui/timer_view.blp:36 data/ui/timer_view.blp:369
 #: data/ui/timer_view.blp:531
 msgid "Duration"
 msgstr "Длительность"
 
-#: src/log/imp.rs:820
+#: src/log/imp.rs:823
 msgid "Start time"
 msgstr "Время начала"
 
-#: src/log/imp.rs:859
+#: src/log/imp.rs:862
 msgid "_Cancel"
 msgstr "_Отмена"
 
-#: src/log/imp.rs:863 src/preferences.rs:326
+#: src/log/imp.rs:866 src/preferences.rs:329
 msgid "_Save"
 msgstr "_Сохранить"
 
-#: src/log/imp.rs:863
+#: src/log/imp.rs:866
 msgid "_Add"
 msgstr "_Добавить"
 
-#: src/log/imp.rs:907 src/log/imp.rs:914
+#: src/log/imp.rs:910 src/log/imp.rs:917
 msgid "Edit Session"
 msgstr "Изменить сессию"
 
-#: src/log/imp.rs:907 src/log/imp.rs:914 data/ui/log_view.blp:18
+#: src/log/imp.rs:910 src/log/imp.rs:917 data/ui/log_view.blp:18
 #: data/ui/window.blp:113
 msgid "Add Session"
 msgstr "Добавить сессию"
 
-#: src/log/imp.rs:935 src/timer/imp.rs:2441
+#: src/log/imp.rs:938 src/timer/imp.rs:2441
 msgid "(none, pick one)"
 msgstr "(нет, выберите)"
 
-#: src/name_dialog.rs:18
 #
+#: src/name_dialog.rs:18
 msgid "This name is already in use. Pick another name."
 msgstr "Это название уже занято. Выберите другое название."
 
@@ -980,7 +980,7 @@ msgstr "Миграция"
 msgid "Import sessions from another meditation app."
 msgstr "Импорт сессий из другого приложения для медитации."
 
-#: src/preferences.rs:200 src/preferences.rs:390
+#: src/preferences.rs:200 src/preferences.rs:392
 msgid "Import from Insight Timer"
 msgstr "Импорт из Insight Timer"
 
@@ -992,7 +992,7 @@ msgstr "Загрузите CSV-экспорт из Insight Timer"
 msgid "Import Insight Timer CSV"
 msgstr "Импортировать CSV Insight Timer"
 
-#: src/preferences.rs:201 src/preferences.rs:391
+#: src/preferences.rs:201 src/preferences.rs:393
 msgid "Import from Meditation Assistant"
 msgstr "Импорт из Meditation Assistant"
 
@@ -1056,44 +1056,44 @@ msgstr "Не удалось запустить проверку. Перезап�
 msgid "Connection OK"
 msgstr "Соединение установлено"
 
-#: src/preferences.rs:321
+#: src/preferences.rs:324
 msgid "Save sync settings"
 msgstr "Сохранить настройки синхронизации"
 
-#: src/preferences.rs:322
+#: src/preferences.rs:325
 msgid "Stores URL and username locally; password goes to your keyring."
 msgstr ""
 "URL и имя пользователя хранятся локально; пароль сохраняется в связке ключей."
 
-#: src/preferences.rs:349
+#: src/preferences.rs:352
 msgid "Sync settings saved"
 msgstr "Настройки синхронизации сохранены"
 
-#: src/preferences.rs:361
+#: src/preferences.rs:363
 msgid "Danger Zone"
 msgstr "Опасная зона"
 
-#: src/preferences.rs:362
+#: src/preferences.rs:364
 msgid "These actions cannot be undone."
 msgstr "Эти действия нельзя отменить."
 
-#: src/preferences.rs:366
+#: src/preferences.rs:368
 msgid "Delete all sessions"
 msgstr "Удалить все сессии"
 
-#: src/preferences.rs:367
+#: src/preferences.rs:369
 msgid "Permanently remove every logged session"
 msgstr "Безвозвратно удаляет все записанные сессии"
 
-#: src/preferences.rs:371
+#: src/preferences.rs:373
 msgid "_Delete All"
 msgstr "_Удалить всё"
 
-#: src/preferences.rs:389
+#: src/preferences.rs:391
 msgid "Import Session Log"
 msgstr "Импортировать журнал сессий"
 
-#: src/preferences.rs:453
+#: src/preferences.rs:482
 msgid ""
 "The password couldn't be saved in the keyring. Unlock your keyring and try "
 "again."
@@ -1101,15 +1101,29 @@ msgstr ""
 "Не удалось сохранить пароль в связке ключей. Разблокируйте связку ключей и "
 "попробуйте снова."
 
-#: src/preferences.rs:481
+#: src/preferences.rs:496
+msgid ""
+"No secret portal found to keep the password safe. Your desktop needs one for "
+"Meditate to sync."
+msgstr "Не найден портал секретов для безопасного хранения пароля. Он нужен вашему рабочему столу, чтобы Meditate мог синхронизироваться."
+
+#: src/preferences.rs:498
+msgid ""
+"No keyring found to keep the password safe. Install a keyring service, then "
+"try again."
+msgstr ""
+"Не найдена связка ключей для безопасного хранения пароля. Установите службу "
+"связки ключей, затем повторите попытку."
+
+#: src/preferences.rs:506
 msgid "Enter URL and username"
 msgstr "Введите URL и имя пользователя"
 
-#: src/preferences.rs:482
+#: src/preferences.rs:507
 msgid "Enter a password"
 msgstr "Введите пароль"
 
-#: src/preferences.rs:483
+#: src/preferences.rs:508
 msgid ""
 "The password couldn't be read from the keyring. Unlock your keyring and try "
 "again."
@@ -1118,11 +1132,11 @@ msgstr ""
 "попробуйте снова."
 
 #. Before sending anything: http would carry the password in the clear.
-#: src/preferences.rs:485
+#: src/preferences.rs:511
 msgid "URL must start with https://"
 msgstr "URL должен начинаться с https://"
 
-#: src/preferences.rs:516
+#: src/preferences.rs:542
 #, rust-format
 msgid "Exported 1 session"
 msgid_plural "Exported {n} sessions"
@@ -1130,25 +1144,25 @@ msgstr[0] "Экспортирована {n} сессия"
 msgstr[1] "Экспортированы {n} сессии"
 msgstr[2] "Экспортировано {n} сессий"
 
-#: src/preferences.rs:522
+#: src/preferences.rs:548
 msgid "Couldn't export. Choose another place to save it, or free up storage."
 msgstr ""
 "Не удалось экспортировать. Выберите другое место для сохранения или "
 "освободите место в памяти."
 
-#: src/preferences.rs:530
+#: src/preferences.rs:556
 msgid "Export Session Log"
 msgstr "Экспортировать журнал сессий"
 
-#: src/preferences.rs:538
+#: src/preferences.rs:564
 msgid "CSV files"
 msgstr "Файлы CSV"
 
-#: src/preferences.rs:630
+#: src/preferences.rs:656
 msgid "Delete Every Session?"
 msgstr "Удалить все сессии?"
 
-#: src/preferences.rs:631
+#: src/preferences.rs:657
 msgid ""
 "This permanently removes every session in your log. Export a backup first if "
 "you want to keep any history."
@@ -1156,11 +1170,11 @@ msgstr ""
 "Безвозвратно удаляет все сессии из журнала. Сначала экспортируйте резервную "
 "копию, если хотите сохранить историю."
 
-#: src/preferences.rs:636
+#: src/preferences.rs:662
 msgid "Delete All"
 msgstr "Удалить всё"
 
-#: src/preferences.rs:644
+#: src/preferences.rs:670
 #, rust-format
 msgid "Deleted 1 session"
 msgid_plural "Deleted {n} sessions"
@@ -1168,15 +1182,15 @@ msgstr[0] "Удалена {n} сессия"
 msgstr[1] "Удалены {n} сессии"
 msgstr[2] "Удалено {n} сессий"
 
-#: src/preferences.rs:695
+#: src/preferences.rs:718
 msgid "Some Lines Can't Be Read"
 msgstr "Некоторые строки не удаётся прочитать"
 
-#: src/preferences.rs:701
+#: src/preferences.rs:724
 msgid "Import the Rest"
 msgstr "Импортировать остальное"
 
-#: src/preferences.rs:711
+#: src/preferences.rs:734
 #, rust-format
 msgid "Imported 1 session"
 msgid_plural "Imported {n} sessions"
@@ -1185,7 +1199,7 @@ msgstr[1] "Импортированы {n} сессии"
 msgstr[2] "Импортировано {n} сессий"
 
 #. / What a sessions file that can't be read says.
-#: src/preferences.rs:726
+#: src/preferences.rs:746
 msgid ""
 "Couldn't import this file. Check that it is a sessions export from Meditate, "
 "Insight Timer or Meditation Assistant."
@@ -1193,17 +1207,17 @@ msgstr ""
 "Не удалось импортировать этот файл. Проверьте, что это экспорт сессий из "
 "Meditate, Insight Timer или Meditation Assistant."
 
-#: src/preferences.rs:736
+#: src/preferences.rs:756
 #, rust-format
 msgid "Line {line}: the start time can't be read."
 msgstr "Строка {line}: не удаётся прочитать время начала."
 
-#: src/preferences.rs:737
+#: src/preferences.rs:757
 #, rust-format
 msgid "Line {line}: the duration can't be read."
 msgstr "Строка {line}: не удаётся прочитать длительность."
 
-#: src/preferences.rs:741
+#: src/preferences.rs:761
 #, rust-format
 msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
@@ -1211,14 +1225,14 @@ msgstr[0] "Ещё {n} строку тоже не удаётся прочитат
 msgstr[1] "Ещё {n} строки тоже не удаётся прочитать."
 msgstr[2] "Ещё {n} строк тоже не удаётся прочитать."
 
-#: src/preferences.rs:746
+#: src/preferences.rs:766
 msgid ""
 "Nothing in this file can be imported. Check that you picked the right format."
 msgstr ""
 "Из этого файла ничего нельзя импортировать. Проверьте, что выбран правильный "
 "формат."
 
-#: src/preset_subtitle.rs:18 src/timer/imp.rs:2694
+#: src/preset_subtitle.rs:18 src/timer/imp.rs:2699
 msgid "Stopwatch"
 msgstr "Секундомер"
 
@@ -1307,7 +1321,7 @@ msgstr "Перезаписать пресет?"
 msgid "Override"
 msgstr "Перезаписать"
 
-#: src/preview_button.rs:96 src/volume_row.rs:177
+#: src/preview_button.rs:94 src/volume_row.rs:177
 msgid "Stop preview"
 msgstr "Остановить предпросмотр"
 
@@ -1361,15 +1375,15 @@ msgstr "Стереть локальные данные"
 msgid "This file has no audio track. Pick an audio file."
 msgstr "В этом файле нет звуковой дорожки. Выберите аудиофайл."
 
-#: src/sound.rs:171 src/sound.rs:175
-msgid "Couldn't import this file. Try another audio file."
-msgstr "Не удалось импортировать этот файл. Попробуйте другой аудиофайл."
-
-#: src/sound.rs:172
+#: src/sound.rs:171
 msgid "This file took too long to open. Copy it to this device and try again."
 msgstr ""
 "Этот файл открывался слишком долго. Скопируйте его на это устройство и "
 "попробуйте снова."
+
+#: src/sound.rs:172 src/sound.rs:175
+msgid "Couldn't import this file. Try another audio file."
+msgstr "Не удалось импортировать этот файл. Попробуйте другой аудиофайл."
 
 #: src/sound.rs:257
 msgid ""
@@ -1630,14 +1644,6 @@ msgstr "Это устройство не умеет вибрировать, по
 msgid "This device can't vibrate, so only the sound plays"
 msgstr "Это устройство не умеет вибрировать, поэтому прозвучит только звук"
 
-#: src/timer/imp.rs:1090 src/timer/imp.rs:1141
-msgid ""
-"Couldn't start playback. Check the sound output and that the file still "
-"plays, then try again."
-msgstr ""
-"Не удалось начать воспроизведение. Проверьте вывод звука и что файл ещё "
-"воспроизводится, затем попробуйте снова."
-
 #: src/timer/imp.rs:1098
 msgid ""
 "The session didn't start: Meditate can't read its data right now. Try again "
@@ -1776,29 +1782,39 @@ msgstr "Применено: '{name}'"
 msgid "Off"
 msgstr "Выкл."
 
+#. ── Helpers ───────────────────────────────────────────────────────────────────
+#. / What a guided file that doesn't start says.
+#: src/timer/imp.rs:2642
+msgid ""
+"Couldn't start playback. Check the sound output and that the file still "
+"plays, then try again."
+msgstr ""
+"Не удалось начать воспроизведение. Проверьте вывод звука и что файл ещё "
+"воспроизводится, затем попробуйте снова."
+
 #. / "+ MM:SS and Save" running-page button label. `{time}` is the
 #. / placeholder for the formatted overtime duration; translators can
 #. / position it anywhere in the localised string. Core returns the
 #. / formatted MM:SS via `format_time`; the shell owns word order via
 #. / this gettext template.
-#: src/timer/imp.rs:2686
+#: src/timer/imp.rs:2691
 #, rust-format
 msgid "+ {time} and Save"
 msgstr "+ {time} и сохранить"
 
-#: src/timer/imp.rs:2696 data/ui/timer_view.blp:416
+#: src/timer/imp.rs:2701 data/ui/timer_view.blp:416
 msgid "Auto-Finish"
 msgstr "Автозавершение"
 
-#: src/timer/imp.rs:2703
+#: src/timer/imp.rs:2708
 msgid "No bells"
 msgstr "Нет колоколов"
 
-#: src/timer/imp.rs:2706 data/ui/timer_view.blp:519
+#: src/timer/imp.rs:2711 data/ui/timer_view.blp:519
 msgid "Starting Bell"
 msgstr "Начальный колокол"
 
-#: src/timer/imp.rs:2707
+#: src/timer/imp.rs:2712
 #, rust-format
 msgid "1 interval bell"
 msgid_plural "{n} interval bells"
@@ -1806,19 +1822,19 @@ msgstr[0] "{n} интервальный колокол"
 msgstr[1] "{n} интервальных колокола"
 msgstr[2] "{n} интервальных колоколов"
 
-#: src/timer/imp.rs:2709 data/ui/timer_view.blp:564
+#: src/timer/imp.rs:2714 data/ui/timer_view.blp:564
 msgid "End Bell"
 msgstr "Финальный колокол"
 
-#: src/timer/imp.rs:2710 data/ui/timer_view.blp:594
+#: src/timer/imp.rs:2715 data/ui/timer_view.blp:594
 msgid "Cues during phases"
 msgstr "Сигналы во время фаз"
 
-#: src/timer/imp.rs:2721
+#: src/timer/imp.rs:2726
 msgid "None enabled"
 msgstr "Нет активных"
 
-#: src/timer/imp.rs:2722
+#: src/timer/imp.rs:2727
 #, rust-format
 msgid "1 enabled"
 msgid_plural "{n} enabled"
@@ -1826,39 +1842,39 @@ msgstr[0] "Активно: {n}"
 msgstr[1] "Активно: {n}"
 msgstr[2] "Активно: {n}"
 
-#: src/timer/imp.rs:2734 data/ui/timer_view.blp:600
+#: src/timer/imp.rs:2739 data/ui/timer_view.blp:600
 msgid "Inhale"
 msgstr "Вдох"
 
-#: src/timer/imp.rs:2735
+#: src/timer/imp.rs:2740
 msgid "Hold (full)"
 msgstr "Задержка (на вдохе)"
 
-#: src/timer/imp.rs:2736 data/ui/timer_view.blp:612
+#: src/timer/imp.rs:2741 data/ui/timer_view.blp:612
 msgid "Exhale"
 msgstr "Выдох"
 
-#: src/timer/imp.rs:2737
+#: src/timer/imp.rs:2742
 msgid "Hold (empty)"
 msgstr "Задержка (на выдохе)"
 
-#: src/timer/imp.rs:2799
+#: src/timer/imp.rs:2804
 msgid "Decrease"
 msgstr "Уменьшить"
 
-#: src/timer/imp.rs:2810
+#: src/timer/imp.rs:2815
 msgid "Increase"
 msgstr "Увеличить"
 
-#: src/timer/imp.rs:2971
+#: src/timer/imp.rs:2976
 msgid "Custom Time"
 msgstr "Своё время"
 
-#: src/timer/imp.rs:2972
+#: src/timer/imp.rs:2977
 msgid "Hours : Minutes"
 msgstr "Часы : Минуты"
 
-#: src/timer/imp.rs:2978
+#: src/timer/imp.rs:2983
 msgid "Set"
 msgstr "Задать"
 
@@ -1909,7 +1925,7 @@ msgstr "Изменить шаблон"
 msgid "New pattern"
 msgstr "Новый шаблон"
 
-#: src/vibration_editor.rs:678
+#: src/vibration_editor.rs:676
 #, rust-format
 msgid "Min 100 ms between points (up to {max} for this duration)"
 msgstr "Не менее 100 мс между точками (до {max} для этой длительности)"
@@ -2053,14 +2069,14 @@ msgstr ""
 "Не удалось прочитать пароль. Разблокируйте связку ключей, затем "
 "синхронизируйте снова."
 
-#: src/window/imp.rs:928
+#: src/window/imp.rs:929
 #, rust-format
 msgid "{name}: too large to sync. Import a smaller copy of it."
 msgstr ""
 "{name}: слишком большой для синхронизации. Импортируйте его уменьшенную "
 "копию."
 
-#: src/window/imp.rs:929
+#: src/window/imp.rs:930
 #, rust-format
 msgid ""
 "{name}: too large for the server. Ask its admin to raise the upload limit."
@@ -2068,30 +2084,30 @@ msgstr ""
 "{name}: слишком большой для сервера. Попросите администратора сервера "
 "увеличить лимит загрузки."
 
-#: src/window/imp.rs:930
+#: src/window/imp.rs:931
 #, rust-format
 msgid "{name}: the server is full. Free up space on the server."
 msgstr "{name}: на сервере нет места. Освободите место на сервере."
 
-#: src/window/imp.rs:931
+#: src/window/imp.rs:932
 #, rust-format
 msgid "{name}: too large to download. Import it on this device instead."
 msgstr ""
 "{name}: слишком большой для скачивания. Импортируйте его на этом устройстве."
 
-#: src/window/imp.rs:932
+#: src/window/imp.rs:933
 #, rust-format
 msgid "{name}: can't be read on this device. Import it again."
 msgstr ""
 "{name}: не удаётся прочитать на этом устройстве. Импортируйте его снова."
 
-#: src/window/imp.rs:933
+#: src/window/imp.rs:934
 #, rust-format
 msgid "{name}: couldn't be saved on this device. Free up storage."
 msgstr ""
 "{name}: не удалось сохранить на этом устройстве. Освободите место в памяти."
 
-#: src/window/imp.rs:935
+#: src/window/imp.rs:936
 #, rust-format
 msgid ""
 "{name}: refused by the server ({status}). Check the folder's permissions on "
@@ -2100,11 +2116,11 @@ msgstr ""
 "{name}: сервер отклонил файл ({status}). Проверьте права доступа к папке на "
 "сервере."
 
-#: src/window/imp.rs:948
+#: src/window/imp.rs:949
 msgid "Synced just now"
 msgstr "Синхронизировано только что"
 
-#: src/window/imp.rs:950
+#: src/window/imp.rs:951
 #, rust-format
 msgid "Synced 1 minute ago"
 msgid_plural "Synced {n} minutes ago"
@@ -2112,7 +2128,7 @@ msgstr[0] "Синхронизировано {n} минуту назад"
 msgstr[1] "Синхронизировано {n} минуты назад"
 msgstr[2] "Синхронизировано {n} минут назад"
 
-#: src/window/imp.rs:953
+#: src/window/imp.rs:954
 #, rust-format
 msgid "Synced 1 hour ago"
 msgid_plural "Synced {n} hours ago"
@@ -2120,7 +2136,7 @@ msgstr[0] "Синхронизировано {n} час назад"
 msgstr[1] "Синхронизировано {n} часа назад"
 msgstr[2] "Синхронизировано {n} часов назад"
 
-#: src/window/imp.rs:956
+#: src/window/imp.rs:957
 #, rust-format
 msgid "Synced 1 day ago"
 msgid_plural "Synced {n} days ago"
@@ -2128,7 +2144,7 @@ msgstr[0] "Синхронизировано {n} день назад"
 msgstr[1] "Синхронизировано {n} дня назад"
 msgstr[2] "Синхронизировано {n} дней назад"
 
-#: src/window/imp.rs:1281
+#: src/window/imp.rs:1283
 #, rust-format
 msgid "{rung} of {total}"
 msgstr "{rung} из {total}"

@@ -1707,7 +1707,8 @@ fn failure_reason_text(ui: &MainWindow, key: meditate_core::sync::indicator::Syn
         SyncFailureKey::LocalDatabase => tr.invoke_reason_database(),
         SyncFailureKey::LocalFile => tr.invoke_reason_local_file(),
         SyncFailureKey::NotWebDavRoot => tr.invoke_conn_not_webdav(),
-        SyncFailureKey::Keyring => tr.invoke_keystore_read_failed(),
+        // The Keystore is always there; only Linux can lack a keyring.
+        SyncFailureKey::Keyring | SyncFailureKey::NoKeyring => tr.invoke_keystore_read_failed(),
     }
     .to_string()
 }
@@ -7409,8 +7410,8 @@ fn android_main(android_app: slint::android::AndroidApp) {
 static DATABASE: OnceLock<std::sync::Mutex<meditate_core::Database>> = OnceLock::new();
 
 /// The stored sync password for the typed account (`Err` without the app).
-fn stored_password(url: &str, username: &str) -> Result<Option<String>, ()> {
-    let app = android_app().ok_or(())?;
+fn stored_password(url: &str, username: &str) -> Result<Option<String>, meditate_core::sync::credentials::KeyringError> {
+    let app = android_app().ok_or_else(|| meditate_core::sync::credentials::KeyringError::Failed("no app".into()))?;
     Ok(keychain::read_password(app, url.trim(), username.trim()))
 }
 
@@ -7422,7 +7423,7 @@ fn sync_settings_error_text(ui: &MainWindow, e: meditate_core::sync::credentials
         E::EmptyUrl | E::EmptyUsername => tr.invoke_enter_url_and_username(),
         E::InsecureUrl => tr.invoke_url_must_be_https(),
         E::NoPassword => tr.invoke_enter_a_password(),
-        E::KeyringFailed => tr.invoke_keystore_read_failed(),
+        E::KeyringFailed | E::NoKeyring => tr.invoke_keystore_read_failed(),
     }
 }
 

@@ -9,6 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::credentials::KeyringError;
 use super::indicator::SyncFailureKey;
 use super::settings::{self, LastFailure};
 use super::{HttpWebDav, Sync, SyncError, SyncStats, WebDav, WebDavError, REMOTE_BASE_PATH};
@@ -22,8 +23,8 @@ pub enum RunError {
     Unconfigured,
     /// No password stored for the account.
     PasswordMissing,
-    /// The keyring couldn't be read; the app's error text.
-    Keyring(String),
+    /// The keyring couldn't be read, or there is none.
+    Keyring(KeyringError),
     /// Database error while reading the account or writing the status.
     Db(DbError),
     /// The pass itself failed.
@@ -36,7 +37,8 @@ impl fmt::Display for RunError {
             Self::OpenDb(e) => write!(f, "couldn't open database: {e:?}"),
             Self::Unconfigured => write!(f, "sync isn't set up"),
             Self::PasswordMissing => write!(f, "no password saved"),
-            Self::Keyring(e) => write!(f, "{e}"),
+            Self::Keyring(KeyringError::Failed(e)) => write!(f, "{e}"),
+            Self::Keyring(KeyringError::NoKeyring) => write!(f, "no keyring found"),
             Self::Db(e) => write!(f, "database error: {e:?}"),
             Self::Sync(e) => write!(f, "{e}"),
         }
@@ -63,7 +65,7 @@ pub fn run_attempt(
     sounds_dir: PathBuf,
     guided_dir: PathBuf,
     new_sync: &mut bool,
-    mut read_password: impl FnMut(&str, &str) -> Result<Option<String>, String>,
+    mut read_password: impl FnMut(&str, &str) -> Result<Option<String>, KeyringError>,
     changed: impl FnMut(Refresh),
 ) -> Result<SyncStats, RunError> {
     let db = Database::open_for_sync(db_path).map_err(RunError::OpenDb)?;
@@ -164,7 +166,8 @@ fn failure(e: &RunError) -> Option<LastFailure> {
         RunError::OpenDb(_) | RunError::Unconfigured => return None,
         RunError::PasswordMissing => LastFailure::PasswordMissing,
         RunError::Sync(SyncError::RemoteDataLost) => LastFailure::RemoteDataLost,
-        RunError::Keyring(_) => Reason(Some(SyncFailureKey::Keyring)),
+        RunError::Keyring(KeyringError::Failed(_)) => Reason(Some(SyncFailureKey::Keyring)),
+        RunError::Keyring(KeyringError::NoKeyring) => Reason(Some(SyncFailureKey::NoKeyring)),
         RunError::Db(_) | RunError::Sync(SyncError::Db(_)) => Reason(Some(SyncFailureKey::LocalDatabase)),
         RunError::Sync(SyncError::InvalidEvent(_)) => Reason(Some(SyncFailureKey::UnreadableReply)),
         RunError::Sync(SyncError::LocalFile(_)) => Reason(Some(SyncFailureKey::LocalFile)),
@@ -206,7 +209,7 @@ mod tests {
 
     /// `connect` as the apps build it: the password read, then the server.
     fn connect<W: WebDav + Clone>(
-        password: Result<Option<String>, String>,
+        password: Result<Option<String>, KeyringError>,
         server: &W,
     ) -> impl FnMut(&str, &str) -> Result<W, RunError> + '_ {
         move |_, _| match password.clone() {
@@ -221,7 +224,7 @@ mod tests {
         db: &Database,
         dir: &Path,
         new_sync: &mut bool,
-        password: Result<Option<String>, String>,
+        password: Result<Option<String>, KeyringError>,
         server: &W,
     ) -> Result<SyncStats, RunError> {
         run_with(db, dir.join("s"), dir.join("g"), new_sync, connect(password, server), |_| {}, |_| {})
@@ -232,11 +235,11 @@ mod tests {
         pass(db, dir, &mut true, Ok(Some("pw".into())), server)
     }
 
-    fn run(db: &Database, password: Result<Option<String>, String>, server: &FakeWebDav) -> Result<SyncStats, RunError> {
+    fn run(db: &Database, password: Result<Option<String>, KeyringError>, server: &FakeWebDav) -> Result<SyncStats, RunError> {
         pass(db, tempfile::tempdir().unwrap().path(), &mut true, password, server)
     }
 
-    fn refresh_of<W: WebDav + Clone>(db: &Database, password: Result<Option<String>, String>, server: W) -> Refresh {
+    fn refresh_of<W: WebDav + Clone>(db: &Database, password: Result<Option<String>, KeyringError>, server: W) -> Refresh {
         let dir = tempfile::tempdir().unwrap();
         let mut all = Refresh::NONE;
         let _ = run_with(db, dir.path().join("s"), dir.path().join("g"), &mut true, connect(password, &server), |_| {}, |r| all |= r);
@@ -252,7 +255,7 @@ mod tests {
 
         let laptop = configured_db();
         assert_eq!(refresh_of(&laptop, Ok(None), server.clone()), Refresh::NONE, "no password");
-        assert_eq!(refresh_of(&laptop, Err("locked".into()), server.clone()), Refresh::NONE, "keyring");
+        assert_eq!(refresh_of(&laptop, Err(KeyringError::Failed("locked".into())), server.clone()), Refresh::NONE, "keyring");
         assert_eq!(refresh_of(&laptop, Ok(Some("pw".into())), AlwaysErrs(WebDavError::Network("offline".into()))), Refresh::NONE, "offline");
         let tablet = configured_db();
         let wiped = FakeWebDav::new();
@@ -288,10 +291,16 @@ mod tests {
     fn a_keyring_failure_shows_in_the_status() {
         let db = configured_db();
         let server = FakeWebDav::new();
-        assert!(matches!(run(&db, Err("keychain: locked".into()), &server), Err(RunError::Keyring(_))));
+        assert!(matches!(run(&db, Err(KeyringError::Failed("keychain: locked".into())), &server), Err(RunError::Keyring(_))));
         assert_eq!(
             state_from_db(&db, false),
             SyncIndicatorState::Error { reason: Some(SyncFailureKey::Keyring), data_lost: false },
+        );
+        // Linux without a keyring: the status says how to get one.
+        assert!(matches!(run(&db, Err(KeyringError::NoKeyring), &server), Err(RunError::Keyring(KeyringError::NoKeyring))));
+        assert_eq!(
+            state_from_db(&db, false),
+            SyncIndicatorState::Error { reason: Some(SyncFailureKey::NoKeyring), data_lost: false },
         );
     }
 
@@ -384,7 +393,8 @@ mod tests {
             (web(WebDavError::NotFound), K::Server(Some(404))),
             (RunError::Sync(SyncError::Db(DbError::Decode("x".into()))), K::LocalDatabase),
             (RunError::Db(DbError::Decode("x".into())), K::LocalDatabase),
-            (RunError::Keyring("locked".into()), K::Keyring),
+            (RunError::Keyring(KeyringError::Failed("locked".into())), K::Keyring),
+            (RunError::Keyring(KeyringError::NoKeyring), K::NoKeyring),
             (RunError::Sync(SyncError::LocalFile("guided: disk full".into())), K::LocalFile),
         ];
         for (error, expected) in cases {
@@ -590,7 +600,7 @@ mod tests {
         let server = Scripted::puts(move |p| if p.contains("/sounds/") { bump(&s); status(503) } else { None });
         assert_eq!(status_of(&sync_once(&db, dir.path(), &server)), Some(503));
         let mut new_sync = true;
-        assert!(matches!(pass(&db, dir.path(), &mut new_sync, Err("locked".into()), &server), Err(RunError::Keyring(_))));
+        assert!(matches!(pass(&db, dir.path(), &mut new_sync, Err(KeyringError::Failed("locked".into())), &server), Err(RunError::Keyring(_))));
         pass(&db, dir.path(), &mut new_sync, Ok(Some("pw".into())), &server).unwrap();
         assert_eq!(sound_puts.get(), 2, "the follow-up belongs to the new sync and sends the sound");
         assert_eq!(crate::sync::uploads::parked_files(&db).unwrap().len(), 1, "its second failing sync");

@@ -2418,7 +2418,7 @@ mod tests {
         assert!(!lib.contains("does not consult the keychain"));
         assert!(!lib.contains("does not validate URL scheme"));
         let text = &lib[lib.find("fn sync_settings_error_text(").unwrap()..];
-        for e in ["E::InsecureUrl => tr.invoke_url_must_be_https()", "E::NoPassword => tr.invoke_enter_a_password()", "E::KeyringFailed => tr.invoke_keystore_read_failed()"] {
+        for e in ["E::InsecureUrl => tr.invoke_url_must_be_https()", "E::NoPassword => tr.invoke_enter_a_password()", "E::KeyringFailed | E::NoKeyring => tr.invoke_keystore_read_failed()"] {
             assert!(text.contains(e), "{e}");
         }
         assert_eq!(lib.matches("sync_settings_error_text(&ui, e)").count(), 2, "Save and Test");
@@ -4224,11 +4224,12 @@ mod tests {
         // A bridge that attached on its own propagated Java errors
         // with `?` before its exception cleanup, leaving the exception
         // pending for the next JNI call, and leaked local refs on the
-        // never-detached UI thread. `jni_call::with_env` does both.
+        // never-detached UI thread. `jni_call::with_env` does both
+        // through jni's attach, which runs the call in its own local
+        // frame and clears a thrown exception.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let helper = std::fs::read_to_string(root.join("src/jni_call.rs")).unwrap();
-        assert!(helper.contains("env.with_local_frame(LOCAL_FRAME_CAPACITY"));
-        assert!(helper.contains("let _ = env.exception_clear();"));
+        assert!(helper.contains(concat!("vm.attach", "_current_thread(|env| {")));
         for entry in std::fs::read_dir(root.join("src")).unwrap() {
             let path = entry.unwrap().path();
             if path.file_name().unwrap() == "jni_call.rs" {
@@ -4236,7 +4237,7 @@ mod tests {
             }
             let src = std::fs::read_to_string(&path).unwrap();
             assert!(
-                !src.contains(concat!("vm.attach", "_current_thread()")),
+                !src.contains(concat!("attach", "_current_thread")),
                 "{} attaches on its own",
                 path.display()
             );

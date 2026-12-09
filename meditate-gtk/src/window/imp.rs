@@ -910,6 +910,7 @@ pub(crate) fn failure_reason_text(key: SyncFailureKey) -> String {
         SyncFailureKey::LocalFile => gettext("A synced file couldn't be saved on this device. Free up storage, then sync again."),
         SyncFailureKey::NotWebDavRoot => gettext("Not a WebDAV folder. Check the WebDAV URL."),
         SyncFailureKey::Keyring => gettext("The password couldn't be read. Unlock your keyring, then sync again."),
+        SyncFailureKey::NoKeyring => crate::preferences::no_keyring_text(),
     }
 }
 
@@ -1261,6 +1262,8 @@ mod tests {
         ] {
             assert_eq!(super::failure_reason_text(key), text);
         }
+        // In or outside Flatpak (preferences' `no_keyring_says_how_to_fix_it`).
+        assert_eq!(super::failure_reason_text(K::NoKeyring), crate::preferences::no_keyring_text());
     }
 }
 
