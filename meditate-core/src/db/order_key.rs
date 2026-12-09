@@ -9,8 +9,8 @@
 /// `after` (`None`: the list's end). Between two neighbours it extends
 /// `before` with digits, so there is always room; a tail from the
 /// moved preset's uuid keeps two devices' moves into one gap apart.
-/// `None` only for neighbours with equal text, or a first preset with
-/// no digit above 0.
+/// `None` only for neighbours out of order or with equal text, or a
+/// first preset with no digit above 0.
 pub(crate) fn key_between(before: Option<&str>, after: Option<&str>, uuid: &str) -> Option<String> {
     let core = match (before, after) {
         (Some(lo), Some(hi)) if lo < hi => match hi.strip_prefix(lo) {
@@ -23,14 +23,18 @@ pub(crate) fn key_between(before: Option<&str>, after: Option<&str>, uuid: &str)
             let j = hi.bytes().position(|b| (b'1'..=b'9').contains(&b))?;
             format!("{}{}9", &hi[..j], char::from(hi.as_bytes()[j] - 1))
         }
-        // Now, so a preset saved later still comes after it. With the
-        // clock behind `lo`: `lo` without its tail, counted up by one in
-        // its last digits, so it stays as long and as early as it is.
-        (Some(lo), None) => {
+        // Now, so a preset saved later still comes after it; also for a
+        // list with no key yet. With the clock behind `lo`: `lo` without
+        // its tail, counted up by one in its last digits, so it stays as
+        // long and as early as it is.
+        (lo, None) => {
             let now = chrono::Utc::now().to_rfc3339();
-            if now.as_str() > lo { now } else { count_up(lo) }
+            match lo {
+                Some(lo) if now.as_str() <= lo => count_up(lo),
+                _ => now,
+            }
         }
-        _ => return None,
+        (Some(_), Some(_)) => return None,
     };
     // The last 8 hex digits (the bundled ids share their first ones),
     // each as two digits 1-9: never ending in 0, so digits_below always

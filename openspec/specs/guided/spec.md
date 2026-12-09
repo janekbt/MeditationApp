@@ -358,6 +358,16 @@ Moving a row in Starred Files SHALL put it at the new place, with library and lo
 - **THEN** the file moves one place up or down and keeps the focus; at the top or bottom nothing happens
 - **MANUAL** keyboard input on the GTK page; on Linux
 
+#### Scenario: Only local files, moved for the first time
+- **WHEN** Starred Files holds only the local files x, y, z, none of them moved before (no order key yet, as on a database written before this fix), and z is moved to the top
+- **THEN** it reads z, x, y, and no sync event is written
+- **TEST** `meditate-core/src/local_folder.rs::local_files_alone_move_on_the_first_try`
+
+#### Scenario: A newly starred local file comes last with no library file starred
+- **WHEN** Starred Files holds only the local files x, y, with or without an order key (a database written before this fix), and the local file a is starred
+- **THEN** it reads x, y, a
+- **TEST** `meditate-core/src/local_folder.rs::a_star_with_only_local_files_comes_last`
+
 ### Requirement: Starring on the Local Folder page keeps the place
 Starring or unstarring a file on the Linux Local Folder page SHALL keep the focus on that file's star and the list where it was.
 

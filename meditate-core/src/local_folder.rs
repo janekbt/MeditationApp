@@ -1650,6 +1650,37 @@ mod tests {
         assert_eq!(starred_names(&db), ["A", "B", "y", "x"]);
     }
 
+    /// As a database written before local files got order keys.
+    fn unkey_locals(db: &Database) {
+        crate::db::test_helpers::sql(db, "UPDATE local_guided_files SET star_key = NULL;");
+    }
+
+    #[test]
+    fn local_files_alone_move_on_the_first_try() {
+        let db = Database::open_in_memory().unwrap();
+        starred_setup(&db, &[], &["x", "y", "z"]);
+        unkey_locals(&db);
+        let before = crate::db::test_helpers::unsent(&db);
+        db.move_starred_guided(&local(&db, "z"), 0).unwrap();
+        assert_eq!(starred_names(&db), ["z", "x", "y"]);
+        assert_eq!(crate::db::test_helpers::unsent(&db), before);
+    }
+
+    #[test]
+    fn a_star_with_only_local_files_comes_last() {
+        for unkeyed in [false, true] {
+            let db = Database::open_in_memory().unwrap();
+            starred_setup(&db, &[], &["a", "x", "y"]);
+            let StarredGuidedId::Local(a) = local(&db, "a") else { unreachable!() };
+            db.set_local_file_starred(a, false).unwrap();
+            if unkeyed {
+                unkey_locals(&db);
+            }
+            db.set_local_file_starred(a, true).unwrap();
+            assert_eq!(starred_names(&db), ["x", "y", "a"], "unkeyed: {unkeyed}");
+        }
+    }
+
     #[test]
     fn a_starred_file_dropped_on_its_place_writes_nothing() {
         let db = Database::open_in_memory().unwrap();
