@@ -28,7 +28,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 GRADLE=meditate-android/android/app/build.gradle
-CURRENT=$(grep -oP "versionName '\K[0-9.]+" "$GRADLE")
+CURRENT=$(grep -oP "versionName = '\K[0-9.]+" "$GRADLE")
 
 if [ $# -ge 1 ]; then
     NEW="$1"
@@ -48,11 +48,11 @@ CODE=$(printf '%02d%02d%02d' "$yy" "$m" "$p")
 TODAY=$(date +%Y-%m-%d)
 echo "bump: $CURRENT -> $NEW (versionCode $CODE)"
 
-OLDCODE=$(grep -oP 'versionCode \K[0-9]+' "$GRADLE")
+OLDCODE=$(grep -oP 'versionCode = \K[0-9]+' "$GRADLE")
 [ "$CODE" -gt "$OLDCODE" ] || { echo "versionCode $CODE !> $OLDCODE" >&2; exit 1; }
 
-sed -i "s/versionCode $OLDCODE/versionCode $CODE/" "$GRADLE"
-sed -i "s/versionName '$CURRENT'/versionName '$NEW'/" "$GRADLE"
+sed -i "s/versionCode = $OLDCODE/versionCode = $CODE/" "$GRADLE"
+sed -i "s/versionName = '$CURRENT'/versionName = '$NEW'/" "$GRADLE"
 sed -i "0,/^version = \".*\"/s//version = \"$NEW\"/" meditate-android/Cargo.toml
 sed -i "0,/^version = \".*\"/s//version = \"$NEW\"/" meditate-gtk/Cargo.toml
 sed -i "0,/version: '[0-9.]*',/s//version: '$NEW',/" meditate-gtk/meson.build

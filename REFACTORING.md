@@ -98,6 +98,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - failures-say-the-fix (2026-12-08): phone and laptop, Preferences > Nextcloud Sync, Test with a wrong app password: "The server refused the login. Check the username and app password in Preferences." (German on the phone), in full, about 6 s; with a typo in the WebDAV URL's path: a reason that names the WebDAV URL.
 - failures-say-the-fix (2026-12-08): laptop, Manage Patterns, Play on a pattern: "This device can't vibrate, so nothing plays", the button stays on Play. Phone, the pattern editor with every point deleted, Preview: "This pattern has nothing to play. Edit it, or pick another pattern." (German), the button stays on Play.
 - rust-1-100 (2026-12-09): phone, light and dark: in Preferences pick Green, Teal, Purple, Rose and Amber in turn: the app starts, the colours (2025 spec, third role and dark surfaces change most) look right, text is readable everywhere; Blue and System look as before.
+- android-gradle-9 (2026-12-09): phone, the debug APK built with AGP 9.5: the app starts; a short timer session rings its bells and ends; the home-screen widget shows the presets and starts one; Guided "Open File" opens the picker and plays a file. All as before (only the build tools changed; the widget was not tried on the emulator).
 
 ## Findings
 

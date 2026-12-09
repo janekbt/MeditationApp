@@ -87,7 +87,7 @@ jobs:
           targets: aarch64-linux-android
       - name: Install pinned NDK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-34" "build-tools;35.0.0"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-34"
       - name: Generate the standard debug keystore
         # A fresh runner has never run an Android debug build, so
         # ~/.android/debug.keystore (which the release signing shim

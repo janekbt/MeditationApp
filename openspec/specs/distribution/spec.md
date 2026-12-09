@@ -105,7 +105,7 @@ Once a week, one GitHub issue SHALL list every newer version of the libraries an
 
 #### Scenario: The test run lists every pin
 - **WHEN** the update check runs on the `renovate-test` branch
-- **THEN** the "Dependency Dashboard" issue exists, and its detected list holds the direct crates of all three apps' manifests, the Cargo.lock refresh, the Rust toolchain, the Android Gradle and Kotlin plugins, the Gradle wrapper, NDK (with its patch releases), Gradle, Kotlin compiler and JDK 17 from the Android setup script, the GNOME runtime and blueprint-compiler, and the version-pinned GitHub Actions, each with the version the repo pins today
+- **THEN** the "Dependency Dashboard" issue exists, and its detected list holds the direct crates of all three apps' manifests, the Cargo.lock refresh, the Rust toolchain, the Android Gradle plugin, the Gradle wrapper, NDK (with its patch releases) and JDK 17 from the Android setup script, the GNOME runtime and blueprint-compiler, and the version-pinned GitHub Actions, each with the version the repo pins today
 - **MANUAL** read the issue after the side-branch run against `grep PINNED_ build-aux/setup-android.sh`, the manifests and the workflows; only a real run against GitHub's API can show it
 
 #### Scenario: Newer versions appear, nothing changes

@@ -4316,7 +4316,7 @@ mod tests {
                 assert!(body.contains(&format!("<exclude domain=\"{domain}\" path=\".\" />")), "{section} keeps {domain}");
             }
             // Meditate has no device-protected storage, and the pinned
-            // AGP 7.3 lint rejects the device_* domains in a release build.
+            // AGP's lint rejects the device_* domains in a release build.
             assert!(!body.contains("device_"), "{section} names a device_* domain");
         }
     }

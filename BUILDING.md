@@ -92,10 +92,9 @@ build-aux/setup-android.sh
 ```
 
 Idempotent. It downloads the JDK when needed, the pinned Android command-line tools, SDK
-platforms 34 and 35, build-tools 31.0.0 and 35.0.0, NDK r30
-(30.0.16248370), platform-tools (adb), Gradle 8.5 and kotlinc into
-`~/Android`, adds the aarch64, armv7 and x86_64 Android targets to the
-pinned toolchain, and writes `~/.config/meditate-android/env.sh` (with
+platform 34, build-tools 31.0.0 and 36.0.0, NDK r30
+(30.0.16248370) and platform-tools (adb) into `~/Android`, adds the
+aarch64, armv7 and x86_64 Android targets to the pinned toolchain, and writes `~/.config/meditate-android/env.sh` (with
 `JAVA_HOME` = JDK 17 unless one is already set) plus a line in `~/.bashrc`
 that sources it. It needs rustup on PATH. Re-run it after changing any pin.
 
@@ -184,7 +183,7 @@ build-aux/check-specs.sh                                 # every test named in a
 ## Android
 
 The APK is built by the hand-maintained Gradle project in
-`meditate-android/android/` (AGP 7.3, Gradle 8.5 via the committed wrapper,
+`meditate-android/android/` (AGP 9.5, Gradle 9.6 via the committed wrapper,
 compileSdk/targetSdk 34, minSdk 26, arm64-v8a). Its `cargoNdkBuild` task runs
 `rust-build.sh`, which compiles the Rust library with plain
 `cargo build --target aarch64-linux-android` (not cargo-ndk, whose 4.x
@@ -353,11 +352,10 @@ git push origin HEAD:fresh-build             # before that, then delete the bran
 
 `.github/workflows/renovate.yml` runs Renovate every Monday and keeps the
 "Dependency Dashboard" issue: every newer version of a crate, the Rust
-toolchain, the Gradle plugins and wrapper, the pins in
+toolchain, the Android Gradle plugin and wrapper, the pins in
 `build-aux/setup-android.sh`, the GNOME runtime, blueprint-compiler and the
 GitHub Actions. The NDK shows as `PINNED_NDK` writes it (r30 =
-30.0.16248370, from its release notes), the JDK only as 17.x, and the
-CI APK's `setup-java` JDK only as 21.x (Gradle 8.5's limit). Its settings
+30.0.16248370, from its release notes), and the JDK only as 17.x. Its settings
 are in `.github/renovate-config.json5`. It only reads: no branch, no pull request,
 and its boxes do nothing. A run that aborts on an unreachable source turns
 red instead of leaving last week's list; a source that is gone (404) only

@@ -50,8 +50,8 @@ PINNED_JDK="17.0.21+9"
 PINNED_JDK_URL="https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21_9.tar.gz"
 PINNED_JDK_SHA256="8b9b611d917e3dfd8419d3566b5949226f69b052fed7e109c1368add1dfe8711"
 PINNED_CMDLINE_TOOLS_BUILD="14742923"   # build number, see https://developer.android.com/studio#command-line-tools-only
-PINNED_API_LEVEL="35"                    # Android 15 — emulator image; build-tools 35 puts apksigner on PATH
-PINNED_BUILD_TOOLS="35.0.0"
+PINNED_API_LEVEL="35"                    # Android 15 — emulator image
+PINNED_BUILD_TOOLS="36.0.0"              # what AGP 9.5 uses; also puts apksigner on PATH
 # Reproducible-release pins: MUST match rust-build.sh (ANDROID_JAR →
 # platform 34, ANDROID_D8_JAR → build-tools 31.0.0) and app/build.gradle
 # (compileSdk 34). Without them rust-build.sh still builds, but the dex
@@ -65,18 +65,9 @@ RUST_ANDROID_TARGETS=(
     "x86_64-linux-android"      # emulator
 )
 
-# Standalone Gradle + Kotlin compiler for manual use. `./gradlew` does
-# not need them (the committed wrapper fetches Gradle 8.5 and the
-# Kotlin Gradle plugin brings its own compiler); Gradle 8.5 matches the
-# wrapper, the ceiling for the AGP 7.3 the project pins.
-PINNED_GRADLE="8.5"
-PINNED_KOTLIN="1.9.25"
-
 # ── Paths ────────────────────────────────────────────────────────────
 ANDROID_HOME="${HOME}/Android/Sdk"
 ANDROID_NDK_ROOT="${ANDROID_HOME}/ndk/${PINNED_NDK}"
-GRADLE_HOME="${HOME}/Android/gradle-${PINNED_GRADLE}"
-KOTLIN_HOME="${HOME}/Android/kotlinc-${PINNED_KOTLIN}"
 JDK_DIR="${HOME}/Android/jdk-${PINNED_JDK}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${HOME}/.config/meditate-android/env.sh"
@@ -95,10 +86,8 @@ Installs the Android toolchain needed by the meditate-android crate:
 - JDK ${PINNED_JDK_MAJOR}: the installed one, else Temurin ${PINNED_JDK} into ${JDK_DIR}
 - Android command-line tools build ${PINNED_CMDLINE_TOOLS_BUILD}
 - Android SDK platform-${PINNED_REPRO_PLATFORM} + build-tools ${PINNED_REPRO_BUILD_TOOLS} (reproducible release pins),
-  platform-${PINNED_API_LEVEL}, build-tools ${PINNED_BUILD_TOOLS}, NDK ${PINNED_NDK}
+  build-tools ${PINNED_BUILD_TOOLS}, NDK ${PINNED_NDK}
 - Rust targets for the repo's pinned toolchain: ${RUST_ANDROID_TARGETS[*]}
-- Gradle ${PINNED_GRADLE} (binary distribution from gradle.org)
-- Kotlin ${PINNED_KOTLIN} compiler (binary distribution from JetBrains)
 
 Writes:
 - ${ENV_FILE}                   (env vars, owned by this script)
@@ -233,7 +222,6 @@ sdk_install_if_missing() {
 sdk_install_if_missing "platform-tools"
 sdk_install_if_missing "platforms;android-${PINNED_REPRO_PLATFORM}"
 sdk_install_if_missing "build-tools;${PINNED_REPRO_BUILD_TOOLS}"
-sdk_install_if_missing "platforms;android-${PINNED_API_LEVEL}"
 sdk_install_if_missing "build-tools;${PINNED_BUILD_TOOLS}"
 sdk_install_if_missing "ndk;${PINNED_NDK}"
 
@@ -274,65 +262,7 @@ for tgt in "${RUST_ANDROID_TARGETS[@]}"; do
     fi
 done
 
-# ── Step 5: (none) ───────────────────────────────────────────────────
-# The APK is built by the committed Gradle project at
-# meditate-android/android/; its cargoNdkBuild task runs rust-build.sh
-# (plain `cargo build --target …` with the NDK linker/CC/AR exported —
-# NOT cargo-ndk, whose 4.x runner breaks slint's build.rs SDK lookup).
-
-# ── Step 6: Gradle ───────────────────────────────────────────────────
-# Debian's apt `gradle` package lags upstream by years (Debian 13
-# ships a 4.x), so we install the official binary distribution
-# straight from gradle.org. The download is ~150 MB; idempotent via
-# the presence check below.
-if [[ -x "${GRADLE_HOME}/bin/gradle" ]]; then
-    log "gradle already at ${GRADLE_HOME}"
-else
-    log "Downloading Gradle ${PINNED_GRADLE}"
-    mkdir -p "$(dirname "${GRADLE_HOME}")"
-    tmpzip="$(mktemp --suffix=.zip)"
-    trap 'rm -f "${tmpzip}"' EXIT
-    curl -fL --retry 3 -o "${tmpzip}" \
-        "https://services.gradle.org/distributions/gradle-${PINNED_GRADLE}-bin.zip"
-    # The zip unpacks as `gradle-<version>/...`, which matches our
-    # ${GRADLE_HOME} path layout (one tree per pinned version, so
-    # bumping the pin doesn't leave the previous install behind).
-    unzip -q "${tmpzip}" -d "$(dirname "${GRADLE_HOME}")"
-    rm -f "${tmpzip}"
-    trap - EXIT
-    if [[ ! -x "${GRADLE_HOME}/bin/gradle" ]]; then
-        echo "Gradle install at ${GRADLE_HOME} doesn't have bin/gradle — bailing." >&2
-        exit 1
-    fi
-fi
-
-# ── Step 7: Kotlin compiler ──────────────────────────────────────────
-# JetBrains' standalone kotlin-compiler release, for manual use (see
-# PINNED_KOTLIN). Same idempotent pattern as cmdline-tools above.
-if [[ -x "${KOTLIN_HOME}/bin/kotlinc" ]]; then
-    log "kotlin already at ${KOTLIN_HOME}"
-else
-    log "Downloading Kotlin compiler ${PINNED_KOTLIN}"
-    mkdir -p "$(dirname "${KOTLIN_HOME}")"
-    tmpzip="$(mktemp --suffix=.zip)"
-    trap 'rm -f "${tmpzip}"' EXIT
-    curl -fL --retry 3 -o "${tmpzip}" \
-        "https://github.com/JetBrains/kotlin/releases/download/v${PINNED_KOTLIN}/kotlin-compiler-${PINNED_KOTLIN}.zip"
-    # The zip unpacks as `kotlinc/...`; rename to the versioned path
-    # so future version bumps don't collide.
-    tmpdir="$(mktemp -d)"
-    unzip -q "${tmpzip}" -d "${tmpdir}"
-    mv "${tmpdir}/kotlinc" "${KOTLIN_HOME}"
-    rm -rf "${tmpdir}"
-    rm -f "${tmpzip}"
-    trap - EXIT
-    if [[ ! -x "${KOTLIN_HOME}/bin/kotlinc" ]]; then
-        echo "Kotlin install at ${KOTLIN_HOME} doesn't have bin/kotlinc — bailing." >&2
-        exit 1
-    fi
-fi
-
-# ── Step 8: Optional emulator ────────────────────────────────────────
+# ── Step 5: Optional emulator ────────────────────────────────────────
 if [[ "${WITH_EMULATOR}" -eq 1 ]]; then
     sdk_install_if_missing "emulator"
     sdk_install_if_missing "system-images;android-${PINNED_API_LEVEL};google_apis;x86_64"
@@ -349,17 +279,16 @@ if [[ "${WITH_EMULATOR}" -eq 1 ]]; then
     fi
 fi
 
-# ── Step 9: Env file + bashrc snippet ────────────────────────────────
+# ── Step 6: Env file + bashrc snippet ────────────────────────────────
 mkdir -p "$(dirname "${ENV_FILE}")"
 cat > "${ENV_FILE}" <<EOF
 # Generated by build-aux/setup-android.sh — DO NOT EDIT.
+# pins: $(grep '^PINNED_' "${REPO_ROOT}/build-aux/setup-android.sh" | sha256sum | cut -c1-16)
 # Bump pins in setup-android.sh and re-run.
 export JAVA_HOME="\${JAVA_HOME:-${JAVA_HOME}}"
 export ANDROID_HOME="${ANDROID_HOME}"
 export ANDROID_SDK_ROOT="\${ANDROID_HOME}"   # legacy alias some tools still read
 export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT}"
-export GRADLE_HOME="${GRADLE_HOME}"
-export KOTLIN_HOME="${KOTLIN_HOME}"
 case ":\${PATH}:" in
     *":\${JAVA_HOME}/bin:"*) ;;
     *) export PATH="\${JAVA_HOME}/bin:\${PATH}" ;;
@@ -384,16 +313,6 @@ case ":\${PATH}:" in
     *":\${ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin:"*) ;;
     *) export PATH="\${ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin:\${PATH}" ;;
 esac
-# Standalone Gradle + Kotlin compiler for manual use (./gradlew brings
-# its own).
-case ":\${PATH}:" in
-    *":\${GRADLE_HOME}/bin:"*) ;;
-    *) export PATH="\${GRADLE_HOME}/bin:\${PATH}" ;;
-esac
-case ":\${PATH}:" in
-    *":\${KOTLIN_HOME}/bin:"*) ;;
-    *) export PATH="\${KOTLIN_HOME}/bin:\${PATH}" ;;
-esac
 EOF
 log "Wrote ${ENV_FILE}"
 
@@ -410,7 +329,7 @@ ${BASHRC_MARKER_END}
 EOF
 log "Updated ${BASHRC} (sources ${ENV_FILE})"
 
-# ── Step 10: Smoke test ──────────────────────────────────────────────
+# ── Step 7: Smoke test ───────────────────────────────────────────────
 # Source the env so this same shell sees the new PATH for the smoke.
 . "${ENV_FILE}"
 
@@ -420,8 +339,6 @@ printf '  sdkmanager: '; "${SDKMANAGER}" --version
 printf '  adb      : '; adb --version | head -1
 printf '  ndk      : '; head -1 "${ANDROID_NDK_ROOT}/source.properties"
 printf '  rustup targets (pinned toolchain):\n'; (cd "${REPO_ROOT}" && rustup target list --installed) | grep linux-android | sed 's/^/    - /'
-printf '  gradle   : '; gradle --version 2>/dev/null | grep '^Gradle' || echo "not on PATH yet — open a new shell"
-printf '  kotlinc  : '; kotlinc -version 2>&1 | head -1 || echo "not on PATH yet — open a new shell"
 
 echo
 echo "════════════════════════════════════════════════════════════════════"

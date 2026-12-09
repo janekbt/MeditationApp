@@ -18,7 +18,7 @@
           ClassNotFoundException (the exact crash documented in
           the old manifest.yaml). KEEP true.
      applicationId / SDK levels / version live in build.gradle
-     (AGP 7.3 `namespace`), so this manifest carries no
+     (AGP's `namespace`), so this manifest carries no
      package=/uses-sdk. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
