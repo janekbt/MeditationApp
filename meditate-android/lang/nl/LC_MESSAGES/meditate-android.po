@@ -1418,3 +1418,15 @@ msgstr "Je gegevens zijn opgeslagen door een nieuwere versie van Meditate (datab
 
 msgid "Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics."
 msgstr "Controleer of er vrije opslagruimte op dit apparaat is en start Meditate dan opnieuw. Lukt het nog steeds niet, meld het dan en voeg de diagnostiek toe."
+
+msgid "System"
+msgstr "Systeem"
+
+msgid "Language"
+msgstr "Taal"
+
+msgid "Restart Meditate to use the new language"
+msgstr "Start Meditate opnieuw om de nieuwe taal te gebruiken"
+
+msgid "Restart"
+msgstr "Opnieuw starten"

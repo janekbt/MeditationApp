@@ -1418,3 +1418,15 @@ msgstr "Deine Daten wurden von einer neueren Meditate-Version gespeichert (Daten
 
 msgid "Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics."
 msgstr "Prüfe, ob auf diesem Gerät Speicherplatz frei ist, und starte Meditate dann neu. Klappt es weiter nicht, melde den Fehler und hänge die Diagnose an."
+
+msgid "System"
+msgstr "System"
+
+msgid "Language"
+msgstr "Sprache"
+
+msgid "Restart Meditate to use the new language"
+msgstr "Starte Meditate neu, um die neue Sprache zu verwenden"
+
+msgid "Restart"
+msgstr "Neu starten"

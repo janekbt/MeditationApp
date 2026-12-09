@@ -62,6 +62,8 @@ methods! {
     FORMAT_DATE = ABOUT "formatDate" "(Ljava/lang/String;III)Ljava/lang/String;";
     FIRST_DAY_OF_WEEK = ABOUT "firstDayOfWeek" "()I";
     LOCALE_TAG = ABOUT "localeTag" "()Ljava/lang/String;";
+    SET_LOCALE = ABOUT "setLocale" "(Landroid/content/Context;Ljava/lang/String;)V";
+    RESTART = ABOUT "restart" "(Landroid/content/Context;)V";
     GROUPING_SEPARATOR = ABOUT "groupingSeparator" "()Ljava/lang/String;";
     VERSION_NAME = ABOUT "versionName" "(Landroid/content/Context;)Ljava/lang/String;";
     TIME_FORMAT = ABOUT "timeFormat" "(Landroid/content/Context;)Ljava/lang/String;";

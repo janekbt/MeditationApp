@@ -31,6 +31,7 @@ mod volume_row;
 mod window;
 
 use gtk::gio;
+use std::sync::atomic::Ordering;
 use gtk::prelude::*;
 
 pub(crate) use rebuilder::Rebuilder;
@@ -61,14 +62,57 @@ fn main() -> glib::ExitCode {
 
     // gettext must come up before any user-visible string is generated,
     // otherwise lookups fall back to msgid for the whole first frame.
+    apply_language();
     setup_gettext();
 
     gio::resources_register_include!("compiled.gresource")
         .expect("Could not register resources");
 
     let app = application::MeditateApplication::new();
-    app.run()
+    let code = app.run();
+    if RESTART.load(Ordering::Relaxed) {
+        // `run` has given up the bus name; the app goes before exec.
+        drop(app);
+        use std::os::unix::process::CommandExt;
+        let system = LANGUAGES.get().and_then(|(_, system)| system.clone());
+        let err = std::env::current_exe().map(|exe| restart_command(exe, std::env::args_os(), system.as_deref()).exec());
+        meditate_core::log("restart", &format!("failed: {err:?}"));
+    }
+    code
 }
+
+/// Set by `restart`: `main` starts the app again once it has quit.
+pub(crate) static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Meditate started again: plainly (a D-Bus activated start would wait
+/// for an activation that never comes), with the system's own LANGUAGE
+/// (`system`), so the language picked now applies, System too.
+fn restart_command(exe: std::path::PathBuf, args: impl Iterator<Item = std::ffi::OsString>, system: Option<&std::ffi::OsStr>) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    command.args(args.skip(1).filter(|a| a != "--gapplication-service"));
+    match system {
+        Some(language) => command.env("LANGUAGE", language),
+        None => command.env_remove("LANGUAGE"),
+    };
+    command
+}
+
+/// Quit as Ctrl+Q does (pending deletes are saved) and start again, as
+/// for a new language. Preferences can't restart during a session or a
+/// data job (the window is grey then), so nothing refuses the close.
+pub fn restart(app: &application::MeditateApplication) {
+    RESTART.store(true, Ordering::Relaxed);
+    app.activate_action("quit", None);
+}
+
+/// The language this process started in (`None`: System).
+pub fn started_language() -> Option<&'static str> {
+    LANGUAGES.get().and_then(|(started, _)| *started)
+}
+
+/// The language this process started in, and the system's own LANGUAGE
+/// before the pick replaced it (a restart hands that back).
+static LANGUAGES: std::sync::OnceLock<(Option<&'static str>, Option<std::ffi::OsString>)> = std::sync::OnceLock::new();
 
 /// On mobile GNOME (Phosh), GTK's default renderer path usually ends up as
 /// `GskVulkanRenderer` on lavapipe — software Vulkan — because the Vivante/
@@ -86,6 +130,16 @@ fn select_gsk_renderer() {
 
     if is_phosh {
         std::env::set_var("GSK_RENDERER", "cairo");
+    }
+}
+
+/// Put the language picked in Preferences ahead of gettext's lookup.
+/// Before any thread starts: it sets an environment variable.
+fn apply_language() {
+    let choice = meditate_core::startup::language(&data_dir().join("meditate.db"));
+    let _ = LANGUAGES.set((choice, std::env::var_os("LANGUAGE")));
+    if let Some(code) = choice {
+        std::env::set_var("LANGUAGE", code);
     }
 }
 
@@ -630,6 +684,23 @@ mod gtk_test {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_restart_starts_plainly() {
+        let args = ["/app/bin/meditate", "--gapplication-service", "--verbose"].map(std::ffi::OsString::from);
+        let command = super::restart_command("/app/bin/meditate".into(), args.into_iter(), None);
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["--verbose"]);
+    }
+
+    #[test]
+    fn a_restart_hands_back_the_system_language() {
+        let language = |system: Option<&str>| {
+            let command = super::restart_command("meditate".into(), std::iter::empty(), system.map(std::ffi::OsStr::new));
+            command.get_envs().find(|(key, _)| *key == "LANGUAGE").map(|(_, value)| value.map(|v| v.to_str().unwrap().to_string()))
+        };
+        assert_eq!(language(Some("de_DE:en")), Some(Some("de_DE:en".to_string())), "not the pick it ran with");
+        assert_eq!(language(None), Some(None), "no LANGUAGE stays none");
+    }
+
     /// A name with "&" or "<" shows in every chooser (#555).
     #[test]
     fn every_chooser_shows_names_as_written() {

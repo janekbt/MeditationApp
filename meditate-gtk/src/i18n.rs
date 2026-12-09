@@ -352,6 +352,15 @@ mod tests {
         listed("LINGUAS")
     }
 
+    /// The Language row offers exactly English and the bundled catalogs.
+    #[test]
+    fn every_linux_translation_can_be_picked() {
+        let offered: Vec<&str> = meditate_core::settings_keys::LANGUAGES.iter().map(|(c, _)| *c).collect();
+        let mut bundled = languages();
+        bundled.insert(0, "en".into());
+        assert_eq!(offered, bundled);
+    }
+
     /// The value of `key` in one po entry.
     fn field(fields: &[(String, String)], key: &str) -> Option<String> {
         fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())

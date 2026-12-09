@@ -39,6 +39,7 @@ Contributions are welcome, but please read the guidelines first: [CONTRIBUTING.m
 
 Meditate is translated into 10 languages (English, German, Spanish, French, Italian, Dutch,
 Polish, Brazilian Portuguese, Russian, Simplified Chinese) on Linux and Android alike.
+It follows the system language, or the one picked under Preferences > Language.
 How to add or update a translation: [BUILDING.md](BUILDING.md#translations)
 
 ---

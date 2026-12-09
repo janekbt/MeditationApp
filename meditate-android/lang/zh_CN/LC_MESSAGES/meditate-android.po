@@ -1379,3 +1379,15 @@ msgstr "你的数据由较新版本的 Meditate 保存（数据库版本 {}，�
 
 msgid "Check that this device has free storage, then restart Meditate. If it still fails, report it and attach the diagnostics."
 msgstr "请确认此设备有可用存储空间，然后重启 Meditate。如果仍然失败，请报告问题并附上诊断信息。"
+
+msgid "System"
+msgstr "跟随系统"
+
+msgid "Language"
+msgstr "语言"
+
+msgid "Restart Meditate to use the new language"
+msgstr "重启 Meditate 以使用新语言"
+
+msgid "Restart"
+msgstr "重启"

@@ -1418,3 +1418,15 @@ msgid "{n} preset"
 msgid_plural "{n} presets"
 msgstr[0] "{n} preajuste"
 msgstr[1] "{n} preajustes"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Restart Meditate to use the new language"
+msgstr "Reinicia Meditate para usar el nuevo idioma"
+
+msgid "Restart"
+msgstr "Reiniciar"

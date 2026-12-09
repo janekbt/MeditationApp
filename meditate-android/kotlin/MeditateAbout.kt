@@ -35,7 +35,7 @@ object MeditateAbout {
     /// pt-BR/zh-CN need the region to pick the right bundle.
     @JvmStatic
     fun localeTag(): String? =
-        java.util.Locale.getDefault().toLanguageTag()
+        locale().toLanguageTag()
 
     /// "24" when the system uses 24-hour time, else
     /// "12|<AM>|<PM>|<pattern>" with the locale's day-period markers
@@ -46,8 +46,8 @@ object MeditateAbout {
         if (android.text.format.DateFormat.is24HourFormat(context)) {
             "24"
         } else {
-            val sym = java.text.DateFormatSymbols.getInstance()
-            val pattern = android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "hma")
+            val sym = java.text.DateFormatSymbols.getInstance(locale())
+            val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale(), "hma")
             "12|" + sym.amPmStrings[0] + "|" + sym.amPmStrings[1] + "|" + pattern
         }
     } catch (e: Exception) {
@@ -60,7 +60,7 @@ object MeditateAbout {
     /// stat numbers with it.
     @JvmStatic
     fun groupingSeparator(): String? = try {
-        java.text.DecimalFormatSymbols.getInstance()
+        java.text.DecimalFormatSymbols.getInstance(locale())
             .groupingSeparator.toString()
     } catch (e: Exception) {
         Log.w(TAG, "groupingSeparator failed: $e")
@@ -76,8 +76,8 @@ object MeditateAbout {
     /// Rust falls back to English.
     @JvmStatic
     fun formatDate(skeleton: String, year: Int, month: Int, day: Int): String? = try {
-        val locale = java.util.Locale.getDefault()
-        val cal = java.util.Calendar.getInstance().apply {
+        val locale = locale()
+        val cal = java.util.Calendar.getInstance(locale).apply {
             clear()
             set(year, month - 1, day)
         }
@@ -98,7 +98,7 @@ object MeditateAbout {
     /// The locale's first weekday, 1 = Sunday … 7 = Saturday.
     @JvmStatic
     fun firstDayOfWeek(): Int = try {
-        java.util.Calendar.getInstance().firstDayOfWeek
+        java.util.Calendar.getInstance(locale()).firstDayOfWeek
     } catch (e: Exception) {
         Log.w(TAG, "firstDayOfWeek failed: $e")
         0
@@ -129,6 +129,40 @@ object MeditateAbout {
             )
         } catch (e: Exception) {
             Log.w(TAG, "shareText failed: $e")
+        }
+    }
+
+    /// The language picked in Preferences, kept here as well: Android
+    /// resets the default locale on a configuration change (dark mode).
+    @Volatile
+    private var picked: java.util.Locale? = null
+
+    private fun locale(): java.util.Locale = picked ?: java.util.Locale.getDefault()
+
+    /// Format in `tag` from now on, for this process; null: the app's
+    /// own locale again (the phone's, or a language Android set for it).
+    @JvmStatic
+    fun setLocale(context: Context, tag: String?) {
+        val locale = tag?.let { java.util.Locale.forLanguageTag(it) }
+        picked = locale
+        java.util.Locale.setDefault(locale ?: context.resources.configuration.locales.get(0))
+    }
+
+    /// Start the app afresh, as for a new language: a new task from
+    /// the launcher intent, then this process ends, so the Rust side
+    /// starts clean.
+    @JvmStatic
+    fun restart(context: Context) {
+        try {
+            val launch = MeditateSessionService.appLaunch(context, Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            if (launch == null) {
+                Log.w(TAG, "restart: no launch intent")
+                return
+            }
+            context.startActivity(launch)
+            Runtime.getRuntime().exit(0)
+        } catch (e: Exception) {
+            Log.w(TAG, "restart failed: $e")
         }
     }
 

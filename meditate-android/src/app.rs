@@ -1429,18 +1429,42 @@ mod local_folder_tests {
 }
 
 /// The bundled translations to try for an Android language tag, best
-/// first: language and region, then the language alone.
+/// first: language and region, then the language alone, then English
+/// (the source text), so a screen rebuilt in this process never keeps
+/// a language picked earlier.
 pub fn translation_candidates(tag: &str) -> Vec<String> {
     let mut parts = tag.split('-');
     let lang = parts.next().unwrap_or_default();
     // A script subtag ("Hans") sits between language and region.
-    let region = parts.find(|p| {
-        (p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic()))
-            || (p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))
-    });
+    let region = parts.find(|p| is_region(p));
     let mut out: Vec<String> = region.map(|r| format!("{lang}_{r}")).into_iter().collect();
     out.push(lang.to_string());
+    if lang != "en" {
+        out.push("en".to_string());
+    }
     out
+}
+
+/// The phone's language tag with only its language swapped for the one
+/// picked in Preferences (`None`: System). A pick with its own region
+/// (pt_BR) brings it, else the phone's region stays; the phone's
+/// regional preferences (`-u-fw-mon`, ...) always stay.
+pub fn chosen_tag(choice: Option<&str>, system: &str) -> String {
+    let Some(choice) = choice else { return system.to_string() };
+    let (lang, pick_region) = choice.split_once('_').map_or((choice, None), |(l, r)| (l, Some(r)));
+    let subtags: Vec<&str> = system.split('-').collect();
+    // From the first one-letter subtag on come the regional preferences.
+    let ext = subtags.iter().position(|p| p.len() == 1).unwrap_or(subtags.len());
+    let phone_region = subtags.get(1..ext).unwrap_or_default().iter().copied().find(|p| is_region(p));
+    let mut out = vec![lang];
+    out.extend(pick_region.or(phone_region));
+    out.extend(&subtags[ext..]);
+    out.join("-")
+}
+
+/// A region subtag: two letters ("BR") or three digits ("419").
+fn is_region(p: &str) -> bool {
+    (p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic())) || (p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -4369,15 +4393,43 @@ mod tests {
     #[test]
     fn a_language_with_a_script_picks_its_region() {
         // zh-Hans-CN became zh_Hans_CN, then zh; the bundle is zh_CN.
-        assert_eq!(super::translation_candidates("zh-Hans-CN"), ["zh_CN", "zh"]);
-        assert_eq!(super::translation_candidates("sr-Latn"), ["sr"]);
+        assert_eq!(super::translation_candidates("zh-Hans-CN"), ["zh_CN", "zh", "en"]);
+        assert_eq!(super::translation_candidates("sr-Latn"), ["sr", "en"]);
+    }
+
+    #[test]
+    fn every_android_translation_can_be_picked() {
+        let lang = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lang");
+        let mut bundled: Vec<String> =
+            std::fs::read_dir(lang).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        bundled.sort();
+        let mut offered: Vec<&str> = meditate_core::settings_keys::LANGUAGES.iter().map(|(c, _)| *c).filter(|c| *c != "en").collect();
+        offered.sort_unstable();
+        assert_eq!(offered, bundled);
+    }
+
+    #[test]
+    fn a_chosen_language_picks_its_translation() {
+        let uk = "en-GB-u-fw-mon";
+        assert_eq!(super::chosen_tag(Some("de"), uk), "de-GB-u-fw-mon");
+        assert_eq!(super::chosen_tag(Some("pt_BR"), uk), "pt-BR-u-fw-mon");
+        assert_eq!(super::chosen_tag(Some("en"), "ru-RU"), "en-RU");
+        assert_eq!(super::chosen_tag(Some("zh_CN"), "sr-Latn-RS"), "zh-CN", "the phone's script is not the pick's");
+        assert_eq!(super::chosen_tag(None, "ru-RU"), "ru-RU");
+        assert_eq!(super::translation_candidates(&super::chosen_tag(Some("pt_BR"), uk)), ["pt_BR", "pt", "en"]);
+        assert_eq!(super::translation_candidates(&super::chosen_tag(Some("de"), uk)), ["de_GB", "de", "en"]);
+        // Bare "en" is what drops Slint's pick of the phone's Russian.
+        assert_eq!(super::translation_candidates(&super::chosen_tag(Some("en"), "ru-RU")), ["en_RU", "en"]);
+        // A phone language with no bundle ends in English (the source
+        // text), not in a language picked earlier in this process.
+        assert_eq!(super::translation_candidates("sv-SE"), ["sv_SE", "sv", "en"]);
     }
 
     #[test]
     fn a_language_without_a_script_picks_as_before() {
-        assert_eq!(super::translation_candidates("pt-BR"), ["pt_BR", "pt"]);
-        assert_eq!(super::translation_candidates("es-419"), ["es_419", "es"]);
-        assert_eq!(super::translation_candidates("de"), ["de"]);
+        assert_eq!(super::translation_candidates("pt-BR"), ["pt_BR", "pt", "en"]);
+        assert_eq!(super::translation_candidates("es-419"), ["es_419", "es", "en"]);
+        assert_eq!(super::translation_candidates("de"), ["de", "en"]);
     }
 
     #[test]
@@ -6336,6 +6388,27 @@ mod tests {
     fn ui_fn<'a>(code: &'a str, sig: &str) -> &'a str {
         let at = code.find(sig).unwrap_or_else(|| panic!("missing {sig}"));
         &code[at..at + code[at..].find("\n}\n").unwrap()]
+    }
+
+    /// Restart ends the process at once (#25): a pending Undo is final
+    /// first, as on Pause, or a delete the user made would come back; a
+    /// commit that failed says so first, and the next tap restarts.
+    #[test]
+    fn a_restart_commits_a_pending_undo() {
+        let code = ui_code();
+        let at = code.find("ui.on_restart_tap(").unwrap();
+        let tap = &code[at..at + code[at..].find("});").unwrap()];
+        assert!(tap.contains("if finish_notice(&ui) {\n                about::restart(app);"), "the Undo commits first, and a failed one stays to say so");
+        let commit = &code[code.find("fn commit_pending_deletes(").unwrap()..];
+        assert!(commit[..commit.find("\n}\n").unwrap()].ends_with("    deleted"), "a failed delete stops the restart");
+    }
+
+    /// System restores the app's own locale (#25), which may be one
+    /// Android set for it, not the phone's.
+    #[test]
+    fn system_restores_the_apps_own_locale() {
+        let kt = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kotlin/MeditateAbout.kt")).unwrap();
+        assert!(kt.contains("java.util.Locale.setDefault(locale ?: context.resources.configuration.locales.get(0))"));
     }
 
     /// Each drop file is read in one place, and only when Kotlin

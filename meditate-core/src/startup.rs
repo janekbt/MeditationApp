@@ -92,11 +92,8 @@ pub fn rescue(db: &Database, notices: &mut Vec<StartupNotice>) -> Option<Finaliz
 /// Whether the database file at `path` reads without damage. Run beside
 /// the app at each start; a check that can't run counts as healthy.
 pub fn integrity_ok(path: &Path) -> bool {
-    use rusqlite::{Connection, ErrorCode, OpenFlags};
-    let check = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|conn| {
-        conn.busy_timeout(crate::db::SYNC_BUSY_TIMEOUT)?;
-        conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))
-    });
+    use rusqlite::ErrorCode;
+    let check = read_only(path).and_then(|conn| conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)));
     match check {
         Ok(ok) if ok == "ok" => true,
         Ok(problem) => {
@@ -112,6 +109,35 @@ pub fn integrity_ok(path: &Path) -> bool {
             true
         }
     }
+}
+
+/// The language picked on this device, read before the app opens its
+/// database (Linux sets up gettext first). Read-only: no file or no row
+/// reads as System (`None`); a failed read too, and it is logged.
+pub fn language(path: &Path) -> Option<&'static str> {
+    use rusqlite::OptionalExtension;
+    if !path.exists() {
+        return None;
+    }
+    let read = read_only(path).and_then(|conn| {
+        conn.query_row("SELECT value FROM sync_state WHERE key = ?1", [crate::settings_keys::LANGUAGE_KEY], |row| row.get::<_, String>(0))
+            .optional()
+    });
+    match read {
+        Ok(code) => crate::settings_keys::known_language(&code?),
+        Err(e) => {
+            crate::diag::log("language.read", &format!("failed: {e}"));
+            None
+        }
+    }
+}
+
+/// `path` opened read-only, before the app opens it, waiting for a
+/// writer as sync does.
+fn read_only(path: &Path) -> rusqlite::Result<rusqlite::Connection> {
+    let conn = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(crate::db::SYNC_BUSY_TIMEOUT)?;
+    Ok(conn)
 }
 
 #[cfg(test)]
@@ -137,6 +163,20 @@ mod tests {
     fn open(d: &Dirs) -> Opened {
         open_for_app(&d.db, |file| format!("/bells/{file}"), true, &d.sounds, &d.guided)
             .unwrap_or_else(|_| panic!("open failed"))
+    }
+
+    #[test]
+    fn the_language_is_read_before_the_app_opens() {
+        let d = dirs();
+        assert_eq!(language(&d.db), None, "first start");
+        assert!(!d.db.exists(), "reading creates no database");
+        let opened = open(&d);
+        assert_eq!(language(&d.db), None, "nothing picked");
+        crate::settings_keys::set_language(&opened.db, Some("de")).unwrap();
+        drop(opened);
+        let before = std::fs::read(&d.db).unwrap();
+        assert_eq!(language(&d.db), Some("de"));
+        assert_eq!(std::fs::read(&d.db).unwrap(), before, "the database is left as it was");
     }
 
     fn sql(d: &Dirs, sql: &str) {

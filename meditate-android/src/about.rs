@@ -15,8 +15,8 @@ pub fn version_name(app: &AndroidApp) -> String {
     call_str(app, &kotlin::VERSION_NAME, &[Arg::Ctx]).unwrap_or_else(|| "?".into())
 }
 
-/// Full system locale tag ("de-DE", "pt-BR", …) for the bundled
-/// translation; "en" on failure.
+/// The locale tag in use ("de-DE", "pt-BR", …): the language picked in
+/// Preferences once `set_locale` has run, else the phone's; "en" on failure.
 pub fn locale_tag(app: &AndroidApp) -> String {
     call_str(app, &kotlin::LOCALE_TAG, &[]).unwrap_or_else(|| "en".into())
 }
@@ -54,6 +54,17 @@ pub fn copy_text(app: &AndroidApp, label: &str, text: &str) {
 /// Open the system share sheet with `text` (subject `subject`).
 pub fn share_text(app: &AndroidApp, subject: &str, text: &str) {
     call::<()>(app, &kotlin::SHARE_TEXT, &[Arg::Ctx, Arg::Str(subject), Arg::Str(text)]);
+}
+
+/// Format in `tag` from now on (the language picked in Preferences);
+/// `None`: the phone's own again.
+pub fn set_locale(app: &AndroidApp, tag: Option<&str>) {
+    call::<()>(app, &kotlin::SET_LOCALE, &[Arg::Ctx, Arg::OptStr(tag)]);
+}
+
+/// Start the app afresh; this process ends.
+pub fn restart(app: &AndroidApp) {
+    call::<()>(app, &kotlin::RESTART, &[Arg::Ctx]);
 }
 
 /// Open `url` in the default browser.

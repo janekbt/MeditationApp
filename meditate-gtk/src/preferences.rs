@@ -41,6 +41,8 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     // One page: a single page hides the dialog's tab switcher.
     let page = adw::PreferencesPage::new();
 
+    page.add(&language_group(&app, &page));
+
     // ── Statistics group ──────────────────────────────────────────────────────
 
     let stats_group = adw::PreferencesGroup::builder()
@@ -769,6 +771,52 @@ fn import_question_text(question: &meditate_core::data_io::ImportQuestion) -> St
     sentences.join(" ")
 }
 
+/// The Language row: System, then each language in its own name. A
+/// pick is kept on this device. While it differs from the language
+/// Meditate started in, a banner at the top of `page` offers to restart
+/// into it.
+fn language_group(app: &MeditateApplication, page: &adw::PreferencesPage) -> adw::PreferencesGroup {
+    use meditate_core::settings_keys::{language_at, language_from_db, language_row, restart_needed, set_language, LANGUAGES};
+    let system = gettext("System");
+    let names: Vec<&str> = std::iter::once(system.as_str()).chain(LANGUAGES.iter().map(|(_, name)| *name)).collect();
+    let row = adw::ComboRow::builder()
+        .title(gettext("Language"))
+        .model(&gtk::StringList::new(&names))
+        .build();
+    let stored = app.with_db(language_from_db).and_then(Result::ok);
+    let shown = std::rc::Rc::new(std::cell::Cell::new(language_row(stored.flatten()) as u32));
+    row.set_selected(shown.get());
+    // Up while the pick isn't the language Meditate runs in.
+    let banner = adw::Banner::builder()
+        .title(gettext("Restart Meditate to use the new language"))
+        .button_label(gettext("Restart"))
+        .revealed(stored.is_some_and(|code| restart_needed(code, crate::started_language())))
+        .build();
+    banner.connect_button_clicked(clone!(#[weak] app, move |_| crate::restart(&app)));
+    page.set_banner(Some(&banner));
+    if stored.is_none() {
+        unreadable_row(&row);
+    }
+    row.connect_selected_notify(clone!(
+        #[weak] app,
+        move |row| {
+            if row.selected() == shown.get() {
+                return;
+            }
+            let code = language_at(row.selected() as usize);
+            if !crate::db::write_ok(row, "language.write", app.with_db(|db| set_language(db, code)), crate::db::Failed::Save) {
+                row.set_selected(shown.get());
+                return;
+            }
+            shown.set(row.selected());
+            banner.set_revealed(restart_needed(code, crate::started_language()));
+        }
+    ));
+    let group = adw::PreferencesGroup::new();
+    group.add(&row);
+    group
+}
+
 /// A row whose stored value can't be read: it can't be changed (a step
 /// would store its stand-in value), said on the dialog once it shows.
 fn unreadable_row(row: &impl IsA<gtk::Widget>) {
@@ -796,6 +844,49 @@ mod tests {
         let dialog = super::preferences_dialog(&app, None);
         dialog.present(Some(&window));
         (app, window, dialog)
+    }
+
+    /// Picking a language keeps it on this device and offers to restart
+    /// into it, in a banner that is up whenever Preferences shows a pick
+    /// Meditate doesn't run in.
+    #[test]
+    fn picking_a_language_offers_a_restart() {
+        crate::gtk_test::run(|| {
+            let (app, window, dialog) = preferences();
+            let banner = |dialog: &adw::PreferencesDialog| dialog.visible_page().unwrap().banner().unwrap();
+            let row = crate::gtk_test::row_in(&dialog, "Language").downcast::<adw::ComboRow>().unwrap();
+            assert_eq!(row.selected(), 0, "System until picked");
+            assert!(!banner(&dialog).is_revealed(), "nothing to restart for");
+            row.set_selected(2);
+            let picked = app.with_db(meditate_core::settings_keys::language_from_db).unwrap().unwrap();
+            assert_eq!(picked, Some("de"));
+            assert!(banner(&dialog).is_revealed());
+            assert_eq!(banner(&dialog).button_label().as_deref(), Some("Restart"));
+            dialog.close();
+
+            let dialog = super::preferences_dialog(&app, None);
+            dialog.present(Some(&window));
+            assert!(banner(&dialog).is_revealed(), "offered again");
+            crate::gtk_test::row_in(&dialog, "Language").downcast::<adw::ComboRow>().unwrap().set_selected(0);
+            assert!(!banner(&dialog).is_revealed(), "the running language needs no restart");
+            dialog.close();
+        });
+    }
+
+    /// Restart closes Preferences first (a window's close would only
+    /// close it), then the window, to start again.
+    #[test]
+    fn a_restart_with_preferences_open_quits() {
+        crate::gtk_test::run(|| {
+            use std::sync::atomic::Ordering::Relaxed;
+            let (app, window, dialog) = preferences();
+            // An unrealized window ignores close().
+            window.present();
+            crate::restart(&app);
+            crate::gtk_test::pump_until(|| app.windows().is_empty());
+            assert!(dialog.parent().is_none() && app.windows().is_empty() && crate::RESTART.load(Relaxed), "quits to restart");
+            crate::RESTART.store(false, Relaxed);
+        });
     }
 
     /// The Bluetooth Test's button.

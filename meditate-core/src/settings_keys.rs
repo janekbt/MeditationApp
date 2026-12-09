@@ -323,6 +323,57 @@ pub fn set_last_mode(db: &Database, mode: SessionMode) -> crate::db::Result<()> 
     db.set_sync_state(LAST_MODE_KEY, mode.as_db_str())
 }
 
+/// The app's language, per device (`sync_state`, never synced): a
+/// catalog name from `LANGUAGES`, or System ("") to follow the system.
+pub(crate) const LANGUAGE_KEY: &str = "language";
+
+/// Every language the apps can show, by catalog name, each named in
+/// itself. English is the source text.
+pub const LANGUAGES: [(&str, &str); 10] = [
+    ("en", "English"),
+    ("de", "Deutsch"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("it", "Italiano"),
+    ("nl", "Nederlands"),
+    ("pl", "Polski"),
+    ("pt_BR", "Português (Brasil)"),
+    ("ru", "Русский"),
+    ("zh_CN", "中文（简体）"),
+];
+
+/// The picked language's catalog name; `None` for System, also for a
+/// name no app bundles any more.
+pub fn language_from_db(db: &Database) -> crate::db::Result<Option<&'static str>> {
+    Ok(known_language(&db.get_sync_state(LANGUAGE_KEY, "")?))
+}
+
+/// The Language row showing `code`: 0 is System, then `LANGUAGES` in order.
+pub fn language_row(code: Option<&str>) -> usize {
+    code.and_then(|code| LANGUAGES.iter().position(|(c, _)| *c == code)).map_or(0, |i| i + 1)
+}
+
+/// The language at Language row `row`; `None` for System.
+pub fn language_at(row: usize) -> Option<&'static str> {
+    LANGUAGES.get(row.checked_sub(1)?).map(|(c, _)| *c)
+}
+
+/// Whether to offer a restart: the stored pick isn't the language the
+/// app started in. Picking that one again takes the offer away.
+pub fn restart_needed(stored: Option<&str>, started: Option<&str>) -> bool {
+    stored != started
+}
+
+/// `code` as one of `LANGUAGES`; `None` for System or an unknown name.
+pub(crate) fn known_language(code: &str) -> Option<&'static str> {
+    language_at(language_row(Some(code)))
+}
+
+/// Pick a language by catalog name; `None` follows the system.
+pub fn set_language(db: &Database, code: Option<&str>) -> crate::db::Result<()> {
+    db.set_sync_state(LANGUAGE_KEY, code.unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use crate::db::test_helpers::events_of;
@@ -358,6 +409,28 @@ mod tests {
         set_last_mode(&db, SessionMode::Guided).unwrap();
         assert_eq!(setting_events(&db), before, "nothing to sync");
         assert_eq!(db.get_setting("last_mode", "none").unwrap(), "none");
+    }
+
+    #[test]
+    fn a_restart_is_needed_only_for_another_language() {
+        assert!(super::restart_needed(Some("de"), None), "German picked, runs in System");
+        assert!(super::restart_needed(None, Some("de")), "System picked, runs in German");
+        assert!(!super::restart_needed(Some("de"), Some("de")));
+        assert!(!super::restart_needed(None, None));
+    }
+
+    #[test]
+    fn a_language_choice_stays_on_this_device() {
+        let db = Database::open_in_memory().unwrap();
+        let before = events_of(&db).len();
+        assert_eq!(language_from_db(&db).unwrap(), None);
+        set_language(&db, Some("de")).unwrap();
+        assert_eq!(language_from_db(&db).unwrap(), Some("de"));
+        set_language(&db, None).unwrap();
+        assert_eq!(language_from_db(&db).unwrap(), None);
+        db.set_sync_state("language", "tlh").unwrap();
+        assert_eq!(language_from_db(&db).unwrap(), None, "a catalog no app has reads as System");
+        assert_eq!(events_of(&db).len(), before, "nothing to sync");
     }
 
     #[test]

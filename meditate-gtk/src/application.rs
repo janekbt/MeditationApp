@@ -279,6 +279,31 @@ mod imp {
         window
     }
 
+    /// Close every window as its close button does. A window's close
+    /// only closes an open dialog (Preferences), also one still animating
+    /// out: the dialogs go first, the windows once every one is closed.
+    fn close_all(app: &gtk::Application) {
+        let close = |app: &gtk::Application| app.windows().iter().for_each(|w| w.close());
+        let open: Vec<adw::Dialog> = app.windows().into_iter()
+            .filter_map(|w| w.downcast::<adw::ApplicationWindow>().ok())
+            .flat_map(|w| w.dialogs().iter::<adw::Dialog>().flatten().collect::<Vec<_>>())
+            .collect();
+        if open.is_empty() {
+            return close(app);
+        }
+        let left = std::rc::Rc::new(std::cell::Cell::new(open.len()));
+        for dialog in &open {
+            let (app, left) = (app.clone(), left.clone());
+            dialog.connect_closed(move |_| {
+                left.set(left.get() - 1);
+                if left.get() == 0 {
+                    close(&app);
+                }
+            });
+        }
+        open.iter().for_each(adw::Dialog::force_close);
+    }
+
     impl MeditateApplication {
         fn setup_actions(&self) {
             let app = self.obj();
@@ -310,7 +335,7 @@ mod imp {
             let quit_action = gio::SimpleAction::new("quit", None);
             quit_action.connect_activate(clone!(
                 #[weak] app,
-                move |_, _| app.windows().iter().for_each(|w| w.close())
+                move |_, _| close_all(app.upcast_ref())
             ));
             app.add_action(&quit_action);
         }

@@ -62,6 +62,8 @@ export global Hundredths {
 export global Tr {
     // Snackbar / toasts
     public pure function applied(name: string) -> string { return @tr("'{}' applied", name); }
+    // The first Language option: follow the phone's language.
+    public pure function system-language() -> string { return @tr("System"); }
     public pure function deleted(name: string) -> string { return @tr("'{}' deleted", name); }
     public pure function preset-overridden() -> string { return @tr("Preset overridden"); }
     // An accent swatch's name for TalkBack, from `theme::ACCENTS`' key.
@@ -3427,6 +3429,18 @@ export component MainWindow inherits Window {
     // UI concern while the rowid is what `LogFilter` needs.
     in-out property <int> filter-label-id: 0;
     callback filter-label-selected(int);
+
+    // Preferences > Language, as GTK's ComboRow: Rust fills ["System",
+    // each language in its own name] and keeps the stored pick shown.
+    in property <[MenuItem]> language-items: [];
+    in-out property <int> language-index: 0;
+    // False when the stored pick can't be read: as the goal's.
+    in property <bool> language-readable: true;
+    callback language-picked(int);
+    // The pick isn't the language Meditate runs in: offer Restart under
+    // the chooser, as GTK's banner.
+    in property <bool> restart-needed: false;
+    callback restart-tap();
 
     // A Log filter is engaged: "No Matching Sessions" instead of
     // "No Sessions Yet", as GTK's `LogFilter::has_active`.
@@ -6851,6 +6865,27 @@ export component MainWindow inherits Window {
                 prefs-body := VerticalLayout {
                 spacing: 16px;
                 alignment: start;
+
+            DropDownMenu {
+                label: @tr("Language");
+                enabled: root.language-readable;
+                items: root.language-items;
+                current-index <=> root.language-index;
+                selected(idx) => { root.language-picked(idx); }
+            }
+            if root.restart-needed : HorizontalLayout {
+                spacing: 8px;
+                WrapText {
+                    text: @tr("Restart Meditate to use the new language");
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    horizontal-alignment: left;
+                }
+                TextButton {
+                    text: @tr("Restart");
+                    clicked => { root.restart-tap(); }
+                }
+            }
 
             SectionHeading { text: @tr("Nextcloud Sync"); }
             WrapText {

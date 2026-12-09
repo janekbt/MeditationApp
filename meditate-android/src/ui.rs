@@ -2503,11 +2503,12 @@ fn extend_log_feed(ui: &MainWindow) {
 /// them from the loaded rows, hide the snackbar and re-render,
 /// as GTK's `commit_all_pending`. Called when the delete notice goes
 /// without Undo (`commit_undo`).
-fn commit_pending_deletes(ui: &MainWindow) {
+/// False when the delete failed ("Delete failed" is on its way).
+fn commit_pending_deletes(ui: &MainWindow) -> bool {
     let drained = LOG_PENDING_DELETES.take();
     if drained.is_empty() {
         ui.set_snackbar_visible(false);
-        return;
+        return true;
     }
     // All in one write: a failure (or no database at all) keeps every
     // row, with "Delete failed".
@@ -2536,6 +2537,7 @@ fn commit_pending_deletes(ui: &MainWindow) {
     // ring/heatmap immediately. #13: the deletions sync through the
     // local-change watch in the tick loop.
     refresh_stats(ui);
+    deleted
 }
 
 /// Re-render the Log feed from the loaded sessions and the cached
@@ -3537,12 +3539,20 @@ fn build_ui(startup: Startup) -> MainWindow {
     // select_bundled_translation sees an empty context), and
     // everything below composes Rust-side strings through Tr,
     // which freeze in whatever language is active right now.
-    // The Java-side locale honours Android's per-app language
-    // setting, unlike slint's sys-locale auto-pick.
+    // The Java-side locale carries the language picked in
+    // Preferences, set here first, unlike slint's sys-locale auto-pick.
     // Cache the system clock convention (12/24-hour + locale
     // AM/PM markers) and the digit-grouping separator BEFORE the
     // setup passes below render the log feed + stats strings.
     if let Some(app) = android_app() {
+        let choice = lock_db().and_then(|db| meditate_core::settings_keys::language_from_db(&db).ok()).flatten();
+        STARTED_LANGUAGE.set(choice);
+        // The phone's own first: a screen rebuilt in this process may
+        // still carry an earlier pick.
+        about::set_locale(app, None);
+        if choice.is_some() {
+            about::set_locale(app, Some(&app::chosen_tag(choice, &about::locale_tag(app))));
+        }
         let clock = app::parse_clock_format(&about::time_format(app));
         ui.set_clock_24h(clock == meditate_core::format::ClockFormat::H24);
         if let Ok(mut g) = CLOCK_FORMAT.lock() {
@@ -3578,9 +3588,9 @@ fn build_ui(startup: Startup) -> MainWindow {
         // to slint's sys-locale auto-pick — the SYSTEM language,
         // not the per-app one.
         let tag = about::locale_tag(app);
-        if !app::translation_candidates(&tag).iter().any(|c| {
-            slint::select_bundled_translation(c).is_ok()
-        }) {
+        let picked = app::translation_candidates(&tag).into_iter().find(|c| slint::select_bundled_translation(c).is_ok());
+        // English only as the last resort: the phone's language has no bundle.
+        if picked.is_none_or(|c| c == "en" && !tag.starts_with("en")) {
             meditate_core::log(
                 "i18n",
                 &format!("no bundled translation for {tag}"),
@@ -6346,6 +6356,40 @@ fn build_ui(startup: Startup) -> MainWindow {
         });
     }
 
+    // Preferences > Language: kept on this device; a pick Meditate doesn't
+    // run in offers Restart under it.
+    {
+        use meditate_core::settings_keys::{set_language, LANGUAGES};
+        let items: Vec<MenuItem> = std::iter::once(ui.global::<Tr>().invoke_system_language())
+            .chain(LANGUAGES.iter().map(|(_, name)| (*name).into()))
+            .map(|text| MenuItem { text, enabled: true, ..Default::default() })
+            .collect();
+        ui.set_language_items(std::rc::Rc::new(slint::VecModel::from(items)).into());
+        let weak = ui.as_weak();
+        ui.on_language_picked(move |row| {
+            let Some(ui) = weak.upgrade() else { return; };
+            if row == LANGUAGE_SHOWN.get() {
+                return;
+            }
+            let code = meditate_core::settings_keys::language_at(usize::try_from(row).unwrap_or(0));
+            if !write_ok(&ui, "language.write", lock_db().map(|db| set_language(&db, code))) {
+                ui.set_language_index(LANGUAGE_SHOWN.get());
+                return;
+            }
+            LANGUAGE_SHOWN.set(row);
+            ui.set_restart_needed(meditate_core::settings_keys::restart_needed(code, STARTED_LANGUAGE.get()));
+        });
+        let weak = ui.as_weak();
+        ui.on_restart_tap(move || {
+            let (Some(ui), Some(app)) = (weak.upgrade(), android_app()) else { return; };
+            // The process ends at once: a pending Undo is final now, as on
+            // Pause. One that failed says so; the next tap restarts.
+            if finish_notice(&ui) {
+                about::restart(app);
+            }
+        });
+    }
+
     // Undo on the snackbar: revert the one pending Undo.
     {
         let weak = ui.as_weak();
@@ -7450,6 +7494,10 @@ thread_local! {
     static SETUP_DIRTY: Cell<bool> = const { Cell::new(false) };
     /// Hides the snackbar, committing its Undo, when it times out.
     static NOTICE_TIMER: slint::Timer = slint::Timer::default();
+    /// The language this process started in (`None`: System).
+    static STARTED_LANGUAGE: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// The Language row as stored, for a failed pick to spring back to.
+    static LANGUAGE_SHOWN: Cell<i32> = const { Cell::new(0) };
     /// The current window: the notice shows on it (`finish_notice` on
     /// Pause), and the file check's answer.
     static NOTICE_WINDOW: RefCell<slint::Weak<MainWindow>> = RefCell::default();
@@ -7500,13 +7548,15 @@ fn import_question_text(ui: &MainWindow, question: &meditate_core::data_io::Impo
 }
 
 /// Make an Undo that can no longer be taken final.
-fn commit_undo(ui: &MainWindow, undo: app::PendingUndo) {
+/// False when the commit failed and says so.
+fn commit_undo(ui: &MainWindow, undo: app::PendingUndo) -> bool {
     match undo {
-        app::PendingUndo::LogDeletes => commit_pending_deletes(ui),
+        app::PendingUndo::LogDeletes => return commit_pending_deletes(ui),
         // The file was kept for Undo; GTK removes it when its toast goes.
         app::PendingUndo::GuidedDelete(file) => meditate_core::guided::drop_deleted(&file),
         _ => {}
     }
+    true
 }
 
 /// #191: a setting that failed to save says so, and the page shows
@@ -7560,6 +7610,13 @@ fn load_prefs(ui: &MainWindow) {
     ui.set_prefs_bells_as_alarm(bells_as_alarm());
     load_lead_in(ui);
     ui.set_prefs_void_controls(void_controls());
+    let language = setup_read(ui, "language.read", meditate_core::settings_keys::language_from_db);
+    if let Some(code) = language {
+        LANGUAGE_SHOWN.set(meditate_core::settings_keys::language_row(code) as i32);
+        ui.set_language_index(LANGUAGE_SHOWN.get());
+        ui.set_restart_needed(meditate_core::settings_keys::restart_needed(code, STARTED_LANGUAGE.get()));
+    }
+    ui.set_language_readable(language.is_some());
 }
 
 /// Did the write go through? A failed one is logged and shown, so a
@@ -7670,13 +7727,13 @@ fn wait_until_free(text: slint::SharedString, after: Duration, secs: u64) {
     });
 }
 
-/// Commit the pending Undo and hide the snackbar.
-fn finish_notice(ui: &MainWindow) {
+/// Commit the pending Undo and hide the snackbar; false when the
+/// commit failed and says so.
+fn finish_notice(ui: &MainWindow) -> bool {
     NOTICE_TIMER.with(slint::Timer::stop);
-    if let Some(undo) = NOTICE.with_borrow_mut(app::Notice::take) {
-        commit_undo(ui, undo);
-    }
+    let committed = NOTICE.with_borrow_mut(app::Notice::take).is_none_or(|undo| commit_undo(ui, undo));
     ui.set_snackbar_visible(false);
+    committed
 }
 
 // Preview state lives here, not in `build_ui`, so `stop_all_previews`

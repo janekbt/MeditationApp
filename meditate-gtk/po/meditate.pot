@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 09:37+0100\n"
+"POT-Creation-Date: 2026-12-09 20:11+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -87,7 +87,7 @@ msgstr ""
 msgid "Close"
 msgstr ""
 
-#: src/application.rs:394 src/preferences.rs:190
+#: src/application.rs:394 src/preferences.rs:192
 msgid "Export"
 msgstr ""
 
@@ -116,7 +116,7 @@ msgstr ""
 #. without the underscore rendering literally. Return and Esc
 #. still cover the common activations.
 #: src/bells.rs:297 src/guided.rs:180 src/guided.rs:679 src/labels.rs:263
-#: src/name_dialog.rs:165 src/preferences.rs:661 src/preferences.rs:723
+#: src/name_dialog.rs:165 src/preferences.rs:663 src/preferences.rs:725
 #: src/presets.rs:430 src/presets.rs:479 src/recovery_dialog.rs:42
 #: src/recovery_dialog.rs:98 src/sounds.rs:400 src/sounds.rs:708
 #: src/timer/imp.rs:1517 src/timer/imp.rs:2982 src/vibration_editor.rs:133
@@ -378,7 +378,7 @@ msgstr ""
 msgid "This file can't be opened from there. Copy it to this computer first."
 msgstr ""
 
-#: src/guided.rs:146 src/name_dialog.rs:103 src/preferences.rs:191
+#: src/guided.rs:146 src/name_dialog.rs:103 src/preferences.rs:193
 #: src/sounds.rs:364
 msgid "Import"
 msgstr ""
@@ -785,7 +785,7 @@ msgstr ""
 msgid "_Cancel"
 msgstr ""
 
-#: src/log/imp.rs:866 src/preferences.rs:329
+#: src/log/imp.rs:866 src/preferences.rs:331
 msgid "_Save"
 msgstr ""
 
@@ -839,23 +839,23 @@ msgstr ""
 msgid "Preferences"
 msgstr ""
 
-#: src/preferences.rs:47
+#: src/preferences.rs:49
 msgid "Statistics"
 msgstr ""
 
-#: src/preferences.rs:55 data/ui/stats_view.blp:51
+#: src/preferences.rs:57 data/ui/stats_view.blp:51
 msgid "Daily goal"
 msgstr ""
 
-#: src/preferences.rs:56
+#: src/preferences.rs:58
 msgid "Minutes per day, shown as the ring on the Stats tab"
 msgstr ""
 
-#: src/preferences.rs:94
+#: src/preferences.rs:96
 msgid "Bluetooth"
 msgstr ""
 
-#: src/preferences.rs:95
+#: src/preferences.rs:97
 msgid ""
 "Bluetooth devices fall asleep after 30 to 60 seconds of silence. Waking up, "
 "they swallow the start of a bell, short bells even entirely. The lead-in "
@@ -866,252 +866,252 @@ msgid ""
 "Only the bell: just right."
 msgstr ""
 
-#: src/preferences.rs:109
+#: src/preferences.rs:111
 msgid "Wake-up Lead-in for Bluetooth"
 msgstr ""
 
-#: src/preferences.rs:123
+#: src/preferences.rs:125
 msgid "Length (Seconds)"
 msgstr ""
 
-#: src/preferences.rs:144 src/preferences.rs:170
+#: src/preferences.rs:146 src/preferences.rs:172
 msgid "Play"
 msgstr ""
 
-#: src/preferences.rs:163
+#: src/preferences.rs:165
 msgid "Stop"
 msgstr ""
 
-#: src/preferences.rs:177
+#: src/preferences.rs:179
 msgid "Test"
 msgstr ""
 
-#: src/preferences.rs:186
+#: src/preferences.rs:188
 msgid "Backup"
 msgstr ""
 
-#: src/preferences.rs:187
+#: src/preferences.rs:189
 msgid "Export your session log to a CSV file, or restore from one."
 msgstr ""
 
-#: src/preferences.rs:190
+#: src/preferences.rs:192
 msgid "Export session log"
 msgstr ""
 
-#: src/preferences.rs:190
+#: src/preferences.rs:192
 msgid "Save every session to a CSV file"
 msgstr ""
 
-#: src/preferences.rs:191
+#: src/preferences.rs:193
 msgid "Import from Meditate CSV"
 msgstr ""
 
-#: src/preferences.rs:191
+#: src/preferences.rs:193
 msgid "Restore sessions from a file exported above"
 msgstr ""
 
-#: src/preferences.rs:196
+#: src/preferences.rs:198
 msgid "Migrate"
 msgstr ""
 
-#: src/preferences.rs:197
+#: src/preferences.rs:199
 msgid "Import sessions from another meditation app."
 msgstr ""
 
-#: src/preferences.rs:200 src/preferences.rs:392
+#: src/preferences.rs:202 src/preferences.rs:394
 msgid "Import from Insight Timer"
 msgstr ""
 
-#: src/preferences.rs:200
+#: src/preferences.rs:202
 msgid "Upload an Insight Timer CSV export"
 msgstr ""
 
-#: src/preferences.rs:200
+#: src/preferences.rs:202
 msgid "Import Insight Timer CSV"
 msgstr ""
 
-#: src/preferences.rs:201 src/preferences.rs:393
+#: src/preferences.rs:203 src/preferences.rs:395
 msgid "Import from Meditation Assistant"
 msgstr ""
 
-#: src/preferences.rs:201
+#: src/preferences.rs:203
 msgid "Upload a Meditation Assistant CSV export"
 msgstr ""
 
-#: src/preferences.rs:201
+#: src/preferences.rs:203
 msgid "Import Meditation Assistant CSV"
 msgstr ""
 
-#: src/preferences.rs:214
+#: src/preferences.rs:216
 msgid "Nextcloud Sync"
 msgstr ""
 
-#: src/preferences.rs:217
+#: src/preferences.rs:219
 msgid ""
 "Sync sessions, labels, and preferences between your devices via your own "
 "Nextcloud server."
 msgstr ""
 
-#: src/preferences.rs:218
+#: src/preferences.rs:220
 msgid ""
 "Use the WebDAV address from Files → Files settings, and an app password from "
 "Personal settings → Security."
 msgstr ""
 
-#: src/preferences.rs:223
+#: src/preferences.rs:225
 msgid "WebDAV URL"
 msgstr ""
 
-#: src/preferences.rs:227
+#: src/preferences.rs:229
 msgid "Username"
 msgstr ""
 
-#: src/preferences.rs:230
+#: src/preferences.rs:232
 msgid "App password"
 msgstr ""
 
-#: src/preferences.rs:259
+#: src/preferences.rs:261
 msgid "Test connection"
 msgstr ""
 
-#: src/preferences.rs:260
+#: src/preferences.rs:262
 msgid "Verify the URL and credentials reach your Nextcloud."
 msgstr ""
 
-#: src/preferences.rs:264
+#: src/preferences.rs:266
 msgid "_Test"
 msgstr ""
 
-#: src/preferences.rs:290
+#: src/preferences.rs:292
 msgid "The test couldn't run. Restart Meditate."
 msgstr ""
 
-#: src/preferences.rs:310
+#: src/preferences.rs:312
 msgid "Connection OK"
 msgstr ""
 
-#: src/preferences.rs:324
+#: src/preferences.rs:326
 msgid "Save sync settings"
 msgstr ""
 
-#: src/preferences.rs:325
+#: src/preferences.rs:327
 msgid "Stores URL and username locally; password goes to your keyring."
 msgstr ""
 
-#: src/preferences.rs:352
+#: src/preferences.rs:354
 msgid "Sync settings saved"
 msgstr ""
 
-#: src/preferences.rs:363
+#: src/preferences.rs:365
 msgid "Danger Zone"
 msgstr ""
 
-#: src/preferences.rs:364
+#: src/preferences.rs:366
 msgid "These actions cannot be undone."
 msgstr ""
 
-#: src/preferences.rs:368
+#: src/preferences.rs:370
 msgid "Delete all sessions"
 msgstr ""
 
-#: src/preferences.rs:369
+#: src/preferences.rs:371
 msgid "Permanently remove every logged session"
 msgstr ""
 
-#: src/preferences.rs:373
+#: src/preferences.rs:375
 msgid "_Delete All"
 msgstr ""
 
-#: src/preferences.rs:391
+#: src/preferences.rs:393
 msgid "Import Session Log"
 msgstr ""
 
-#: src/preferences.rs:482
+#: src/preferences.rs:484
 msgid ""
 "The password couldn't be saved in the keyring. Unlock your keyring and try "
 "again."
 msgstr ""
 
-#: src/preferences.rs:496
+#: src/preferences.rs:498
 msgid ""
 "No secret portal found to keep the password safe. Your desktop needs one for "
 "Meditate to sync."
 msgstr ""
 
-#: src/preferences.rs:498
+#: src/preferences.rs:500
 msgid ""
 "No keyring found to keep the password safe. Install a keyring service, then "
 "try again."
 msgstr ""
 
-#: src/preferences.rs:506
+#: src/preferences.rs:508
 msgid "Enter URL and username"
 msgstr ""
 
-#: src/preferences.rs:507
+#: src/preferences.rs:509
 msgid "Enter a password"
 msgstr ""
 
-#: src/preferences.rs:508
+#: src/preferences.rs:510
 msgid ""
 "The password couldn't be read from the keyring. Unlock your keyring and try "
 "again."
 msgstr ""
 
 #. Before sending anything: http would carry the password in the clear.
-#: src/preferences.rs:511
+#: src/preferences.rs:513
 msgid "URL must start with https://"
 msgstr ""
 
-#: src/preferences.rs:542
+#: src/preferences.rs:544
 #, rust-format
 msgid "Exported 1 session"
 msgid_plural "Exported {n} sessions"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.rs:548
+#: src/preferences.rs:550
 msgid "Couldn't export. Choose another place to save it, or free up storage."
 msgstr ""
 
-#: src/preferences.rs:556
+#: src/preferences.rs:558
 msgid "Export Session Log"
 msgstr ""
 
-#: src/preferences.rs:564
+#: src/preferences.rs:566
 msgid "CSV files"
 msgstr ""
 
-#: src/preferences.rs:656
+#: src/preferences.rs:658
 msgid "Delete Every Session?"
 msgstr ""
 
-#: src/preferences.rs:657
+#: src/preferences.rs:659
 msgid ""
 "This permanently removes every session in your log. Export a backup first if "
 "you want to keep any history."
 msgstr ""
 
-#: src/preferences.rs:662
+#: src/preferences.rs:664
 msgid "Delete All"
 msgstr ""
 
-#: src/preferences.rs:670
+#: src/preferences.rs:672
 #, rust-format
 msgid "Deleted 1 session"
 msgid_plural "Deleted {n} sessions"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.rs:718
+#: src/preferences.rs:720
 msgid "Some Lines Can't Be Read"
 msgstr ""
 
-#: src/preferences.rs:724
+#: src/preferences.rs:726
 msgid "Import the Rest"
 msgstr ""
 
-#: src/preferences.rs:734
+#: src/preferences.rs:736
 #, rust-format
 msgid "Imported 1 session"
 msgid_plural "Imported {n} sessions"
@@ -1120,32 +1120,48 @@ msgstr[1] ""
 
 #. / What a sessions file that can't be read says.
 
-#: src/preferences.rs:746
+#: src/preferences.rs:748
 msgid ""
 "Couldn't import this file. Check that it is a sessions export from Meditate, "
 "Insight Timer or Meditation Assistant."
 msgstr ""
 
-#: src/preferences.rs:756
+#: src/preferences.rs:758
 #, rust-format
 msgid "Line {line}: the start time can't be read."
 msgstr ""
 
-#: src/preferences.rs:757
+#: src/preferences.rs:759
 #, rust-format
 msgid "Line {line}: the duration can't be read."
 msgstr ""
 
-#: src/preferences.rs:761
+#: src/preferences.rs:763
 #, rust-format
 msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.rs:766
+#: src/preferences.rs:768
 msgid ""
 "Nothing in this file can be imported. Check that you picked the right format."
+msgstr ""
+
+#: src/preferences.rs:780
+msgid "System"
+msgstr ""
+
+#: src/preferences.rs:783
+msgid "Language"
+msgstr ""
+
+#: src/preferences.rs:807
+msgid "Restart Meditate to use the new language"
+msgstr ""
+
+#: src/preferences.rs:808
+msgid "Restart"
 msgstr ""
 
 #: src/preset_subtitle.rs:18 src/timer/imp.rs:2699
@@ -1996,7 +2012,7 @@ msgid_plural "Synced {n} days ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/window/imp.rs:1283
+#: src/window/imp.rs:1284
 #, rust-format
 msgid "{rung} of {total}"
 msgstr ""
