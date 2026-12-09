@@ -56,8 +56,9 @@ with these changes; `diff -r` against that shows only these four files:
 
 - `ui/components/time_picker.slint`: open pull requests slint-ui/slint#14853
   at its head 0545cccb2 (the dial follows a drag, snaps and animates on
-  lift, a minute tap snaps to 5) and #15417 at 5d90cff5e on top (AM/PM
-  kept with the 12-hour clock, the typed time returned). One overlap: the
+  lift, a minute tap snaps to 5) and #15417 at aa382f11ff on top (AM/PM
+  kept with the 12-hour clock, the typed time returned, a changed hour or
+  minute followed, the seconds kept). One overlap: the
   dial items are radio buttons, checked on `index == root.current_index`.
   Proof after a refresh: both PRs' tests (`tests/cases/input/material_time_picker.slint`,
   with its 12-hour hour field reading "12" and "3", and
