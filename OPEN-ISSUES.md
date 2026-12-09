@@ -33,7 +33,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | V. Randomised sync test | #162 | sync bugs that only two interleaved devices show |
 | [ ] | X. Release pipeline (ask first) | #168, #169, #201, #209 | builds that aren't what F-Droid or users get |
 | [ ] | Y2. Slint text fields (upstream) | #196, #198 (done: #210 in slint-1-19) | a long press that selects nothing, a key that does nothing |
-| [ ] | AA. Library major versions (Android ones: ask first) | #208 (waits for #209; done: #204-#207 in library-majors) | crates stuck on an old major get no more fixes |
+| [x] | AA. Library major versions (Android ones: ask first) | done: #204-#207 in library-majors, #208 in rust-1-100 | crates stuck on an old major get no more fixes |
 
 ---
 
@@ -216,10 +216,10 @@ Z (#147, small touch targets) is part of this package.
 - Fix: check Google's current required level, raise compileSdk/targetSdk to it. Re-test on the phone what the new target changes (notifications, the foreground service, exact timing), then run the repro probe and update the pins. Build environment: ask first. Raised while weighing a Play Store listing, 2026-11-02.
 - Same change could end the JDK 17 pin: it exists because the d8 from build-tools 31.0.0 (F-Droid's buildserver) rejects classes from a newer javac, and AGP 7.3 stops at JDK 17. A newer AGP brings its own pinned d8, so both sides match again; needs a fdroiddata MR to the recipe (newer JDK) landing with that release.
 
-### #209 The pinned toolchain is behind, and three crates wait for it
+### #209 The pinned Android toolchain is behind, and two crates are held
 - Where: `rust-toolchain.toml`, `build-aux/setup-android.sh` (`PINNED_NDK`, `PINNED_GRADLE`, `PINNED_KOTLIN`), `meditate-android/android/build.gradle` (Kotlin plugin), the Gradle wrapper, the CI APK's own JDK 21 and NDK (`.github/workflows/flatpak.yml:73-81`, and its JDK rule in `.github/renovate-config.json5`); F-Droid's recipe pins Rust and the NDK as well.
-- Problem: the update list (#21) shows newer Rust, Gradle and Kotlin; AGP is #201. The NDK went to r30 with Slint 1.19 (slint-1-19, 2026-12-08): the next release's fdroiddata MR adds its build entry with `ndk: r30` (and the full commit hash) and lands with the tag, our APK live first; with the old `ndk: r27c` copied by the bot, F-Droid's rebuild differs and fails to load. Three crates are held in `Cargo.lock` for them: kstring 2.0.2 (2.0.5 needs Rust 1.96), parlance 0.1.1 (0.1.2 needs Rust 1.96) and cc 1.2.60 (it compiles the APK's C code; only F-Droid's own rebuild can show that a newer one keeps the bytes).
-- Fix: one toolchain step at a time, each with the repro probe, and a fdroiddata MR that changes the recipe in the same release; then lift the holds (`cargo update -p kstring -p parlance -p cc`). Until then refresh the lock crate by crate: `cargo update --dry-run` lists what would move, then `cargo update -p <name>@<old version> ...` for all of them except kstring, parlance, cc and syn (re-resolving syn puts bindgen 0.73 on syn 2, which its prettyplease 0.3 can't take; shlex follows cc, ureq is held by `~3.5`). Afterwards bindgen's entry in `Cargo.lock` must list `syn 3.x`; CI's android-apk job fails otherwise. With the Rust bump, `rust-version` on every workspace crate plus `resolver = "3"` makes a plain `cargo update` hold crates that need a newer Rust by itself, and this recipe can go. Build environment: ask first. Found with the first update list, 2026-11-03.
+- Problem: the update list (#21) shows newer Gradle and Kotlin; AGP is #201. Rust was raised in rust-1-100 (2026-12-09). The NDK went to r30 with Slint 1.19 (slint-1-19, 2026-12-08): the next release's fdroiddata MR adds its build entry with `ndk: r30`, `rustup default` set to the version in `rust-toolchain.toml` (and the full commit hash) and lands with the tag, our APK live first; with the old `ndk: r27c` copied by the bot, F-Droid's rebuild differs and fails to load. Two crates are held in `Cargo.lock`: cc 1.2.60 (it compiles the APK's C code; only F-Droid's own rebuild can show that a newer one keeps the bytes) and syn 3.0.9 (until bindgen ships rust-bindgen PR #3506).
+- Fix: one toolchain step at a time, each with the repro probe, and a fdroiddata MR that changes the recipe in the same release; then lift the cc hold (`cargo update -p cc`). Until then refresh the lock crate by crate: `cargo update --dry-run` lists what would move, then `cargo update -p <name>@<old version> ...` for all of them except cc and syn (re-resolving syn puts bindgen 0.73 on syn 2, which its prettyplease 0.3 can't take; shlex follows cc, ureq is held by `~3.5`). Afterwards bindgen's entry in `Cargo.lock` must list `syn 3.x`; CI's android-apk job fails otherwise. Build environment: ask first. Found with the first update list, 2026-11-03.
 
 ## Y2. Slint text fields (upstream)
 
@@ -235,13 +235,7 @@ Z (#147, small touch targets) is part of this package.
 
 ## AA. Library major versions (Android ones: ask first)
 
-Found with the first update list (#21), 2026-11-03. Each is its own change: read the crate's changelog, adapt the code, run the suites, and test on a device. The ones in the Android build change the APK, so they need a go and the repro probe.
-
-### #208 material-colors 0.4 -> 0.5 (Android)
-- Where: `meditate-android/src/theme.rs`, `meditate-android/Cargo.toml`.
-- Problem: one breaking release behind on the library that turns the system colour into the Material palette.
-- Fix: compare screenshots of light and dark mode before and after.
-- Waits for #209: 0.5 needs Rust 1.97 (library-majors, 2026-12-09).
+Done 2026-12-09 (library-majors, rust-1-100).
 
 ---
 

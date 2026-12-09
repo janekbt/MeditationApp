@@ -1,9 +1,3 @@
-# Pin clippy's MSRV so it stops suggesting fixes that use APIs
-# stable past our floor: the Linux app's `rust-version` in
-# meditate-gtk/Cargo.toml (1.95, oo7 0.7 needs it),
-# which core must build at too; keep the two equal.
-msrv = "1.95"
-
 # GTK widget-glue helpers (rebuild_chooser_rows, present_*_dialog,
 # wire_boxbreath_phase, …) naturally take many widget + callback
 # references — that's the UI structure made explicit, not a design

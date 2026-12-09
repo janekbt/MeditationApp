@@ -4,7 +4,12 @@
 //! other fixed accents are Material's tonal-spot scheme from their
 //! seed (every role, surfaces included), System is the phone's own.
 
-use material_colors::{color::Argb, hct::Hct, scheme::variant::SchemeTonalSpot};
+use material_colors::{
+    color::Rgb,
+    dynamic_color::{Platform, SpecVersion},
+    hct::Hct,
+    scheme::variant::SchemeTonalSpot,
+};
 use slint::Color;
 
 use crate::MaterialSchemes;
@@ -41,13 +46,9 @@ fn hsl(h: f32, s: f32, l: f32) -> Color {
 }
 
 /// Swatch colour for the Preferences picker circle: the light primary
-/// of the scheme picking `accent` would show (a fixed accent's alone,
-/// not its whole scheme).
+/// of the scheme picking `accent` would show.
 pub fn swatch(baseline: &MaterialSchemes, accent: Accent, system: Option<&MaterialSchemes>) -> Color {
-    match fixed_seed(accent) {
-        Some(seed) => argb(SchemeTonalSpot::new(Hct::new(Argb::from_u32(seed)), false, None).scheme.primary()),
-        None => accent_schemes(baseline, accent, system).light.primary,
-    }
+    accent_schemes(baseline, accent, system).light.primary
 }
 
 /// The seed of a fixed accent other than the shipped Blue.
@@ -227,27 +228,27 @@ system_roles!(define_system_schemes);
 pub fn accent_schemes(baseline: &MaterialSchemes, accent: Accent, system: Option<&MaterialSchemes>) -> MaterialSchemes {
     match (accent, system, fixed_seed(accent)) {
         (Accent::System, Some(system), _) => system.clone(),
-        (_, _, Some(seed)) => tonal_spot(Color::from_argb_encoded(seed)),
+        (_, _, Some(seed)) => tonal_spot(seed),
         _ => baseline.clone(),
     }
 }
 
-fn argb(a: Argb) -> Color {
-    Color::from_argb_u8(a.alpha, a.red, a.green, a.blue)
+fn rgb(a: Rgb) -> Color {
+    Color::from_rgb_u8(a.red, a.green, a.blue)
 }
 
 macro_rules! define_tonal_spot {
     ($($material:ident $method:ident $light:literal $dark:literal;)*) => {
-        /// Material's tonal-spot scheme (2023 spec, standard contrast) from
-        /// `seed`, light and dark, every role.
-        pub fn tonal_spot(seed: Color) -> MaterialSchemes {
-            let seed = Hct::new(Argb::from_u32(seed.as_argb_encoded()));
+        /// Material's tonal-spot scheme from `seed` (0xAARRGGBB), 2025 spec
+        /// as Android 16 uses it, phone, standard contrast; light and dark.
+        pub fn tonal_spot(seed: u32) -> MaterialSchemes {
+            let seed = Hct::new(Rgb::from_u32(seed));
             let scheme = |dark| {
-                let m = SchemeTonalSpot::new(seed, dark, None).scheme;
+                let m = SchemeTonalSpot::with_spec(seed, dark, None, SpecVersion::Spec2025, Platform::Phone).scheme;
                 crate::MaterialScheme {
-                    $($material: argb(m.$method()),)*
-                    shadow: argb(m.shadow()),
-                    scrim: argb(m.scrim()),
+                    $($material: rgb(m.$method()),)*
+                    shadow: rgb(m.shadow()),
+                    scrim: rgb(m.scrim()),
                 }
             };
             MaterialSchemes { light: scheme(false), dark: scheme(true) }
@@ -441,74 +442,66 @@ mod tests {
 
     #[test]
     fn a_seed_gives_materials_tonal_spot_scheme() {
-        // Values from material-color-utilities' 2023 Swift test
-        // (SchemeTonalSpotTests, seed 0xfffa2bec).
-        let s = tonal_spot(c(0xfffa_2bec));
+        // Every role from Google's material-color-utilities 0.4.0
+        // (TypeScript): SchemeTonalSpot, spec 2025, phone, seed 0xfffa2bec.
+        let s = tonal_spot(0xfffa_2bec);
         let (l, d) = (&s.light, &s.dark);
         let light = [
-            (l.primary, 0xff81_4c77), (l.onPrimary, 0xffff_ffff),
-            (l.primaryContainer, 0xffff_d7f3), (l.onPrimaryContainer, 0xff34_0830),
-            (l.secondary, 0xff6e_5868), (l.onSecondary, 0xffff_ffff),
-            (l.secondaryContainer, 0xfff8_daee), (l.onSecondaryContainer, 0xff27_1624),
-            (l.tertiary, 0xff81_5343), (l.onTertiary, 0xffff_ffff),
-            (l.tertiaryContainer, 0xffff_dbd0), (l.onTertiaryContainer, 0xff32_1207),
-            (l.error, 0xffba_1a1a), (l.onError, 0xffff_ffff),
-            (l.errorContainer, 0xffff_dad6), (l.onErrorContainer, 0xff41_0002),
-            (l.background, 0xffff_f7f9), (l.onBackground, 0xff20_1a1e),
-            (l.surface, 0xffff_f7f9), (l.onSurface, 0xff20_1a1e),
-            (l.surfaceVariant, 0xffee_dee7), (l.onSurfaceVariant, 0xff4e_444b),
-            (l.outline, 0xff80_747b), (l.outlineVariant, 0xffd2_c2cb),
-            (l.shadow, 0xff00_0000), (l.scrim, 0xff00_0000),
-            (l.inverseSurface, 0xff36_2e33), (l.inverseOnSurface, 0xfffa_edf3),
-            (l.inversePrimary, 0xfff3_b2e4),
+            (l.primary, 0xff7e_5075), (l.surfaceTint, 0xff7e_5075),
+            (l.onPrimary, 0xffff_f7f9), (l.primaryContainer, 0xffee_b5e0),
+            (l.onPrimaryContainer, 0xff5c_3154), (l.secondary, 0xff6f_5869),
+            (l.onSecondary, 0xffff_f7f9), (l.secondaryContainer, 0xfff8_daee),
+            (l.onSecondaryContainer, 0xff61_4b5b), (l.tertiary, 0xff68_5781),
+            (l.onTertiary, 0xfffe_f7ff), (l.tertiaryContainer, 0xffe3_ceff),
+            (l.onTertiaryContainer, 0xff53_436c), (l.error, 0xffa8_364b),
+            (l.onError, 0xffff_f7f7), (l.errorContainer, 0xfff9_7386),
+            (l.onErrorContainer, 0xff6e_0523), (l.background, 0xffff_f7f9),
+            (l.onBackground, 0xff3a_2f36), (l.surface, 0xffff_f7f9),
+            (l.onSurface, 0xff3a_2f36), (l.surfaceVariant, 0xffef_dee7),
+            (l.onSurfaceVariant, 0xff68_5c63), (l.outline, 0xff84_777f),
+            (l.outlineVariant, 0xffbd_aeb7), (l.inverseSurface, 0xff11_0d10),
+            (l.inverseOnSurface, 0xffa4_9a9f), (l.inversePrimary, 0xffee_b5e0),
+            (l.primaryFixed, 0xffee_b5e0), (l.onPrimaryFixed, 0xff45_1d3f),
+            (l.primaryFixedDim, 0xffe0_a8d2), (l.onPrimaryFixedVariant, 0xff66_3a5e),
+            (l.secondaryFixed, 0xfff8_daee), (l.onSecondaryFixed, 0xff4d_3948),
+            (l.secondaryFixedDim, 0xffe9_ccdf), (l.onSecondaryFixedVariant, 0xff6b_5565),
+            (l.tertiaryFixed, 0xffe3_ceff), (l.onTertiaryFixed, 0xff40_3158),
+            (l.tertiaryFixedDim, 0xffd5_c1f1), (l.onTertiaryFixedVariant, 0xff5d_4d76),
+            (l.surfaceDim, 0xffe6_d6df), (l.surfaceBright, 0xffff_f7f9),
+            (l.surfaceContainerLowest, 0xffff_ffff), (l.surfaceContainerLow, 0xfffe_f0f6),
+            (l.surfaceContainer, 0xfff9_eaf1), (l.surfaceContainerHigh, 0xfff3_e4ec),
+            (l.surfaceContainerHighest, 0xffef_dee7), (l.shadow, 0xff00_0000),
+            (l.scrim, 0xff00_0000),
         ];
         let dark = [
-            (d.primary, 0xfff3_b2e4), (d.onPrimary, 0xff4d_1f47),
-            (d.primaryContainer, 0xff67_355e), (d.onPrimaryContainer, 0xffff_d7f3),
-            (d.secondary, 0xffdb_bed1), (d.onSecondary, 0xff3e_2a39),
-            (d.secondaryContainer, 0xff55_4050), (d.onSecondaryContainer, 0xfff8_daee),
-            (d.tertiary, 0xfff5_b9a5), (d.onTertiary, 0xff4c_2619),
-            (d.tertiaryContainer, 0xff66_3c2d), (d.onTertiaryContainer, 0xffff_dbd0),
-            (d.error, 0xffff_b4ab), (d.onError, 0xff69_0005),
-            (d.errorContainer, 0xff93_000a), (d.onErrorContainer, 0xffff_dad6),
-            (d.background, 0xff18_1216), (d.onBackground, 0xffec_dfe5),
-            (d.surface, 0xff18_1216), (d.onSurface, 0xffec_dfe5),
-            (d.surfaceVariant, 0xff4e_444b), (d.onSurfaceVariant, 0xffd2_c2cb),
-            (d.outline, 0xff9a_8d95), (d.outlineVariant, 0xff4e_444b),
-            (d.shadow, 0xff00_0000), (d.scrim, 0xff00_0000),
-            (d.inverseSurface, 0xffec_dfe5), (d.inverseOnSurface, 0xff36_2e33),
-            (d.inversePrimary, 0xff81_4c77),
+            (d.primary, 0xffe7_b9da), (d.surfaceTint, 0xffe7_b9da),
+            (d.onPrimary, 0xff57_3550), (d.primaryContainer, 0xff6b_4763),
+            (d.onPrimaryContainer, 0xffff_d8f3), (d.secondary, 0xffdb_bed1),
+            (d.onSecondary, 0xff4e_3a49), (d.secondaryContainer, 0xff49_3544),
+            (d.onSecondaryContainer, 0xffd3_b7ca), (d.tertiary, 0xffef_dfff),
+            (d.onTertiary, 0xff5c_4c75), (d.tertiaryContainer, 0xffe3_ceff),
+            (d.onTertiaryContainer, 0xff53_436c), (d.error, 0xfff9_7386),
+            (d.onError, 0xff49_0013), (d.errorContainer, 0xff87_1c34),
+            (d.onErrorContainer, 0xffff_97a3), (d.background, 0xff11_0d10),
+            (d.onBackground, 0xfff2_e1ea), (d.surface, 0xff11_0d10),
+            (d.onSurface, 0xfff2_e1ea), (d.surfaceVariant, 0xff2c_232a),
+            (d.onSurfaceVariant, 0xffb6_a7b0), (d.outline, 0xff7f_727a),
+            (d.outlineVariant, 0xff50_454c), (d.inverseSurface, 0xffff_f7f9),
+            (d.inverseOnSurface, 0xff5a_5357), (d.inversePrimary, 0xff78_5370),
+            (d.primaryFixed, 0xfff9_c9eb), (d.onPrimaryFixed, 0xff4e_2d48),
+            (d.primaryFixedDim, 0xffea_bcdd), (d.onPrimaryFixedVariant, 0xff6d_4965),
+            (d.secondaryFixed, 0xfff8_daee), (d.onSecondaryFixed, 0xff4d_3948),
+            (d.secondaryFixedDim, 0xffe9_ccdf), (d.onSecondaryFixedVariant, 0xff6b_5565),
+            (d.tertiaryFixed, 0xffe3_ceff), (d.onTertiaryFixed, 0xff40_3158),
+            (d.tertiaryFixedDim, 0xffd5_c1f1), (d.onTertiaryFixedVariant, 0xff5d_4d76),
+            (d.surfaceDim, 0xff11_0d10), (d.surfaceBright, 0xff33_2930),
+            (d.surfaceContainerLowest, 0xff00_0000), (d.surfaceContainerLow, 0xff18_1216),
+            (d.surfaceContainer, 0xff1f_171d), (d.surfaceContainerHigh, 0xff25_1d23),
+            (d.surfaceContainerHighest, 0xff2c_232a), (d.shadow, 0xff00_0000),
+            (d.scrim, 0xff00_0000),
         ];
         for (i, (got, want)) in light.iter().chain(dark.iter()).enumerate() {
             assert_eq!(*got, c(*want), "role {i}");
-        }
-        // The roles the reference test doesn't list: the crate's own
-        // value for the same role, so a swapped field fails.
-        for (ours, dark) in [(l, false), (d, true)] {
-            let m = SchemeTonalSpot::new(Hct::new(Argb::from_u32(0xfffa_2bec)), dark, None).scheme;
-            let rest = [
-                (ours.surfaceTint, m.surface_tint()), (ours.surfaceDim, m.surface_dim()),
-                (ours.surfaceBright, m.surface_bright()),
-                (ours.surfaceContainerLowest, m.surface_container_lowest()),
-                (ours.surfaceContainerLow, m.surface_container_low()),
-                (ours.surfaceContainer, m.surface_container()),
-                (ours.surfaceContainerHigh, m.surface_container_high()),
-                (ours.surfaceContainerHighest, m.surface_container_highest()),
-                (ours.primaryFixed, m.primary_fixed()), (ours.primaryFixedDim, m.primary_fixed_dim()),
-                (ours.onPrimaryFixed, m.on_primary_fixed()),
-                (ours.onPrimaryFixedVariant, m.on_primary_fixed_variant()),
-                (ours.secondaryFixed, m.secondary_fixed()), (ours.secondaryFixedDim, m.secondary_fixed_dim()),
-                (ours.onSecondaryFixed, m.on_secondary_fixed()),
-                (ours.onSecondaryFixedVariant, m.on_secondary_fixed_variant()),
-                (ours.tertiaryFixed, m.tertiary_fixed()), (ours.tertiaryFixedDim, m.tertiary_fixed_dim()),
-                (ours.onTertiaryFixed, m.on_tertiary_fixed()),
-                (ours.onTertiaryFixedVariant, m.on_tertiary_fixed_variant()),
-            ];
-            for (i, (got, want)) in rest.iter().enumerate() {
-                assert_eq!(*got, argb(*want), "dark {dark}, role {i}");
-            }
-            // Containers step from the surface, as Material's ladder does.
-            assert_ne!(ours.surfaceContainerLow, ours.surfaceContainer);
         }
     }
 
@@ -518,7 +511,7 @@ mod tests {
     fn a_fixed_accent_takes_every_role_from_its_seed() {
         let baseline = MaterialSchemes::default();
         let rose = accent_schemes(&baseline, Accent::Fixed(4), None);
-        assert_eq!(rose, tonal_spot(c(ROSE_SEED)));
+        assert_eq!(rose, tonal_spot(ROSE_SEED));
         assert_ne!(rose.light.surface, baseline.light.surface);
     }
 
@@ -534,6 +527,6 @@ mod tests {
         let mut baseline = MaterialSchemes::default();
         baseline.light.primary = c(0xff44_5e91);
         assert_eq!(swatch(&baseline, Accent::Fixed(0), None), c(0xff44_5e91));
-        assert_eq!(swatch(&baseline, Accent::Fixed(4), None), tonal_spot(c(ROSE_SEED)).light.primary);
+        assert_eq!(swatch(&baseline, Accent::Fixed(4), None), tonal_spot(ROSE_SEED).light.primary);
     }
 }

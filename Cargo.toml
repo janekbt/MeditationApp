@@ -13,6 +13,12 @@ members = [
 # pull android-activity into the link graph.
 default-members = ["meditate-gtk"]
 
+# The Linux floor: distro rustc and the Flatpak SDK build gtk + core
+# (kstring 2.0.5 needs 1.96). Clippy takes its MSRV from it; build.sh
+# reads it. Android builds with rust-toolchain.toml instead.
+[workspace.package]
+rust-version = "1.96"
+
 [profile.release]
 opt-level = 3
 lto = "thin"

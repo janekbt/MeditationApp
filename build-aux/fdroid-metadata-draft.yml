@@ -47,9 +47,9 @@ Builds:
     gradle:
       - yes
     prebuild:
-      - rustup default 1.95.0
+      - rustup default 1.100.1
       - rustup target add aarch64-linux-android
-    ndk: r27c
+    ndk: r30
 
 AllowedAPKSigningKeys: 4b2e69c3c52a2b9d5e63b2f301df9773cd95f740860ef7dd680b986cbca59970
 

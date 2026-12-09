@@ -77,9 +77,9 @@ ensure_rust() {
     if command -v cargo >/dev/null && [[ "$TARGET" == gtk ]]; then
         # Distro cargo can build the GTK shell if new enough
         # (rust-toolchain.toml is a rustup concept; plain cargo
-        # ignores it). The floor is the GTK crate's rust-version.
+        # ignores it). The floor is the workspace rust-version.
         local v floor; v=$(rustc --version | grep -oP '1\.\K[0-9]+')
-        floor=$(grep -oP '^rust-version = "1\.\K[0-9]+' meditate-gtk/Cargo.toml)
+        floor=$(grep -oP '^rust-version = "1\.\K[0-9]+' Cargo.toml)
         (( v >= floor )) || die "rustc 1.$v is too old — install rustup: https://rustup.rs"
         log "using distro rust ($(rustc --version)) — fine for the GTK build"
         return

@@ -28,8 +28,8 @@ x86_64) and run from the repository root unless a `cd` says otherwise.
 
 ### Rust
 
-[rustup](https://rustup.rs). `rust-toolchain.toml` pins the toolchain
-(1.95.0); rustup installs it on the first `cargo` run inside the repo.
+[rustup](https://rustup.rs). `rust-toolchain.toml` pins the toolchain;
+rustup installs it on the first `cargo` run inside the repo.
 Targets must be added **from inside the repo** so they land on that pinned
 toolchain rather than rustup's default. When `build.sh` installs rustup it
 sets no default toolchain and doesn't touch your shell profile: run

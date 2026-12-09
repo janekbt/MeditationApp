@@ -105,11 +105,11 @@ With System picked, each Material 3 colour role SHALL take the colour the system
 - **TEST** `meditate-android/src/theme.rs::a_missing_role_means_no_system_scheme`
 
 ### Requirement: A fixed accent is a full Material 3 scheme
-Green, Teal, Purple, Rose and Amber SHALL each colour every Material 3 role, surfaces included, with Material's tonal-spot scheme from that accent's seed colour, while Blue SHALL stay the shipped scheme.
+Green, Teal, Purple, Rose and Amber SHALL each colour every Material 3 role, surfaces included, with Material's tonal-spot scheme (2025 colour spec, as Android 16 uses it) from that accent's seed colour, while Blue SHALL stay the shipped scheme.
 
 #### Scenario: The scheme from a seed matches Material's own
 - **WHEN** a scheme is made from Material's high-chroma reference seed, in light and in dark mode
-- **THEN** each role Material's reference test lists has the value it gives
+- **THEN** every role has the value Google's material-color-utilities gives for the 2025 spec
 - **TEST** `meditate-android/src/theme.rs::a_seed_gives_materials_tonal_spot_scheme`
 
 #### Scenario: Picking Rose

@@ -97,6 +97,7 @@ Checks only a person with the device can do (sound, vibration, Bluetooth, a real
 - core-kept-items (2026-12-07): phone, Bluetooth headphones, lead-in on (Preferences): a session with interval bells and a bell preview: every bell and the preview start after the short noise; change the length, the next bell's noise has the new length; switch the lead-in off: the next bell has none.
 - failures-say-the-fix (2026-12-08): phone and laptop, Preferences > Nextcloud Sync, Test with a wrong app password: "The server refused the login. Check the username and app password in Preferences." (German on the phone), in full, about 6 s; with a typo in the WebDAV URL's path: a reason that names the WebDAV URL.
 - failures-say-the-fix (2026-12-08): laptop, Manage Patterns, Play on a pattern: "This device can't vibrate, so nothing plays", the button stays on Play. Phone, the pattern editor with every point deleted, Preview: "This pattern has nothing to play. Edit it, or pick another pattern." (German), the button stays on Play.
+- rust-1-100 (2026-12-09): phone, light and dark: in Preferences pick Green, Teal, Purple, Rose and Amber in turn: the app starts, the colours (2025 spec, third role and dark surfaces change most) look right, text is readable everywhere; Blue and System look as before.
 
 ## Findings
 
