@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 20:11+0100\n"
+"POT-Creation-Date: 2026-12-09 22:47+0100\n"
 "PO-Revision-Date: 2026-04-20 18:20+0200\n"
 "Last-Translator: janekbt\n"
 "Language-Team: French\n"
@@ -58,14 +58,14 @@ msgstr "Quitter"
 msgid "Meditate"
 msgstr "Meditate"
 
-#: src/application.rs:345
+#: src/application.rs:370
 #, rust-format
 msgid "Recovered 1 min session"
 msgid_plural "Recovered {n} min session"
 msgstr[0] "Séance de {n} min récupérée"
 msgstr[1] "Séance de {n} min récupérée"
 
-#: src/application.rs:367
+#: src/application.rs:392
 msgid ""
 "Some defaults couldn't be created. Free up storage; Meditate tries again at "
 "the next start."
@@ -73,7 +73,7 @@ msgstr ""
 "Certains réglages par défaut n'ont pas pu être créés. Libérez de l'espace de "
 "stockage ; Meditate réessaiera au prochain démarrage."
 
-#: src/application.rs:370
+#: src/application.rs:395
 msgid ""
 "The session from before the crash couldn't be saved. Meditate tries again at "
 "the next start; if this repeats, free up storage."
@@ -82,11 +82,11 @@ msgstr ""
 "réessaiera au prochain démarrage ; si cela se répète, libérez de l'espace de "
 "stockage."
 
-#: src/application.rs:391
+#: src/application.rs:416
 msgid "Database damaged"
 msgstr "Base de données endommagée"
 
-#: src/application.rs:392
+#: src/application.rs:417
 msgid ""
 "Meditate found damage in its database file. Export your sessions now as a "
 "backup."
@@ -94,11 +94,11 @@ msgstr ""
 "Meditate a trouvé des dommages dans son fichier de base de données. Exportez "
 "vos séances maintenant pour en garder une sauvegarde."
 
-#: src/application.rs:394
+#: src/application.rs:419
 msgid "Close"
 msgstr "Fermer"
 
-#: src/application.rs:394 src/preferences.rs:192
+#: src/application.rs:419 src/preferences.rs:192
 msgid "Export"
 msgstr "Exporter"
 
@@ -129,14 +129,14 @@ msgstr "Cette cloche ne sonnera plus pendant les séances."
 #: src/bells.rs:297 src/guided.rs:180 src/guided.rs:679 src/labels.rs:263
 #: src/name_dialog.rs:165 src/preferences.rs:663 src/preferences.rs:725
 #: src/presets.rs:430 src/presets.rs:479 src/recovery_dialog.rs:42
-#: src/recovery_dialog.rs:98 src/sounds.rs:400 src/sounds.rs:708
-#: src/timer/imp.rs:1517 src/timer/imp.rs:2982 src/vibration_editor.rs:133
+#: src/recovery_dialog.rs:98 src/sounds.rs:395 src/sounds.rs:703
+#: src/timer/imp.rs:1518 src/timer/imp.rs:2984 src/vibration_editor.rs:133
 #: src/vibrations.rs:383
 msgid "Cancel"
 msgstr "Annuler"
 
 #: src/bells.rs:298 src/guided.rs:680 src/labels.rs:264 src/presets.rs:431
-#: src/sounds.rs:709 src/vibrations.rs:384
+#: src/sounds.rs:704 src/vibrations.rs:384
 msgid "Delete"
 msgstr "Supprimer"
 
@@ -233,7 +233,7 @@ msgstr "Secondes"
 msgid "min"
 msgstr "min"
 
-#: src/bells.rs:430 src/log/imp.rs:665 src/timer/imp.rs:2956
+#: src/bells.rs:430 src/log/imp.rs:665 src/timer/imp.rs:2958
 msgid "Minutes"
 msgstr "Minutes"
 
@@ -280,7 +280,7 @@ msgstr "Ajouté à l’intervalle après chaque son"
 
 #. Type, Sound, Volume and Pattern: the Setup bells' rows. The
 #. Volume row is wired below once the snapshot exists.
-#: src/bells.rs:568 src/timer/imp.rs:794 data/ui/bell_rows.blp:19
+#: src/bells.rs:568 src/timer/imp.rs:795 data/ui/bell_rows.blp:19
 #: data/ui/timer_view.blp:494
 msgid "Sound"
 msgstr "Son"
@@ -395,7 +395,7 @@ msgstr ""
 "sur cet ordinateur."
 
 #: src/guided.rs:146 src/name_dialog.rs:103 src/preferences.rs:193
-#: src/sounds.rs:364
+#: src/sounds.rs:359
 msgid "Import"
 msgstr "Importer"
 
@@ -407,7 +407,7 @@ msgstr "Nom de la piste"
 msgid "Import Guided File"
 msgstr "Importer un fichier guidé"
 
-#: src/guided.rs:172 src/sounds.rs:395
+#: src/guided.rs:172 src/sounds.rs:390
 #, rust-format
 msgid "Importing: {name}"
 msgstr "Import : {name}"
@@ -428,7 +428,7 @@ msgstr "Gérer les imports"
 msgid "Create new guided file…"
 msgstr "Créer un nouveau fichier guidé…"
 
-#: src/guided.rs:469 src/timer/imp.rs:1058 src/timer/imp.rs:2149
+#: src/guided.rs:469 src/timer/imp.rs:1059 src/timer/imp.rs:2150
 msgid "Reading length"
 msgstr "Lecture de la durée"
 
@@ -445,7 +445,7 @@ msgid "Preview"
 msgstr "Aperçu"
 
 #: src/guided.rs:549 src/guided.rs:628 src/labels.rs:155 src/labels.rs:210
-#: src/presets.rs:355 src/presets.rs:406 src/sounds.rs:238 src/sounds.rs:686
+#: src/presets.rs:355 src/presets.rs:406 src/sounds.rs:233 src/sounds.rs:681
 msgid "Rename"
 msgstr "Renommer"
 
@@ -628,7 +628,7 @@ msgstr[1] "{n} fichiers"
 msgid "{n}%"
 msgstr "{n} %"
 
-#: src/local_folder.rs:240 src/timer/imp.rs:2119
+#: src/local_folder.rs:240 src/timer/imp.rs:2120
 msgid "Unstar"
 msgstr "Retirer l'étoile"
 
@@ -772,7 +772,7 @@ msgid_plural "{n} sessions deleted"
 msgstr[0] "{n} séance supprimée"
 msgstr[1] "{n} séances supprimées"
 
-#: src/log/imp.rs:652 src/timer/imp.rs:2949
+#: src/log/imp.rs:652 src/timer/imp.rs:2951
 msgid "Hours"
 msgstr "Heures"
 
@@ -804,7 +804,7 @@ msgstr "Étiquette"
 msgid "Tag this session"
 msgstr "Étiqueter cette séance"
 
-#: src/log/imp.rs:817 src/timer/imp.rs:2905 src/vibration_editor.rs:177
+#: src/log/imp.rs:817 src/timer/imp.rs:2907 src/vibration_editor.rs:177
 #: data/ui/timer_view.blp:36 data/ui/timer_view.blp:369
 #: data/ui/timer_view.blp:531
 msgid "Duration"
@@ -835,7 +835,7 @@ msgstr "Modifier la séance"
 msgid "Add Session"
 msgstr "Ajouter une séance"
 
-#: src/log/imp.rs:938 src/timer/imp.rs:2441
+#: src/log/imp.rs:938 src/timer/imp.rs:2442
 msgid "(none, pick one)"
 msgstr "(aucune, choisissez-en une)"
 
@@ -1221,15 +1221,15 @@ msgstr "Système"
 msgid "Language"
 msgstr "Langue"
 
-#: src/preferences.rs:807
+#: src/preferences.rs:791
 msgid "Restart Meditate to use the new language"
 msgstr "Redémarrez Meditate pour utiliser la nouvelle langue"
 
-#: src/preferences.rs:808
+#: src/preferences.rs:792
 msgid "Restart"
 msgstr "Redémarrer"
 
-#: src/preset_subtitle.rs:18 src/timer/imp.rs:2699
+#: src/preset_subtitle.rs:18 src/timer/imp.rs:2701
 msgid "Stopwatch"
 msgstr "Chronomètre"
 
@@ -1366,88 +1366,84 @@ msgstr ""
 msgid "Wipe Local Data"
 msgstr "Effacer les données locales"
 
-#: src/sound.rs:169
+#: src/sound.rs:173
 msgid "This file has no audio track. Pick an audio file."
 msgstr "Ce fichier n'a pas de piste audio. Choisissez un fichier audio."
 
-#: src/sound.rs:171
+#: src/sound.rs:175
 msgid "This file took too long to open. Copy it to this device and try again."
 msgstr ""
 "Ce fichier a mis trop de temps à s'ouvrir. Copiez-le sur cet appareil et "
 "réessayez."
 
-#: src/sound.rs:172 src/sound.rs:175
+#: src/sound.rs:176 src/sound.rs:179
 msgid "Couldn't import this file. Try another audio file."
 msgstr "Impossible d'importer ce fichier. Essayez un autre fichier audio."
 
-#: src/sound.rs:257
+#: src/sound.rs:269
 msgid ""
 "Couldn't play the bell sound. Check the sound output, or pick another sound."
 msgstr ""
 "Impossible de jouer le son de la cloche. Vérifiez la sortie audio, ou "
 "choisissez un autre son."
 
-#: src/sounds.rs:49
+#: src/sounds.rs:50
 msgid "Choose Bell Sound"
 msgstr "Choisir un son de cloche"
 
-#: src/sounds.rs:112
+#: src/sounds.rs:118
 msgid "Choose your own…"
 msgstr "Choisir le vôtre…"
 
-#: src/sounds.rs:148
-msgid "No sounds for this category yet"
-msgstr "Aucun son dans cette catégorie pour l'instant"
+#: src/sounds.rs:184
+msgid "Lasts as long as the phase"
+msgstr "Dure aussi longtemps que la phase"
 
-#: src/sounds.rs:149
-msgid "Tap \"Choose your own…\" above to import one"
-msgstr "Touchez \"Choisir le vôtre…\" ci-dessus pour en importer un"
-
-#: src/sounds.rs:191 src/vibrations.rs:186
+#: src/sounds.rs:186 src/vibrations.rs:186
 msgid "Bundled"
 msgstr "Intégrés"
 
-#: src/sounds.rs:193 src/vibrations.rs:188
+#: src/sounds.rs:188 src/vibrations.rs:188
 msgid "Custom"
 msgstr "Personnalisés"
 
-#: src/sounds.rs:209
+#: src/sounds.rs:204
 msgid "Preview sound"
 msgstr "Écouter le son"
 
-#: src/sounds.rs:260
+#: src/sounds.rs:255
 msgid "Delete sound"
 msgstr "Supprimer le son"
 
-#: src/sounds.rs:283
+#: src/sounds.rs:278
 msgid "Choose Sound File"
 msgstr "Choisir un fichier audio"
 
-#: src/sounds.rs:324
+#: src/sounds.rs:319
 msgid "This sound is larger than 10 MB. Pick a shorter sound."
 msgstr "Ce son dépasse 10 Mo. Choisissez un son plus court."
 
-#: src/sounds.rs:335
+#: src/sounds.rs:330
 msgid "Audio files"
 msgstr "Fichiers audio"
 
-#: src/sounds.rs:394
+#: src/sounds.rs:389
 msgid "Import Sound"
 msgstr "Importer un son"
 
-#: src/sounds.rs:522
+#: src/sounds.rs:517
 msgid "Converting…"
 msgstr "Conversion…"
 
-#: src/sounds.rs:686
+#: src/sounds.rs:681
 msgid "Rename Sound"
 msgstr "Renommer le son"
 
-#: src/sounds.rs:703
+#: src/sounds.rs:698
 msgid "Delete Sound?"
 msgstr "Supprimer le son ?"
 
-#: src/sounds.rs:704
+#: src/sounds.rs:699
 msgid "Bells that reference this sound will lose their audio."
 msgstr "Les cloches qui utilisent ce son n'auront plus de son."
 
@@ -1623,19 +1619,19 @@ msgstr ""
 "Impossible de garder l'ordinateur éveillé pour les cloches. Désactivez la "
 "mise en veille automatique pendant que vous méditez."
 
-#: src/timer/imp.rs:795
+#: src/timer/imp.rs:796
 msgid "Bell Sound"
 msgstr "Son de cloche"
 
-#: src/timer/imp.rs:928 src/vibration.rs:87
+#: src/timer/imp.rs:929 src/vibration.rs:87
 msgid "This device can't vibrate, so nothing plays"
 msgstr "Cet appareil ne peut pas vibrer, donc rien ne sera joué"
 
-#: src/timer/imp.rs:929
+#: src/timer/imp.rs:930
 msgid "This device can't vibrate, so only the sound plays"
 msgstr "Cet appareil ne peut pas vibrer, donc seul le son sera joué"
 
-#: src/timer/imp.rs:1098
+#: src/timer/imp.rs:1099
 msgid ""
 "The session didn't start: Meditate can't read its data right now. Try again "
 "in a moment."
@@ -1643,7 +1639,7 @@ msgstr ""
 "La séance n'a pas démarré : Meditate ne peut pas lire ses données pour le "
 "moment. Réessayez dans un instant."
 
-#: src/timer/imp.rs:1133
+#: src/timer/imp.rs:1134
 msgid ""
 "Guided audio stopped playing. Check the sound output, then start the session "
 "again."
@@ -1651,28 +1647,28 @@ msgstr ""
 "L'audio guidé s'est arrêté. Vérifiez la sortie audio, puis relancez la "
 "séance."
 
-#: src/timer/imp.rs:1335
+#: src/timer/imp.rs:1336
 msgid "Pause"
 msgstr "Pause"
 
-#: src/timer/imp.rs:1336
+#: src/timer/imp.rs:1337
 msgid "Resume"
 msgstr "Reprendre"
 
-#: src/timer/imp.rs:1337 src/vibration_editor.rs:134
+#: src/timer/imp.rs:1338 src/vibration_editor.rs:134
 msgid "Save"
 msgstr "Enregistrer"
 
-#: src/timer/imp.rs:1382
+#: src/timer/imp.rs:1383
 msgid "Meditation Complete"
 msgstr "Méditation terminée"
 
-#: src/timer/imp.rs:1383
+#: src/timer/imp.rs:1384
 #, rust-format
 msgid "Session: {duration}"
 msgstr "Séance : {duration}"
 
-#: src/timer/imp.rs:1447
+#: src/timer/imp.rs:1448
 msgid ""
 "Couldn't save the session. Try saving again in a moment; if it keeps "
 "failing, free up storage."
@@ -1680,7 +1676,7 @@ msgstr ""
 "Impossible d'enregistrer la séance. Réessayez d'enregistrer dans un "
 "instant ; si l'échec persiste, libérez de l'espace de stockage."
 
-#: src/timer/imp.rs:1448
+#: src/timer/imp.rs:1449
 msgid ""
 "Couldn't save the session. Restart Meditate: the session comes back to be "
 "saved."
@@ -1688,93 +1684,93 @@ msgstr ""
 "Impossible d'enregistrer la séance. Redémarrez Meditate : la séance "
 "reviendra pour être enregistrée."
 
-#: src/timer/imp.rs:1473
+#: src/timer/imp.rs:1474
 msgid "Session saved"
 msgstr "Séance enregistrée"
 
-#: src/timer/imp.rs:1508
+#: src/timer/imp.rs:1509
 msgid "Discard Session?"
 msgstr "Abandonner la séance ?"
 
-#: src/timer/imp.rs:1509
+#: src/timer/imp.rs:1510
 msgid "Your note will be lost."
 msgstr "Votre note sera perdue."
 
-#: src/timer/imp.rs:1518 src/window/imp.rs:565
+#: src/timer/imp.rs:1519 src/window/imp.rs:565
 msgid "Discard"
 msgstr "Abandonner"
 
-#: src/timer/imp.rs:1789
+#: src/timer/imp.rs:1790
 msgid "Start your streak today"
 msgstr "Commencez votre série aujourd’hui"
 
-#: src/timer/imp.rs:1791
+#: src/timer/imp.rs:1792
 #, rust-format
 msgid "1 day streak"
 msgid_plural "{n} day streak"
 msgstr[0] "Série de {n} jour"
 msgstr[1] "Série de {n} jours"
 
-#: src/timer/imp.rs:1917
+#: src/timer/imp.rs:1918
 msgid "Tap Save Settings to create your first preset"
 msgstr "Touchez Enregistrer pour créer votre premier préréglage"
 
-#: src/timer/imp.rs:1990
+#: src/timer/imp.rs:1991
 msgid "No starred files"
 msgstr "Aucun fichier favori"
 
-#: src/timer/imp.rs:1992
+#: src/timer/imp.rs:1993
 msgid "Tap Open File then Import File, or star a file in Manage Imports"
 msgstr ""
 "Touchez Ouvrir un fichier puis Importer le fichier, ou ajoutez une étoile à "
 "un fichier dans Gérer les imports"
 
-#: src/timer/imp.rs:2093
+#: src/timer/imp.rs:2094
 msgid "not found"
 msgstr "introuvable"
 
-#: src/timer/imp.rs:2098
+#: src/timer/imp.rs:2099
 msgid "Local file"
 msgstr "Fichier local"
 
-#: src/timer/imp.rs:2154 src/timer/imp.rs:2155
+#: src/timer/imp.rs:2155 src/timer/imp.rs:2156
 msgid "Local folder"
 msgstr "Dossier local"
 
-#: src/timer/imp.rs:2168 data/ui/timer_view.blp:228
+#: src/timer/imp.rs:2169 data/ui/timer_view.blp:228
 msgid "No file selected"
 msgstr "Aucun fichier sélectionné"
 
-#: src/timer/imp.rs:2170 data/ui/timer_view.blp:229
+#: src/timer/imp.rs:2171 data/ui/timer_view.blp:229
 msgid "Tap Open File or pick from list below"
 msgstr "Touchez Ouvrir un fichier ou choisissez dans la liste"
 
-#: src/timer/imp.rs:2178
+#: src/timer/imp.rs:2179
 msgid "Open New File"
 msgstr "Ouvrir un nouveau fichier"
 
-#: src/timer/imp.rs:2180 data/ui/timer_view.blp:246
+#: src/timer/imp.rs:2181 data/ui/timer_view.blp:246
 msgid "Open File"
 msgstr "Ouvrir un fichier"
 
-#: src/timer/imp.rs:2335
+#: src/timer/imp.rs:2336
 msgid "This preset was made by a newer Meditate. Update Meditate to use it."
 msgstr ""
 "Ce préréglage a été créé par une version plus récente de Meditate. Mettez "
 "Meditate à jour pour l'utiliser."
 
-#: src/timer/imp.rs:2366
+#: src/timer/imp.rs:2367
 #, rust-format
 msgid "'{name}' applied"
 msgstr "'{name}' appliqué"
 
-#: src/timer/imp.rs:2443
+#: src/timer/imp.rs:2444
 msgid "Off"
 msgstr "Désactivée"
 
 #. ── Helpers ───────────────────────────────────────────────────────────────────
 #. / What a guided file that doesn't start says.
-#: src/timer/imp.rs:2642
+#: src/timer/imp.rs:2644
 msgid ""
 "Couldn't start playback. Check the sound output and that the file still "
 "plays, then try again."
@@ -1787,82 +1783,82 @@ msgstr ""
 #. / position it anywhere in the localised string. Core returns the
 #. / formatted MM:SS via `format_time`; the shell owns word order via
 #. / this gettext template.
-#: src/timer/imp.rs:2691
+#: src/timer/imp.rs:2693
 #, rust-format
 msgid "+ {time} and Save"
 msgstr "+ {time} et enregistrer"
 
-#: src/timer/imp.rs:2701 data/ui/timer_view.blp:416
+#: src/timer/imp.rs:2703 data/ui/timer_view.blp:416
 msgid "Auto-Finish"
 msgstr "Terminer automatiquement"
 
-#: src/timer/imp.rs:2708
+#: src/timer/imp.rs:2710
 msgid "No bells"
 msgstr "Aucune cloche"
 
-#: src/timer/imp.rs:2711 data/ui/timer_view.blp:519
+#: src/timer/imp.rs:2713 data/ui/timer_view.blp:519
 msgid "Starting Bell"
 msgstr "Cloche de début"
 
-#: src/timer/imp.rs:2712
+#: src/timer/imp.rs:2714
 #, rust-format
 msgid "1 interval bell"
 msgid_plural "{n} interval bells"
 msgstr[0] "{n} cloche d'intervalle"
 msgstr[1] "{n} cloches d'intervalle"
 
-#: src/timer/imp.rs:2714 data/ui/timer_view.blp:564
+#: src/timer/imp.rs:2716 data/ui/timer_view.blp:564
 msgid "End Bell"
 msgstr "Cloche de fin"
 
-#: src/timer/imp.rs:2715 data/ui/timer_view.blp:594
+#: src/timer/imp.rs:2717 data/ui/timer_view.blp:594
 msgid "Cues during phases"
 msgstr "Signaux pendant les phases"
 
-#: src/timer/imp.rs:2726
+#: src/timer/imp.rs:2728
 msgid "None enabled"
 msgstr "Aucune active"
 
-#: src/timer/imp.rs:2727
+#: src/timer/imp.rs:2729
 #, rust-format
 msgid "1 enabled"
 msgid_plural "{n} enabled"
 msgstr[0] "{n} active"
 msgstr[1] "{n} actives"
 
-#: src/timer/imp.rs:2739 data/ui/timer_view.blp:600
+#: src/timer/imp.rs:2741 data/ui/timer_view.blp:600
 msgid "Inhale"
 msgstr "Inspirer"
 
-#: src/timer/imp.rs:2740
+#: src/timer/imp.rs:2742
 msgid "Hold (full)"
 msgstr "Retenir (plein)"
 
-#: src/timer/imp.rs:2741 data/ui/timer_view.blp:612
+#: src/timer/imp.rs:2743 data/ui/timer_view.blp:612
 msgid "Exhale"
 msgstr "Expirer"
 
-#: src/timer/imp.rs:2742
+#: src/timer/imp.rs:2744
 msgid "Hold (empty)"
 msgstr "Retenir (vide)"
 
-#: src/timer/imp.rs:2804
+#: src/timer/imp.rs:2806
 msgid "Decrease"
 msgstr "Diminuer"
 
-#: src/timer/imp.rs:2815
+#: src/timer/imp.rs:2817
 msgid "Increase"
 msgstr "Augmenter"
 
-#: src/timer/imp.rs:2976
+#: src/timer/imp.rs:2978
 msgid "Custom Time"
 msgstr "Temps personnalisé"
 
-#: src/timer/imp.rs:2977
+#: src/timer/imp.rs:2979
 msgid "Hours : Minutes"
 msgstr "Heures : Minutes"
 
-#: src/timer/imp.rs:2983
+#: src/timer/imp.rs:2985
 msgid "Set"
 msgstr "Définir"
 
@@ -3235,6 +3231,12 @@ msgstr ""
 #: data/io.github.janekbt.Meditate.metainfo.xml.in:280
 msgid "Initial release."
 msgstr "Première version."
+
+#~ msgid "No sounds for this category yet"
+#~ msgstr "Aucun son dans cette catégorie pour l'instant"
+
+#~ msgid "Tap \"Choose your own…\" above to import one"
+#~ msgstr "Touchez \"Choisir le vôtre…\" ci-dessus pour en importer un"
 
 #~ msgid "File error"
 #~ msgstr "Erreur de fichier"

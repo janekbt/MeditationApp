@@ -315,9 +315,7 @@ impl Session {
             let mut effects: Vec<Effect> = starting_bell_effect(&session.settings).into_iter().collect();
             // Box Breath has no starting bell; its first inhale is cued here,
             // and the first tick then seeds the phase silently.
-            if session.mode() == SessionMode::BoxBreath {
-                effects.extend(box_breath_cue_effect(&session.settings, Phase::In));
-            }
+            effects.extend(box_breath_cue_effect(&session.settings, Phase::In));
             (session, effects)
         }
     }
@@ -528,7 +526,7 @@ impl Session {
             return self.reach_end(elapsed);
         }
         let mut effects = Vec::new();
-        if let SessionShape::BoxBreathCountdown { pattern, .. } | SessionShape::BoxBreathStopwatch { pattern } = self.settings.shape {
+        if let Some(pattern) = self.settings.shape.pattern() {
             effects.extend(self.cue_breath_phase(pattern.phase_at(elapsed).phase));
         }
         effects.extend(self.ring_due_bells(elapsed));
@@ -537,9 +535,9 @@ impl Session {
 
     /// The Box Breath phase now: a cue when it changed. The first tick
     /// seeds it silently: `Session::start` already cued the first inhale.
-    fn cue_breath_phase(&mut self, phase: Phase) -> Option<Effect> {
-        let prev = self.last_breath_phase.replace(phase)?;
-        (prev != phase).then(|| box_breath_cue_effect(&self.settings, phase)).flatten()
+    fn cue_breath_phase(&mut self, now: Phase) -> Option<Effect> {
+        let prev = self.last_breath_phase.replace(now)?;
+        (prev != now).then(|| box_breath_cue_effect(&self.settings, now)).flatten()
     }
 
     fn ring_due_bells(&mut self, elapsed: Duration) -> Vec<Effect> {
@@ -555,13 +553,7 @@ impl Session {
         if self.phase != SessionPhase::Running {
             return None;
         }
-        let pattern = match self.settings.shape {
-            SessionShape::BoxBreathCountdown { pattern, .. }
-            | SessionShape::BoxBreathStopwatch { pattern } => pattern,
-            _ => return None,
-        };
-        let elapsed = self.phase_clock.elapsed(now);
-        Some(pattern.phase_at(elapsed))
+        Some(self.settings.shape.pattern()?.phase_at(self.phase_clock.elapsed(now)))
     }
 
     pub fn phase(&self) -> SessionPhase {
@@ -861,9 +853,9 @@ fn secs_left(target_secs: u64, elapsed: Duration) -> u64 {
 
 /// A bell's or phase cue's effect on `channel`, with the mode's signal
 /// setting applied; `None` when that leaves nothing to play.
-fn fire(channel: FireChannel, phase: Option<Phase>, cue: &BellCue, signal_override: SignalMode) -> Option<Effect> {
+fn fire(channel: FireChannel, breath: crate::breath_sound::Breath, cue: &BellCue, signal_override: SignalMode) -> Option<Effect> {
     let signal_mode = crate::bells::effective_signal_mode(cue.signal_mode, signal_override)?;
-    Some(Effect::Fire { channel, phase, cue: BellCue { signal_mode, ..cue.clone() } })
+    Some(Effect::Fire { channel, breath, cue: BellCue { signal_mode, ..cue.clone() } })
 }
 
 fn starting_bell_effect(settings: &SessionSettings) -> Option<Effect> {
@@ -874,10 +866,15 @@ fn end_bell_effect(settings: &SessionSettings) -> Option<Effect> {
     fire(FireChannel::End, None, settings.end_bell.as_ref()?, settings.signal_mode_override)
 }
 
-/// Box Breath's cue for `phase`; `None` when the cues are off or the phase has none.
+/// Box Breath's cue for `phase`, with its whole length: a late tick
+/// doesn't shorten it, so each length is made once, and the sound runs
+/// over by the tick's lateness, milliseconds (the maintainer's call,
+/// 2026-12-10); `None` outside Box Breath, or when the cues are off or
+/// the phase has none.
 fn box_breath_cue_effect(settings: &SessionSettings, phase: Phase) -> Option<Effect> {
+    let length = settings.shape.pattern()?.duration_for(phase);
     let cue = settings.box_breath_cues.as_ref()?.cue_for(phase)?;
-    fire(FireChannel::Interval, Some(phase), cue, settings.signal_mode_override)
+    fire(FireChannel::Interval, Some((phase, length)), cue, settings.signal_mode_override)
 }
 
 /// The session's jitter draws, advancing its xorshift state.
@@ -1161,7 +1158,7 @@ mod tests {
         let mut s = Session::start_running(box_breath_settings(None), Duration::from_secs(100));
         let effects = s.tick(Duration::from_millis(100_500)); // 0.5 s in, still Phase::In
         assert!(
-            !effects.iter().any(|e| matches!(e, Effect::Fire { phase: Some(_), .. })),
+            !effects.iter().any(|e| matches!(e, Effect::Fire { breath: Some(_), .. })),
             "first tick must not fire a phase cue: {effects:?}"
         );
         assert!(effects.is_empty(), "{effects:?}");
@@ -1179,7 +1176,7 @@ mod tests {
         assert!(
             effects.iter().any(|e| matches!(
                 e,
-                Effect::Fire { phase: Some(Phase::HoldIn), .. }
+                Effect::Fire { breath: Some((Phase::HoldIn, _)), .. }
             )),
             "expected HoldIn cue, got {effects:?}"
         );
@@ -1193,7 +1190,7 @@ mod tests {
         let _ = s.tick(Duration::from_millis(100_500)); // seed In
         let effects = s.tick(Duration::from_millis(101_500)); // still In
         assert!(
-            !effects.iter().any(|e| matches!(e, Effect::Fire { phase: Some(_), .. })),
+            !effects.iter().any(|e| matches!(e, Effect::Fire { breath: Some(_), .. })),
             "no cue for same-phase tick"
         );
     }
@@ -1206,22 +1203,22 @@ mod tests {
         assert!(s
             .tick(Duration::from_secs(104))
             .iter()
-            .any(|e| matches!(e, Effect::Fire { phase: Some(Phase::HoldIn), .. })));
+            .any(|e| matches!(e, Effect::Fire { breath: Some((Phase::HoldIn, _)), .. })));
         // Out boundary at t=108
         assert!(s
             .tick(Duration::from_secs(108))
             .iter()
-            .any(|e| matches!(e, Effect::Fire { phase: Some(Phase::Out), .. })));
+            .any(|e| matches!(e, Effect::Fire { breath: Some((Phase::Out, _)), .. })));
         // HoldOut boundary at t=112
         assert!(s
             .tick(Duration::from_secs(112))
             .iter()
-            .any(|e| matches!(e, Effect::Fire { phase: Some(Phase::HoldOut), .. })));
+            .any(|e| matches!(e, Effect::Fire { breath: Some((Phase::HoldOut, _)), .. })));
         // Wrap to In at t=116
         assert!(s
             .tick(Duration::from_secs(116))
             .iter()
-            .any(|e| matches!(e, Effect::Fire { phase: Some(Phase::In), .. })));
+            .any(|e| matches!(e, Effect::Fire { breath: Some((Phase::In, _)), .. })));
     }
 
     #[test]
@@ -1364,7 +1361,7 @@ mod tests {
         let _ = s.tick(Duration::from_secs(160)); // fires
         let effects = s.tick(Duration::from_secs(180)); // shouldn't re-fire
         assert!(
-            !effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })),
+            !effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })),
             "fixed bell must not re-fire: {effects:?}"
         );
     }
@@ -1378,16 +1375,16 @@ mod tests {
         let mut s = Session::start_running(settings, Duration::from_secs(100));
         // Just before — no fire.
         let effects = s.tick(Duration::from_secs(399));
-        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })));
         // At 300 s in — fires, reroll to 600.
         let effects = s.tick(Duration::from_secs(400));
-        assert!(effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })));
+        assert!(effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })));
         // At 599 s in — no fire yet.
         let effects = s.tick(Duration::from_secs(699));
-        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })));
         // At 600 s in — fires.
         let effects = s.tick(Duration::from_secs(700));
-        assert!(effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })));
+        assert!(effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })));
     }
 
     #[test]
@@ -1399,7 +1396,7 @@ mod tests {
         let mut s = Session::start_prep(settings, Duration::from_secs(100));
         let effects = s.tick(Duration::from_secs(110));
         assert!(
-            !effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })),
+            !effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })),
             "bells must not fire during prep: {effects:?}"
         );
     }
@@ -1416,7 +1413,7 @@ mod tests {
         let _ = s.tick(Duration::from_secs(200)); // 100 s elapsed, still no fire
         let effects = s.tick(Duration::from_secs(400)); // 300 s elapsed
         assert!(
-            effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })),
+            effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })),
             "bell at 5-min mark should fire even through overtime"
         );
     }
@@ -1432,7 +1429,7 @@ mod tests {
             let mut s = Session::start_running(settings, Duration::from_secs(100));
             (1..=1800u64).filter(|&offset| {
                 s.tick(Duration::from_secs(100 + offset)).iter()
-                    .any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. }))
+                    .any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. }))
             }).collect::<Vec<_>>()
         };
         let seed_42 = fires(42);
@@ -1781,7 +1778,7 @@ mod tests {
         assert_eq!(FireChannel::Starting.log_tag(None), "fire_starting_bell");
         assert_eq!(FireChannel::End.log_tag(None), "fire_end_bell");
         assert_eq!(FireChannel::Interval.log_tag(None), "fire_interval_bell");
-        assert_eq!(FireChannel::Interval.log_tag(Some(Phase::In)), "fire_box_breath_phase_cue");
+        assert_eq!(FireChannel::Interval.log_tag(Some((Phase::In, Duration::ZERO))), "fire_box_breath_phase_cue");
     }
 
     #[test]
@@ -2059,7 +2056,7 @@ mod tests {
     // prep).
 
     fn the_starting_bell() -> Effect {
-        Effect::Fire { channel: FireChannel::Starting, phase: None, cue: cue("start-sound") }
+        Effect::Fire { channel: FireChannel::Starting, breath: None, cue: cue("start-sound") }
     }
 
     fn with_starting_bell(mut settings: SessionSettings) -> SessionSettings {
@@ -2166,7 +2163,7 @@ mod tests {
             effects,
             vec![Effect::Fire {
                 channel: FireChannel::Starting,
-                phase: None,
+                breath: None,
                 cue: BellCue { signal_mode: SignalMode::Vibration, ..cue("start-sound") },
             }],
         );
@@ -2250,7 +2247,7 @@ mod tests {
         let mut by_phase = std::collections::BTreeMap::new();
         for ms in (0..=20_000).step_by(250) {
             for e in s.tick(t0 + Duration::from_millis(ms)) {
-                if let Effect::Fire { phase: Some(phase), .. } = e {
+                if let Effect::Fire { breath: Some((phase, _)), .. } = e {
                     by_phase.entry(format!("{phase:?}")).or_insert(volume_of(&e));
                 }
             }
@@ -2510,12 +2507,12 @@ mod tests {
         settings.end_bell = Some(cue("end"));
         let t0 = Duration::from_secs(100);
         let mut s = Session::start_running(settings, t0);
-        assert!(s.tick(t0 + Duration::from_secs(300)).iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })));
+        assert!(s.tick(t0 + Duration::from_secs(300)).iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })));
         let effects = s.tick(t0 + Duration::from_secs(600));
         assert!(effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::End, .. })), "{effects:?}");
-        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })), "{effects:?}");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })), "{effects:?}");
         let effects = s.tick(t0 + Duration::from_secs(601));
-        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })), "{effects:?}");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })), "{effects:?}");
     }
 
     /// The last tick of a cycle-aligned session also entered the next
@@ -2529,7 +2526,7 @@ mod tests {
             last = s.tick(t0 + Duration::from_secs(sec));
         }
         assert!(last.contains(&Effect::Ended { duration_secs: 320, save_now: false }), "{last:?}");
-        assert!(!last.iter().any(|e| matches!(e, Effect::Fire { phase: Some(_), .. })), "{last:?}");
+        assert!(!last.iter().any(|e| matches!(e, Effect::Fire { breath: Some(_), .. })), "{last:?}");
     }
 
     /// Box Breath has no starting bell, so with cues on the first
@@ -2538,11 +2535,28 @@ mod tests {
     fn box_breath_cues_the_first_inhale_at_the_start() {
         let (mut s, effects) = Session::start(box_breath_settings(None), Duration::from_secs(100));
         assert!(
-            effects.iter().any(|e| matches!(e, Effect::Fire { phase: Some(Phase::In), .. })),
+            effects.iter().any(|e| matches!(e, Effect::Fire { breath: Some((Phase::In, _)), .. })),
             "{effects:?}"
         );
         let effects = s.tick(Duration::from_millis(100_500));
-        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { phase: Some(_), .. })), "no second inhale cue");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { breath: Some(_), .. })), "no second inhale cue");
+    }
+
+    #[test]
+    fn a_phase_cue_carries_its_phase_length_also_when_late() {
+        let mut settings = box_breath_settings(Some(600));
+        let pattern = BreathPattern { in_secs: 4, hold_in: 7, out_secs: 8, hold_out: 0 };
+        settings.shape = SessionShape::BoxBreathCountdown { pattern, target_secs: 600 };
+        let length = |effects: &[Effect], want: Phase| effects.iter().find_map(|e| match e {
+            Effect::Fire { breath: Some((p, length)), .. } if *p == want => Some(*length),
+            _ => None,
+        });
+        let t0 = Duration::from_secs(100);
+        let (mut s, effects) = Session::start(settings, t0);
+        assert_eq!(length(&effects, Phase::In), Some(Duration::from_secs(4)));
+        let _ = s.tick(t0 + Duration::from_secs(1));
+        let effects = s.tick(t0 + Duration::from_millis(11_600));
+        assert_eq!(length(&effects, Phase::Out), Some(Duration::from_secs(8)), "{effects:?}");
     }
 
     /// A suspend that covered preparation and the whole countdown rang
@@ -2574,7 +2588,7 @@ mod tests {
         for secs in 180..185 {
             effects.extend(s.tick(t0 + Duration::from_secs(secs)));
         }
-        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })), "{effects:?}");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })), "{effects:?}");
         assert_eq!(effects.iter().filter(|e| matches!(e, Effect::Fire { channel: FireChannel::End, .. })).count(), 1, "{effects:?}");
     }
 
@@ -3064,7 +3078,7 @@ mod tests {
         // bell's tick never came.
         let end = s.enter_overtime(Duration::ZERO);
         assert!(end.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::End, .. })), "{end:?}");
-        let rung = |effects: Vec<Effect>| effects.iter().filter(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, phase: None, .. })).count();
+        let rung = |effects: Vec<Effect>| effects.iter().filter(|e| matches!(e, Effect::Fire { channel: FireChannel::Interval, breath: None, .. })).count();
         assert_eq!(rung(s.tick(t0 + Duration::from_secs(901))), 0, "nothing due by 900 s rings after the end bell");
         assert_eq!(rung(s.tick(t0 + Duration::from_secs(960))), 1, "a bell due in overtime still rings");
         // A suspend carries the session past its length and the track's

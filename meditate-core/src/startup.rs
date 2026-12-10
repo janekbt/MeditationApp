@@ -215,7 +215,7 @@ mod tests {
         assert!(count(&d, "presets") >= 1, "the default presets");
         assert_eq!(count(&d, "vibration_patterns"), 5, "the bundled patterns");
         assert_eq!(count(&d, "box_breath_phases"), 4, "the box-breath phases");
-        assert_eq!(count(&d, "bell_sounds"), 11, "the bundled bells");
+        assert_eq!(count(&d, "bell_sounds"), 16, "the bundled bells and breath sounds");
         let path: String = rusqlite::Connection::open(&d.db)
             .unwrap()
             .query_row("SELECT file_path FROM bell_sounds WHERE file_path LIKE '%bowl.ogg'", [], |r| r.get(0))
@@ -267,7 +267,7 @@ mod tests {
         drop(both);
         assert_eq!(count(&d, "labels"), 0);
         assert_eq!(count(&d, "vibration_patterns"), 5, "the other defaults still came");
-        assert_eq!(count(&d, "bell_sounds"), 11);
+        assert_eq!(count(&d, "bell_sounds"), 16);
         sql(&d, "DROP TRIGGER no_labels;");
         let again = open(&d);
         assert!(again.notices.is_empty());

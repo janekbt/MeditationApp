@@ -523,10 +523,11 @@ mod gtk_test {
         (media.volume() - meditate_core::bell_volume::BellVolume::from_percent(percent).relative_gain()).abs() < 1e-9
     }
 
-    /// The seeded sound named `name`; with `None`, a bundled one.
+    /// The seeded sound named `name`; with `None`, a bundled bell (not
+    /// a breath sound, which is made at a cue).
     pub fn bell_sound(app: &crate::application::MeditateApplication, name: Option<&str>) -> meditate_core::db::BellSound {
         app.with_db(|db| db.list_bell_sounds().unwrap()).unwrap().into_iter()
-            .find(|s| name.map_or(s.is_bundled, |n| s.name == n)).expect("seeded")
+            .find(|s| name.map_or(s.is_bundled && s.category == meditate_core::db::BellSoundCategory::General, |n| s.name == n)).expect("seeded")
     }
 
     /// Where "My Chime", the seeded custom bell, keeps its audio.
@@ -546,7 +547,7 @@ mod gtk_test {
     /// A silent WAV of `secs`.
     pub fn silent_wav(secs: u32) -> Vec<u8> {
         use meditate_core::lead_in::{wav, RATE};
-        wav(&vec![0; (RATE * secs) as usize], RATE)
+        wav(&vec![0; (RATE * secs) as usize], RATE, 2)
     }
 
     /// A silent track of `secs` in the test data folder, picked on
@@ -730,7 +731,7 @@ mod tests {
                 nav.pop();
             };
             shows("guided", &["Rain & Thunder"], &|| crate::guided::push_guided_files_chooser(&nav, &app, || {}));
-            shows("sounds", &["Rain & Thunder"], &|| crate::sounds::push_sounds_chooser(&nav, &app, BellSoundCategory::General, None, Default::default(), |_| {}));
+            shows("sounds", &["Rain & Thunder"], &|| crate::sounds::push_sounds_chooser(&nav, &app, None, None, Default::default(), |_| {}));
             shows("labels", &["Work & Study"], &|| crate::labels::push_labels_chooser(&nav, &app, None, |_| {}));
             shows("patterns", &["Pulse <2>"], &|| crate::vibrations::push_vibrations_chooser(&nav, &app, None, |_| {}));
             shows("presets", &["Calm & Quiet", "Work & Study"], &|| crate::presets::push_presets_chooser(&nav, &app, SessionMode::Timer, crate::presets::ChooserMode::Manage));

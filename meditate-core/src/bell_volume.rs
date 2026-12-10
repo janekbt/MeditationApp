@@ -194,12 +194,28 @@ pub enum BellSlot {
 }
 
 impl BellSlot {
-    /// The sounds its chooser lists.
+    /// The category a sound imported from `slot`'s chooser goes in
+    /// (`None`: an interval bell's).
     #[must_use]
-    pub fn category(self) -> crate::db::BellSoundCategory {
-        match self {
-            Self::BoxBreathCue(_) => crate::db::BellSoundCategory::BoxBreath,
-            Self::Starting | Self::End(_) => crate::db::BellSoundCategory::General,
+    pub fn category(slot: Option<Self>) -> crate::db::BellSoundCategory {
+        match slot {
+            Some(Self::BoxBreathCue(_)) => crate::db::BellSoundCategory::BoxBreath,
+            _ => crate::db::BellSoundCategory::General,
+        }
+    }
+
+    /// Whether `sound` fits `slot` (`None`: an interval bell): a bell
+    /// the General sounds; In and Out the Box Breath ones; a hold the
+    /// user's own Box Breath files and Woodblock (a breath sound
+    /// doesn't fit a hold).
+    #[must_use]
+    pub fn fits(slot: Option<Self>, sound: &crate::db::BellSound) -> bool {
+        use crate::db::Phase::{HoldIn, HoldOut};
+        match slot {
+            Some(Self::BoxBreathCue(HoldIn | HoldOut)) => {
+                sound.uuid == crate::seeds::BUNDLED_WOODBLOCK_UUID || (sound.category == Self::category(slot) && !sound.is_bundled)
+            }
+            _ => sound.category == Self::category(slot),
         }
     }
 }
@@ -490,7 +506,9 @@ mod tests {
 
     #[test]
     fn the_preview_plays_the_slots_own_sound() {
+        const OCEAN: &str = "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0102";
         let db = seeded();
+        db.seed_bundled_breath_sounds().unwrap();
         assert_eq!(sound_uuid(&db, BellSlot::Starting), crate::seeds::BUNDLED_BOWL_UUID);
         db.set_setting("starting_bell_sound", "start-sound").unwrap();
         db.set_setting(
@@ -499,26 +517,27 @@ mod tests {
         )
         .unwrap();
         db.set_box_breath_phase(
-            Phase::Out, true, crate::bells::SignalMode::Sound, "cue-sound",
+            Phase::Out, true, crate::bells::SignalMode::Sound, OCEAN,
             crate::seeds::BUNDLED_PATTERN_PULSE_UUID, BellVolume::default(),
         )
         .unwrap();
         assert_eq!(sound_uuid(&db, BellSlot::Starting), "start-sound");
         assert_eq!(sound_uuid(&db, BellSlot::End(SessionMode::BoxBreath)), "end-sound");
         assert_eq!(sound_uuid(&db, BellSlot::End(SessionMode::Timer)), crate::seeds::BUNDLED_BOWL_UUID);
-        assert_eq!(sound_uuid(&db, BellSlot::BoxBreathCue(Phase::Out)), "cue-sound");
+        assert_eq!(sound_uuid(&db, BellSlot::BoxBreathCue(Phase::Out)), OCEAN);
     }
 
     #[test]
     fn only_a_box_breath_cue_chooses_among_the_cues() {
         use crate::db::BellSoundCategory::{BoxBreath, General};
-        assert_eq!(BellSlot::Starting.category(), General);
-        assert_eq!(BellSlot::End(SessionMode::Timer).category(), General);
-        assert_eq!(BellSlot::End(SessionMode::BoxBreath).category(), General);
-        assert_eq!(BellSlot::End(SessionMode::Guided).category(), General);
-        assert_eq!(BellSlot::BoxBreathCue(Phase::In).category(), BoxBreath);
-        assert_eq!(BellSlot::BoxBreathCue(Phase::HoldIn).category(), BoxBreath);
-        assert_eq!(BellSlot::BoxBreathCue(Phase::Out).category(), BoxBreath);
-        assert_eq!(BellSlot::BoxBreathCue(Phase::HoldOut).category(), BoxBreath);
+        assert_eq!(BellSlot::category(Some(BellSlot::Starting)), General);
+        assert_eq!(BellSlot::category(Some(BellSlot::End(SessionMode::Timer))), General);
+        assert_eq!(BellSlot::category(Some(BellSlot::End(SessionMode::BoxBreath))), General);
+        assert_eq!(BellSlot::category(Some(BellSlot::End(SessionMode::Guided))), General);
+        assert_eq!(BellSlot::category(Some(BellSlot::BoxBreathCue(Phase::In))), BoxBreath);
+        assert_eq!(BellSlot::category(Some(BellSlot::BoxBreathCue(Phase::HoldIn))), BoxBreath);
+        assert_eq!(BellSlot::category(Some(BellSlot::BoxBreathCue(Phase::Out))), BoxBreath);
+        assert_eq!(BellSlot::category(Some(BellSlot::BoxBreathCue(Phase::HoldOut))), BoxBreath);
+        assert_eq!(BellSlot::category(None), General, "an interval bell's");
     }
 }

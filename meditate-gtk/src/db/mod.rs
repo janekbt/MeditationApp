@@ -427,11 +427,11 @@ mod tests {
     #[test]
     fn a_failed_list_read_says_so() {
         crate::gtk_test::run(|| {
-            use meditate_core::db::{BellSoundCategory, SessionMode};
+            use meditate_core::db::SessionMode;
             type Push = fn(&adw::NavigationView, &crate::application::MeditateApplication);
             let lists: [(&str, Push); 5] = [
                 ("presets", |nav, app| crate::presets::push_presets_chooser(nav, app, SessionMode::Timer, crate::presets::ChooserMode::Manage)),
-                ("sounds", |nav, app| crate::sounds::push_sounds_chooser(nav, app, BellSoundCategory::BoxBreath, None, meditate_core::bell_volume::BellVolume::default(), |_| {})),
+                ("sounds", |nav, app| crate::sounds::push_sounds_chooser(nav, app, Some(meditate_core::bell_volume::BellSlot::BoxBreathCue(meditate_core::db::Phase::In)), None, meditate_core::bell_volume::BellVolume::default(), |_| {})),
                 ("patterns", |nav, app| crate::vibrations::push_vibrations_chooser(nav, app, None, |_| {})),
                 ("labels", |nav, app| crate::labels::push_labels_chooser(nav, app, None, |_| {})),
                 ("guided", |nav, app| crate::guided::push_guided_files_chooser(nav, app, || {})),
@@ -442,7 +442,7 @@ mod tests {
                 let nav = crate::gtk_test::nav_view("Setup");
                 crate::gtk_test::without_db(&app, || push(&nav, &app));
                 let shown = crate::gtk_test::shown_text(&nav.visible_page().expect("the chooser"));
-                assert!(!shown.contains("No guided files imported") && !shown.contains("No sounds for this category yet"), "{name}: {shown}");
+                assert!(!shown.contains("No guided files imported"), "{name}: {shown}");
                 assert!(crate::gtk_test::says(&window, "Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."), "{name} says so");
                 window.destroy();
             }

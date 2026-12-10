@@ -22,6 +22,9 @@ pub enum BellSoundFile<B> {
     Bundled(B),
     /// A custom bell, imported here or pulled by sync.
     Local(PathBuf),
+    /// A bundled breath sound, made once per phase length into the app's
+    /// cache (`breath_sound::made`).
+    Breath(crate::breath_sound::BreathStyle),
 }
 
 /// Resolve a bell sound to its file on this device. `bundled` maps a
@@ -32,7 +35,9 @@ pub fn bell_sound_file<B>(
     sounds_dir: &Path,
     bundled: impl FnOnce(&str) -> Option<B>,
 ) -> Option<BellSoundFile<B>> {
-    if sound.is_bundled {
+    if let Some(style) = crate::seeds::breath_style(sound.uuid.as_str()) {
+        Some(BellSoundFile::Breath(style))
+    } else if sound.is_bundled {
         bundled(sound.uuid.as_str()).map(BellSoundFile::Bundled)
     } else {
         Some(BellSoundFile::Local(custom_sound_path(
@@ -102,6 +107,26 @@ fn remove_unowned(dir: &Path, owners: &std::collections::HashSet<String>) -> usi
         }
     }
     removed
+}
+
+/// `dir`'s made sound `name`: the file there, or `bytes` written now,
+/// aside and moved in so a cut-off write is never played. Making one
+/// drops the other files starting with `prefix` (other lengths, older
+/// versions), best effort: a leftover only takes room.
+pub fn cached_file(dir: &Path, prefix: &str, name: &str, bytes: impl FnOnce() -> Vec<u8>) -> std::io::Result<PathBuf> {
+    use std::io::Write as _;
+    let path = dir.join(name);
+    if path.exists() {
+        return Ok(path);
+    }
+    std::fs::create_dir_all(dir)?;
+    crate::data_io::write_atomically(&path, ".part", |f| f.write_all(&bytes()))?;
+    for old in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+        if old != path && old.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix)) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -245,6 +270,15 @@ mod tests {
     }
 
     // ── bundled bell sounds ─────────────────────────────────────────
+
+    #[test]
+    fn a_breath_sound_is_made_not_looked_up() {
+        let db = Database::open_in_memory().unwrap();
+        db.seed_bundled_breath_sounds().unwrap();
+        let ocean = db.find_bell_sound("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0102").unwrap().unwrap();
+        let got = bell_sound_file(&ocean, Path::new("/d"), |_| -> Option<PathBuf> { panic!("not in the bells' table") });
+        assert_eq!(got, Some(BellSoundFile::Breath(crate::breath_sound::BreathStyle::Ocean)));
+    }
 
     #[test]
     fn bundled_sound_comes_from_this_shells_table_not_the_stored_path() {

@@ -251,10 +251,6 @@ Ideas and larger improvements, not bugs; the maintainer decides if and when.
 - Where: `meditate-gtk/data/ui/timer_view.blp:836-841`.
 - Fix: drop the inner ScrolledWindow and `height-request`, keep `note_view` (the page already scrolls), and check that `log-note-editor` still draws its background. Android already grows.
 
-### #179 Bundled Box Breath voice cues
-- Where: `meditate-gtk/data/sounds/` + gresource, `meditate-android/assets/sounds/` + `src/sounds.rs`, `meditate-core/src/db/seeds.rs`.
-- Idea: four short CC0/CC-BY cues ("Inhale", "Hold", "Exhale", "Hold") as box-breath seeds, so the phase chooser isn't empty. The seed is one-shot (`seeds.rs:27-29`), so existing installs need a seed-version step.
-
 ### #509 Renaming or deleting a bell sound says nothing and can't be undone
 - Where: GTK `sounds.rs` (`present_rename_dialog`, `present_delete_dialog`), Android `ui.rs` (`on_bell_delete_confirm`, the rename). Core has `restore_vibration_pattern` and `restore_guided_file`, but no `restore_bell_sound`.
 - Want (maintainer, 2026-11-11, after P3 step 1's laptop test): as for patterns and guided files, "'{name}' deleted" and "'{name}' updated" with Undo, in both apps. The delete keeps the sound file until the offer ends untaken, as guided files do.

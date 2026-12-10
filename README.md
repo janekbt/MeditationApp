@@ -55,7 +55,7 @@ How to add or update a translation: [BUILDING.md](BUILDING.md#translations)
 
 ## Features
 
-- **Four modes**: countdown, stopwatch, Box Breath and Guided, which plays your own recordings, starred in your own order; the app opens where you left it
+- **Four modes**: countdown, stopwatch, Box Breath, with breathing sounds that last as long as each breath, and Guided, which plays your own recordings, starred in your own order; the app opens where you left it
 - **Bells**: starting, interval and end bells as sound, vibration or both, with your own sounds and a volume for each
 - **Presets** for one-tap starts, in your own order
 - **Session log** with labels and notes, filters, and undo

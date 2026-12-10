@@ -39,6 +39,17 @@ impl Database {
         })
     }
 
+    /// Seed the bundled Box Breath sounds once, also on an install
+    /// that seeded the bells before they came.
+    pub fn seed_bundled_breath_sounds(&self) -> Result<()> {
+        self.seed_once(crate::seeds::BREATH_SOUNDS_SEEDED_KEY, "seed.breath_sounds", || {
+            for (uuid, name, _) in crate::seeds::BUNDLED_BREATH_SOUNDS {
+                self.insert_bell_sound_with_uuid(uuid, name, "", true, "audio/wav", BellSoundCategory::BoxBreath)?;
+            }
+            Ok(crate::seeds::BUNDLED_BREATH_SOUNDS.len())
+        })
+    }
+
     /// Seed all four rows once on first open. Idempotent — re-seeding
     /// after the rows exist is a no-op (INSERT OR IGNORE on the
     /// `phase` PK). Doesn't emit events: the rows hold default values
@@ -158,8 +169,9 @@ impl Database {
 type SeedStep = fn(&Database) -> Result<()>;
 
 /// The seed steps every app runs whatever its audio files, by name.
-pub(crate) const NON_AUDIO_SEEDS: [(&str, SeedStep); 4] = [
+pub(crate) const NON_AUDIO_SEEDS: [(&str, SeedStep); 5] = [
     ("box_breath_phases", Database::seed_box_breath_phases),
+    ("breath_sounds", Database::seed_bundled_breath_sounds),
     ("labels", Database::seed_default_labels),
     ("presets", Database::seed_default_presets),
     ("vibration_patterns", Database::seed_bundled_vibration_patterns),
@@ -217,6 +229,24 @@ mod tests {
         assert!(db.list_bell_sounds().unwrap().is_empty());
         assert_eq!(db.get_setting(crate::seeds::BELLS_SEEDED_KEY, "0").unwrap(), "0");
         assert_eq!(unsent(&db), 0);
+    }
+
+    #[test]
+    fn an_existing_install_gets_the_breath_sounds_once() {
+        // What the last release seeded.
+        let db = Database::open_in_memory().unwrap();
+        db.seed_bell_sounds_with_paths(TEST_BELL_SOUNDS).unwrap();
+        for (_, seed) in super::NON_AUDIO_SEEDS.iter().filter(|(name, _)| *name != "breath_sounds") {
+            seed(&db).unwrap();
+        }
+        let before = unsent(&db);
+        db.seed_all_non_audio().unwrap();
+        db.seed_all_non_audio().unwrap();
+        let breath: Vec<(String, bool)> = db.list_bell_sounds_for_slot(Some(crate::bell_volume::BellSlot::BoxBreathCue(crate::db::Phase::In))).unwrap()
+            .into_iter().map(|s| (s.name, s.is_bundled)).collect();
+        let want: Vec<(String, bool)> = ["Air", "Ocean", "Whisper", "Wind", "Natural"].iter().map(|n| ((*n).to_string(), true)).collect();
+        assert_eq!(breath, want);
+        assert_eq!(unsent(&db), before + 6, "an insert each and the done marker, for other devices");
     }
 
     /// An upgrade from before the pattern seed with the user's own
@@ -579,8 +609,8 @@ mod tests {
             .filter(|e| e.kind == "label_insert").count();
         let preset_count = pending.iter()
             .filter(|e| e.kind == "preset_insert").count();
-        assert_eq!(bell_count, TEST_BELL_SOUNDS.len(),
-            "no extra bell_sound_insert events on reopen");
+        assert_eq!(bell_count, TEST_BELL_SOUNDS.len() + 5,
+            "no extra bell_sound_insert events on reopen (the bells and the five breath sounds)");
         assert_eq!(label_count, DEFAULT_LABELS.len(),
             "no extra label_insert events on reopen");
         assert_eq!(preset_count, 3,

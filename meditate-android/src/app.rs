@@ -296,13 +296,34 @@ pub enum ChooserTarget {
 }
 
 impl ChooserTarget {
-    /// The sounds its bell chooser lists.
+    /// The category a sound imported from its bell chooser goes in.
     pub fn category(self) -> meditate_core::db::BellSoundCategory {
+        meditate_core::bell_volume::BellSlot::category(self.sound_slot())
+    }
+
+    /// The slot whose sounds its bell chooser lists (`None`: the
+    /// interval-bell editor).
+    pub fn sound_slot(self) -> Option<meditate_core::bell_volume::BellSlot> {
         match self {
-            Self::Bell(slot) => slot.category(),
-            Self::IntervalEditor => meditate_core::db::BellSoundCategory::General,
+            Self::Bell(slot) => Some(slot),
+            Self::IntervalEditor => None,
         }
     }
+}
+
+/// The bell chooser's rows for `sounds`, `current` ticked; a breath
+/// sound notes that it lasts as long as the phase.
+pub fn bell_choices(sounds: Vec<meditate_core::db::BellSound>, current: &str) -> Vec<crate::SoundChoice> {
+    sounds
+        .into_iter()
+        .map(|b| crate::SoundChoice {
+            selected: b.uuid == current,
+            note: b.lasts_its_phase(),
+            uuid: b.uuid.to_string().into(),
+            name: b.name.into(),
+            deletable: !b.is_bundled,
+        })
+        .collect()
 }
 
 impl Default for ChooserTarget {
@@ -2574,6 +2595,58 @@ mod tests {
     }
 
     #[test]
+    fn the_inhale_chooser_notes_the_breath_sounds() {
+        use meditate_core::bell_volume::BellSlot;
+        use meditate_core::db::{BellSoundCategory, Database, Phase};
+        let db = Database::open_in_memory().unwrap();
+        db.seed_all_non_audio().unwrap();
+        db.import_bell_sound("b-1", "Mine", "/x/mine.ogg", "audio/ogg", BellSoundCategory::BoxBreath).unwrap();
+        let air = meditate_core::seeds::BUNDLED_AIR_UUID;
+        // (name, note, ticked, deletable)
+        let rows: Vec<(String, bool, bool, bool)> = bell_choices(db.list_bell_sounds_for_slot(Some(BellSlot::BoxBreathCue(Phase::In))).unwrap(), air)
+            .into_iter().map(|c| (c.name.to_string(), c.note, c.selected, c.deletable)).collect();
+        assert_eq!(rows, [
+            ("Mine".to_string(), false, false, true),
+            ("Air".to_string(), true, true, false),
+            ("Ocean".to_string(), true, false, false),
+            ("Whisper".to_string(), true, false, false),
+            ("Wind".to_string(), true, false, false),
+            ("Natural".to_string(), true, false, false),
+        ]);
+        let slint = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/main.slint")).unwrap();
+        let row = block(&slint, slint.find("for item in root.bell-chooser-items : LibraryRow {").unwrap());
+        assert!(row.contains("subtitle: item.note ? @tr(\"Lasts as long as the phase\") : \"\";"), "the note shows under the name");
+    }
+
+    /// The phase rows on Setup name the sound that plays, as GTK's
+    /// (`slot_sound_name`): a phase still on the Singing Bowl reads Air
+    /// or Woodblock. The row code runs only on Android.
+    #[test]
+    fn the_phase_rows_name_the_sound_that_plays() {
+        let code = ui_code();
+        let rows = ui_fn(&code, "fn refresh_boxbreath_cues(");
+        assert!(rows.contains("meditate_core::bells::slot_sound_name(db, BellSlot::BoxBreathCue(r.phase))"), "{rows}");
+    }
+
+    /// A made breath sound goes to the app's cache folder (beside
+    /// `files/`), which the system may clear, not into the app's data.
+    #[test]
+    fn a_breath_sound_is_made_in_the_cache() {
+        let code = ui_code();
+        assert!(ui_fn(&code, "fn bell_sound_path(").contains("cache_dir()"));
+        assert!(ui_fn(&code, "fn cache_dir(").contains(".internal_data_path()?.parent()?.join(\"cache\")"));
+    }
+
+    /// A preview whose phase length can't be read says only that (the
+    /// read's own message), not "playback failed" on top.
+    #[test]
+    fn a_failed_phase_read_says_it_once() {
+        let code = ui_code();
+        let play = ui_fn(&code, "fn play(self, ui: &MainWindow");
+        assert!(play.contains("meditate_core::breath_sound::preview_phase(db, slot)).ok_or(None)?"), "{play}");
+    }
+
+    #[test]
     fn the_interval_editor_chooses_among_the_bells() {
         use meditate_core::bell_volume::BellSlot;
         use meditate_core::db::{BellSoundCategory, Phase};
@@ -3951,8 +4024,7 @@ mod tests {
         // Rust: bundled rows are not deletable; rename validates with
         // core's check over both categories (excluding the row itself);
         // both writes go through core and refresh the chooser + Setup rows.
-        let populate = lib.find("fn populate_bell_chooser(").unwrap();
-        assert!(lib[populate..populate + 1500].contains("deletable: !b.is_bundled,"));
+        // Only custom rows deletable: `the_inhale_chooser_notes_the_breath_sounds`.
         assert!(lib.contains("Self::BellRename(uuid) => is_bell_sound_name_taken_from_db(&db, name, uuid),"));
         for (handler, call) in [("NameTarget::BellRename(uuid) => {", "db.rename_bell_sound("),
                                 ("ui.on_bell_delete_confirm(", "db.delete_bell_sound_with_files(")] {
@@ -6880,7 +6952,7 @@ mod tests {
         assert!(ui_fn(&code, "fn refresh_after_pull(").contains("bell_names_changed(ui);"), "the choosers refill");
         let names = ui_fn(&code, "fn bell_names_changed(");
         let refill = ui_fn(&code, "fn refill_bell_chooser(");
-        assert!(refill.contains("chooser_cue(ui, target)") && ui_fn(&code, "fn chooser_cue(").contains("ui.get_ie_sound_uuid()") && refill.contains("populate_bell_chooser(ui, &sound, target.category())"), "keeps its category and ticks the bell's own sound");
+        assert!(refill.contains("chooser_cue(ui, target)") && ui_fn(&code, "fn chooser_cue(").contains("ui.get_ie_sound_uuid()") && refill.contains("populate_bell_chooser(ui, &sound, target)"), "keeps its list and ticks the bell's own sound");
         assert!(ui_fn(&code, "fn open_bell_chooser(").contains("if refill_bell_chooser(ui) {"), "opening fills the same way, for the new target");
         assert!(names.contains("refill_bell_chooser(ui);"));
         let import = ui_fn(&code, "fn finish_import(");

@@ -528,7 +528,7 @@ mod tests {
             INTERVAL_BELLS_ACTIVE_KEY, BOXBREATH_CUES_ACTIVE_KEY, BELLS_AS_ALARM_KEY, BLUETOOTH_WAKE_LEAD_IN_KEY,
             BLUETOOTH_WAKE_LEAD_IN_MS_KEY, VOID_CONTROLS_KEY, crate::goal::DAILY_GOAL_KEY, TIMER_SESSION_SECS_KEY,
             crate::local_folder::LIST_VIEW_KEY, crate::local_folder::LIST_SORT_KEY,
-            crate::seeds::LABELS_SEEDED_KEY, crate::seeds::BELLS_SEEDED_KEY, crate::seeds::PRESETS_SEEDED_KEY, crate::seeds::VIBRATION_PATTERNS_SEEDED_KEY,
+            crate::seeds::LABELS_SEEDED_KEY, crate::seeds::BELLS_SEEDED_KEY, crate::seeds::PRESETS_SEEDED_KEY, crate::seeds::VIBRATION_PATTERNS_SEEDED_KEY, crate::seeds::BREATH_SOUNDS_SEEDED_KEY,
             "end_bell_active", "end_bell_sound", "end_bell_pattern", "end_bell_signal_mode",
         ]);
         keys.extend(BREATHING_KEYS);

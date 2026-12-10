@@ -7,15 +7,15 @@
 //! consume the same enum.
 
 use crate::bells::BellCue;
-use crate::db::Phase;
 
 /// Side effect the app should dispatch now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     /// Ring a bell or a Box Breath phase cue on `channel`. `cue`
     /// carries the effective signal mode (the mode's signal setting
-    /// already applied), so the apps play what it includes.
-    Fire { channel: FireChannel, phase: Option<Phase>, cue: BellCue },
+    /// already applied), so the apps play what it includes. A phase
+    /// cue carries its phase and its length.
+    Fire { channel: FireChannel, breath: crate::breath_sound::Breath, cue: BellCue },
     /// Guided: the planned length is reached, so the track stops now,
     /// ahead of the end bell. The timer can reach the probed length a
     /// moment before the audio ends (length rounded down at import,
@@ -51,8 +51,8 @@ pub enum FireChannel {
 
 impl FireChannel {
     /// The diag tag a fired cue is logged under.
-    pub fn log_tag(self, phase: Option<Phase>) -> &'static str {
-        match (self, phase) {
+    pub fn log_tag(self, breath: crate::breath_sound::Breath) -> &'static str {
+        match (self, breath) {
             (_, Some(_)) => "fire_box_breath_phase_cue",
             (FireChannel::Starting, None) => "fire_starting_bell",
             (FireChannel::End, None) => "fire_end_bell",

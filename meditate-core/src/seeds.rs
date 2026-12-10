@@ -9,6 +9,7 @@
 //! phone) and gives the seed its path. Vibration patterns and labels
 //! are pure data and travel here in their entirety.
 
+use crate::breath_sound::BreathStyle;
 use crate::db::{ChartKind, SessionMode};
 use crate::preset_config::{
     PresetBoxBreathCues, PresetConfig, PresetEndBell, PresetIntervalBells,
@@ -45,6 +46,26 @@ pub const BUNDLED_BELL_SOUNDS: &[(&str, &str, &str)] = &[
     (BUNDLED_WOODBLOCK_UUID, "Woodblock", "woodblock.ogg"),
 ];
 
+/// The bundled Box Breath sounds, in seed order: (uuid, name, style).
+/// The app makes their audio at each cue, so they have no file. UUIDs
+/// are stable: append, never edit or reorder a row.
+pub const BUNDLED_BREATH_SOUNDS: &[(&str, &str, BreathStyle)] = &[
+    (BUNDLED_AIR_UUID, "Air", BreathStyle::Air),
+    ("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0102", "Ocean", BreathStyle::Ocean),
+    ("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0103", "Whisper", BreathStyle::Whisper),
+    ("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0104", "Wind", BreathStyle::Wind),
+    ("f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0105", "Natural", BreathStyle::Natural),
+];
+
+/// The default sound of In and Out.
+pub const BUNDLED_AIR_UUID: &str = "f0c2e8a1-3a72-4d4f-9c8b-1b0e5d8c0101";
+
+/// A bundled breath sound's style, by uuid; `None` for any other uuid.
+#[must_use]
+pub fn breath_style(uuid: &str) -> Option<BreathStyle> {
+    BUNDLED_BREATH_SOUNDS.iter().find(|(u, ..)| *u == uuid).map(|(.., style)| *style)
+}
+
 /// A bundled bell's file name, by uuid; `None` for any other uuid.
 pub fn bundled_bell_file(uuid: &str) -> Option<&'static str> {
     BUNDLED_BELL_SOUNDS.iter().find(|(u, ..)| *u == uuid).map(|(.., file)| *file)
@@ -78,6 +99,7 @@ pub const DEFAULT_LABELS: &[(&str, &str)] = &[
 
 pub const LABELS_SEEDED_KEY: &str = "default_labels_seeded";
 pub const BELLS_SEEDED_KEY: &str = "bundled_bell_sounds_seeded";
+pub const BREATH_SOUNDS_SEEDED_KEY: &str = "bundled_breath_sounds_seeded";
 pub const PRESETS_SEEDED_KEY: &str = "default_presets_seeded";
 pub const VIBRATION_PATTERNS_SEEDED_KEY: &str = "bundled_vibration_patterns_seeded";
 

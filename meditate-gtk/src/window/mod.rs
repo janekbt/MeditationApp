@@ -83,7 +83,7 @@ impl MeditateWindow {
     pub fn push_sound_chooser(
         &self,
         app: &crate::application::MeditateApplication,
-        category: crate::db::BellSoundCategory,
+        slot: Option<meditate_core::bell_volume::BellSlot>,
         current_uuid: Option<String>,
         volume: meditate_core::bell_volume::BellVolume,
         on_selected: impl Fn(String) + 'static,
@@ -92,7 +92,7 @@ impl MeditateWindow {
         crate::sounds::push_sounds_chooser(
             &self.imp().nav_view,
             app,
-            category,
+            slot,
             current_uuid,
             volume,
             on_selected,

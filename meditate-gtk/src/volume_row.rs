@@ -155,7 +155,7 @@ impl VolumeRow {
     pub fn install<T: 'static>(
         row: &adw::PreferencesRow,
         target: impl Fn() -> Option<T> + 'static,
-        save: impl Fn(&T, BellVolume) -> Option<String> + 'static,
+        save: impl Fn(&T, BellVolume) -> Option<(String, crate::sound::Breath)> + 'static,
     ) -> Self {
         let scale = gtk::Scale::with_range(
             gtk::Orientation::Horizontal,
@@ -235,23 +235,23 @@ impl VolumeRow {
         let this = Self { scale, loading: Rc::new(Cell::new(false)), flush };
         let loading = this.loading.clone();
         let stop = stop.downgrade();
-        // This row's last preview, by bell uuid, to restart while it is
-        // still the preview: dropping players in quick succession
-        // crashes GStreamer's player thread.
-        let last: Rc<RefCell<Option<(String, gtk::MediaFile)>>> = Rc::default();
+        // This row's last preview, by bell uuid and breath length, to
+        // restart while it is still the preview: dropping players in quick
+        // succession crashes GStreamer's player thread.
+        let last: Rc<RefCell<Option<(String, crate::sound::Breath, gtk::MediaFile)>>> = Rc::default();
         // Save a level and play the bell at it.
         let preview: Rc<dyn Fn(T, BellVolume)> = Rc::new(move |target, volume| {
-            let Some(sound) = save(&target, volume) else { return };
+            let Some((sound, breath)) = save(&target, volume) else { return };
             // Saved even when the page has closed; only the preview needs it.
             let Some(stop) = stop.upgrade() else { return };
-            if last.borrow().as_ref().is_some_and(|(uuid, media)| {
-                *uuid == sound && crate::sound::restart_preview(media, volume)
+            if last.borrow().as_ref().is_some_and(|(uuid, made_for, media)| {
+                (uuid, made_for) == (&sound, &breath) && crate::sound::restart_preview(media, volume)
             }) {
                 stop.set_visible(true);
                 return;
             }
             let Some(app) = MeditateApplication::get() else { return };
-            let Some(media) = crate::sound::play_bell_preview(&app, &sound, volume) else {
+            let Some(media) = crate::sound::play_bell_preview(&app, &sound, volume, breath) else {
                 return;
             };
             stop.set_visible(true);
@@ -260,7 +260,7 @@ impl VolumeRow {
                     stop.set_visible(false);
                 }
             });
-            last.replace(Some((sound, media)));
+            last.replace(Some((sound, breath, media)));
         });
         // Letting go plays at once; the keyboard waits for SETTLE.
         // GtkRange claims its pointer gestures, so a legacy controller
@@ -433,11 +433,12 @@ mod tests {
             let saved = Rc::new(RefCell::new(Vec::new()));
             let bell = Rc::new(RefCell::new(bundled[0].clone()));
             let aimed = Rc::new(Cell::new(true));
+            let breath: Rc<Cell<crate::sound::Breath>> = Rc::default();
             let install = |page: &adw::PreferencesGroup| {
                 let row = adw::PreferencesRow::new();
                 page.add(&row);
-                let (saved, bell, aimed) = (saved.clone(), bell.clone(), aimed.clone());
-                super::VolumeRow::install(&row, move || aimed.get().then_some("end"), move |_, v| { saved.borrow_mut().push(v.percent()); Some(bell.borrow().clone()) })
+                let (saved, bell, aimed, breath) = (saved.clone(), bell.clone(), aimed.clone(), breath.clone());
+                super::VolumeRow::install(&row, move || aimed.get().then_some("end"), move |_, v| { saved.borrow_mut().push(v.percent()); Some((bell.borrow().clone(), breath.get())) })
             };
             // Closed before the level rests: still saved.
             let page = adw::PreferencesGroup::new();
@@ -462,6 +463,15 @@ mod tests {
             *bell.borrow_mut() = bundled[1].clone();
             row.scale().set_value(70.0);
             assert!(crate::gtk_test::pump_until(|| crate::sound::slots().preview.is_some_and(|m| m != first)), "its own player");
+            // A breath sound whose phase got longer meanwhile: made again, not replayed.
+            *bell.borrow_mut() = meditate_core::seeds::BUNDLED_AIR_UUID.to_string();
+            breath.set(Some((meditate_core::db::Phase::In, std::time::Duration::from_secs(4))));
+            row.scale().set_value(75.0);
+            assert!(crate::gtk_test::pump_until(|| saved.borrow().last() == Some(&75)));
+            let four = crate::sound::slots().preview.unwrap();
+            breath.set(Some((meditate_core::db::Phase::In, std::time::Duration::from_secs(8))));
+            row.scale().set_value(90.0);
+            assert!(crate::gtk_test::pump_until(|| crate::sound::slots().preview.is_some_and(|m| m != four)), "the 8 s sound, a player of its own");
             // A step with nothing to aim at (a failed read) keeps the level waiting.
             row.scale().set_value(80.0);
             aimed.set(false);

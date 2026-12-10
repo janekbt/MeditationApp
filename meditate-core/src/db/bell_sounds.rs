@@ -49,6 +49,12 @@ impl BellSoundCategory {
 }
 
 impl BellSound {
+    /// A bundled breath sound, made at its phase's length: the
+    /// choosers note that it lasts as long as the phase.
+    pub fn lasts_its_phase(&self) -> bool {
+        crate::seeds::breath_style(self.uuid.as_str()).is_some()
+    }
+
     /// File extension corresponding to `mime_type`. Used by both the
     /// shell (canonical local-audio path) and the orchestrator
     /// (remote PUT/GET path). Falls back to "wav" for any mime not
@@ -249,24 +255,19 @@ impl Database {
     /// right under "Choose your own"), then the bundled set, each in
     /// creation order, which syncs, so every device lists them alike.
     pub fn list_bell_sounds(&self) -> Result<Vec<BellSound>> {
-        self.query_bell_sounds(None)
-    }
-
-    /// Same as `list_bell_sounds`, but filters to a single category.
-    /// The chooser passes the category implied by its caller — bell
-    /// rows pass General, Box Breath phase rows pass BoxBreath — so
-    /// the user only sees sounds tailored to the slot they're filling.
-    pub fn list_bell_sounds_for_category(&self, category: BellSoundCategory) -> Result<Vec<BellSound>> {
-        self.query_bell_sounds(Some(category))
-    }
-
-    fn query_bell_sounds(&self, category: Option<BellSoundCategory>) -> Result<Vec<BellSound>> {
         self.query_rows(
-            &format!("SELECT {COLUMNS} FROM bell_sounds WHERE ?1 IS NULL OR category = ?1
-                      ORDER BY is_bundled ASC, created_iso ASC, uuid ASC"),
-            params![category.map(BellSoundCategory::as_db_str)],
+            &format!("SELECT {COLUMNS} FROM bell_sounds ORDER BY is_bundled ASC, created_iso ASC, uuid ASC"),
+            [],
             BellSound::from_row,
         )
+    }
+
+    /// The sounds a slot's chooser lists (`BellSlot::fits`; `None`: an
+    /// interval bell), in the same order.
+    pub fn list_bell_sounds_for_slot(&self, slot: Option<crate::bell_volume::BellSlot>) -> Result<Vec<BellSound>> {
+        let mut sounds = self.list_bell_sounds()?;
+        sounds.retain(|s| crate::bell_volume::BellSlot::fits(slot, s));
+        Ok(sounds)
     }
 
     /// The bell sound with `uuid`, by its key: playing a bell reads one row.
@@ -465,21 +466,21 @@ mod tests {
     }
 
     #[test]
-    fn list_bell_sounds_for_category_filters_by_category() {
+    fn each_phase_lists_the_sounds_that_fit_it() {
+        use crate::bell_volume::BellSlot;
+        use crate::db::Phase;
         let db = Database::open_in_memory().unwrap();
-        db.insert_bell_sound("Bowl", "/p/bowl.wav", true, "audio/wav", BellSoundCategory::General).unwrap();
-        db.insert_bell_sound("Inhale", "/p/inhale.ogg", false, "audio/ogg", BellSoundCategory::BoxBreath).unwrap();
-        db.insert_bell_sound("Hold", "/p/hold.ogg", false, "audio/ogg", BellSoundCategory::BoxBreath).unwrap();
-
-        let general = db.list_bell_sounds_for_category(BellSoundCategory::General).unwrap();
-        assert_eq!(general.len(), 1);
-        assert_eq!(general[0].name, "Bowl");
-
-        let box_breath = db.list_bell_sounds_for_category(BellSoundCategory::BoxBreath).unwrap();
-        assert_eq!(box_breath.len(), 2);
-        let names: Vec<&str> = box_breath.iter().map(|s| s.name.as_str()).collect();
-        assert!(names.contains(&"Inhale"));
-        assert!(names.contains(&"Hold"));
+        db.seed_bundled_bell_sounds(|f| f.to_string()).unwrap();
+        db.seed_bundled_breath_sounds().unwrap();
+        db.import_bell_sound("b-1", "Mine", "/x/mine.ogg", "audio/ogg", BellSoundCategory::BoxBreath).unwrap();
+        let names = |slot| -> Vec<String> { db.list_bell_sounds_for_slot(Some(slot)).unwrap().into_iter().map(|s| s.name).collect() };
+        let breath = ["Mine", "Air", "Ocean", "Whisper", "Wind", "Natural"];
+        assert_eq!(names(BellSlot::BoxBreathCue(Phase::In)), breath);
+        assert_eq!(names(BellSlot::BoxBreathCue(Phase::Out)), breath);
+        assert_eq!(names(BellSlot::BoxBreathCue(Phase::HoldIn)), ["Mine", "Woodblock"]);
+        assert_eq!(names(BellSlot::BoxBreathCue(Phase::HoldOut)), ["Mine", "Woodblock"]);
+        assert_eq!(names(BellSlot::Starting).len(), 11, "the bells, without breath sounds or phase files");
+        assert_eq!(db.list_bell_sounds_for_slot(None).unwrap().len(), 11, "an interval bell lists the bells too");
     }
 
     #[test]

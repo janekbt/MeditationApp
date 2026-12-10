@@ -158,7 +158,7 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
             // The lead-in is read from the database: a length still
             // waiting to be saved goes first.
             length_settle.flush();
-            let Some(media) = crate::sound::play_bell_preview(&app, crate::db::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default()) else {
+            let Some(media) = crate::sound::play_bell_preview(&app, crate::db::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default(), None) else {
                 return;
             };
             playing.set(true);
@@ -1080,7 +1080,7 @@ mod tests {
             assert_eq!(app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in_from_db).map(Result::unwrap), Some(false), "stored");
 
             // Play, then Stop, from its own state; it plays the woodblock.
-            assert!(crate::test_src::production("src/preferences.rs").contains("crate::sound::play_bell_preview(&app, crate::db::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default())"));
+            assert!(crate::test_src::production("src/preferences.rs").contains("crate::sound::play_bell_preview(&app, crate::db::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default(), None)"));
             let play = test_button(&dialog);
             assert_eq!(play.label().as_deref(), Some("Play"));
             play.emit_clicked();

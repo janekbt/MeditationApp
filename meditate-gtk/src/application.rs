@@ -942,7 +942,7 @@ mod tests {
             let (app, window, nav) = crate::gtk_test::chooser_host();
             let path = crate::gtk_test::my_chime_file(&app);
             crate::gtk_test::write_file(&path, b"chime");
-            crate::sounds::push_sounds_chooser(&nav, &app, meditate_core::db::BellSoundCategory::General, None, Default::default(), |_| {});
+            crate::sounds::push_sounds_chooser(&nav, &app, None, None, Default::default(), |_| {});
             row_button(&nav, "My Chime", DELETE).emit_clicked();
             respond(&window, "delete");
             assert!(!path.exists(), "its audio went with it");
@@ -977,7 +977,7 @@ mod tests {
         assert!(ru.contains("msgid \"Discard Session?\"\nmsgstr \"Удалить сессию?\""));
         let de = std::fs::read_to_string(root.join("po/de.po")).unwrap();
         let live = de.split("\n#~").next().unwrap();
-        assert_eq!(live.matches("Kategorie").count(), 1, "only the sound category keeps the word");
+        assert_eq!(live.matches("Kategorie").count(), 0, "no string speaks of categories (the sound one went with the empty list)");
     }
 
     /// Nothing showed which preset Setup currently matches. Its row

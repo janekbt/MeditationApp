@@ -398,9 +398,9 @@ fn dispatch_effects(effects: &[meditate_core::session::Effect]) {
         if matches!(effect, Effect::StopGuidedAudio) {
             guided::stop(app);
         }
-        let Effect::Fire { channel, phase, cue } = effect else { continue; };
+        let Effect::Fire { channel, breath, cue } = effect else { continue; };
         let wait = if cue.signal_mode.includes_sound() {
-            let path = bell_sound_path(cue.sound_uuid.as_str());
+            let path = bell_sound_path(cue.sound_uuid.as_str(), *breath);
             // Each bell rings on its core channel's own slot, so it
             // doesn't cut off the others (GTK sound.rs).
             audio::play_bell(app, app::bell_channel_slot(*channel), &path, &bell_levels(cue.volume), &lead_in())
@@ -420,7 +420,7 @@ fn dispatch_effects(effects: &[meditate_core::session::Effect]) {
             });
         }
         meditate_core::log(
-            channel.log_tag(*phase),
+            channel.log_tag(*breath),
             &format!(
                 "signal_mode={} channel={:?}",
                 cue.signal_mode.as_db_str(),
@@ -3025,7 +3025,7 @@ fn say_unreadable(ui: &MainWindow) -> bool {
 /// sounds folder). Empty when the row or file is unknown —
 /// `audio::play` no-ops on an empty path. Sibling of
 /// `bell_sound_name`.
-fn bell_sound_path(uuid: &str) -> String {
+fn bell_sound_path(uuid: &str, breath: meditate_core::breath_sound::Breath) -> String {
     use meditate_core::audio_files::{bell_sound_file, BellSoundFile};
     let sound = {
         let Some(db) = lock_db() else { return String::new(); };
@@ -3039,6 +3039,10 @@ fn bell_sound_path(uuid: &str) -> String {
         Some(BellSoundFile::Bundled(path) | BellSoundFile::Local(path)) => {
             path.to_string_lossy().into_owned()
         }
+        Some(BellSoundFile::Breath(style)) => cache_dir()
+            .and_then(|cache| meditate_core::breath_sound::made(&cache, style, breath))
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
         None => String::new(),
     }
 }
@@ -3047,6 +3051,11 @@ fn bell_sound_path(uuid: &str) -> String {
 /// the guided files live (`open_database`, imports, sync).
 fn meditate_dir() -> Option<std::path::PathBuf> {
     crate::drop_file::meditate_dir(android_app()?)
+}
+
+/// The app's cache folder, beside `files/`: the system may clear it.
+fn cache_dir() -> Option<std::path::PathBuf> {
+    Some(android_app()?.internal_data_path()?.parent()?.join("cache"))
 }
 
 /// This device's guided-file folder; `None` without the app's folder.
@@ -3193,7 +3202,8 @@ fn refresh_boxbreath_cues(ui: &MainWindow) {
         let on = meditate_core::settings_keys::read_bool(db, meditate_core::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, false)?;
         // The names with the rows, said apart ("Missing" or unreadable).
         let rows = db.list_box_breath_phases()?.into_iter().map(|r| {
-            let names = (meditate_core::bells::resolve_sound_name(db, r.sound_uuid.as_ref()), meditate_core::bells::resolve_pattern_name(db, r.pattern_uuid.as_ref()));
+            // The sound that plays: one that doesn't fit the phase reads as its default.
+            let names = (meditate_core::bells::slot_sound_name(db, BellSlot::BoxBreathCue(r.phase)), meditate_core::bells::resolve_pattern_name(db, r.pattern_uuid.as_ref()));
             (r, names)
         });
         Ok((on, rows.collect::<Vec<_>>()))
@@ -3350,32 +3360,13 @@ fn populate_interval_bells(ui: &MainWindow) {
     ui.set_interval_bells_summary(summary.into());
 }
 
-/// Fill the bell-chooser overlay with the sounds in `category`,
-/// the row matching `current_uuid` check-marked. The Starting /
-/// End / interval-editor pickers pass `General`; Box-Breath
-/// phase pickers pass `BoxBreath` — mirrors GTK filtering its
-/// phase Sound chooser to `BellSoundCategory::BoxBreath` (that
-/// category is currently empty in both shells until voice-cue
-/// audio is sourced — a documented TODO, not a bug).
-fn populate_bell_chooser(
-    ui: &MainWindow,
-    current_uuid: &str,
-    category: meditate_core::db::BellSoundCategory,
-) -> bool {
+/// Fill the bell-chooser overlay with the sounds `target` lists (core
+/// `list_bell_sounds_for_slot`, as GTK), the row matching
+/// `current_uuid` check-marked.
+fn populate_bell_chooser(ui: &MainWindow, current_uuid: &str, target: ChooserTarget) -> bool {
     // Unreadable (said): the rows stay, and a closed chooser stays closed.
-    let Some(sounds) = db_read(ui, "sounds.list", |db| db.list_bell_sounds_for_category(category)) else { return false };
-    let items: Vec<SoundChoice> = sounds
-        .into_iter()
-        .map(|b| {
-            let u = b.uuid.to_string();
-            SoundChoice {
-                selected: u == current_uuid,
-                uuid: u.into(),
-                name: b.name.into(),
-                deletable: !b.is_bundled,
-            }
-        })
-        .collect();
+    let Some(sounds) = db_read(ui, "sounds.list", |db| db.list_bell_sounds_for_slot(target.sound_slot())) else { return false };
+    let items = crate::app::bell_choices(sounds, current_uuid);
     ui.set_bell_chooser_items(
         std::rc::Rc::new(slint::VecModel::from(items)).into(),
     );
@@ -3388,7 +3379,7 @@ fn populate_bell_chooser(
 fn refill_bell_chooser(ui: &MainWindow) -> bool {
     let target = BELL_CHOOSER_TARGET.get();
     let Some((sound, _, _)) = chooser_cue(ui, target) else { return false };
-    populate_bell_chooser(ui, &sound, target.category())
+    populate_bell_chooser(ui, &sound, target)
 }
 
 /// The sound, pattern and volume a chooser's target has: a Setup bell's
@@ -3442,6 +3433,7 @@ fn populate_pattern_chooser(ui: &MainWindow, current_uuid: &str) -> bool {
                     uuid: u.into(),
                     name: p.name.into(),
                     deletable: !p.is_bundled,
+                    note: false,
                 }
             })
             .collect();
@@ -7804,9 +7796,14 @@ impl PreviewKind {
     /// `Err(None)` when a failed read has said so already.
     fn play(self, ui: &MainWindow, app: &slint::android::AndroidApp, id: &str) -> Result<i64, Option<slint::SharedString>> {
         let tr = ui.global::<Tr>();
-        let sound = |volume| {
+        let sound = |volume, slot: Option<BellSlot>| {
             audio::stop(app);
-            let ms = audio::play(app, &bell_sound_path(id), &bell_levels(volume), &lead_in());
+            // A breath sound plays at its phase's stored length; a failed read said so.
+            let breath = match slot {
+                Some(slot) => db_read(ui, "sound.preview", |db| meditate_core::breath_sound::preview_phase(db, slot)).ok_or(None)?,
+                None => None,
+            };
+            let ms = audio::play(app, &bell_sound_path(id, breath), &bell_levels(volume), &lead_in());
             if ms > 0 { Ok(ms) } else { Err(Some(tr.invoke_playback_failed())) }
         };
         let motor = |shape: meditate_core::vibration::Shape| {
@@ -7820,8 +7817,8 @@ impl PreviewKind {
         };
         match self {
             // At the volume of the bell being chosen for.
-            Self::Bell => sound(chooser_bell_volume(ui)),
-            Self::Volume(_, volume) => sound(volume),
+            Self::Bell => sound(chooser_bell_volume(ui), BELL_CHOOSER_TARGET.get().sound_slot()),
+            Self::Volume(slot, volume) => sound(volume, bell_slot(slot, meditate_core::SessionMode::BoxBreath)),
             Self::Pattern => match db_read(ui, "pattern.preview", |db| meditate_core::db::find_vibration_pattern_by_uuid_from_db(db, id)) {
                 None => Err(None),
                 // Deleted by a sync since the list showed it.

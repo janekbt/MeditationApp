@@ -65,6 +65,14 @@ fn take_lead<M: PartialEq>(lead: &mut Option<Lead<M>>, noise: &M) -> Option<Lead
     if lead.as_ref().is_some_and(|lead| &lead.noise == noise) { lead.take() } else { None }
 }
 
+pub use meditate_core::breath_sound::Breath;
+
+/// What `slot`'s preview makes a breath sound for; a failed read plays
+/// it as a missing file (the maintainer's call, 2026-12-10).
+pub fn preview_breath(app: &MeditateApplication, slot: meditate_core::bell_volume::BellSlot) -> Breath {
+    app.with_db(|db| meditate_core::breath_sound::preview_phase(db, slot)).and_then(Result::ok).flatten()
+}
+
 /// Play the bell `uuid` once at `volume` in the preview slot — what a
 /// bell's Volume row plays when its slider comes to rest. Returns the
 /// player so the caller can show a Stop button while it rings.
@@ -72,8 +80,9 @@ pub fn play_bell_preview(
     app: &MeditateApplication,
     uuid: &str,
     volume: BellVolume,
+    breath: Breath,
 ) -> Option<gtk::MediaFile> {
-    lookup_bell_sound_by_uuid(app, uuid).map(|sound| play_preview(&sound, volume))
+    lookup_bell_sound_by_uuid(app, uuid).map(|sound| play_preview(&sound, volume, breath))
 }
 
 /// Play `media` again from the top at `volume`, if it is still the
@@ -133,8 +142,8 @@ pub fn stop_all() {
 /// Custom rows resolve to the local path from uuid and mime, never the
 /// stored `file_path` (the importing device's path). The caller watches
 /// the returned player to turn its button back.
-pub fn play_preview(sound: &BellSound, volume: BellVolume) -> gtk::MediaFile {
-    let media = media_for_bell_sound(sound, volume);
+pub fn play_preview(sound: &BellSound, volume: BellVolume, breath: Breath) -> gtk::MediaFile {
+    let media = media_for_bell_sound(sound, volume, breath);
     play_in_preview_slot(&media);
     media
 }
@@ -210,8 +219,9 @@ fn lookup_bell_sound_by_uuid(app: &MeditateApplication, uuid: &str) -> Option<Be
 /// pull (B.6) both write them.
 ///
 /// `volume` is the bell's own level, relative to the system volume
-/// (`BellVolume::relative_gain`).
-fn media_for_bell_sound(sound: &BellSound, volume: BellVolume) -> gtk::MediaFile {
+/// (`BellVolume::relative_gain`). A breath sound is made for `breath`,
+/// its phase and length.
+fn media_for_bell_sound(sound: &BellSound, volume: BellVolume, breath: Breath) -> gtk::MediaFile {
     use meditate_core::audio_files::{bell_sound_file, BellSoundFile};
     let media = match bell_sound_file(
         sound,
@@ -222,6 +232,8 @@ fn media_for_bell_sound(sound: &BellSound, volume: BellVolume) -> gtk::MediaFile
         Some(BellSoundFile::Local(path)) => {
             gtk::MediaFile::for_file(&gtk::gio::File::for_path(&path))
         }
+        Some(BellSoundFile::Breath(style)) => meditate_core::breath_sound::made(&glib::user_cache_dir().join("meditate"), style, breath)
+            .map_or_else(gtk::MediaFile::new, |path| gtk::MediaFile::for_file(&gtk::gio::File::for_path(&path))),
         // A bundled bell this build doesn't ship: nothing to play.
         None => gtk::MediaFile::new(),
     };
@@ -268,7 +280,7 @@ pub fn play_end_bell_uuid(uuid: &str, volume: BellVolume, app: &MeditateApplicat
     let Some(sound) = lookup_bell_sound_by_uuid(app, uuid) else {
         return Duration::ZERO;
     };
-    let media = media_for_bell_sound(&sound, volume);
+    let media = media_for_bell_sound(&sound, volume, None);
     swap_and_play(media)
 }
 
@@ -278,7 +290,7 @@ pub fn play_starting_uuid(uuid: &str, volume: BellVolume, app: &MeditateApplicat
     let Some(sound) = lookup_bell_sound_by_uuid(app, uuid) else {
         return Duration::ZERO;
     };
-    let media = media_for_bell_sound(&sound, volume);
+    let media = media_for_bell_sound(&sound, volume, None);
     STARTING_MEDIA.with(|cell| {
         if let Some(old) = cell.replace(Some(media.clone())) {
             old.set_playing(false);
@@ -294,11 +306,11 @@ pub fn play_starting_uuid(uuid: &str, volume: BellVolume, app: &MeditateApplicat
 /// via notify::ended once playback finishes. No-op if the uuid
 /// doesn't resolve (e.g., a deleted custom that's still referenced
 /// by a stale active_bells snapshot).
-pub fn play_interval_sound(uuid: &str, volume: BellVolume, app: &MeditateApplication) -> Duration {
+pub fn play_interval_sound(uuid: &str, volume: BellVolume, breath: Breath, app: &MeditateApplication) -> Duration {
     let Some(sound) = lookup_bell_sound_by_uuid(app, uuid) else {
         return Duration::ZERO;
     };
-    let media = media_for_bell_sound(&sound, volume);
+    let media = media_for_bell_sound(&sound, volume, breath);
 
     media.connect_ended_notify(|m| {
         if m.is_ended() {
@@ -352,21 +364,13 @@ fn lead_in(media: &gtk::MediaFile) -> Option<Duration> {
     if joined.is_some() {
         return joined;
     }
-    // GTK's player takes files, not memory: one file per length; the
-    // version changes with `lead_in::samples`.
-    let path = glib::user_cache_dir().join("meditate").join(format!("lead-in-v4-{ms}.wav"));
-    if !path.exists() {
-        // Written aside and moved in, so a cut-off write is never reused.
-        let part = path.with_extension("part");
-        let written = std::fs::create_dir_all(path.parent().unwrap_or(&path))
-            .and_then(|()| std::fs::write(&part, meditate_core::lead_in::wav(&meditate_core::lead_in::samples(ms, meditate_core::lead_in::RATE), meditate_core::lead_in::RATE)))
-            .and_then(|()| std::fs::rename(&part, &path));
-        if let Err(e) = written {
-            meditate_core::log("sound.lead_in", &format!("writing {} failed: {e}", path.display()));
-            return None;
-        }
-        forget_other_lead_ins(&path);
-    }
+    // GTK's player takes files, not memory: one file, for this length;
+    // the version changes with `lead_in::samples`.
+    let made = meditate_core::audio_files::cached_file(&glib::user_cache_dir().join("meditate"), "lead-in-", &format!("lead-in-v4-{ms}.wav"), || {
+        use meditate_core::lead_in::{samples, wav, RATE};
+        wav(&samples(ms, RATE), RATE, 2)
+    });
+    let path = made.inspect_err(|e| meditate_core::log("sound.lead_in", &format!("writing failed: {e}"))).ok()?;
     let noise = gtk::MediaFile::for_file(&gtk::gio::File::for_path(&path));
     noise.connect_error_notify(|m| {
         if let Some(err) = m.error() {
@@ -383,19 +387,6 @@ fn lead_in(media: &gtk::MediaFile) -> Option<Duration> {
     let until = now + i64::try_from(wait.as_micros()).unwrap_or(i64::MAX);
     LEAD.with(|cell| cell.replace(Some(Lead { noise, waiting: vec![media.clone()], until })));
     Some(wait)
-}
-
-/// Delete the cached noise files of other lengths and older versions:
-/// each length tried while tuning would otherwise stay, up to 1 MB each.
-fn forget_other_lead_ins(keep: &std::path::Path) {
-    let Some(dir) = keep.parent().and_then(|d| std::fs::read_dir(d).ok()) else { return };
-    for entry in dir.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        if path != keep && name.to_string_lossy().starts_with("lead-in-") {
-            let _ = std::fs::remove_file(path);
-        }
-    }
 }
 
 /// The lead-in `noise` played out (or ran late, or failed): its bells
@@ -601,10 +592,10 @@ mod tests {
     fn only_a_healthy_player_still_in_the_preview_slot_restarts() {
         crate::gtk_test::run(|| {
             let (_app, sound) = bell_host();
-            let first = play_preview(&sound, BellVolume::default());
+            let first = play_preview(&sound, BellVolume::default(), None);
             assert!(restart_preview(&first, BellVolume::from_percent(30.0)), "still the preview");
             assert!(first.is_playing() && crate::gtk_test::plays_at(&first, 30.0), "playing at the new level");
-            let second = play_preview(&sound, BellVolume::default());
+            let second = play_preview(&sound, BellVolume::default(), None);
             assert!(!restart_preview(&first, BellVolume::default()), "another preview took over");
             assert!(!first.is_playing());
             gtk::prelude::MediaStreamExtManual::set_error(&second, gtk::glib::Error::new(gtk::gio::IOErrorEnum::Failed, "broken"));
@@ -640,10 +631,9 @@ mod tests {
         let lead = fn_body(&src, "fn lead_in(");
         assert!(lead.contains("let ms = app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in).and_then(Result::ok).flatten()?;"));
         assert!(lead.contains("if !bluetooth_answer(default_output_is_bluetooth) {"));
-        // Only the current length's file stays in the cache.
-        assert!(lead.contains("forget_other_lead_ins(&path);"));
-        assert!(lead.contains("meditate_core::lead_in::wav(&meditate_core::lead_in::samples(ms, meditate_core::lead_in::RATE), meditate_core::lead_in::RATE)"));
-        assert!(lead.contains("format!(\"lead-in-v4-{ms}.wav\")"));
+        // Only the current length's file stays in the cache (`cached_file`).
+        assert!(lead.contains("cached_file(&glib::user_cache_dir().join(\"meditate\"), \"lead-in-\", &format!(\"lead-in-v4-{ms}.wav\")"));
+        assert!(lead.contains("wav(&samples(ms, RATE), RATE, 2)"));
         // The bell starts where the noise and its silence ended, or late.
         assert!(lead.contains("noise.connect_ended_notify(|m| if m.is_ended() { wake(m); });"));
         assert!(lead.contains("glib::timeout_add_local_once(wait + Duration::from_millis(u64::from(meditate_core::lead_in::LATE_MS)), move || wake(&late));"));
@@ -691,9 +681,9 @@ mod tests {
             .list_bell_sounds()
             .unwrap()
             .into_iter()
-            .filter(|b| b.is_bundled)
+            .filter(|b| b.is_bundled && b.category == crate::db::BellSoundCategory::General)
             .collect();
-        assert_eq!(bundled.len(), 11);
+        assert_eq!(bundled.len(), 11, "the bells; the breath sounds are made, not shipped");
         for bell in bundled {
             let resource = crate::db::bundled_bell_resource(bell.uuid.as_str())
                 .unwrap_or_else(|| panic!("{} has no resource", bell.name));
@@ -742,7 +732,7 @@ mod tests {
     fn every_preview_plays_through_one_slot() {
         crate::gtk_test::run(|| {
             let (app, sound) = bell_host();
-            let bell = play_preview(&sound, BellVolume::default());
+            let bell = play_preview(&sound, BellVolume::default(), None);
             let heard = std::rc::Rc::new(std::cell::Cell::new(false));
             let told = heard.clone();
             bell.connect_notify_local(Some("playing"), move |_, _| told.set(true));
@@ -779,7 +769,7 @@ mod tests {
         );
         crate::gtk_test::run(|| {
             let (_app, sound) = bell_host();
-            let media = play_preview(&sound, BellVolume::from_percent(40.0));
+            let media = play_preview(&sound, BellVolume::from_percent(40.0), None);
             assert!(crate::gtk_test::plays_at(&media, 40.0), "the bell's own volume");
         });
     }

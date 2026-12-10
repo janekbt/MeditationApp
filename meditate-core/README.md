@@ -62,6 +62,7 @@ cargo run -p meditate-core --example sync_pipeline_smoke  # not run in CI
 | `bells` | Interval / starting / end bell scheduling, signal-mode AND rule. |
 | `bell_volume` | Per-bell volume levels, spaced evenly in decibels. |
 | `breath` | Box-breath phases and perimeter math. |
+| `breath_sound` | The bundled breath sounds, made at the length of their phase. |
 | `vibration` | Vibration pattern math: envelopes, chunking, binarize. |
 | `preview` | Single-slot preview state machine (toggle, supersede, auto-revert). |
 | `audio_files` | Where a synced sound or guided file lives on this device. |

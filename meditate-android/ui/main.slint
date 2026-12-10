@@ -474,6 +474,8 @@ export struct SoundChoice {
     name: string,
     selected: bool,
     deletable: bool,
+    // A breath sound: says it lasts as long as the phase.
+    note: bool,
 }
 
 // One x-axis time label for the vibration editor chart. Rust
@@ -756,6 +758,8 @@ component LibraryButtons inherits VerticalLayout {
 // buttons), then the use-site LibraryButtons. A tap on the row picks.
 component LibraryRow inherits VerticalLayout {
     in property <string> title;
+    // A grey second line under the title, when set.
+    in property <string> subtitle;
     in property <bool> selected;
     callback tapped();
 
@@ -768,12 +772,19 @@ component LibraryRow inherits VerticalLayout {
         selected: root.selected;
         tapped => { root.tapped(); }
 
-        WrapText {
-            text: root.title;
-            font-size: 16px;
-            color: MaterialPalette.on-surface;
-            vertical-alignment: center;
+        VerticalLayout {
+            alignment: center;
             horizontal-stretch: 1;
+            WrapText {
+                text: root.title;
+                font-size: 16px;
+                color: MaterialPalette.on-surface;
+            }
+            if root.subtitle != "": WrapText {
+                text: root.subtitle;
+                font-size: 14px;
+                color: MaterialPalette.on-surface-variant;
+            }
         }
         VerticalLayout {
             alignment: center;
@@ -5974,6 +5985,7 @@ export component MainWindow inherits Window {
 
                 for item in root.bell-chooser-items : LibraryRow {
                     title: item.name;
+                    subtitle: item.note ? @tr("Lasts as long as the phase") : "";
                     selected: item.selected;
                     tapped => { root.bell-chooser-pick(item.uuid); }
                     LibraryButtons {

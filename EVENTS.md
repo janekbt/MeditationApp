@@ -329,11 +329,16 @@ no event is sent for it.
   transcodes everything else to OGG on import). Missing means
   `audio/wav`.
 - `category`: `general` (starting/interval/end bells) or
-  `box_breath` (phase cues). Missing means `general`. The two are
-  exclusive on purpose. The Box Breath chooser never falls back to
-  general sounds; with no `box_breath` sound it shows an empty
-  state. An imported sound takes its category from the chooser it
-  was imported from.
+  `box_breath` (phase cues). Missing means `general`. In and Out list
+  the `box_breath` sounds; the holds list the user's own `box_breath`
+  sounds and the bundled Woodblock. A phase whose stored sound isn't
+  in its list plays Air (In, Out) or Woodblock (holds); nothing is
+  written for that. An imported sound takes its category from the
+  chooser it was imported from.
+- The five bundled breath sounds (`…0101` Air to `…0105` Natural) are
+  `box_breath` rows with an empty `file_path` and `audio/wav`: the app
+  makes their audio, so an older version lists them and
+  plays nothing for them.
 - `file_path`: the authoring device's path. Peers store it but
   never use it. Custom audio lives at `<sounds_dir>/<uuid>.<ext>`
   on every device and is fetched by uuid; bundled audio comes from

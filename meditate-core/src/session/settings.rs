@@ -115,6 +115,14 @@ impl SessionShape {
             Self::TimerStopwatch | Self::BoxBreathStopwatch { .. } => None,
         }
     }
+
+    /// Box Breath's pattern; `None` in the other modes.
+    pub fn pattern(&self) -> Option<BreathPattern> {
+        match self {
+            Self::BoxBreathCountdown { pattern, .. } | Self::BoxBreathStopwatch { pattern } => Some(*pattern),
+            _ => None,
+        }
+    }
 }
 
 /// All the configuration a fresh session needs. Built by the shell

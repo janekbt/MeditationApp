@@ -751,7 +751,7 @@ impl TimerView {
                 if !setting_saved(key.expander(this.imp()), "bell_volume.write", app.with_db(|db| edit_slot_bell(db, slot, &SlotEdit { volume: Some(volume), ..Default::default() }))) {
                     return None;
                 }
-                Some(setup_slot_bell(&app, slot)?.cue.sound_uuid.into_string())
+                Some((setup_slot_bell(&app, slot)?.cue.sound_uuid.into_string(), crate::sound::preview_breath(&app, slot)))
             };
             installed.push((key, crate::volume_row::VolumeRow::install(row, target, save)));
         }
@@ -858,7 +858,7 @@ impl TimerView {
             view.imp().refresh_bell(key);
         };
         match what {
-            Choose::Sound => window.push_sound_chooser(&app, slot.category(), Some(cue.sound_uuid.into_string()), cue.volume, move |uuid| {
+            Choose::Sound => window.push_sound_chooser(&app, Some(slot), Some(cue.sound_uuid.into_string()), cue.volume, move |uuid| {
                 // The row as stored now: a volume dragged since stays (#325).
                 picked(SlotEdit { sound_uuid: Some(uuid.as_str().into()), ..Default::default() });
             }),
@@ -2556,8 +2556,8 @@ impl TimerView {
             if matches!(effect, CoreSessionEffect::StopGuidedAudio) {
                 *self.guided_playback.borrow_mut() = None;
             }
-            if let CoreSessionEffect::Fire { channel, phase, cue } = effect {
-                self.dispatch_fire(&mut app, *channel, *phase, cue);
+            if let CoreSessionEffect::Fire { channel, breath, cue } = effect {
+                self.dispatch_fire(&mut app, *channel, *breath, cue);
             }
         }
     }
@@ -2570,14 +2570,14 @@ impl TimerView {
         &self,
         app_cache: &mut Option<Option<crate::application::MeditateApplication>>,
         channel: FireChannel,
-        phase: Option<meditate_core::db::Phase>,
+        breath: crate::sound::Breath,
         cue: &meditate_core::bells::BellCue,
     ) {
         let app = app_cache.get_or_insert_with(|| self.get_app());
         let Some(app) = app.as_ref() else { return; };
         let wait = if cue.signal_mode.includes_sound() {
             match channel {
-                FireChannel::Interval => crate::sound::play_interval_sound(cue.sound_uuid.as_str(), cue.volume, app),
+                FireChannel::Interval => crate::sound::play_interval_sound(cue.sound_uuid.as_str(), cue.volume, breath, app),
                 FireChannel::Starting => crate::sound::play_starting_uuid(cue.sound_uuid.as_str(), cue.volume, app),
                 FireChannel::End => crate::sound::play_end_bell_uuid(cue.sound_uuid.as_str(), cue.volume, app),
             }
@@ -2592,7 +2592,7 @@ impl TimerView {
             None
         };
         meditate_core::log(
-            channel.log_tag(phase),
+            channel.log_tag(breath),
             &format!(
                 "signal_mode={} fired={}",
                 cue.signal_mode.as_db_str(),
@@ -3512,7 +3512,7 @@ mod tests {
             imp.load_setup();
             assert_ne!(imp.bells_summary_row.subtitle(), before, "the summary follows the stored bells");
             let sound = crate::gtk_test::bell_sound(&app, None);
-            crate::sound::play_preview(&sound, meditate_core::bell_volume::BellVolume::default());
+            crate::sound::play_preview(&sound, meditate_core::bell_volume::BellVolume::default(), None);
             assert!(crate::sound::previewing());
             imp.bells_page.emit_by_name::<()>("hidden", &[]);
             assert!(!crate::sound::previewing(), "leaving the Bells page stops it");

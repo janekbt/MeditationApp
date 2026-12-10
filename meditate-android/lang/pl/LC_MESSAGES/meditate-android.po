@@ -1469,3 +1469,6 @@ msgstr "Uruchom Meditate ponownie, aby użyć nowego języka"
 
 msgid "Restart"
 msgstr "Uruchom ponownie"
+
+msgid "Lasts as long as the phase"
+msgstr "Trwa tyle, co faza"

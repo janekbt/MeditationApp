@@ -636,7 +636,7 @@ fn push_edit_page(
             let anchor = volume_row.upgrade().map_or_else(|| gtk::Label::new(None).upcast(), Cast::upcast::<gtk::Widget>);
             snap.borrow_mut().volume = volume;
             write_back_bell(&anchor, &app, &snap, &on_changed);
-            Some(snap.borrow().sound_uuid.to_string())
+            Some((snap.borrow().sound_uuid.to_string(), None))
         }
     });
     volume.set_volume(initial_volume);
@@ -712,7 +712,7 @@ fn push_edit_page(
         let volume = snap.borrow().volume;
         window.push_sound_chooser(
             &app_for_sound,
-            crate::db::BellSoundCategory::General,
+            None,
             current,
             volume,
             move |uuid| {

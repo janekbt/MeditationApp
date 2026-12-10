@@ -357,7 +357,11 @@ Each variant is one thing the shell should do this tick. All in
 - `Fire { channel, phase, cue }`: ring a bell or a Box Breath phase
   cue. `channel` is the slot it plays on (Starting, End, or Interval
   for interval and fixed bells and phase cues, which stack); `phase`
-  is set for a phase cue; `cue` is a `BellCue` whose `signal_mode` is
+  is set for a phase cue, with the phase's length, the length the
+  shell makes a bundled breath sound at (`breath_sound::made`: made
+  once per style and length into the app's cache, which keeps one
+  file per direction);
+  `cue` is a `BellCue` whose `signal_mode` is
   already the effective mode (see below), so the shell dispatches with
   no extra gating. `FireChannel::log_tag(phase)` names it in the log.
 - `Ended { duration_secs, save_now }`: the session is over (any

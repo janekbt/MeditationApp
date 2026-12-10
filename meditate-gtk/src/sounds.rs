@@ -16,6 +16,7 @@ use crate::db::{write_ok, Failed, BellSound, BellSoundCategory};
 use crate::i18n::gettext;
 use crate::name_dialog::{name_dialog, taken_in, NameRow};
 use crate::preview_button::{add_preview_button, Preview, RevertWhen};
+use meditate_core::bell_volume::BellSlot;
 use meditate_core::sound::AudioFileError;
 
 /// Push the bell-sound chooser onto the navigation view in selection
@@ -27,7 +28,7 @@ use meditate_core::sound::AudioFileError;
 pub fn push_sounds_chooser(
     nav_view: &adw::NavigationView,
     app: &MeditateApplication,
-    category: BellSoundCategory,
+    slot: Option<BellSlot>,
     current_uuid: Option<String>,
     volume: meditate_core::bell_volume::BellVolume,
     on_selected: impl Fn(String) + 'static,
@@ -71,7 +72,7 @@ pub fn push_sounds_chooser(
             &group,
             &rows,
             &app_for_rb,
-            category,
+            slot,
             current_uuid.as_deref(),
             &preview,
             volume,
@@ -92,7 +93,7 @@ fn rebuild_chooser_rows(
     group: &adw::PreferencesGroup,
     rows: &Rc<RefCell<Vec<gtk::Widget>>>,
     app: &MeditateApplication,
-    category: BellSoundCategory,
+    slot: Option<BellSlot>,
     current_uuid: Option<&str>,
     preview: &Preview,
     volume: meditate_core::bell_volume::BellVolume,
@@ -101,7 +102,12 @@ fn rebuild_chooser_rows(
     rebuilder: crate::Rebuilder,
 ) {
     // A failed read keeps the rows shown (rare: nothing changes).
-    let Some(sounds) = crate::db::read_then_clear("sounds.list", app.with_db(|db| db.list_bell_sounds_for_category(category)), group, rows) else { return };
+    // An interval bell has no slot.
+    let category = BellSlot::category(slot);
+    let listed = app.with_db(|db| db.list_bell_sounds_for_slot(slot));
+    let Some(sounds) = crate::db::read_then_clear("sounds.list", listed, group, rows) else { return };
+    // A breath sound previews at its phase's length.
+    let breath = slot.and_then(|slot| crate::sound::preview_breath(app, slot));
 
     // "Choose your own…" — synthetic, always at the top, opens a
     // file picker. The closure borrows the same rebuilder so a
@@ -137,24 +143,9 @@ fn rebuild_chooser_rows(
         nav_view: nav_view.clone(),
         preview: preview.clone(),
         volume,
+        breath,
     };
 
-    if sounds.is_empty() && category == BellSoundCategory::BoxBreath {
-        // Phase chooser starts empty for new users until the
-        // bundled voice cues land (TODO: "Source bundled Box
-        // Breath voice-cue sounds"). Show a hint pointing at the
-        // import affordance directly above.
-        let empty = adw::ActionRow::builder()
-            .title(gettext("No sounds for this category yet"))
-            .subtitle(gettext("Tap \"Choose your own…\" above to import one"))
-            .activatable(false)
-            .selectable(false)
-            .build();
-        empty.add_css_class("dim-label");
-        group.add(&empty);
-        rows.borrow_mut().push(empty.upcast());
-        return;
-    }
     for sound in sounds {
         let row = build_sound_row(&sound, app, rebuilder.clone(), &selection);
         group.add(&row);
@@ -173,6 +164,8 @@ struct SelectionContext {
     preview: Preview,
     /// The volume of the bell the chooser is open for: previews play at it.
     volume: meditate_core::bell_volume::BellVolume,
+    /// The phase and length a breath sound previews at.
+    breath: crate::sound::Breath,
 }
 
 /// Build a sound-library row for the chooser: tap-to-pick body
@@ -187,7 +180,9 @@ fn build_sound_row(
     let row = adw::ActionRow::builder()
         .use_markup(false)
         .title(&sound.name)
-        .subtitle(if sound.is_bundled {
+        .subtitle(if sound.lasts_its_phase() {
+            gettext("Lasts as long as the phase")
+        } else if sound.is_bundled {
             gettext("Bundled")
         } else {
             gettext("Custom")
@@ -205,9 +200,9 @@ fn build_sound_row(
     }
 
     let playing = sound.clone();
-    let volume = selection.volume;
+    let (volume, breath) = (selection.volume, selection.breath);
     add_preview_button(&row, sound.uuid.as_str(), gettext("Preview sound"), &selection.preview, move || {
-        Ok(RevertWhen::NotPlaying(crate::sound::play_preview(&playing, volume)))
+        Ok(RevertWhen::NotPlaying(crate::sound::play_preview(&playing, volume, breath)))
     });
     add_rename_button(&row, sound, app, rebuilder.clone());
     if !sound.is_bundled {
@@ -727,6 +722,32 @@ fn present_delete_dialog(
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_inhale_chooser_notes_the_breath_sounds() {
+        use meditate_core::db::Phase;
+        crate::gtk_test::run(|| {
+            let (app, _window, nav) = crate::gtk_test::chooser_host();
+            let rows = |phase| -> Vec<(String, String)> {
+                push_sounds_chooser(&nav, &app, Some(BellSlot::BoxBreathCue(phase)), None, Default::default(), |_| {});
+                let rows = crate::gtk_test::widgets_in(&nav.visible_page().unwrap()).into_iter()
+                    .filter_map(|w| w.downcast::<adw::ActionRow>().ok())
+                    .map(|r| (r.title().to_string(), r.subtitle().map(|s| s.to_string()).unwrap_or_default()))
+                    .collect();
+                nav.pop();
+                rows
+            };
+            let note = "Lasts as long as the phase".to_string();
+            let inhale = rows(Phase::In);
+            for name in ["Air", "Ocean", "Whisper", "Wind", "Natural"] {
+                assert!(inhale.contains(&(name.to_string(), note.clone())), "{name} in {inhale:?}");
+            }
+            assert!(!inhale.iter().any(|(t, _)| t.starts_with("No sounds")), "{inhale:?}");
+            let hold = rows(Phase::HoldIn);
+            assert!(hold.iter().any(|(t, s)| t == "Woodblock" && *s != note), "{hold:?}");
+            assert!(!hold.iter().any(|(t, _)| t == "Air"), "{hold:?}");
+        });
+    }
+
     /// A closed import dialog is freed with its field (#352).
     #[test]
     fn a_closed_sound_import_dialog_is_freed() {
@@ -745,11 +766,11 @@ mod tests {
         crate::gtk_test::run(|| {
             let (app, _window, nav) = crate::gtk_test::chooser_host();
             crate::gtk_test::assert_freed_when_popped(&nav, || {
-                push_sounds_chooser(&nav, &app, BellSoundCategory::General, None, Default::default(), |_| {});
+                push_sounds_chooser(&nav, &app, None, None, Default::default(), |_| {});
                 crate::gtk_test::row_button(&nav, "My Chime", crate::gtk_test::DELETE);
             });
             crate::gtk_test::assert_freed_when_popped(&nav, || {
-                push_sounds_chooser(&nav, &app, BellSoundCategory::General, None, Default::default(), |_| {});
+                push_sounds_chooser(&nav, &app, None, None, Default::default(), |_| {});
                 crate::gtk_test::row_button(&nav, "My Chime", crate::gtk_test::PLAY).emit_clicked();
             });
         });
@@ -765,7 +786,7 @@ mod tests {
         crate::gtk_test::run(|| {
             let (app, window, nav) = crate::gtk_test::chooser_host();
             // In the list.
-            push_sounds_chooser(&nav, &app, BellSoundCategory::General, None, Default::default(), |_| {});
+            push_sounds_chooser(&nav, &app, None, None, Default::default(), |_| {});
             let playing = crate::gtk_test::delete_while_previewing(&window, &nav, "My Chime");
             assert_eq!(playing.icon_name().as_deref(), Some(PLAY));
             assert!(!crate::sound::previewing(), "stopped with its sound");
@@ -796,7 +817,7 @@ mod tests {
             let (app, window, nav) = crate::gtk_test::chooser_host();
             crate::gtk_test::write_file(&crate::gtk_test::my_chime_file(&app), &crate::gtk_test::silent_wav(3));
             app.with_db(|db| db.insert_bell_sound_with_uuid("gong-b", "Gong B", "/nonexistent/x.ogg", false, "audio/ogg", BellSoundCategory::General)).unwrap().unwrap();
-            push_sounds_chooser(&nav, &app, BellSoundCategory::General, None, Default::default(), |_| {});
+            push_sounds_chooser(&nav, &app, None, None, Default::default(), |_| {});
             row_button(&nav, "My Chime", PLAY).emit_clicked();
             row_button(&nav, "Gong B", DELETE).emit_clicked();
             respond(&window, "delete");

@@ -1391,3 +1391,6 @@ msgstr "重启 Meditate 以使用新语言"
 
 msgid "Restart"
 msgstr "重启"
+
+msgid "Lasts as long as the phase"
+msgstr "与该阶段一样长"

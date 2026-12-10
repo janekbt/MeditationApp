@@ -1469,3 +1469,6 @@ msgstr "Перезапустите Meditate, чтобы применить но�
 
 msgid "Restart"
 msgstr "Перезапустить"
+
+msgid "Lasts as long as the phase"
+msgstr "Длится столько же, сколько фаза"

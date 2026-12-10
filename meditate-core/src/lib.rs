@@ -51,6 +51,7 @@ pub mod audio_files;
 pub mod bell_volume;
 pub mod bells;
 pub mod breath;
+pub mod breath_sound;
 pub mod contrib;
 pub mod data_io;
 pub mod date_math;

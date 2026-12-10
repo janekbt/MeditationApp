@@ -648,15 +648,19 @@ pub fn slot_bell(db: &Database, slot: BellSlot) -> crate::db::Result<SlotBell> {
         BellSlot::Starting => starting_keys(),
         BellSlot::End(mode) => end_keys(mode),
         BellSlot::BoxBreathCue(phase) => {
-            return Ok(db.get_box_breath_phase(phase)?.map_or(unset, |p| SlotBell {
+            let Some(p) = db.get_box_breath_phase(phase)? else { return Ok(unset) };
+            // A sound that doesn't fit the phase (the Singing Bowl every
+            // phase had before the breath sounds) plays its default.
+            let fits = db.find_bell_sound(p.sound_uuid.as_str())?.is_some_and(|s| BellSlot::fits(Some(slot), &s));
+            return Ok(SlotBell {
                 on: p.enabled,
                 cue: BellCue {
-                    sound_uuid: p.sound_uuid,
+                    sound_uuid: if fits { p.sound_uuid } else { unset.cue.sound_uuid },
                     vibration_pattern_uuid: p.pattern_uuid,
                     signal_mode: p.signal_mode,
                     volume: p.volume,
                 },
-            }));
+            });
         }
     };
     let d = &unset.cue;
@@ -789,7 +793,12 @@ impl SlotBell {
         Self {
             on: matches!(slot, BellSlot::End(_)),
             cue: BellCue {
-                sound_uuid: BUNDLED_BOWL_UUID.into(),
+                sound_uuid: match slot {
+                    BellSlot::BoxBreathCue(Phase::In | Phase::Out) => crate::seeds::BUNDLED_AIR_UUID,
+                    BellSlot::BoxBreathCue(_) => crate::seeds::BUNDLED_WOODBLOCK_UUID,
+                    BellSlot::Starting | BellSlot::End(_) => BUNDLED_BOWL_UUID,
+                }
+                .into(),
                 vibration_pattern_uuid: BUNDLED_PATTERN_PULSE_UUID.into(),
                 signal_mode: SignalMode::Sound,
                 volume: Default::default(),
@@ -967,22 +976,16 @@ pub fn bell_row_switch_state(bell: &IntervalBell, limits: RingLimits) -> BellRow
 /// `Option<BellCue>` internally before emitting a phase cue.
 pub fn box_breath_cues_from_db(db: &Database) -> crate::db::Result<BoxBreathCueConfig> {
     let master_enabled = read_bool(db, crate::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, false)?;
-    let rows = db.list_box_breath_phases()?;
-    let load = |phase: Phase| -> Option<BellCue> {
-        let row = rows.iter().find(|r| r.phase == phase && r.enabled)?;
-        Some(BellCue {
-            sound_uuid: row.sound_uuid.clone(),
-            vibration_pattern_uuid: row.pattern_uuid.clone(),
-            signal_mode: row.signal_mode,
-            volume: row.volume,
-        })
+    let load = |phase: Phase| -> crate::db::Result<Option<BellCue>> {
+        let bell = slot_bell(db, BellSlot::BoxBreathCue(phase))?;
+        Ok(bell.on.then_some(bell.cue))
     };
     Ok(BoxBreathCueConfig {
         master_enabled,
-        in_phase: load(Phase::In),
-        hold_in: load(Phase::HoldIn),
-        out_phase: load(Phase::Out),
-        hold_out: load(Phase::HoldOut),
+        in_phase: load(Phase::In)?,
+        hold_in: load(Phase::HoldIn)?,
+        out_phase: load(Phase::Out)?,
+        hold_out: load(Phase::HoldOut)?,
     })
 }
 
@@ -1496,6 +1499,8 @@ mod tests {
             BellSlot::End(SessionMode::Guided),
             BellSlot::BoxBreathCue(Phase::HoldOut),
         ];
+        // A phase plays only a sound that fits it: here the user's own file.
+        db.import_bell_sound("s1", "Mine", "/x/s1.ogg", "audio/ogg", crate::db::BellSoundCategory::BoxBreath).unwrap();
         for slot in slots {
             let bell = SlotBell {
                 on: true,
@@ -1558,9 +1563,11 @@ mod tests {
         // A garbage type reads as Sound, as the session plays it.
         db.set_setting("starting_bell_signal_mode", "loud").unwrap();
         assert_eq!(slot_bell(&db, BellSlot::Starting).unwrap(), default(false));
-        // A Box Breath phase whose row is missing reads as off.
+        // A Box Breath phase whose row is missing reads as off, with its default sound.
         crate::db::test_helpers::sql(&db, "DELETE FROM box_breath_phases");
-        assert_eq!(slot_bell(&db, BellSlot::BoxBreathCue(Phase::In)).unwrap(), default(false));
+        let mut air = default(false);
+        air.cue.sound_uuid = crate::seeds::BUNDLED_AIR_UUID.into();
+        assert_eq!(slot_bell(&db, BellSlot::BoxBreathCue(Phase::In)).unwrap(), air);
     }
 
     // ── *_cue_from_db loaders ───────────────────────────────────────
@@ -1756,6 +1763,31 @@ mod tests {
         let cfg = box_breath_cues_from_db(&db).unwrap();
         assert!(cfg.in_phase.is_none() && cfg.hold_in.is_none() && cfg.hold_out.is_none());
         assert!(cfg.out_phase.is_some(), "the others are read as stored");
+    }
+
+    #[test]
+    fn a_phase_without_a_fitting_sound_plays_its_default() {
+        use crate::seeds::{BUNDLED_AIR_UUID, BUNDLED_WOODBLOCK_UUID};
+        let db = Database::open_in_memory().unwrap();
+        db.seed_bundled_bell_sounds(|f| f.to_string()).unwrap();
+        db.seed_all_non_audio().unwrap();
+        db.import_bell_sound("b-1", "Mine", "/x/mine.ogg", "audio/ogg", crate::db::BellSoundCategory::BoxBreath).unwrap();
+        db.set_setting("boxbreath_cues_active", "true").unwrap();
+        for &phase in Phase::all() {
+            db.edit_box_breath_phase(phase, |p| p.enabled = true).unwrap();
+            assert_eq!(db.get_box_breath_phase(phase).unwrap().unwrap().sound_uuid.as_str(), BUNDLED_BOWL_UUID, "stored as before");
+        }
+        db.edit_box_breath_phase(Phase::HoldOut, |p| p.sound_uuid = "b-1".into()).unwrap();
+        let cfg = box_breath_cues_from_db(&db).unwrap();
+        let sound = |c: &Option<BellCue>| c.as_ref().unwrap().sound_uuid.to_string();
+        assert_eq!(sound(&cfg.in_phase), BUNDLED_AIR_UUID);
+        assert_eq!(sound(&cfg.out_phase), BUNDLED_AIR_UUID);
+        assert_eq!(sound(&cfg.hold_in), BUNDLED_WOODBLOCK_UUID);
+        assert_eq!(sound(&cfg.hold_out), "b-1", "the user's pick stays");
+        // The chooser's tick and the Bells page's row read the same.
+        assert_eq!(slot_bell(&db, BellSlot::BoxBreathCue(Phase::In)).unwrap().cue.sound_uuid.as_str(), BUNDLED_AIR_UUID);
+        assert_eq!(slot_sound_name(&db, BellSlot::BoxBreathCue(Phase::In)).unwrap(), ResolvedName::Resolved("Air".into()));
+        assert_eq!(slot_sound_name(&db, BellSlot::BoxBreathCue(Phase::HoldIn)).unwrap(), ResolvedName::Resolved("Woodblock".into()));
     }
 
     #[test]
@@ -2004,7 +2036,7 @@ mod tests {
         let count = |pred: fn(&Effect) -> bool| effects.iter().filter(|e| pred(e)).count();
         (
             count(|e| matches!(e, Effect::Fire { channel: crate::session::FireChannel::Starting, .. })),
-            count(|e| matches!(e, Effect::Fire { channel: crate::session::FireChannel::Interval, phase: None, .. })),
+            count(|e| matches!(e, Effect::Fire { channel: crate::session::FireChannel::Interval, breath: None, .. })),
         )
     }
 

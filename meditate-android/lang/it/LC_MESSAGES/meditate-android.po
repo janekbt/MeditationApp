@@ -1430,3 +1430,6 @@ msgstr "Riavvia Meditate per usare la nuova lingua"
 
 msgid "Restart"
 msgstr "Riavvia"
+
+msgid "Lasts as long as the phase"
+msgstr "Dura quanto la fase"

@@ -43,8 +43,8 @@ pub fn samples(noise_ms: u32, rate: u32) -> Vec<i16> {
     out
 }
 
-/// `samples` (interleaved stereo) as a 16-bit PCM WAV file at `rate`.
-pub fn wav(samples: &[i16], rate: u32) -> Vec<u8> {
+/// `samples` (interleaved when `channels` > 1) as a 16-bit PCM WAV file at `rate`.
+pub fn wav(samples: &[i16], rate: u32, channels: u16) -> Vec<u8> {
     let data = u32::try_from(samples.len() * 2).unwrap_or(u32::MAX);
     let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
     bytes.extend_from_slice(b"RIFF");
@@ -52,10 +52,10 @@ pub fn wav(samples: &[i16], rate: u32) -> Vec<u8> {
     bytes.extend_from_slice(b"WAVEfmt ");
     bytes.extend_from_slice(&16u32.to_le_bytes());
     bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
     bytes.extend_from_slice(&rate.to_le_bytes());
-    bytes.extend_from_slice(&(rate * 4).to_le_bytes());
-    bytes.extend_from_slice(&4u16.to_le_bytes());
+    bytes.extend_from_slice(&(rate * 2 * u32::from(channels)).to_le_bytes());
+    bytes.extend_from_slice(&(2 * channels).to_le_bytes());
     bytes.extend_from_slice(&16u16.to_le_bytes());
     bytes.extend_from_slice(b"data");
     bytes.extend_from_slice(&data.to_le_bytes());
@@ -105,7 +105,7 @@ mod tests {
         assert_eq!(samples(100, 48000), lead, "the same every time");
         assert_eq!(samples(1000, 44100).len(), (44100 + 2205) * 2);
         // Its WAV holds exactly these samples after a 44-byte header.
-        let bytes = wav(&lead, 48000);
+        let bytes = wav(&lead, 48000, 2);
         assert_eq!(bytes.len(), 44 + lead.len() * 2);
         assert_eq!(&bytes[0..4], b"RIFF");
         assert_eq!(&bytes[4..8], &(36 + lead.len() as u32 * 2).to_le_bytes());
@@ -115,7 +115,7 @@ mod tests {
         assert_eq!(&bytes[28..32], &192000u32.to_le_bytes());
         assert_eq!(&bytes[32..36], &[4, 0, 16, 0]);
         assert_eq!(&bytes[36..40], b"data");
-        let tiny = wav(&[1, -2], 48000);
+        let tiny = wav(&[1, -2], 48000, 2);
         assert_eq!(&tiny[44..], &[1, 0, 0xfe, 0xff]);
     }
 
