@@ -1134,8 +1134,8 @@ msgid_plural "{n}d"
 msgstr[0] "{n} d"
 msgstr[1] "{n} d"
 
-msgid "If you have trouble with bells not playing, you can turn this option on. Bells then play on the alarm channel, which is the most reliable option."
-msgstr "Als je problemen hebt met bellen die niet afspelen, kun je deze optie aanzetten. De bellen spelen dan via het alarmkanaal, wat de zekerste optie is."
+msgid "If you have trouble with bells not playing or vibrating, you can turn this option on. Bells then play and vibrate on the alarm channel, which is the most reliable option."
+msgstr "Als je problemen hebt met bellen die niet afspelen of niet trillen, kun je deze optie aanzetten. De bellen spelen en trillen dan via het alarmkanaal, wat de zekerste optie is."
 
 msgid "Play Bells as Alarm"
 msgstr "Bellen als alarm afspelen"

@@ -1772,7 +1772,7 @@ mod tests {
         let data = slint.find("text: @tr(\"Data\");").unwrap();
         assert!(bells < data, "right after Stats");
         let group = &slint[bells..data];
-        assert!(group.contains("@tr(\"If you have trouble with bells not playing, you can turn this option on."));
+        assert!(group.contains("@tr(\"If you have trouble with bells not playing or vibrating, you can turn this option on. Bells then play and vibrate on the alarm channel"));
         assert!(group.contains("title: @tr(\"Play Bells as Alarm\");"));
         assert!(group.contains("checked <=> root.prefs-bells-as-alarm;"));
         assert!(group.contains("toggled(value) => { root.bells-as-alarm-toggled(value); }"));
@@ -4506,16 +4506,21 @@ mod tests {
     }
 
     #[test]
-    fn vibrations_are_alarms_on_every_android() {
-        // Below Android 13 the bare vibrate() had no usage, and Battery
-        // Saver dropped it.
+    fn vibrations_follow_the_alarm_switch() {
+        // #32: Android's "Alarm vibration" off silenced every vibration;
+        // they go out as media unless "Play Bells as Alarm" is on, on
+        // every Android (below 13 through AudioAttributes).
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateHaptics.kt")).unwrap();
         let body = kotlin_fn(&kt, "private fun emit(");
-        let older = &body[body.find("} else {").expect("below-33 branch")..];
-        assert!(older.contains("vibrator.vibrate(effect, AudioAttributes.Builder()"));
-        assert!(older.contains(".setUsage(AudioAttributes.USAGE_ALARM)"));
-        assert!(!older.contains("vibrator.vibrate(effect)\n"));
+        let split = body.find("} else {").expect("below-33 branch");
+        assert!(body[..split].contains(".setUsage(if (asMedia) VibrationAttributes.USAGE_MEDIA else VibrationAttributes.USAGE_ALARM)"));
+        assert!(body[split..].contains(".setUsage(if (asMedia) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ALARM)"));
+        // Bells and previews (vibrate_pattern) and the session pulse.
+        let code = ui_code();
+        let calls: Vec<&str> = code.lines().filter(|l| l.contains("haptics::vibrate_waveform(")).collect();
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|l| l.contains(", !bells_as_alarm())")), "{calls:?}");
     }
 
     #[test]
@@ -5483,7 +5488,7 @@ mod tests {
         assert!(gesture < invoke, "the page's own button");
         // After the button: a Save stops every signal still playing
         // (StopActiveSignals), which cut a pulse sent before it.
-        let pulse = body.find("haptics::vibrate_waveform(app, &[(1.0, 60)])").expect("the pulse");
+        let pulse = body.find("haptics::vibrate_waveform(app, &[(1.0, 60)]").expect("the pulse");
         assert!(body[..pulse].trim_end().ends_with("if pulse {"), "only for a gesture the session takes");
         assert!(invoke < pulse, "the pulse after the button, so a Save doesn't cancel it");
     }
@@ -7251,7 +7256,7 @@ mod tests {
         assert!(play.contains("Self::Editor => ve_with_shape(ui, motor),"));
         // So does one with nothing to buzz (no points, from a sync or an
         // import), and a phone that didn't buzz (no vibrator, #552).
-        assert!(ui_fn(&code, "fn vibrate_pattern(").contains("if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(shape)) {\n        return 0;\n    }"));
+        assert!(ui_fn(&code, "fn vibrate_pattern(").contains("if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(shape), "));
         let haptics = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/haptics.rs")).unwrap();
         assert!(haptics.contains("if segments.is_empty() {\n        return false;\n    }") && haptics.contains(".unwrap_or(false)"));
         let kt = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kotlin/MeditateHaptics.kt")).unwrap();

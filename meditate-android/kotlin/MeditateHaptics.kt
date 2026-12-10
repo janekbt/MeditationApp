@@ -32,6 +32,7 @@ object MeditateHaptics {
         context: Context,
         timings: LongArray,
         amplitudes: IntArray,
+        asMedia: Boolean,
     ): Boolean {
         if (timings.isEmpty() || timings.size != amplitudes.size) return false
         val vibrator = resolveVibrator(context)
@@ -43,7 +44,7 @@ object MeditateHaptics {
             Log.w(TAG, "device reports hasVibrator()=false")
             return false
         }
-        emit(vibrator, VibrationEffect.createWaveform(timings, amplitudes, -1))
+        emit(vibrator, VibrationEffect.createWaveform(timings, amplitudes, -1), asMedia)
         return true
     }
 
@@ -64,23 +65,19 @@ object MeditateHaptics {
         resolveVibrator(context)?.cancel()
     }
 
-    // USAGE_ALARM: a bell cue is an intentional, time-critical
-    // signal — not incidental touch feedback. Android 13+
-    // classifies un-attributed vibrations and the device's
-    // haptic / DND settings can silently drop them; the ALARM
-    // usage is exempt (same rationale as an alarm-clock buzz).
-    // Below 33 the AudioAttributes overload (API 26+) carries the
-    // same usage; without it Battery Saver on 9..12 drops it.
-    private fun emit(vibrator: Vibrator, effect: VibrationEffect) {
+    // Media unless "Play Bells as Alarm" is on, like the bells' sound,
+    // so Android's own "Alarm vibration" switch doesn't silence them
+    // (#32). Below 33 the AudioAttributes overload carries the usage.
+    private fun emit(vibrator: Vibrator, effect: VibrationEffect, asMedia: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val attrs = VibrationAttributes.Builder()
-                .setUsage(VibrationAttributes.USAGE_ALARM)
+                .setUsage(if (asMedia) VibrationAttributes.USAGE_MEDIA else VibrationAttributes.USAGE_ALARM)
                 .build()
             vibrator.vibrate(effect, attrs)
         } else {
             @Suppress("DEPRECATION")
             vibrator.vibrate(effect, AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setUsage(if (asMedia) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ALARM)
                 .build())
         }
     }

@@ -24,8 +24,9 @@ static AMP_CONTROL: OnceLock<bool> = OnceLock::new();
 /// amplitudes, -1)`: durations clamped ≥1 ms (0-length
 /// segments are rejected by the platform), amplitude →
 /// 0 (off) or 1..=255. False when the phone didn't buzz: nothing to
-/// play, no vibrator, or the call failed (logged).
-pub fn vibrate_waveform(app: &AndroidApp, segments: &[(f64, u32)]) -> bool {
+/// play, no vibrator, or the call failed (logged). `as_media`: as a
+/// media vibration, else as an alarm.
+pub fn vibrate_waveform(app: &AndroidApp, segments: &[(f64, u32)], as_media: bool) -> bool {
     if segments.is_empty() {
         return false;
     }
@@ -34,7 +35,7 @@ pub fn vibrate_waveform(app: &AndroidApp, segments: &[(f64, u32)]) -> bool {
         .iter()
         .map(|(a, _)| if *a <= 0.0 { 0 } else { ((a * 255.0).round() as i32).clamp(1, 255) })
         .collect();
-    call(app, &kotlin::VIBRATE_WAVEFORM, &[Arg::Ctx, Arg::Longs(&timings), Arg::Ints(&amplitudes)]).unwrap_or(false)
+    call(app, &kotlin::VIBRATE_WAVEFORM, &[Arg::Ctx, Arg::Longs(&timings), Arg::Ints(&amplitudes), Arg::Bool(as_media)]).unwrap_or(false)
 }
 
 /// Whether the vibrator can render graded amplitude, asked once and
