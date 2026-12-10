@@ -5548,7 +5548,10 @@ mod tests {
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
         let set = kotlin_fn(&kt, "private fun setVoidControls(on: Boolean)");
         assert!(set.contains("voidOn = on\n"));
-        assert!(set.contains("sensors.registerListener(detector, it, SensorManager.SENSOR_DELAY_GAME)"));
+        // Shakes from the linear sensor, only with a gyroscope behind it (#31):
+        // else a slow vendor filter makes turns movement. Rust learns which.
+        assert!(set.contains("val linear = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)\n                ?.let { sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) }\n            runCatching { voidReset(linear != null) }"));
+        assert!(set.contains("for (sensor in listOfNotNull(sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), linear)) {\n                sensors.registerListener(detector, sensor, SensorManager.SENSOR_DELAY_GAME)"));
         assert!(set.contains("sensors.unregisterListener(detector)"));
         assert!(kt.contains("ACTION_VOID_CONTROLS -> setVoidControls("), "the switch reaches the service");
         assert!(kt.contains("if (!started && action != ACTION_START_SESSION && action != ACTION_STOP_SESSION) {\n            stopSelf()"), "no stray service without a session");
@@ -5559,8 +5562,7 @@ mod tests {
         // Each reading goes to Rust's detector (void_controls.rs, tested
         // there), which starts afresh with every switch on.
         let detector = &kt[kt.find("private inner class VoidDetector").unwrap()..];
-        assert!(detector.contains("val code = runCatching { voidFeed(event.timestamp / 1_000_000, x, y, z) }\n                .getOrElse { setVoidControls(false); -1 }\n            if (code >= 0) writeTap(code)"));
-        assert!(set.contains("runCatching { voidReset() }"));
+        assert!(detector.contains("val code = runCatching { voidFeed(event.timestamp / 1_000_000, x, y, z, event.sensor.type == Sensor.TYPE_LINEAR_ACCELERATION) }\n                .getOrElse { setVoidControls(false); -1 }\n            if (code >= 0) writeTap(code)"));
         // Rust tells the service at the start, on a toggle and after a
         // failed save, and only while a session is live.
         let svc = std::fs::read_to_string(root.join("src/service.rs")).unwrap();

@@ -223,10 +223,10 @@ class MeditateSessionService : Service() {
         // Rust (src/void_controls.rs), registered at startup by jni_call.rs:
         // a reading's gesture as a tap code, or -1; a fresh start.
         @JvmStatic
-        external fun voidFeed(tMs: Long, x: Float, y: Float, z: Float): Int
+        external fun voidFeed(tMs: Long, x: Float, y: Float, z: Float, linear: Boolean): Int
 
         @JvmStatic
-        external fun voidReset()
+        external fun voidReset(linear: Boolean)
 
         /// The Void-Controls switch from Rust (service.rs
         /// set_void_controls).
@@ -527,9 +527,14 @@ class MeditateSessionService : Service() {
         sensors.unregisterListener(detector)
         voidOn = on
         if (voidOn) {
-            runCatching { voidReset() }
-            sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
-                sensors.registerListener(detector, it, SensorManager.SENSOR_DELAY_GAME)
+            // Shakes from the linear sensor where the phone has one: it takes
+            // gravity out with the gyroscope, so a turn is no movement (#31).
+            // Without a gyroscope it is a slow filter that makes turns movement.
+            val linear = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+                ?.let { sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) }
+            runCatching { voidReset(linear != null) }
+            for (sensor in listOfNotNull(sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), linear)) {
+                sensors.registerListener(detector, sensor, SensorManager.SENSOR_DELAY_GAME)
             }
         }
         updateWakeLock()
@@ -541,7 +546,8 @@ class MeditateSessionService : Service() {
         if (started && (!paused || voidOn)) acquireWakeLock() else releaseWakeLock()
     }
 
-    // Turns and shakes from the accelerometer: each reading goes to Rust
+    // Turns from the accelerometer, shakes from the linear sensor where
+    // registered (else the accelerometer): each reading goes to Rust
     // (src/void_controls.rs), and a gesture it reports is written like a
     // media tap for the Rust tick, which checks it against the buttons.
     private inner class VoidDetector : SensorEventListener {
@@ -549,7 +555,7 @@ class MeditateSessionService : Service() {
             val (x, y, z) = event.values
             // A detector Rust failed to register is no gesture, not a crash:
             // stop listening rather than fail at every reading.
-            val code = runCatching { voidFeed(event.timestamp / 1_000_000, x, y, z) }
+            val code = runCatching { voidFeed(event.timestamp / 1_000_000, x, y, z, event.sensor.type == Sensor.TYPE_LINEAR_ACCELERATION) }
                 .getOrElse { setVoidControls(false); -1 }
             if (code >= 0) writeTap(code)
         }

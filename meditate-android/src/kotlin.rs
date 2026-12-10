@@ -114,6 +114,6 @@ methods! {
     RESTORE_STEP = AUDIO "restoreStep" "(IIII)I" => crate::alarm_volume::native::restore_step;
     LEAD_RATE = AUDIO "leadRate" "()I" => crate::alarm_volume::native::lead_rate;
     LATE_MS = AUDIO "lateMs" "()J" => crate::alarm_volume::native::late_ms;
-    VOID_FEED = SERVICE "voidFeed" "(JFFF)I" => crate::void_controls::native::feed;
-    VOID_RESET = SERVICE "voidReset" "()V" => crate::void_controls::native::reset;
+    VOID_FEED = SERVICE "voidFeed" "(JFFFZ)I" => crate::void_controls::native::feed;
+    VOID_RESET = SERVICE "voidReset" "(Z)V" => crate::void_controls::native::reset;
 }
