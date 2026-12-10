@@ -411,15 +411,8 @@ mod tests {
         const ALLOWED: [&str; 7] = ["%b", "%B", "%-m", "%-d", "%Y", "%A", "%a"];
         let dt = glib::DateTime::from_local(2025, 10, 9, 12, 0, 0.0).unwrap();
         let mut offenders = Vec::new();
-        for lang in languages() {
-            let po = std::fs::read_to_string(crate_dir().join(format!("po/{lang}.po"))).unwrap();
-            let entries = po_entries(&po);
-            for id in PATTERNS {
-                let msgstr = entries
-                    .iter()
-                    .find(|f| field(f, "msgid").as_deref() == Some(id))
-                    .and_then(|f| field(f, "msgstr"))
-                    .unwrap_or_default();
+        for (lang, msgstrs) in in_every_language(PATTERNS).into_iter().skip(1) {
+            for (id, msgstr) in PATTERNS.into_iter().zip(msgstrs) {
                 let at = |specs: &[&str]| specs.iter().filter_map(|c| msgstr.find(c)).min();
                 let specs: Vec<&str> = msgstr
                     .match_indices('%')
@@ -526,5 +519,160 @@ mod tests {
         ] {
             assert!(!code.contains(literal), "{literal}");
         }
+    }
+
+    /// `ids` as English and every catalog shows them: (language, texts).
+    fn in_every_language<const N: usize>(ids: [&str; N]) -> Vec<(String, [String; N])> {
+        let mut out = vec![("en".to_string(), ids.map(String::from))];
+        for lang in languages() {
+            let po = std::fs::read_to_string(crate_dir().join(format!("po/{lang}.po"))).unwrap();
+            let entries = po_entries(&po);
+            let texts = ids.map(|id| entries.iter()
+                .find(|f| field(f, "msgid").as_deref() == Some(id))
+                .and_then(|f| field(f, "msgstr"))
+                .unwrap_or_else(|| panic!("{lang}: no {id:?}")));
+            out.push((lang, texts));
+        }
+        out
+    }
+
+    /// The font sizes the layout tests measure: normal and Large Text.
+    const SIZES: [&str; 2] = ["11", "13.75"];
+
+    /// libadwaita sizes a toast's height for its title's one-line width,
+    /// then narrows it to the window: a long message spilled out of its
+    /// bar (2026-12-10). A name with no space widened the page, and Undo
+    /// beside it was cut (2026-11-11).
+    #[test]
+    fn a_long_message_stays_inside_its_bar() {
+        const NAME: &str = "\u{201e}Testmusteraaaaaaaaaaaaaaaaaaaaaaaaaa\u{201c} gel\u{f6}scht";
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            let mut texts: Vec<String> = in_every_language(["Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage."])
+                .into_iter().map(|(_, [text])| text).collect();
+            texts.extend(["Session saved".to_string(), NAME.to_string()]);
+            let laid_out = |toast: adw::Toast, width: i32| {
+                let overlay = adw::ToastOverlay::new();
+                overlay.set_child(Some(&gtk::Box::new(gtk::Orientation::Vertical, 0)));
+                let title = toast.custom_title().and_downcast::<gtk::Label>().expect("a wrapping title");
+                overlay.add_toast(toast);
+                crate::gtk_test::lay_out(&overlay, width);
+                (overlay, title)
+            };
+            for points in SIZES {
+                crate::gtk_test::with_font(points, || {
+                    for width in [360, 600, 1000] {
+                        for text in &texts {
+                            let (_overlay, title) = laid_out(crate::db::plain_toast(text.as_str()), width);
+                            assert!(crate::gtk_test::shows_whole(&title), "{points} pt, {width} px: {text:?} spills out");
+                        }
+                        let (overlay, title) = laid_out(crate::db::button_toast(NAME, "Undo"), width);
+                        assert!(crate::gtk_test::shows_whole(&title), "{points} pt, {width} px: the name beside Undo spills out");
+                        let undo = crate::gtk_test::button_in(&overlay, "Undo");
+                        let label = undo.child().and_downcast::<gtk::Label>().expect("a text button");
+                        assert!(crate::gtk_test::right_edge(&undo, &overlay) <= width as f32 && crate::gtk_test::shows_whole(&label),
+                            "{points} pt, {width} px: Undo cut");
+                    }
+                });
+            }
+        });
+    }
+
+    /// Where `label`'s text sits, vertically, in `root`: its middle.
+    fn text_middle(label: &gtk::Label, root: &impl gtk::prelude::IsA<gtk::Widget>) -> f32 {
+        use gtk::prelude::*;
+        let top = label.compute_bounds(root).expect("laid out").y() + label.layout_offsets().1 as f32;
+        let (_, text) = label.layout().pixel_extents();
+        (top + text.y() as f32 + text.height() as f32 / 2.0).round()
+    }
+
+    /// The mode switch showed "Box-Atmu…" in German at 360 px, and six
+    /// more languages were cut (2026-12-10).
+    #[test]
+    fn the_mode_switch_fits_a_phone_in_every_language() {
+        crate::gtk_test::run(|| {
+            use gtk::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (_app, _window, view) = crate::gtk_test::timer_host();
+            let group = view.imp().mode_toggle_group.get();
+            let labels: Vec<gtk::Label> = crate::gtk_test::widgets_in(&group).into_iter()
+                .filter_map(|w| w.downcast::<gtk::Label>().ok()).collect();
+            assert_eq!(labels.len(), 3, "one label per mode");
+            let languages = in_every_language(["Timer", "Guided", "Box Breath"]);
+            for points in SIZES {
+                crate::gtk_test::with_font(points, || {
+                    for (lang, texts) in &languages {
+                        for (label, text) in labels.iter().zip(texts) {
+                            label.set_label(text);
+                        }
+                        crate::gtk_test::lay_out(&view, 360);
+                        assert!(crate::gtk_test::right_edge(&group, &view) <= 360.0, "{lang}, {points} pt: the switch is wider than the window");
+                        let widths: Vec<i32> = labels.iter().map(|l| l.parent().expect("a field").width()).collect();
+                        assert!(widths.iter().all(|w| (w - widths[0]).abs() <= 1), "{lang}, {points} pt: fields {widths:?}");
+                        for label in &labels {
+                            assert!(crate::gtk_test::shows_whole(label), "{lang}, {points} pt: {:?} cut", label.label());
+                            assert_eq!(text_middle(label, &group), text_middle(&labels[0], &group),
+                                "{lang}, {points} pt: {:?} not centred", label.label());
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /// Editor titles beside Cancel and Save were cut at 360 px in five
+    /// languages, and the session editor had a close button as well
+    /// (2026-12-10).
+    #[test]
+    fn editor_titles_fit_a_phone_in_every_language() {
+        crate::gtk_test::run(|| {
+            use adw::prelude::*;
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let check = |root: &gtk::Widget, ids: [&str; 3]| {
+                let header = crate::gtk_test::widgets_in(root).into_iter()
+                    .find_map(|w| w.downcast::<adw::HeaderBar>().ok()).expect("a header");
+                assert!(!header.shows_start_title_buttons() && !header.shows_end_title_buttons(),
+                    "{ids:?}: Cancel closes, no window buttons beside it");
+                let title = header.title_widget().and_downcast::<gtk::Label>().expect("a title that wraps");
+                let (cancel, save) = (crate::gtk_test::button_in(&header, ids[0]), crate::gtk_test::button_in(&header, ids[1]));
+                let languages = in_every_language(ids);
+                for points in SIZES {
+                    crate::gtk_test::with_font(points, || {
+                        for (lang, texts) in &languages {
+                            cancel.set_label(&texts[0]);
+                            save.set_label(&texts[1]);
+                            title.set_label(&texts[2]);
+                            crate::gtk_test::lay_out(&header, 360);
+                            assert!(crate::gtk_test::shows_whole(&title), "{lang}, {points} pt: {:?} cut", texts[2]);
+                            let left = |w: &gtk::Widget| w.compute_bounds(&header).expect("laid out").x();
+                            let edge = |w: &gtk::Widget| crate::gtk_test::right_edge(w, &header);
+                            assert!(edge(cancel.upcast_ref()) <= left(title.upcast_ref()) && edge(title.upcast_ref()) <= left(save.upcast_ref())
+                                && edge(save.upcast_ref()) <= 360.0, "{lang}, {points} pt: {:?} not between Cancel and Save in 360 px", texts[2]);
+                            let text = title.text();
+                            for line in title.layout().lines_readonly().iter().skip(1) {
+                                let split = &text[..line.start_index() as usize];
+                                assert!(split.ends_with(' ') || lang == "zh_CN", "{lang}, {points} pt: {:?} split inside a word", texts[2]);
+                            }
+                        }
+                    });
+                }
+            };
+            let (app, window) = crate::gtk_test::log_host();
+            let id = crate::gtk_test::add_session(&app, "2026-12-01T07:00:00", 600, None, None);
+            window.log_view().refresh();
+            window.log_view().imp().show_edit_dialog(id);
+            check(window.visible_dialog().expect("the editor").upcast_ref(), ["_Cancel", "_Save", "Edit Session"]);
+            window.visible_dialog().unwrap().force_close();
+            window.log_view().show_add_dialog();
+            check(window.visible_dialog().expect("the editor").upcast_ref(), ["_Cancel", "_Add", "Add Session"]);
+            window.visible_dialog().unwrap().force_close();
+            let mine = app.with_db(meditate_core::db::list_vibration_patterns_from_db).unwrap().unwrap()
+                .into_iter().find(|p| p.name == "Mine A").expect("a pattern of the user's");
+            for (initial, ids) in [(None, ["Cancel", "Save", "New pattern"]), (Some(mine), ["Cancel", "Save", "Edit pattern"])] {
+                let nav = crate::gtk_test::nav_view("Patterns");
+                crate::vibration_editor::push_pattern_editor(&nav, &app, initial, |_, _| {});
+                check(nav.visible_page().expect("the editor").upcast_ref(), ids);
+            }
+        });
     }
 }

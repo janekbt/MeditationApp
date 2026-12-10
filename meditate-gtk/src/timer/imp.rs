@@ -298,6 +298,12 @@ impl ObjectImpl for TimerView {
         self.breathing_pattern.set(BreathPattern::box_breath());
         self.breathing_session_secs.set(meditate_core::session::BREATHING_DEFAULT_SECS);
         self.setup_bells();
+        // A mode's text wraps instead of being cut; its label stays what a screen reader says.
+        for i in 0..self.mode_toggle_group.n_toggles() {
+            let toggle = self.mode_toggle_group.toggle(i).expect("a mode");
+            toggle.set_child(Some(&gtk::Label::builder().label(toggle.label().unwrap_or_default())
+                .wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).justify(gtk::Justification::Center).build()));
+        }
         self.setup_buttons();
         // Back from a chooser: the bells' sound or pattern may be renamed
         // or gone. The rows sit on the Bells page (#20), which a pop

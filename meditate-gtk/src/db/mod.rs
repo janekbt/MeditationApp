@@ -177,6 +177,10 @@ pub fn show_in_view(text: impl Into<gtk::glib::GString>) -> bool {
 pub fn plain_toast(text: impl Into<gtk::glib::GString>) -> adw::Toast {
     // WordChar: a name with no space breaks too, instead of widening the page.
     let label = gtk::Label::builder().label(text.into()).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar)
+        // libadwaita sizes the bar's height for the title's natural width,
+        // then narrows it to the window: that width must fit a 360 px
+        // window, also with Large Text.
+        .max_width_chars(20)
         // A little off the pill's round left edge, as a one-line title is.
         .xalign(0.0).margin_start(6).css_classes(["heading"]).build();
     adw::Toast::builder().custom_title(&label).build()
@@ -192,6 +196,19 @@ pub fn button_toast(text: impl Into<gtk::glib::GString>, button: &str) -> adw::T
     }
     toast.set_button_label(Some(button));
     toast
+}
+
+/// An editor's header: Cancel, the title, Save. The title wraps between
+/// words, as it has about a third of a phone-wide window, and Cancel
+/// closes, so there are no window buttons.
+pub fn editor_header(cancel: &gtk::Button, title: &str, save: &gtk::Button) -> adw::HeaderBar {
+    let title = gtk::Label::builder().label(title).wrap(true)
+        .justify(gtk::Justification::Center).css_classes(["title"]).build();
+    let header = adw::HeaderBar::builder().title_widget(&title).show_back_button(false)
+        .show_start_title_buttons(false).show_end_title_buttons(false).build();
+    header.pack_start(cancel);
+    header.pack_end(save);
+    header
 }
 
 /// An Undo offer. `on_untaken` runs when it goes without Undo: timed
@@ -579,16 +596,8 @@ mod tests {
             }
         }
         assert_eq!(stray, Vec::<String>::new());
-        // ...and that path wraps its title instead of cutting it.
         let db = file(&sources, "src/db/mod.rs");
-        let plain = &db[db.find("pub fn plain_toast(").unwrap()..];
-        let plain = &plain[..plain.find("\n}\n").unwrap()];
-        assert!(plain.contains(".wrap(true)") && plain.contains(".custom_title(&label)"));
-        // A name with no space broke no line and widened the page, and a
-        // one-line title left the Undo button "Rüc…" (laptop, 2026-11-11).
-        assert!(plain.contains("wrap_mode(gtk::pango::WrapMode::WordChar)"), "breaks inside a long word");
-        let undo = &db[db.find("pub fn button_toast(").unwrap()..];
-        assert!(undo[..undo.find("\n}\n").unwrap()].contains("set_max_width_chars("), "wraps before it takes the button's room (Undo, Refresh)");
+        // Undo and Refresh share button_toast, which i18n.rs lays out.
         let undo_fn = &db[db.find("pub fn undo_toast(").unwrap()..];
         assert!(undo_fn[..undo_fn.find("\n}\n").unwrap()].contains("button_toast("), "Undo uses it");
         let lf = include_str!("../local_folder.rs");

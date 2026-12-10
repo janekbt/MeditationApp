@@ -9,14 +9,14 @@ How each app tells the user what happened: where a message appears, that it show
 Every message of the Linux app SHALL wrap instead of being cut, and SHALL appear on the page or dialog the user is looking at.
 
 #### Scenario: A long failure message on a narrow window
-- **WHEN** saving a session fails while the window is narrow
-- **THEN** "Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage." shows in full, on as many lines as it needs
-- **TEST** `meditate-gtk/src/db/mod.rs::every_toast_goes_through_the_shared_path`
+- **WHEN** saving a session fails while the window is 360, 600 or 1000 px wide
+- **THEN** "Couldn't save the session. Try saving again in a moment; if it keeps failing, free up storage." shows in full inside its bar, on as many lines as it needs, in English and every translation, also with Large Text
+- **TEST** `meditate-gtk/src/i18n.rs::a_long_message_stays_inside_its_bar`
 
 #### Scenario: A long name with no spaces, next to Undo
 - **WHEN** the user deletes a pattern named "Testmusteraaaaaaaaaaaaaaaaaaaaaaaaaa" on a phone-wide window
-- **THEN** the name breaks onto the next lines inside the message, the page keeps its width, and the Undo button shows in full
-- **TEST** `meditate-gtk/src/db/mod.rs::every_toast_goes_through_the_shared_path`
+- **THEN** the name breaks onto the next lines inside the message, the page keeps its width, and the Undo button shows in full, also with Large Text
+- **TEST** `meditate-gtk/src/i18n.rs::a_long_message_stays_inside_its_bar`
 
 #### Scenario: An import error while the sound chooser covers the main page
 - **WHEN** the user picks a file larger than 10 MB in the bell sound chooser

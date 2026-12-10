@@ -57,8 +57,10 @@ template $TimerView : Gtk.Widget {
           }
 
           // ── Mode toggle ────────────────────────────────────────────
-          // Three-option segmented toggle as Adw.ToggleGroup .round —
+          // Three-option segmented toggle as Adw.ToggleGroup .round,
           // the HIG-idiomatic pattern for an exclusive one-of-N choice.
+          // Equal fields; a text too long for one wraps onto two lines
+          // (all of it shows at 360 px in every language).
           Adw.Clamp {
             maximum-size: 360;
             tightening-threshold: 300;

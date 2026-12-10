@@ -124,19 +124,12 @@ pub fn push_pattern_editor(
     let (editor, name, start) = Editor::new(initial);
 
     // ── Header ────────────────────────────────────────────────────────
-    let header = adw::HeaderBar::builder()
-        .show_back_button(false)
-        .show_start_title_buttons(false)
-        .show_end_title_buttons(false)
-        .build();
-
     let cancel_btn = gtk::Button::with_label(&gettext("Cancel"));
     let save_btn = gtk::Button::with_label(&gettext("Save"));
     save_btn.add_css_class("suggested-action");
     save_btn.set_sensitive(false);
-
-    header.pack_start(&cancel_btn);
-    header.pack_end(&save_btn);
+    let title = if editor.edit_uuid.is_some() { gettext("Edit pattern") } else { gettext("New pattern") };
+    let header = crate::db::editor_header(&cancel_btn, &title, &save_btn);
 
     // ── Body: vertical Box of Adw.Clamps ─────────────────────────────
     let body = gtk::Box::builder()
@@ -308,11 +301,7 @@ pub fn push_pattern_editor(
 
     let page = adw::NavigationPage::builder()
         .tag("vibration-pattern-editor")
-        .title(if editor.edit_uuid.is_some() {
-            gettext("Edit pattern")
-        } else {
-            gettext("New pattern")
-        })
+        .title(&title)
         .child(&toolbar)
         .build();
 

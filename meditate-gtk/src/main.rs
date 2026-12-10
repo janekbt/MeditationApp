@@ -357,6 +357,50 @@ mod gtk_test {
         });
     }
 
+    /// Run `f` with the Flatpak's font (Adwaita Sans) at `points`, then
+    /// the old font again. A machine without it fails: run with
+    /// FONTCONFIG_FILE adding the GNOME runtime's fonts (BUILDING.md).
+    pub fn with_font(points: &str, f: impl FnOnce()) {
+        use gtk::prelude::*;
+        let font = format!("Adwaita Sans {points}");
+        // A fallback font is narrower: the tests would pass falsely.
+        let found = gtk::Label::new(None).pango_context()
+            .load_font(&gtk::pango::FontDescription::from_string(&font))
+            .and_then(|f| f.describe().family().map(|s| s.to_string()));
+        assert_eq!(found.as_deref(), Some("Adwaita Sans"), "Adwaita Sans is not installed: see BUILDING.md, Tests and lints");
+        let settings = gtk::Settings::default().expect("a display");
+        let old = settings.gtk_font_name();
+        settings.set_gtk_font_name(Some(&font));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        settings.set_gtk_font_name(old.as_deref());
+        if let Err(panic) = result { std::panic::resume_unwind(panic); }
+    }
+
+    /// `widget` laid out `width` px wide, as in a window of that width
+    /// (nothing is shown).
+    pub fn lay_out(widget: &impl gtk::prelude::IsA<gtk::Widget>, width: i32) {
+        use gtk::prelude::*;
+        settle();
+        let height = widget.measure(gtk::Orientation::Vertical, width).1.max(400);
+        widget.allocate(width, height, -1, None);
+    }
+
+    /// Whether `label` shows all its text: not cut with "…" and no
+    /// line below its bottom edge.
+    pub fn shows_whole(label: &gtk::Label) -> bool {
+        use gtk::prelude::*;
+        let layout = label.layout();
+        let (width, height) = layout.pixel_size();
+        !layout.is_ellipsized() && width <= label.width() && height <= label.height()
+    }
+
+    /// Where `widget` ends on the right, in `root` (both laid out).
+    pub fn right_edge(widget: &impl gtk::prelude::IsA<gtk::Widget>, root: &impl gtk::prelude::IsA<gtk::Widget>) -> f32 {
+        use gtk::prelude::*;
+        let bounds = widget.compute_bounds(root).expect("laid out");
+        bounds.x() + bounds.width()
+    }
+
     pub use crate::preview_button::{PLAY_ICON as PLAY, STOP_ICON as STOP};
     pub const DELETE: &str = "user-trash-symbolic";
 

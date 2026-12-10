@@ -163,6 +163,13 @@ build-aux/check-specs.sh                                 # every test named in a
   (never shown), so they need a display (Wayland or X11) and a session bus:
   each starts its app under a name of its own, next to a Meditate that may be
   running, and keeps its data in a temporary folder, never the user's.
+- The layout tests (`i18n::` mode switch and editor titles, the long
+  message in `db::`) measure with Adwaita Sans, the font the Flatpak ships.
+  Where the host lacks it, add the GNOME runtime's fonts for the run, with a
+  fontconfig file that includes `/etc/fonts/fonts.conf` and adds
+  `<dir>/var/lib/flatpak/runtime/org.gnome.Platform/x86_64/<runtime-version>/active/files/share/fonts</dir>`:
+  `FONTCONFIG_FILE=<that file> cargo test -p meditate`. Without the font
+  they fail and point here, rather than pass on a narrower one.
 - The GTK shell's cargo package is named **`meditate`**, not `meditate-gtk`.
 - Most of `meditate-android` is compiled only for Android, so host clippy
   doesn't see it. To lint it, run clippy for the Android target with the NDK

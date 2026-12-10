@@ -868,9 +868,8 @@ impl LogView {
             .css_classes(["suggested-action"])
             .build();
 
-        let header = adw::HeaderBar::new();
-        header.pack_start(&cancel_btn);
-        header.pack_end(&save_btn);
+        let title = if is_edit { gettext("Edit Session") } else { gettext("Add Session") };
+        let header = crate::db::editor_header(&cancel_btn, &title, &save_btn);
 
         let update_save = clone!(
             #[weak] save_btn,
@@ -907,14 +906,14 @@ impl LogView {
         // which is layered on top of the window.
         let dialog_root_page = adw::NavigationPage::builder()
             .tag("session-dialog-root")
-            .title(if is_edit { gettext("Edit Session") } else { gettext("Add Session") })
+            .title(&title)
             .child(&toast_overlay)
             .build();
         let dialog_nav_view = adw::NavigationView::new();
         dialog_nav_view.add(&dialog_root_page);
 
         let dialog = adw::Dialog::builder()
-            .title(if is_edit { gettext("Edit Session") } else { gettext("Add Session") })
+            .title(&title)
             .content_width(360)
             .child(&dialog_nav_view)
             .build();
