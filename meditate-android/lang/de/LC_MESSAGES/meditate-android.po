@@ -1433,3 +1433,9 @@ msgstr "Neu starten"
 
 msgid "Lasts as long as the phase"
 msgstr "Dauert so lang wie die Phase"
+
+msgid "Black Session Screen"
+msgstr "Schwarzer Sitzungsbildschirm"
+
+msgid "Off: the session screen follows the light or dark theme"
+msgstr "Aus: Der Sitzungsbildschirm folgt dem hellen oder dunklen Design"

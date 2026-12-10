@@ -860,7 +860,7 @@ component BellRingView inherits Rectangle {
     in property <float> prep: -1;
     in property <bool> start-filled;
     in property <[RingBead]> beads;
-    property <color> accent: MaterialPalette.schemes.dark.primary;
+    in property <color> accent;
     // The running page behind the ring.
     in property <brush> page;
     // The faint track; a bead keeps its outline until it rings. Opaque
@@ -959,11 +959,12 @@ component BellRingView inherits Rectangle {
 component EndButtonView inherits HorizontalLayout {
     in property <EndKind> kind;
     in property <string> add-label;
+    in property <bool> dark;
     callback tapped(EndKind);
     WrapButton {
         text: Tr.end-button(root.kind, root.add-label);
         base-height: 56px;
-        dark: true;
+        dark: root.dark;
         destructive: root.kind == EndKind.discard;
         clicked => { root.tapped(root.kind); }
     }
@@ -2508,7 +2509,8 @@ export component MainWindow inherits Window {
     in-out property <Modal> modal;
     title: @tr("Meditate");
     // Slint picks the system bar symbols from this (#15): the session
-    // screen is black in both themes; flip halfway through its slide.
+    // screen's own page (black, or the theme's, #27); flip halfway
+    // through its slide.
     background: root.screen-offset > root.width / 2 && root.nav-page == 0 ? running-canvas.background : MaterialPalette.surface;
 
     in property <string> remaining-text: "00:10";
@@ -2667,6 +2669,10 @@ export component MainWindow inherits Window {
     // Void-Controls (#17): turn the phone over to pause, shake to save.
     in-out property <bool> prefs-void-controls: false;
     callback void-controls-toggled(bool);
+    // The session screen black in both themes (#15), else the theme's (#27).
+    in-out property <bool> prefs-black-session: true;
+    in property <bool> prefs-black-session-readable: true;
+    callback black-session-toggled(bool);
     // Bell volumes (issue #1): every bell has its own Volume row
     // under its Sound row. Range and steps come from core
     // (meditate_core::bell_volume) via Rust; the values are seeded
@@ -3598,7 +3604,7 @@ export component MainWindow inherits Window {
     // Start and off on Stop; Done slides over the top from x=0 to
     // x=width on Save / Discard. Setup itself never moves and
     // never hides — it just gets covered. Its own surface: the window's
-    // turns black halfway through the session screen's slide.
+    // takes the session screen's page halfway through its slide.
     setup-page := Rectangle {
         visible: root.nav-page == 0;
         background: MaterialPalette.surface;
@@ -5437,12 +5443,10 @@ export component MainWindow inherits Window {
     if root.running-drawn : TouchArea {}
 
     // ── Running screen ──────────────────────────────────────────
-    // Hero + controls vertically centered on a pure-black canvas.
-    // GTK shell uses libadwaita's background-fade-to-black on the
-    // running page; Material 3 has no canonical equivalent, so we
-    // go straight to #000. Two layouts share this overlay: Timer
-    // hero (digit countdown) and Box Breath visualisation (square
-    // + perimeter dot). `bb-running-active` switches between them.
+    // Hero + controls vertically centered on a pure-black canvas while
+    // "Black Session Screen" is on, else on the theme's surface
+    // (#27). Two layouts share this overlay: Timer hero (digit
+    // countdown) and Box Breath visualisation (square + perimeter dot). `bb-running-active` switches between them.
     // Declared after the Session, Bells and Interval Bells pages: a
     // session started from their start bar slides in over them (#20).
     running-canvas := Rectangle {
@@ -5450,9 +5454,15 @@ export component MainWindow inherits Window {
         x: parent.width - root.screen-offset;
         width: parent.width;
         height: parent.height;
-        background: #000000;
-        // Black in both themes, so the dark scheme's accent (#15).
-        property <color> accent: MaterialPalette.schemes.dark.primary;
+        // Black in both themes, so the dark scheme's roles (#15); off in
+        // Preferences, the theme's own (#27).
+        property <bool> black: root.prefs-black-session;
+        background: self.black ? #000000 : MaterialPalette.surface;
+        property <color> accent: self.black ? MaterialPalette.schemes.dark.primary : MaterialPalette.primary;
+        property <color> ink: self.black ? #ffffff : MaterialPalette.on-surface;
+        property <color> muted: self.black ? #ffffffb3 : MaterialPalette.on-surface-variant;
+        // The Box Breath dot's white body reads on every page, its accent ring too.
+        property <color> dot-body: #ffffff;
         // A short window (landscape, split screen) packs the page tighter.
         property <bool> short: root.height < 560px;
 
@@ -5499,7 +5509,7 @@ export component MainWindow inherits Window {
                         text: root.remaining-text;
                         font-size: running-canvas.short ? 56px : 80px;
                         horizontal-alignment: center;
-                        color: #ffffff;
+                        color: running-canvas.ink;
                     }
                     if !root.bb-running-active && root.ring-on : HorizontalLayout {
                         alignment: center;
@@ -5507,6 +5517,7 @@ export component MainWindow inherits Window {
                             width: min(running-canvas.short ? 220px : 320px, running-stack.width - 48px);
                             height: self.width;
                             page: running-canvas.background;
+                            accent: running-canvas.accent;
                             filled: root.ring-filled;
                             prep: root.ring-prep;
                             start-filled: root.ring-start-filled;
@@ -5521,7 +5532,7 @@ export component MainWindow inherits Window {
                                     : (running-canvas.short ? 48px : 72px);
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
-                                color: #ffffff;
+                                color: running-canvas.ink;
                             }
                         }
                     }
@@ -5539,13 +5550,13 @@ export component MainWindow inherits Window {
                                     width: 8px;
                                     height: 8px;
                                     border-radius: 4px;
-                                    background: MaterialPalette.schemes.dark.primary;
+                                    background: running-canvas.accent;
                                 }
                             }
                             Text {
                                 text: count.total >= 0 ? @tr("{} of {}", count.rung, count.total) : count.rung;
                                 font-size: 15px;
-                                color: #ffffffb3;
+                                color: running-canvas.muted;
                             }
                         }
                     }
@@ -5568,13 +5579,13 @@ export component MainWindow inherits Window {
                                 text: @tr("Box Breathing");
                                 font-size: 12px;
                                 horizontal-alignment: center;
-                                color: #ffffffaa;
+                                color: running-canvas.muted;
                             }
                             Text {
                                 text: root.bb-counter-text;
                                 font-size: 28px;
                                 horizontal-alignment: center;
-                                color: #ffffff;
+                                color: running-canvas.ink;
                             }
                         }
 
@@ -5629,7 +5640,7 @@ export component MainWindow inherits Window {
                                     text: root.bb-phase-seconds;
                                     font-size: 56px;
                                     horizontal-alignment: center;
-                                    color: #ffffff;
+                                    color: running-canvas.ink;
                                 }
                             }
 
@@ -5651,7 +5662,7 @@ export component MainWindow inherits Window {
                                     width: 14px;
                                     height: 14px;
                                     border-radius: 7px;
-                                    background: #ffffff;
+                                    background: running-canvas.dot-body;
                                     border-width: 2.5px;
                                     border-color: running-canvas.accent;
                                 }
@@ -5667,6 +5678,7 @@ export component MainWindow inherits Window {
                         alignment: center;
                         for kind in root.end-row : EndButtonView {
                             kind: kind;
+                            dark: running-canvas.black;
                             add-label: root.overtime-add-label;
                             tapped(kind) => { root.let-go(); root.end-button-tap(kind); }
                         }
@@ -5675,6 +5687,7 @@ export component MainWindow inherits Window {
                         alignment: center;
                         EndButtonView {
                             kind: EndKind.discard;
+                            dark: running-canvas.black;
                             tapped => { root.let-go(); root.discard-tap(); }
                         }
                     }
@@ -5687,11 +5700,11 @@ export component MainWindow inherits Window {
                     WrapText {
                         text: @tr("Note (optional)");
                         font-size: 12px;
-                        color: #ffffffaa;
+                        color: running-canvas.muted;
                         horizontal-alignment: left;
                     }
                     running-note := NoteField {
-                        dark: true;
+                        dark: running-canvas.black;
                         label: @tr("Note");
                         text <=> root.note-text;
                     }
@@ -7116,6 +7129,14 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
+                }
+                HorizontalDivider {}
+                SwitchRow {
+                    title: @tr("Black Session Screen");
+                    enabled: root.prefs-black-session-readable;
+                    subtitle: @tr("Off: the session screen follows the light or dark theme");
+                    checked <=> root.prefs-black-session;
+                    toggled(value) => { root.black-session-toggled(value); }
                 }
             }
 

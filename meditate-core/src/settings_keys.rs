@@ -301,6 +301,14 @@ pub fn void_controls_from_db(db: &Database) -> crate::db::Result<bool> {
     read_bool(db, VOID_CONTROLS_KEY, false)
 }
 
+/// The session screen is black whatever the theme (#15); off, it
+/// follows the light or dark theme (#27). On until set.
+pub const BLACK_SESSION_SCREEN_KEY: &str = "black_session_screen";
+
+pub fn black_session_screen_from_db(db: &Database) -> crate::db::Result<bool> {
+    read_bool(db, BLACK_SESSION_SCREEN_KEY, true)
+}
+
 /// The stored length for `secs` as typed or stepped: clamped to 0.10 to
 /// 5.00 s and rounded half up to 10 ms.
 pub fn lead_in_ms(secs: f64) -> u32 {
@@ -449,6 +457,14 @@ mod tests {
         assert!(void_controls_from_db(&db).unwrap());
     }
 
+    #[test]
+    fn the_session_screen_is_black_until_set() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(black_session_screen_from_db(&db).unwrap());
+        db.set_setting("black_session_screen", "false").unwrap();
+        assert!(!black_session_screen_from_db(&db).unwrap());
+    }
+
     /// #309: 0.1049 went to 105 ms, then up to 110.
     #[test]
     fn a_typed_lead_in_length_is_rounded_once() {
@@ -526,7 +542,7 @@ mod tests {
             STARTING_BELL_VOLUME_KEY, STARTING_BELL_ACTIVE_KEY, STARTING_BELL_SOUND_KEY, STARTING_BELL_PATTERN_KEY,
             STARTING_BELL_SIGNAL_MODE_KEY, PREPARATION_TIME_ACTIVE_KEY, PREPARATION_TIME_SECS_KEY, ANDROID_ACCENT_KEY,
             INTERVAL_BELLS_ACTIVE_KEY, BOXBREATH_CUES_ACTIVE_KEY, BELLS_AS_ALARM_KEY, BLUETOOTH_WAKE_LEAD_IN_KEY,
-            BLUETOOTH_WAKE_LEAD_IN_MS_KEY, VOID_CONTROLS_KEY, crate::goal::DAILY_GOAL_KEY, TIMER_SESSION_SECS_KEY,
+            BLUETOOTH_WAKE_LEAD_IN_MS_KEY, VOID_CONTROLS_KEY, BLACK_SESSION_SCREEN_KEY, crate::goal::DAILY_GOAL_KEY, TIMER_SESSION_SECS_KEY,
             crate::local_folder::LIST_VIEW_KEY, crate::local_folder::LIST_SORT_KEY,
             crate::seeds::LABELS_SEEDED_KEY, crate::seeds::BELLS_SEEDED_KEY, crate::seeds::PRESETS_SEEDED_KEY, crate::seeds::VIBRATION_PATTERNS_SEEDED_KEY, crate::seeds::BREATH_SOUNDS_SEEDED_KEY,
             "end_bell_active", "end_bell_sound", "end_bell_pattern", "end_bell_signal_mode",

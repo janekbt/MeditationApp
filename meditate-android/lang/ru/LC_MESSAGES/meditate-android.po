@@ -1472,3 +1472,9 @@ msgstr "Перезапустить"
 
 msgid "Lasts as long as the phase"
 msgstr "Длится столько же, сколько фаза"
+
+msgid "Black Session Screen"
+msgstr "Чёрный экран сеанса"
+
+msgid "Off: the session screen follows the light or dark theme"
+msgstr "Выкл.: экран сеанса следует светлой или тёмной теме"

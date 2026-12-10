@@ -209,30 +209,12 @@ fn build_bell_row(
     // Toggle persists immediately. No list rebuild needed for an
     // enabled flip — the row's title/subtitle don't change, only the
     // count subtitle on the timer setup page.
-    let bell_uuid_for_toggle = bell.uuid.to_string();
+    let bell_uuid = bell.uuid.to_string();
     let app_for_toggle = app.clone();
     let on_changed_for_toggle = on_changed.clone();
-    // What is stored, so a failed save shows it again however often
-    // the switch moved meanwhile.
-    let stored = std::rc::Rc::new(std::cell::Cell::new(bell.enabled));
-    switch.connect_active_notify(move |s| {
-        // Already stored, the spring-back too: nothing to save.
-        if s.is_active() == stored.get() {
-            return;
-        }
-        let written = app_for_toggle.with_db(|db| {
-            db.set_interval_bell_enabled(&bell_uuid_for_toggle, s.is_active())
-        });
-        if !write_ok(s, "bell.enable", written, Failed::Save) {
-            // Without a second save; on the next turn, as GTK is still in
-            // its own toggle.
-            let (s, stored) = (s.clone(), stored.clone());
-            gtk::glib::idle_add_local_once(move || s.set_active(stored.get()));
-            return;
-        }
-        stored.set(s.is_active());
-        on_changed_for_toggle();
-    });
+    crate::db::save_switch(&switch, bell.enabled, "bell.enable", move |on| {
+        app_for_toggle.with_db(|db| db.set_interval_bell_enabled(&bell_uuid, on))
+    }, on_changed_for_toggle);
     row.add_suffix(&switch);
 
     // Inline delete: small icon-only destructive button next to the

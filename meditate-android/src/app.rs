@@ -1781,7 +1781,7 @@ mod tests {
         assert!(lib.contains("ui.on_bells_as_alarm_toggled("));
         // A failed save shows the stored value again, like the accent.
         assert!(prefs_load(&lib).contains("ui.set_prefs_bells_as_alarm("));
-        assert!(lib.contains("meditate_core::settings_keys::BELLS_AS_ALARM_KEY,\n                meditate_core::settings_keys::format_bool(v),"));
+        assert!(lib.contains("save_switch(&ui, meditate_core::settings_keys::BELLS_AS_ALARM_KEY, v, MainWindow::set_prefs_bells_as_alarm);"));
     }
 
     #[test]
@@ -3850,7 +3850,8 @@ mod tests {
         let pages: Vec<usize> = slint.match_indices("x: parent.width - root.").map(|(i, _)| i).collect();
         assert!(pages.len() >= 13, "found {}", pages.len());
         for at in pages {
-            let page = &slint[at..at + 800];
+            // Up to the next page, however long its properties are.
+            let page = &slint[at..slint[at + 1..].find("x: parent.width - root.").map_or(slint.len(), |n| at + 1 + n)];
             let name = page.lines().next().unwrap();
             let content = ["VerticalLayout {", "Flickable {"]
                 .iter()
@@ -5571,6 +5572,33 @@ mod tests {
     }
 
     #[test]
+    fn the_appearance_group_holds_the_black_session_switch() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        let from = slint.find("SectionHeading { text: @tr(\"Appearance\"); }").expect("the group");
+        let group = &slint[from..from + slint[from..].find("SectionHeading { text: @tr(\"Experimental\"); }").unwrap()];
+        let switch = &group[group.find("SwitchRow {").expect("a switch in Appearance")..];
+        assert!(group.find("root.accent-swatches").unwrap() < group.find("SwitchRow {").unwrap(), "below the accent colours");
+        assert!(switch.contains("title: @tr(\"Black Session Screen\");"));
+        assert!(switch.contains("subtitle: @tr(\"Off: the session screen follows the light or dark theme\");"));
+        assert!(switch.contains("checked <=> root.prefs-black-session;"));
+        assert!(switch.contains("toggled(value) => { root.black-session-toggled(value); }"));
+        let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
+        // Read on each load and as the session screen opens (a restart, a
+        // recovered session or a pulled change count too); a failed read
+        // is said and then the switch can't be changed.
+        assert!(prefs_load(&ui).contains("load_black_session(ui);"));
+        assert!(ui_fn(&ui, "fn refresh(").contains("if !state.is_idle() && !ui.get_running_page() {\n        load_black_session(ui);"));
+        let load = ui_fn(&ui, "fn load_black_session(");
+        assert!(load.contains("setup_read(ui, \"prefs.black_session\"") && load.contains("ui.set_prefs_black_session_readable(black.is_some());"), "{load}");
+        assert!(switch.contains("enabled: root.prefs-black-session-readable;"));
+        // A failed save springs back.
+        let toggle = &ui[ui.find("ui.on_black_session_toggled(").unwrap()..];
+        assert!(toggle[..400].contains("save_switch(&ui, meditate_core::settings_keys::BLACK_SESSION_SCREEN_KEY, v, MainWindow::set_prefs_black_session);"));
+        assert!(ui_fn(&ui, "fn save_switch(").contains("set(ui, !on);"));
+    }
+
+    #[test]
     fn the_experimental_group_holds_the_void_controls() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
@@ -5586,8 +5614,7 @@ mod tests {
         let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
         assert!(prefs_load(&ui).contains("ui.set_prefs_void_controls(void_controls());"));
         let toggle = &ui[ui.find("ui.on_void_controls_toggled(").unwrap()..];
-        assert!(toggle[..400].contains("meditate_core::settings_keys::VOID_CONTROLS_KEY"));
-        assert!(toggle[..400].contains("write_setting(&ui,"));
+        assert!(toggle[..400].contains("save_switch(&ui, meditate_core::settings_keys::VOID_CONTROLS_KEY, v, MainWindow::set_prefs_void_controls);"));
     }
 
     #[test]
@@ -7286,21 +7313,29 @@ mod tests {
 
     #[test]
     fn the_session_screen_takes_the_dark_roles() {
-        // The session screen is black in both themes, so the light
-        // theme's roles there are dark on black (#15).
+        // The session screen is black while "Black Session Screen" is on,
+        // so the light theme's roles there would be dark on black (#15);
+        // off, it takes the current theme (#27). Every colour there goes
+        // through that one switch.
         let layout = slint_code();
         let running = &layout[layout.find("// ── Running screen").unwrap()..layout.find("// ── Duration dialog").unwrap()];
         let buttons = component(&layout, "EndButtonView");
+        let ring = component(&layout, "BellRingView");
         // A bare WrapButton there would take the current theme's defaults.
         assert!(!running.contains("WrapButton {"), "use EndButtonView on the session screen");
-        for line in [running, buttons].iter().flat_map(|part| part.lines()) {
-            assert!(!line.replace("MaterialPalette.schemes.dark.", "").contains("MaterialPalette."), "{line}");
+        assert!(running.contains("property <bool> black: root.prefs-black-session;"), "the canvas reads the switch");
+        let colour = |l: &str| l.contains("MaterialPalette.") || l.match_indices('#').any(|(at, _)| l[at + 1..].chars().take(6).all(|c| c.is_ascii_hexdigit()) && l[at + 1..].len() >= 6);
+        for line in running.lines().filter(|l| colour(l) && !l.contains("property <color> dot-body: #ffffff;")) {
+            assert!(line.contains("self.black ?"), "a session-screen colour without the switch: {line}");
         }
-        assert!(buttons.contains("dark: true;"), "EndButtonView without dark: true");
-        for (at, _) in running.match_indices("NoteField {") {
-            let body = &running[at..at + running[at..].find('}').unwrap()];
-            assert!(body.contains("dark: true;"), "a session-screen NoteField without dark: true");
+        for line in ring.lines().chain(buttons.lines()) {
+            assert!(!colour(line), "the ring and the buttons take their colours from the canvas: {line}");
         }
+        assert!(ring.contains("in property <color> accent;"), "{ring}");
+        assert!(running.contains("accent: running-canvas.accent;"), "the ring gets the canvas accent");
+        assert!(buttons.contains("in property <bool> dark;") && buttons.contains("dark: root.dark;"), "EndButtonView passes its dark switch on");
+        assert_eq!(running.matches("dark: running-canvas.black;").count(), 3, "both button rows and the note field");
+        assert!(!running.contains("dark: true"), "a fixed dark switch on the session screen");
         for name in ["WrapButton", "NoteField"] {
             // Exempt: Discard's red, GTK's mid red on purpose (destructive_buttons_are_red).
             for line in component(&layout, name).lines().filter(|l| l.contains("MaterialPalette.") && !l.contains("state-layer") && !l.contains("property <color> error:")) {

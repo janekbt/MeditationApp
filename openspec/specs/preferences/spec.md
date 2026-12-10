@@ -169,11 +169,11 @@ Android Preferences SHALL have an "Experimental" group right before About, with 
 - **TEST** `meditate-android/src/app.rs::the_experimental_group_holds_the_void_controls`; **MANUAL** at 360 px in German the explanation shows in full
 
 ### Requirement: Linux Preferences are one page
-On Linux, Preferences SHALL show every group on one page without tabs, in this order: Statistics, Bluetooth, Backup, Migrate, Nextcloud Sync, Danger Zone. Opened from the sync status in the headerbar, it SHALL open scrolled to Nextcloud Sync (to the WebDAV URL field, or to the App password field for Enter Password), with no cursor in a field and nothing selected.
+On Linux, Preferences SHALL show every group on one page without tabs, in this order: the language choice, Appearance, Statistics, Bluetooth, Backup, Migrate, Nextcloud Sync, Danger Zone. Opened from the sync status in the headerbar, it SHALL open scrolled to Nextcloud Sync (to the WebDAV URL field, or to the App password field for Enter Password), with no cursor in a field and nothing selected.
 
 #### Scenario: Preferences opened from the menu
 - **WHEN** Preferences is opened from the main menu on Linux
-- **THEN** there are no tabs; the page starts with Statistics, and scrolling down shows Bluetooth, Backup, Migrate, Nextcloud Sync and Danger Zone, each working as before
+- **THEN** there are no tabs; the page starts with the language choice and Appearance, and scrolling down shows Statistics, Bluetooth, Backup, Migrate, Nextcloud Sync and Danger Zone, each working as before
 - **MANUAL** Janek on the laptop: the preferences dialog only renders in a running app
 
 #### Scenario: Preferences opened from the sync status
@@ -214,3 +214,21 @@ When the daily goal or the Bluetooth lead-in can't be read, both apps SHALL say 
 - **WHEN** Preferences opens on the phone while the goal or the lead-in can't be read
 - **THEN** that row can't be used (the lead-in's length hides), and the failure is said
 - **TEST** `meditate-android/src/app.rs::a_failed_read_says_so_and_changes_nothing`
+
+### Requirement: Preferences hold the black session screen switch
+Preferences SHALL have, in the "Appearance" group, the switch "Black Session Screen" with the subtitle "Off: the session screen follows the light or dark theme", on until set; the value syncs.
+
+#### Scenario: The value until set and after
+- **WHEN** the key was never written; then the switch is set off
+- **THEN** on; off
+- **TEST** `meditate-core/src/settings_keys.rs::the_session_screen_is_black_until_set`
+
+#### Scenario: The switch on Android
+- **WHEN** Preferences is opened on the phone
+- **THEN** the Appearance group holds the accent colours and below them the switch with its subtitle; the switch saves through the synced settings and shows the stored value again after a failed save
+- **TEST** `meditate-android/src/app.rs::the_appearance_group_holds_the_black_session_switch`; **MANUAL** at 360 px in German the subtitle shows in full
+
+#### Scenario: The switch on Linux
+- **WHEN** Preferences is opened on Linux and the switch is set off
+- **THEN** the first titled group is Appearance with the switch row and its subtitle, on; after the tap the stored value is off
+- **TEST** `meditate-gtk/src/preferences.rs::the_appearance_group_holds_the_black_session_switch`

@@ -29,6 +29,37 @@ pub fn write_ok<T, E: std::fmt::Debug + 'static>(
     write_failure(tag, &result, failed).map(|text| show_failure(anchor, text)).is_none()
 }
 
+/// Save a switch's `active` on each change with `save`, then `saved`; a
+/// failed save is said and springs the switch back to what is stored,
+/// `stored` at first.
+pub fn save_switch<W: gtk::glib::object::IsA<gtk::Widget>, E: std::fmt::Debug + 'static>(
+    switch: &W,
+    stored: bool,
+    tag: &'static str,
+    save: impl Fn(bool) -> Option<std::result::Result<(), E>> + 'static,
+    saved: impl Fn() + 'static,
+) {
+    use gtk::prelude::ObjectExt;
+    // What is stored, so a failed save shows it again however often
+    // the switch moved meanwhile.
+    let stored = std::rc::Rc::new(std::cell::Cell::new(stored));
+    switch.connect_notify_local(Some("active"), move |s, _| {
+        let on = s.property::<bool>("active");
+        // Already stored, the spring-back too: nothing to save.
+        if on == stored.get() {
+            return;
+        }
+        if !write_ok(s, tag, save(on), Failed::Save) {
+            // On the next turn, as GTK is still in its own toggle.
+            let (s, stored) = (s.clone(), stored.clone());
+            gtk::glib::idle_add_local_once(move || s.set_property("active", stored.get()));
+            return;
+        }
+        stored.set(on);
+        saved();
+    });
+}
+
 /// `write_ok` for a write with no page at hand: the notice shows in
 /// the window's view.
 pub fn write_ok_in_view<T, E: std::fmt::Debug + 'static>(

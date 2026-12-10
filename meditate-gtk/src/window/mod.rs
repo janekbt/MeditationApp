@@ -320,6 +320,25 @@ mod tests {
     use adw::prelude::*;
 
     #[test]
+    fn the_session_page_is_black_only_while_set() {
+        crate::gtk_test::run(|| {
+            use crate::gtk_test::{running, set, timer_host_with};
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let key = meditate_core::settings_keys::BLACK_SESSION_SCREEN_KEY;
+            let (app, window, view) = timer_host_with(|db| db.set_setting(key, "false").unwrap());
+            let black = || crate::gtk_test::widgets_in(&running(&window).expect("the running page")).iter()
+                .any(|w| w.has_css_class("running-view-dark"));
+            view.imp().on_start();
+            assert!(!black(), "off: the page follows the theme");
+            view.imp().on_discard();
+            assert!(crate::gtk_test::pump_until(|| running(&window).is_none()));
+            set(&app, key, "true");
+            view.imp().on_start();
+            assert!(black(), "on: black again from the next session");
+        });
+    }
+
+    #[test]
     fn every_dialog_selects_numbers_on_click() {
         crate::gtk_test::run(|| {
             let ours = |w: &gtk::Widget| w.observe_controllers().iter::<glib::Object>()

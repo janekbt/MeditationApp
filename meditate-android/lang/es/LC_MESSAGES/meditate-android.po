@@ -1433,3 +1433,9 @@ msgstr "Reiniciar"
 
 msgid "Lasts as long as the phase"
 msgstr "Dura lo mismo que la fase"
+
+msgid "Black Session Screen"
+msgstr "Pantalla de sesión negra"
+
+msgid "Off: the session screen follows the light or dark theme"
+msgstr "Desactivada: la pantalla de sesión sigue el tema claro u oscuro"

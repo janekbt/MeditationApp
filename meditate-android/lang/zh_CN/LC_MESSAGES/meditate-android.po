@@ -1394,3 +1394,9 @@ msgstr "重启"
 
 msgid "Lasts as long as the phase"
 msgstr "与该阶段一样长"
+
+msgid "Black Session Screen"
+msgstr "黑色会话屏幕"
+
+msgid "Off: the session screen follows the light or dark theme"
+msgstr "关闭：会话屏幕跟随浅色或深色主题"

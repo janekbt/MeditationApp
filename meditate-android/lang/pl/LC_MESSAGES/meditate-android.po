@@ -1472,3 +1472,9 @@ msgstr "Uruchom ponownie"
 
 msgid "Lasts as long as the phase"
 msgstr "Trwa tyle, co faza"
+
+msgid "Black Session Screen"
+msgstr "Czarny ekran sesji"
+
+msgid "Off: the session screen follows the light or dark theme"
+msgstr "Wyłączone: ekran sesji podąża za jasnym lub ciemnym motywem"

@@ -640,8 +640,15 @@ impl MeditateWindow {
         // and centred alignment, which would otherwise leave bright
         // gaps around the timer. The HeaderBar paints its own
         // theme-supplied opaque background on top, so the header
-        // stays the user's normal theme.
-        toolbar_view.add_css_class("running-view-dark");
+        // stays the user's normal theme. Off in Preferences, the page
+        // follows the theme (#27); an unreadable setting is said and keeps
+        // the default, black.
+        let black = crate::application::MeditateApplication::of(&*self.obj())
+            .and_then(|app| crate::db::read_or_say("black_session_screen.read", app.with_db(meditate_core::settings_keys::black_session_screen_from_db)))
+            .unwrap_or(true);
+        if black {
+            toolbar_view.add_css_class("running-view-dark");
+        }
 
         // Its own overlay: a failed save or bell shows during the session.
         let overlay = adw::ToastOverlay::new();
@@ -1308,10 +1315,23 @@ fn draw_bell_ring(cr: &gtk::cairo::Context, w: i32, h: i32, ring: &meditate_core
     // Room outside the track for the preparation's ring.
     let r = f64::from(w.min(h)) / 2.0 - 22.0;
     let angle = |at: f64| -PI / 2.0 + 2.0 * PI * at;
-    // The faint colour: the accent at 25 % on the black page (CSS
-    // `.running-view-dark`), but opaque,
-    // so a bead's outline over the track can't make it brighter.
-    let faint = || cr.set_source_rgb(ar * 0.25, ag * 0.25, ab * 0.25);
+    // The faint colour: the accent at 25 % over the page, black or the
+    // theme's.
+    let faint = || cr.set_source_rgba(ar, ag, ab, 0.25);
+    let at = |at: f64| (cx + r * angle(at).cos(), cy + r * angle(at).sin());
+    // Hollow beads (radius, place): the ring leaves out their disc and
+    // the outline's outer edge, so the page shows through and an outline
+    // never lies over the track twice.
+    let hollow: Vec<(f64, f64)> = ring.beads.iter().filter(|b| !b.rung).map(|b| (if b.large { 7.0 } else { 5.0 }, b.at))
+        .chain((!ring.start_filled).then_some((9.0, 0.0))).collect();
+    cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));
+    for &(radius, place) in &hollow {
+        let (x, y) = at(place);
+        cr.new_sub_path();
+        cr.arc(x, y, radius + 1.0, 0.0, 2.0 * PI);
+    }
+    cr.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
+    cr.clip();
     cr.set_line_width(4.0);
     cr.set_line_cap(gtk::cairo::LineCap::Round);
     faint();
@@ -1322,17 +1342,15 @@ fn draw_bell_ring(cr: &gtk::cairo::Context, w: i32, h: i32, ring: &meditate_core
         cr.arc(cx, cy, r, angle(0.0), angle(ring.filled));
         let _ = cr.stroke();
     }
-    let bead = |at: f64, radius: f64, filled: bool| {
-        let (x, y) = (cx + r * angle(at).cos(), cy + r * angle(at).sin());
+    cr.reset_clip();
+    let bead = |place: f64, radius: f64, filled: bool| {
+        let (x, y) = at(place);
         cr.new_sub_path();
         cr.arc(x, y, radius, 0.0, 2.0 * PI);
         if filled {
             cr.set_source_rgb(ar, ag, ab);
             let _ = cr.fill();
         } else {
-            // The running page is black.
-            cr.set_source_rgb(0.0, 0.0, 0.0);
-            let _ = cr.fill_preserve();
             // The track's colour until it rings.
             faint();
             cr.set_line_width(2.0);
@@ -1358,29 +1376,36 @@ mod ring_tests {
     use meditate_core::session::{Bead, Ring};
 
     /// Beside a hollow bead its outline crossed the faint track, and
-    /// the two see-through layers made a brighter spot.
+    /// the two see-through layers made a brighter spot. The track is the
+    /// accent faded into the page, black or the theme's (#27).
     #[test]
     fn the_track_beside_a_hollow_bead_is_not_brighter() {
-        let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 200, 200).unwrap();
-        {
-            let cr = gtk::cairo::Context::new(&surface).unwrap();
-            cr.set_source_rgb(0.0, 0.0, 0.0);
-            cr.paint().unwrap();
-            let ring = Ring { filled: 0.0, prep: None, start_filled: false, beads: vec![Bead { at: 0.25, large: false, rung: false }] };
-            draw_bell_ring(&cr, 200, 200, &ring, (0.2, 0.4, 0.8));
+        for page in [0.0, 1.0] {
+            let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 200, 200).unwrap();
+            {
+                let cr = gtk::cairo::Context::new(&surface).unwrap();
+                cr.set_source_rgb(page, page, page);
+                cr.paint().unwrap();
+                let ring = Ring { filled: 0.0, prep: None, start_filled: false, beads: vec![Bead { at: 0.25, large: false, rung: false }] };
+                draw_bell_ring(&cr, 200, 200, &ring, (0.2, 0.4, 0.8));
+            }
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            let px = |x: usize, y: usize| data[y * stride + x * 4..y * stride + x * 4 + 4].to_vec();
+            // The track's radius is 100 - 22 = 78. A bead's outline reaches
+            // past its hollow inside: the small bead at (178, 100) 5 to 6 px
+            // above it, the start point at (100, 22) 8 to 10 px beside it.
+            // (22, 100) is track far from both.
+            let track = px(22, 100);
+            // 25 % accent over the page, BGRA: on black 51 25 13, on white 242 229 204.
+            let faded = |c: f64| (255.0 * (page * 0.75 + c * 0.25)).round() as u8;
+            let near = |a: &[u8], b: &[u8]| a.iter().zip(b).all(|(x, y)| x.abs_diff(*y) <= 1);
+            assert!(near(&track, &[faded(0.8), faded(0.4), faded(0.2), 255]), "page {page}: track {track:?}");
+            let blank = (255.0 * page) as u8;
+            assert!(near(&px(178, 100), &[blank, blank, blank, 255]), "page {page}: the hollow bead shows the page: {:?}", px(178, 100));
+            // Cairo may round a partly covered pixel one step either way.
+            assert!(near(&px(178, 94), &track), "page {page}: beside a bead: {:?} against {track:?}", px(178, 94));
+            assert!(near(&px(109, 22), &track), "page {page}: beside the start point: {:?} against {track:?}", px(109, 22));
         }
-        let stride = surface.stride() as usize;
-        let data = surface.data().unwrap();
-        let px = |x: usize, y: usize| data[y * stride + x * 4..y * stride + x * 4 + 4].to_vec();
-        // The track's radius is 100 - 22 = 78. A bead's outline reaches
-        // past its black inside: the small bead at (178, 100) 5 to 6 px
-        // above it, the start point at (100, 22) 8 to 10 px beside it.
-        // (22, 100) is track far from both.
-        let track = px(22, 100);
-        assert_ne!(track, px(100, 100), "the probe sits on the track, not the page");
-        // Cairo may round a partly covered pixel one step either way.
-        let near = |a: Vec<u8>| a.iter().zip(&track).all(|(x, y)| x.abs_diff(*y) <= 1);
-        assert!(near(px(178, 94)), "beside a bead: {:?} against {track:?}", px(178, 94));
-        assert!(near(px(109, 22)), "beside the start point: {:?} against {track:?}", px(109, 22));
     }
 }

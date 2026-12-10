@@ -1433,3 +1433,9 @@ msgstr "Redémarrer"
 
 msgid "Lasts as long as the phase"
 msgstr "Dure aussi longtemps que la phase"
+
+msgid "Black Session Screen"
+msgstr "Écran de séance noir"
+
+msgid "Off: the session screen follows the light or dark theme"
+msgstr "Désactivé : l’écran de séance suit le thème clair ou sombre"

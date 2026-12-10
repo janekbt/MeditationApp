@@ -1433,3 +1433,9 @@ msgstr "Riavvia"
 
 msgid "Lasts as long as the phase"
 msgstr "Dura quanto la fase"
+
+msgid "Black Session Screen"
+msgstr "Schermata della sessione nera"
+
+msgid "Off: the session screen follows the light or dark theme"
+msgstr "Disattivata: la schermata della sessione segue il tema chiaro o scuro"

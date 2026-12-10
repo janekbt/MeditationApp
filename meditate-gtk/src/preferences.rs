@@ -43,6 +43,27 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
 
     page.add(&language_group(&app, &page));
 
+    // ── Appearance group ──────────────────────────────────────────────────────
+
+    let appearance_group = adw::PreferencesGroup::builder()
+        .title(gettext("Appearance"))
+        .build();
+    let black = app.with_db(meditate_core::settings_keys::black_session_screen_from_db).and_then(Result::ok);
+    let black_switch = adw::SwitchRow::builder()
+        .title(gettext("Black Session Screen"))
+        .subtitle(gettext("Off: the session screen follows the light or dark theme"))
+        .active(black.unwrap_or(true))
+        .build();
+    if black.is_none() {
+        unreadable_row(&black_switch);
+    }
+    let weak = app.downgrade();
+    crate::db::save_switch(&black_switch, black_switch.is_active(), "black_session_screen.write", move |on| {
+        weak.upgrade()?.with_db(|db| db.set_setting(meditate_core::settings_keys::BLACK_SESSION_SCREEN_KEY, meditate_core::settings_keys::format_bool(on)))
+    }, || {});
+    appearance_group.add(&black_switch);
+    page.add(&appearance_group);
+
     // ── Statistics group ──────────────────────────────────────────────────────
 
     let stats_group = adw::PreferencesGroup::builder()
@@ -114,13 +135,10 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     if stored.is_none() {
         unreadable_row(&lead_switch);
     }
-    lead_switch.connect_active_notify(clone!(
-        #[weak] app,
-        move |row| {
-            let written = app.with_db(|db| meditate_core::settings_keys::write_bluetooth_wake_lead_in(db, row.is_active()));
-            crate::db::write_ok(row, "lead_in.write", written, crate::db::Failed::Save);
-        }
-    ));
+    let weak = app.downgrade();
+    crate::db::save_switch(&lead_switch, lead_switch.is_active(), "lead_in.write", move |on| {
+        weak.upgrade()?.with_db(|db| meditate_core::settings_keys::write_bluetooth_wake_lead_in(db, on))
+    }, || {});
     let length_row = adw::SpinRow::builder()
         .title(gettext("Length (Seconds)"))
         .adjustment(&gtk::Adjustment::new(ms(lead_ms), ms(lead_in::MIN_MS), ms(lead_in::MAX_MS), 0.01, 0.10, 0.0))
@@ -1047,6 +1065,27 @@ mod tests {
             dialog.close();
             assert!(!crate::sound::previewing());
             window.destroy();
+        });
+    }
+
+    #[test]
+    fn the_appearance_group_holds_the_black_session_switch() {
+        crate::gtk_test::run(|| {
+            let (app, _window, dialog) = preferences();
+            let groups: Vec<adw::PreferencesGroup> = crate::gtk_test::widgets_in(&dialog).into_iter().filter_map(|w| w.downcast().ok()).collect();
+            let titles: Vec<String> = groups.iter().map(|g| g.title().to_string()).filter(|t| !t.is_empty()).collect();
+            assert_eq!(titles[..2], ["Appearance", "Statistics"], "{titles:?}");
+            let group = groups.iter().find(|g| g.title() == "Appearance").unwrap();
+            let switch = crate::gtk_test::row_in(group, "Black Session Screen").downcast::<adw::SwitchRow>().unwrap();
+            assert_eq!(switch.subtitle().as_deref(), Some("Off: the session screen follows the light or dark theme"));
+            assert!(switch.is_active(), "on until set");
+            switch.set_active(false);
+            assert_eq!(app.with_db(meditate_core::settings_keys::black_session_screen_from_db).map(Result::unwrap), Some(false), "stored");
+            // A failed save springs back to what is stored.
+            crate::gtk_test::without_db(&app, || switch.set_active(true));
+            crate::gtk_test::settle();
+            assert!(!switch.is_active(), "springs back");
+            assert_eq!(app.with_db(meditate_core::settings_keys::black_session_screen_from_db).map(Result::unwrap), Some(false), "unchanged");
         });
     }
 

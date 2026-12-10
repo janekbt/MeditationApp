@@ -483,6 +483,11 @@ fn refresh(ui: &MainWindow, state: &AppState, now: Duration) {
     let end = state.end_buttons();
     app::put_rows(ui.get_end_row(), end.row().into_iter().flatten().map(|b| end_kind(b.into())).collect(), |m| ui.set_end_row(m));
     ui.set_end_note(end.note);
+    // Read as the session screen opens: after a restart or a pulled change too (#27).
+    // Read as the session screen opens, a recovered one too.
+    if !state.is_idle() && !ui.get_running_page() {
+        load_black_session(ui);
+    }
     ui.set_running_page(!state.is_idle());
     // The Add button counts the overtime, like GTK's.
     if let Some(over) = state.overtime(now) {
@@ -2969,6 +2974,14 @@ fn write_setting(ui: &MainWindow, key: &str, value: &str) -> bool {
     setting_saved(ui, key, lock_db().map(|db| db.set_setting(key, value)))
 }
 
+/// A switch's value to `key`; a failed save springs it back at once with
+/// `set`, also when the re-read after it fails too.
+fn save_switch(ui: &MainWindow, key: &str, on: bool, set: fn(&MainWindow, bool)) {
+    if !write_setting(ui, key, meditate_core::settings_keys::format_bool(on)) {
+        set(ui, !on);
+    }
+}
+
 /// Display text for a resolved sound / pattern name: "Missing" when
 /// the row is gone (a deleted or not-yet-synced sound a setting still
 /// points at; a chooser re-pick fixes it). Mirrors GTK's bells.rs.
@@ -5195,11 +5208,17 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_void_controls_toggled(move |v| {
             let Some(ui) = weak.upgrade() else { return; };
-            write_setting(&ui,
-                meditate_core::settings_keys::VOID_CONTROLS_KEY,
-                meditate_core::settings_keys::format_bool(v),
-            );
+            save_switch(&ui, meditate_core::settings_keys::VOID_CONTROLS_KEY, v, MainWindow::set_prefs_void_controls);
             void_controls_follow();
+        });
+    }
+
+    // Preferences: the black session screen (#27); the canvas binds to it.
+    {
+        let weak = ui.as_weak();
+        ui.on_black_session_toggled(move |v| {
+            let Some(ui) = weak.upgrade() else { return; };
+            save_switch(&ui, meditate_core::settings_keys::BLACK_SESSION_SCREEN_KEY, v, MainWindow::set_prefs_black_session);
         });
     }
 
@@ -5208,10 +5227,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_bells_as_alarm_toggled(move |v| {
             let Some(ui) = weak.upgrade() else { return; };
-            write_setting(&ui,
-                meditate_core::settings_keys::BELLS_AS_ALARM_KEY,
-                meditate_core::settings_keys::format_bool(v),
-            );
+            save_switch(&ui, meditate_core::settings_keys::BELLS_AS_ALARM_KEY, v, MainWindow::set_prefs_bells_as_alarm);
         });
     }
 
@@ -5223,10 +5239,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_boxbreath_cues_toggled(move |v| {
             let Some(ui) = weak.upgrade() else { return; };
-            write_setting(&ui,
-                meditate_core::settings_keys::BOXBREATH_CUES_ACTIVE_KEY,
-                meditate_core::format_bool(v),
-            );
+            save_switch(&ui, meditate_core::settings_keys::BOXBREATH_CUES_ACTIVE_KEY, v, MainWindow::set_boxbreath_cues_active);
         });
     }
     // Per-phase handlers.
@@ -7602,6 +7615,7 @@ fn load_prefs(ui: &MainWindow) {
     ui.set_prefs_bells_as_alarm(bells_as_alarm());
     load_lead_in(ui);
     ui.set_prefs_void_controls(void_controls());
+    load_black_session(ui);
     let language = setup_read(ui, "language.read", meditate_core::settings_keys::language_from_db);
     if let Some(code) = language {
         LANGUAGE_SHOWN.set(meditate_core::settings_keys::language_row(code) as i32);
@@ -8019,6 +8033,17 @@ fn load_lead_in(ui: &MainWindow) {
 /// Void-Controls in Preferences; off without a database.
 fn void_controls() -> bool {
     lock_db().is_some_and(|db| meditate_core::settings_keys::void_controls_from_db(&db).unwrap_or(false))
+}
+
+/// The black session screen switch (#27). A failed read is said, keeps
+/// what was shown, and the switch can't be changed until a read works
+/// (a tap would store a value that was never read).
+fn load_black_session(ui: &MainWindow) {
+    let black = setup_read(ui, "prefs.black_session", meditate_core::settings_keys::black_session_screen_from_db);
+    ui.set_prefs_black_session_readable(black.is_some());
+    if let Some(black) = black {
+        ui.set_prefs_black_session(black);
+    }
 }
 
 /// The stored Void-Controls value to a live session's service.
