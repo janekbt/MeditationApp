@@ -540,12 +540,13 @@ export struct BellCount {
 
 // One row of the Interval Bells list. `title` is core's
 // `bell_title_key` summary ("Every 120 s +/-1 min, +5 s", "At 10 min",
-// "5 min before end"), `sound` the bell sound's name. Mirrors GTK's
+// "5 min before end"), `subtitle` the sound's name and volume
+// ("Kansho · 80%"). Mirrors GTK's
 // `build_bell_row` in `meditate-gtk/src/bells.rs`.
 export struct IntervalBellRow {
     uuid: string,
     title: string,
-    sound: string,
+    subtitle: string,
     // From core's bell_row_switch_state: a from-end bell is inert
     // (off and greyed) while the stopwatch is on, without touching
     // its stored on/off.
@@ -5411,7 +5412,7 @@ export component MainWindow inherits Window {
                             name: item.title;
                             tapped => { root.interval-bell-edit(item.uuid); }
                             title: item.title;
-                            subtitle: item.sound;
+                            subtitle: item.subtitle;
                             checked <=> item.enabled;
                             enabled: item.sensitive;
                             toggled(value) => { root.interval-bell-toggled(item.uuid, value); }

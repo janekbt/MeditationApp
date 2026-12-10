@@ -150,6 +150,18 @@ pub fn format_duration_brief(secs: u32) -> String {
     }
 }
 
+/// A number stays on one line with the unit after it ("120 Sek.",
+/// "120. minucie", "80 %"): the space after a word holding a digit
+/// becomes a no-break space (#28).
+pub fn keep_numbers_with_units(text: &str) -> String {
+    let mut number = false;
+    text.chars().map(|c| match c {
+        ' ' if std::mem::take(&mut number) => '\u{a0}',
+        c if c.is_whitespace() => { number = false; c }
+        _ => { number |= c.is_ascii_digit(); c }
+    }).collect()
+}
+
 /// Pre-rendered hero label for the Setup view's idle state. When
 /// stopwatch mode is on the hero shows "00:00" (the upcoming
 /// count-up baseline); otherwise it shows the configured target
@@ -677,6 +689,18 @@ pub fn date_shows_year(unix_secs: i64, now_unix: i64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_number_keeps_its_unit_on_one_line() {
+        assert_eq!(super::keep_numbers_with_units("Alle 120 Sek. +/-1 Min., +5 Sek."), "Alle 120\u{a0}Sek. +/-1\u{a0}Min., +5\u{a0}Sek.");
+        assert_eq!(super::keep_numbers_with_units("80 %"), "80\u{a0}%");
+        assert_eq!(super::keep_numbers_with_units("每 9 分钟"), "每 9\u{a0}分钟");
+        assert_eq!(super::keep_numbers_with_units("Every 9 min, +30 s"), "Every 9\u{a0}min, +30\u{a0}s");
+        assert_eq!(super::keep_numbers_with_units("W 120. minucie"), "W 120.\u{a0}minucie");
+        assert_eq!(super::keep_numbers_with_units("На 5-й минуте"), "На 5-й\u{a0}минуте");
+        // A no-break space a translator wrote ends the number's word too.
+        assert_eq!(super::keep_numbers_with_units("Toutes les 5\u{a0}min, +30 s"), "Toutes les 5\u{a0}min, +30\u{a0}s");
+    }
+
     use super::*;
     use crate::test_macros::assert_matches;
 

@@ -189,7 +189,11 @@ fn build_bell_row(
     let row = adw::ActionRow::builder()
         .use_markup(false)
         .title(bell_title(bell))
-        .subtitle(library.map(|l| render_resolved_name(meditate_core::bells::sound_name(bell.sound_uuid.as_str(), l))).unwrap_or_default())
+        .subtitle(library.map(|l| {
+            let sound = render_resolved_name(meditate_core::bells::sound_name(bell.sound_uuid.as_str(), l));
+            let volume = gettext("{n}%").replace("{n}", &bell.volume.percent().to_string());
+            format!("{sound} · {}", meditate_core::format::keep_numbers_with_units(&volume))
+        }).unwrap_or_default())
         .activatable(true)
         .build();
 
@@ -310,6 +314,10 @@ fn empty_state_row() -> adw::ActionRow {
 /// AdwActionRow title line on the Librem 5 portrait. Maps the
 /// typed key from core to the user-facing translated string.
 fn bell_title(bell: &IntervalBell) -> String {
+    meditate_core::format::keep_numbers_with_units(&bell_title_words(bell))
+}
+
+fn bell_title_words(bell: &IntervalBell) -> String {
     use crate::i18n::ngettext;
     use meditate_core::bells::BellTitleKey;
     use TimeUnit::{Min, Sec};
@@ -845,30 +853,30 @@ mod tests {
 
     #[test]
     fn bell_title_formats_interval_without_jitter_as_every_n_min() {
-        assert_eq!(bell_title(&b(IntervalBellKind::Interval, m(5), NONE, NONE)), "Every 5 min");
+        assert_eq!(bell_title(&b(IntervalBellKind::Interval, m(5), NONE, NONE)), "Every 5\u{a0}min");
     }
 
     #[test]
     fn bell_title_names_time_jitter_and_step_with_their_units() {
         assert_eq!(
             bell_title(&b(IntervalBellKind::Interval, s(120), m(1), s(5))),
-            "Every 120 s ±1 min, +5 s"
+            "Every 120\u{a0}s ±1\u{a0}min, +5\u{a0}s"
         );
-        assert_eq!(bell_title(&b(IntervalBellKind::Interval, s(45), NONE, NONE)), "Every 45 s");
-        assert_eq!(bell_title(&b(IntervalBellKind::Interval, m(9), NONE, s(30))), "Every 9 min, +30 s");
-        assert_eq!(bell_title(&b(IntervalBellKind::Interval, m(9), s(30), NONE)), "Every 9 min ±30 s");
+        assert_eq!(bell_title(&b(IntervalBellKind::Interval, s(45), NONE, NONE)), "Every 45\u{a0}s");
+        assert_eq!(bell_title(&b(IntervalBellKind::Interval, m(9), NONE, s(30))), "Every 9\u{a0}min, +30\u{a0}s");
+        assert_eq!(bell_title(&b(IntervalBellKind::Interval, m(9), s(30), NONE)), "Every 9\u{a0}min ±30\u{a0}s");
     }
 
     #[test]
     fn bell_title_formats_fixed_from_start_as_at_n_min() {
-        assert_eq!(bell_title(&b(IntervalBellKind::FixedFromStart, m(10), NONE, NONE)), "At 10 min");
-        assert_eq!(bell_title(&b(IntervalBellKind::FixedFromStart, s(90), NONE, NONE)), "At 90 s");
+        assert_eq!(bell_title(&b(IntervalBellKind::FixedFromStart, m(10), NONE, NONE)), "At 10\u{a0}min");
+        assert_eq!(bell_title(&b(IntervalBellKind::FixedFromStart, s(90), NONE, NONE)), "At 90\u{a0}s");
     }
 
     #[test]
     fn bell_title_formats_fixed_from_end_as_n_min_before_end() {
-        assert_eq!(bell_title(&b(IntervalBellKind::FixedFromEnd, m(5), NONE, NONE)), "5 min before end");
-        assert_eq!(bell_title(&b(IntervalBellKind::FixedFromEnd, s(30), NONE, NONE)), "30 s before end");
+        assert_eq!(bell_title(&b(IntervalBellKind::FixedFromEnd, m(5), NONE, NONE)), "5\u{a0}min before end");
+        assert_eq!(bell_title(&b(IntervalBellKind::FixedFromEnd, s(30), NONE, NONE)), "30\u{a0}s before end");
     }
 
     #[test]
@@ -882,23 +890,25 @@ mod tests {
             let mine = crate::gtk_test::bell_sound(&app, Some("My Chime"));
             let mut bell = app.with_db(|db| db.list_interval_bells().unwrap()).unwrap().remove(0);
             bell.sound_uuid = mine.uuid.clone();
+            // #28: bells alike but for the volume are told apart.
+            bell.volume = meditate_core::bell_volume::BellVolume::from_percent(80.0);
             app.with_db(|db| db.update_interval_bell(&bell)).unwrap().unwrap();
             let timer: crate::timer::TimerView = gtk::glib::Object::new();
             push_bells_page(&nav, &app, &timer.build_start_bar(), || {});
             let list = nav.visible_page().unwrap();
             let title = bell_title(&bell);
             let row = crate::gtk_test::row(&nav, &title);
-            assert_eq!(row.subtitle().as_deref(), Some("My Chime"));
+            assert_eq!(row.subtitle().as_deref(), Some("My Chime · 80%"));
             push_edit_page(&nav, &app, bell.uuid.as_str(), || {});
             let edit = nav.visible_page().unwrap();
             let sound = crate::gtk_test::row(&nav, "Sound");
             assert_eq!(sound.subtitle().as_deref(), Some("My Chime"));
-            app.with_db(|db| db.rename_bell_sound(mine.uuid.as_str(), "Our Chime")).unwrap().unwrap();
+            app.with_db(|db| db.rename_bell_sound(mine.uuid.as_str(), "Our Chime 2")).unwrap().unwrap();
             edit.emit_by_name::<()>("shown", &[]);
-            assert_eq!(sound.subtitle().as_deref(), Some("Our Chime"), "the edit page re-reads");
+            assert_eq!(sound.subtitle().as_deref(), Some("Our Chime 2"), "the edit page re-reads");
             nav.pop();
             crate::gtk_test::settle();
-            assert_eq!(crate::gtk_test::row(&nav, &title).subtitle().as_deref(), Some("Our Chime"), "the list re-reads");
+            assert_eq!(crate::gtk_test::row(&nav, &title).subtitle().as_deref(), Some("Our Chime 2 · 80%"), "the list re-reads, the name as written");
             for page in [&list, &edit] {
                 assert!(crate::gtk_test::widgets_in(page).iter().any(|w| w.is::<adw::ToastOverlay>()), "its own overlay");
             }

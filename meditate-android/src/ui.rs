@@ -559,9 +559,9 @@ fn preset_subtitle(
         .into_iter()
         .map(|part| match part {
             PresetSubtitlePart::Stopwatch => tr.invoke_stopwatch().into(),
-            PresetSubtitlePart::Minutes(m) => tr.invoke_n_min(m as i32).into(),
+            PresetSubtitlePart::Minutes(m) => meditate_core::format::keep_numbers_with_units(&tr.invoke_n_min(m as i32)),
             PresetSubtitlePart::Breath(text) | PresetSubtitlePart::Label(text) => text,
-            PresetSubtitlePart::Bells(n) => tr.invoke_n_bells(n as i32).into(),
+            PresetSubtitlePart::Bells(n) => meditate_core::format::keep_numbers_with_units(&tr.invoke_n_bells(n as i32)),
         })
         .collect();
     texts.join(" · ")
@@ -3355,15 +3355,20 @@ fn populate_interval_bells(ui: &MainWindow) {
     let summary = interval_bells_summary(ui, count);
     // Unreadable: the names stay empty (#365).
     let library = names_read(ui, sounds);
+    let tr = ui.global::<Tr>();
     let items: Vec<IntervalBellRow> = bells
         .into_iter()
         .map(|b| {
-            let sound = library.as_deref().map(|l| resolved_name_text(ui, meditate_core::bells::sound_name(b.sound_uuid.as_str(), l))).unwrap_or_default();
+            let subtitle = library.as_deref().map(|l| {
+                let sound = resolved_name_text(ui, meditate_core::bells::sound_name(b.sound_uuid.as_str(), l));
+                let volume = tr.invoke_percent(b.volume.percent().into());
+                format!("{sound} · {}", meditate_core::format::keep_numbers_with_units(&volume))
+            }).unwrap_or_default();
             let switch = meditate_core::bells::bell_row_switch_state(&b, limits);
             IntervalBellRow {
                 uuid: b.uuid.to_string().into(),
-                title: render_bell_title(ui, &b).into(),
-                sound: sound.into(),
+                title: meditate_core::format::keep_numbers_with_units(&render_bell_title(ui, &b)).into(),
+                subtitle: subtitle.into(),
                 enabled: switch.active,
                 sensitive: switch.sensitive,
             }

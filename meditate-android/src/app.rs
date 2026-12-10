@@ -6967,6 +6967,27 @@ mod tests {
     }
 
     #[test]
+    fn interval_bell_rows_name_their_volume() {
+        // #28: bells alike but for the volume told apart, "Kansho · 80%".
+        let code = ui_code();
+        let body = ui_fn(&code, "fn populate_interval_bells(");
+        assert!(body.contains("invoke_percent(") && body.contains(r#"format!("{sound} · {}","#), "sound, then the translated volume");
+        // A number keeps what follows on one line: "80 %", "+5 Sek.".
+        assert!(body.contains("keep_numbers_with_units(&volume)") && body.contains("keep_numbers_with_units(&render_bell_title("), "line and title");
+        let slint = slint_code();
+        assert!(slint.contains("subtitle: item.subtitle;"), "the row shows the whole line");
+    }
+
+    #[test]
+    fn preset_subtitles_keep_numbers_with_their_units() {
+        // #28: "10 Min." and "3 Glocken" never split; label names stay as written.
+        let code = ui_code();
+        let body = ui_fn(&code, "fn preset_subtitle(");
+        assert!(body.contains("keep_numbers_with_units(&tr.invoke_n_min(") && body.contains("keep_numbers_with_units(&tr.invoke_n_bells("));
+        assert!(body.contains("PresetSubtitlePart::Breath(text) | PresetSubtitlePart::Label(text) => text,"));
+    }
+
+    #[test]
     fn a_pull_follows_the_guided_file_and_refills_choosers() {
         // #124: after a sync, the selected guided file is renamed or
         // cleared (only on Setup, not under a running page), and an open
