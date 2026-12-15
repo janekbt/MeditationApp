@@ -39,19 +39,25 @@ TB="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
 # The helper is compiled against android.jar too, and d8 3.0.41 cannot read a
 # platform-35 jar at all. Pin it to 34, which is both what their buildserver
 # uses and this app's compileSdk.
+PROFILE="${1:-debug}"
 JAR_PIN="$ANDROID_HOME/platforms/android-34/android.jar"
-[ -f "$JAR_PIN" ] && export ANDROID_JAR="${ANDROID_JAR:-$JAR_PIN}"
 D8_PIN="$ANDROID_HOME/build-tools/31.0.0/lib/d8.jar"
-if [ -f "$D8_PIN" ]; then
-    export ANDROID_D8_JAR="${ANDROID_D8_JAR:-$D8_PIN}"
-else
-    # Don't fail a contributor's build over this; only reproducibility suffers.
-    echo "rust-build: warning: $D8_PIN missing, dex output will not be" >&2
-    echo "rust-build:          reproducible (sdkmanager 'build-tools;31.0.0')" >&2
-fi
+# A release without them silently builds an APK F-Droid's rebuild can't
+# match (#34); a debug build only warns.
+JAR="${ANDROID_JAR:-$JAR_PIN}"
+D8="${ANDROID_D8_JAR:-$D8_PIN}"
+missing=0
+for pin in "$JAR:platforms;android-34" "$D8:build-tools;31.0.0"; do
+    [ -f "${pin%:*}" ] && continue
+    echo "rust-build: ${pin%:*} missing, the dex output will not be reproducible." >&2
+    echo "rust-build: install it with: sdkmanager '${pin##*:}'" >&2
+    missing=1
+done
+[ "$missing" = 1 ] && [ "$PROFILE" = release ] && exit 1
+[ -f "$JAR" ] && export ANDROID_JAR="$JAR"
+[ -f "$D8" ] && export ANDROID_D8_JAR="$D8"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"   # repo root
-PROFILE="${1:-debug}"
 # Honour CARGO_TARGET_DIR; cargo writes there instead of $ROOT/target, and
 # hardcoding the latter both fails the copy below and escapes the path
 # remapping set up next.

@@ -339,9 +339,8 @@ gh workflow run flatpak.yml --ref beta -f scope=light  # skip the two Flatpak bu
 ```
 
 Jobs: metainfo + desktop-file validation, `cargo test` + `clippy -D warnings`
-for core and android, an Android release APK (JDK 21 and no build-tools
-31.0.0, so its APK is not the reproducible one; signed with the debug
-keystore), and the x86_64 and aarch64 Flatpak bundles plus their app
+for core and android, an Android release APK (JDK 17 and the pinned
+dexer like a release, signed with the debug keystore), and the x86_64 and aarch64 Flatpak bundles plus their app
 trees as tarballs for FlatPark. The bundles and tarballs of
 the release commit's run on `beta` are what a release ships to Linux
 users; `main` fast-forwards to that same commit, so pushing it runs nothing.

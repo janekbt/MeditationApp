@@ -200,10 +200,11 @@ Z (#147, small touch targets) is part of this package.
 
 ## X. Release pipeline (build environment: ask first)
 
-### #168 A release APK can build without its reproducibility pins
-- Where: `meditate-android/android/rust-build.sh:41-50, 76`.
-- Problem: a missing platform 34 prints nothing and a missing build-tools 31.0.0 only warns; both exit 0 with a signed APK that F-Droid's check rejects. RUSTFLAGS is a space-joined string, so a repo path with a space breaks the remap flags.
-- Fix: for `PROFILE=release`, fail when either pin is missing (debug keeps the warning); use `CARGO_ENCODED_RUSTFLAGS`. Build environment: ask first, then run the repro probe.
+### #168 The remap flags break on a repo path with a space
+- Where: `meditate-android/android/rust-build.sh`, the `RUSTFLAGS` line.
+- Problem: RUSTFLAGS is a space-joined string, so a repo path with a space breaks the remap flags.
+- Fix: use `CARGO_ENCODED_RUSTFLAGS`. Build environment: ask first, then run the repro probe.
+- Related: the missing-pins half is done (#34, release-needs-pinned-dexer).
 
 ### #169 Release CI: unpinned actions and images, and a light run can be picked
 - Where: `.github/workflows/flatpak.yml:27-181` (`@v6`/`@v7`, image by tag, `tonistiigi/binfmt` untagged and privileged at 146); `build-aux/attach-flatpaks.sh:24-26`.

@@ -189,9 +189,13 @@ the tag; publishing does, so the asset is live before anything can see it:
 F-Droid rebuilds the tag and distributes *our* signed binary only if its
 rebuild matches, so a tag without a published APK stalls the update
 instead of shipping it. The build must use **JDK 17** and the dexer from
-**build-tools 31.0.0** — F-Droid's buildserver uses both, and
+**build-tools 31.0.0** — F-Droid's buildserver has both (its verification
+server lacks the dexer, so the recipe must install it, see section 5), and
 `rust-build.sh` pins the dexer so the Java helper slint embeds in the .so
-comes out identical on both sides (that d8 crashes on newer JDKs).
+comes out identical on both sides (that d8 crashes on newer JDKs). A
+release build stops when that d8 or the android-34 platform is missing
+and names the `sdkmanager` package to install (an `ANDROID_D8_JAR` or
+`ANDROID_JAR` set by the caller replaces the pin, so leave them unset).
 
 - Copy to the final NAME first. `gh` takes the asset name from the file's
   basename; `path#Label` sets only a display label, so uploading
@@ -251,6 +255,12 @@ release that carries it.
   recipe repeats (`ndk:`, the Rust version, the JDK) needs that MR: the
   bot copies the last build entry, so its old pin would rebuild a
   different APK. Merge it with the tag, our APK live first.
+- The recipe's `prebuild` installs the pinned SDK parts itself, before
+  the Rust lines: `sdkmanager 'build-tools;31.0.0' 'platforms;android-34'`.
+  Without them F-Droid's verification server rebuilt with another d8 and
+  marked every version up to 26.11.1 not reproducible (#34). Not in the
+  recipe yet: the release after 26.11.1 needs a recipe MR anyway (its
+  Rust and NDK pins changed); add the line there.
 - The metainfo release notes are what the About dialog shows.
 
 ## 6. Afterwards
