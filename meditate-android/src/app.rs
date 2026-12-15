@@ -57,11 +57,15 @@ pub enum SessionTap {
     FaceDown,
     FaceUp,
     Shake,
+    /// The audio left the headphones for the loudspeaker (#33).
+    HeadphonesGone,
+    /// Media plays on headphones again.
+    HeadphonesBack,
 }
 
 /// The taps in the order of their codes (`MeditateSessionService.kt`,
 /// `MEDIA_*` and `VOID_*`).
-const TAPS: [SessionTap; 9] = [
+const TAPS: [SessionTap; 11] = [
     SessionTap::Button(RunButton::Pause),
     SessionTap::Button(RunButton::Resume),
     SessionTap::Button(RunButton::Save),
@@ -71,6 +75,8 @@ const TAPS: [SessionTap; 9] = [
     SessionTap::FaceDown,
     SessionTap::FaceUp,
     SessionTap::Shake,
+    SessionTap::HeadphonesGone,
+    SessionTap::HeadphonesBack,
 ];
 
 impl SessionTap {
@@ -115,6 +121,16 @@ pub fn session_tap(state: &AppState, note_empty: bool, now: Duration, tap: Sessi
         SessionTap::Button(ref button) => (std::slice::from_ref(button), false),
         SessionTap::FaceDown => (&[B::Pause], true),
         SessionTap::FaceUp => (&[B::Resume], true),
+        // The pause the headphones make is theirs until anything resumes.
+        SessionTap::HeadphonesGone => {
+            let live = state.0.as_ref().filter(|_| state.toggle_action() == ToggleAction::Pause)?;
+            live.unplugged.set(true);
+            return Some((B::Pause, false));
+        }
+        SessionTap::HeadphonesBack => {
+            let unplugged = state.0.as_ref().is_some_and(|live| live.unplugged.get());
+            return (unplugged && state.toggle_action() == ToggleAction::Resume).then_some((B::Resume, false));
+        }
         SessionTap::Shake if over_a_minute() => (&[B::Add, B::Save], true),
         SessionTap::Shake => (&[B::Save], true),
     };
@@ -385,6 +401,8 @@ struct Live {
     session: Session,
     started: Started,
     ring_seen: Cell<Option<RingKey>>,
+    /// The pause is the headphones' (#33), untouched by the user since.
+    unplugged: Cell<bool>,
 }
 
 impl AppState {
@@ -451,7 +469,7 @@ impl AppState {
     /// `on_start`); core opens in preparation when `prep_secs` is set.
     pub fn start_session(&mut self, settings: SessionSettings, started: Started, now: Duration) -> Vec<Effect> {
         let (session, effects) = Session::start(settings, now);
-        self.0 = Some(Box::new(Live { session, started, ring_seen: Cell::new(None) }));
+        self.0 = Some(Box::new(Live { session, started, ring_seen: Cell::new(None), unplugged: Cell::new(false) }));
         effects
     }
 
@@ -464,6 +482,9 @@ impl AppState {
     /// nothing in overtime or once ended.
     pub fn pause_or_resume(&mut self, now: Duration) -> Vec<Effect> {
         use meditate_core::session::ToggleAction;
+        if let Some(live) = self.0.as_ref().filter(|_| self.toggle_action() == ToggleAction::Resume) {
+            live.unplugged.set(false);
+        }
         self.with(|s| match s.toggle_action() {
             ToggleAction::Pause => s.pause(now),
             ToggleAction::Resume => {
@@ -3136,7 +3157,7 @@ mod tests {
         let kotlin = std::fs::read_to_string(root.join("kotlin/MeditateGuided.kt")).unwrap();
         let start = kotlin.find("fun startAudio(").expect("startAudio");
         let start_fn = &kotlin[start..start + kotlin[start..].find("\n    }\n").unwrap()];
-        assert!(start_fn.starts_with("fun startAudio(context: Context, path: String, tree: String?, n: Long): Boolean"),
+        assert!(start_fn.starts_with("fun startAudio(context: Context, path: String, tree: String?, n: Long, session: Boolean): Boolean"),
             "the player reports whether the open started");
         let catch = &start_fn[start_fn.find("catch (e: Exception)").expect("failure branch")..];
         assert!(catch.contains("\"open_failed\"") && !catch.contains("\"ended\""), "a failed open must not pretend the track ended");
@@ -4436,17 +4457,36 @@ mod tests {
     }
 
     #[test]
-    fn disconnected_headphones_pause_the_track() {
-        // With nothing listening, the track moved to the loudspeaker.
+    fn the_session_service_hears_headphones_come_and_go() {
+        // Only a guided track paused when the earbuds went (#33).
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let kt = std::fs::read_to_string(root.join("kotlin/MeditateGuided.kt")).unwrap();
-        assert!(kt.contains("AudioManager.ACTION_AUDIO_BECOMING_NOISY"));
-        let start = kotlin_fn(&kt, "fun startAudio(");
-        assert!(start.contains("app.registerReceiver("));
-        let release = kotlin_fn(&kt, "private fun releaseLocked(");
+        let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
+        // Android sends "noisy" only while media plays or an app holds
+        // the audio, so a silent Timer hears the device list instead.
+        let noisy = kt.find("private val noisy = object : BroadcastReceiver()").expect("noisy receiver");
+        assert!(kt[noisy..noisy + 200].contains("writeTap(MEDIA_HEADPHONES_GONE)"), "it writes the gone tap");
+        let removed = kt.find("override fun onAudioDevicesRemoved(").expect("removal callback");
+        let gone = &kt[removed..removed + 300];
+        assert!(gone.contains("removed.any(MeditateAudio::isHeadphones)") && gone.contains("!MeditateAudio.anyHeadphones("), "the last headphones went");
+        assert!(gone.contains("writeTap(MEDIA_HEADPHONES_GONE)"));
+        let added = kt.find("override fun onAudioDevicesAdded(").expect("device callback");
+        let back = &kt[added..added + 300];
+        assert!(back.contains("added.any(MeditateAudio::isHeadphones)") && back.contains("writeTap(MEDIA_HEADPHONES_BACK)"), "back only for headphones added");
+        let create = kotlin_fn(&kt, "override fun onCreate(");
+        assert!(create.contains("registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))"));
+        assert!(create.contains("registerAudioDeviceCallback(devices,"));
+        let destroy = kotlin_fn(&kt, "override fun onDestroy(");
+        assert!(destroy.contains("unregisterReceiver(") && destroy.contains("unregisterAudioDeviceCallback("));
+
+        // The guided player's own unplug pause is for a preview only.
+        let guided = std::fs::read_to_string(root.join("kotlin/MeditateGuided.kt")).unwrap();
+        let start = kotlin_fn(&guided, "fun startAudio(");
+        let reg = start.find("app.registerReceiver(").expect("preview receiver");
+        assert!(start[..reg].contains("if (!session)"), "not for a session track");
+        let at = guided.find("onReceive(").expect("noisy receiver");
+        assert!(guided[at..at + 200].contains("markFocusLoss("));
+        let release = kotlin_fn(&guided, "private fun releaseLocked(");
         assert!(release.contains("unregisterReceiver("));
-        let at = kt.find("onReceive(").expect("noisy receiver");
-        assert!(kt[at..at + 200].contains("markFocusLoss("));
     }
 
     #[test]
@@ -5494,6 +5534,34 @@ mod tests {
     }
 
     #[test]
+    fn unplugged_headphones_pause_and_replugging_resumes() {
+        let t0 = Duration::from_secs(100);
+        let running = start(timer_countdown(Duration::from_secs(600)), t0);
+        assert_eq!(session_tap(&running, true, Duration::ZERO, SessionTap::HeadphonesGone), Some((R::Pause, false)), "gone pauses");
+        let paused = running.toggle(t0 + Duration::from_secs(5));
+        assert_eq!(session_tap(&paused, true, Duration::ZERO, SessionTap::HeadphonesBack), Some((R::Resume, false)), "back resumes");
+
+        // The user resumed and paused again in between: their pause stays.
+        let theirs = paused.toggle(t0 + Duration::from_secs(6)).toggle(t0 + Duration::from_secs(7));
+        assert!(theirs.is_paused());
+        assert_eq!(session_tap(&theirs, true, Duration::ZERO, SessionTap::HeadphonesBack), None, "the user's pause");
+    }
+
+    #[test]
+    fn headphones_coming_and_going_leave_other_states_alone() {
+        let t0 = Duration::from_secs(100);
+        let shape = timer_countdown(Duration::from_secs(60));
+        let running = start(shape.clone(), t0);
+        assert_eq!(session_tap(&running, true, Duration::ZERO, SessionTap::HeadphonesBack), None, "back while running");
+        let paused = running.toggle(t0 + Duration::from_secs(5));
+        assert_eq!(session_tap(&paused, true, Duration::ZERO, SessionTap::HeadphonesGone), None, "gone while paused");
+        assert_eq!(session_tap(&paused, true, Duration::ZERO, SessionTap::HeadphonesBack), None, "back to a pause of the user's");
+        let over = start(shape, t0).tick(t0 + Duration::from_secs(90));
+        assert!(over.is_overtime());
+        assert_eq!(session_tap(&over, true, Duration::ZERO, SessionTap::HeadphonesGone), None, "no pause in overtime");
+    }
+
+    #[test]
     fn the_service_codes_stay_as_kotlin_knows_them() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
@@ -5507,6 +5575,8 @@ mod tests {
             ("VOID_FACE_DOWN", SessionTap::FaceDown),
             ("VOID_FACE_UP", SessionTap::FaceUp),
             ("VOID_SHAKE", SessionTap::Shake),
+            ("MEDIA_HEADPHONES_GONE", SessionTap::HeadphonesGone),
+            ("MEDIA_HEADPHONES_BACK", SessionTap::HeadphonesBack),
         ];
         for (code, (name, tap)) in codes.into_iter().enumerate() {
             // The gestures' codes come from Rust's detector (`code`), not Kotlin.
@@ -5519,7 +5589,7 @@ mod tests {
                 assert_eq!(b.code(), code as i32, "the media control's line for {name}");
             }
         }
-        assert_eq!(SessionTap::from_code(9), None);
+        assert_eq!(SessionTap::from_code(TAPS.len() as i32), None);
         assert_eq!(SessionTap::from_code(-1), None);
     }
 

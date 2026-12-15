@@ -117,7 +117,7 @@ pub fn play(app: &AndroidApp, path: &str, local: Option<(&str, &str)>, session: 
         Some((tree, doc)) => (doc, Some(tree)),
         None => (path, None),
     };
-    let started = call::<bool>(app, &kotlin::START_AUDIO, &[Arg::Ctx, Arg::Str(what), Arg::OptStr(tree), Arg::Long(n as i64)]);
+    let started = call::<bool>(app, &kotlin::START_AUDIO, &[Arg::Ctx, Arg::Str(what), Arg::OptStr(tree), Arg::Long(n as i64), Arg::Bool(session)]);
     if started != Some(true) {
         meditate_core::log("guided", &format!("play FAILED: {path} {started:?}"));
         PLAYER.with_borrow_mut(crate::app::GuidedPlayer::stop);

@@ -182,17 +182,28 @@ object MeditateAudio {
         }
     }
 
+    private val headphoneTypes = (wired + usb + bluetooth).toSet()
+
+    // An output the bells count as headphones (a Bluetooth box too).
+    fun isHeadphones(device: AudioDeviceInfo): Boolean = device.isSink && device.type in headphoneTypes
+
+    // From the device list, not the media route: the route can lag a
+    // device coming or going, and the FP5 answers it with nothing for a
+    // Bluetooth box.
+    fun anyHeadphones(context: Context): Boolean = runCatching {
+        audioManager(context).getDevices(AudioManager.GET_DEVICES_OUTPUTS).any(::isHeadphones)
+    }.getOrDefault(false)
+
     // The headphones media plays on now, if any: the device Android
     // routes media to (Android 13+, the last one connected), else wired,
     // then USB, then Bluetooth. The FP5 answers the route with nothing
     // while a Bluetooth box is connected; the output list names it.
     private fun headphones(context: Context): AudioDeviceInfo? = runCatching {
         val am = audioManager(context)
-        val types = wired + usb + bluetooth
         val routed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             am.getAudioDevicesForAttributes(mediaAttrs).takeIf { it.isNotEmpty() } else null
         if (routed != null) {
-            routed.firstOrNull { it.type in types }
+            routed.firstOrNull(::isHeadphones)
         } else {
             val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             listOf(wired, usb, bluetooth).firstNotNullOfOrNull { group -> outs.firstOrNull { it.type in group } }

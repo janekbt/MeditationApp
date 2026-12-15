@@ -3926,8 +3926,9 @@ fn build_ui(startup: Startup) -> MainWindow {
                 }
                 poll_import_result(&ui, &events, &guided_import_finalize, &guided_import_converted_tick, &guided_sel);
                 if let Some(app) = android_app() {
-                    // A button in the media control, or the headphones'
-                    // play/pause, goes through the running page's own buttons;
+                    // A button in the media control, the headphones' play/pause
+                    // or their going and coming back goes through the running
+                    // page's own buttons;
                     // before a session starts this tick, so an old one's tap
                     // never reaches it.
                     let taps = events.iter().filter_map(|e| match e {

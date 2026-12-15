@@ -40,8 +40,8 @@ object MeditateGuided {
     // The playback that counts; 0 when none.
     @Volatile private var current = 0L
     private var focusRequest: AudioFocusRequest? = null
-    // Earbuds disconnecting: pause like a focus loss, or the track
-    // moves to the loudspeaker.
+    // Earbuds disconnecting stop a preview, or it moves to the
+    // loudspeaker; a session's pause comes from the session service.
     private var noisyReceiver: BroadcastReceiver? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -54,7 +54,7 @@ object MeditateGuided {
     // `path` under `tree`) and play it once prepared. False when Android refuses
     // the audio (a call, say); then nothing plays and no event comes.
     @JvmStatic
-    fun startAudio(context: Context, path: String, tree: String?, n: Long): Boolean {
+    fun startAudio(context: Context, path: String, tree: String?, n: Long, session: Boolean): Boolean {
         val app = context.applicationContext
         val mp = synchronized(lock) {
             releaseLocked(app)
@@ -101,13 +101,15 @@ object MeditateGuided {
                     opened = true
                     mp.start()
                     player = mp
-                    val noisy = object : BroadcastReceiver() {
-                        override fun onReceive(c: Context, i: Intent) {
-                            markFocusLoss()
+                    if (!session) {
+                        val noisy = object : BroadcastReceiver() {
+                            override fun onReceive(c: Context, i: Intent) {
+                                markFocusLoss()
+                            }
                         }
+                        app.registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+                        noisyReceiver = noisy
                     }
-                    app.registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
-                    noisyReceiver = noisy
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "startAudio failed path=$path: $e")

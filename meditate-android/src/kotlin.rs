@@ -81,7 +81,7 @@ methods! {
     PREVIEW_PLAYING = AUDIO "previewPlaying" "()Z";
     OPEN_EXPORT = PICKER "openExport" "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V";
     OPEN_FOR = PICKER "openFor" "(Landroid/content/Context;Ljava/lang/String;[Ljava/lang/String;)V";
-    START_AUDIO = GUIDED "startAudio" "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Z";
+    START_AUDIO = GUIDED "startAudio" "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;JZ)Z";
     PAUSE_AUDIO = GUIDED "pauseAudio" "()V";
     RESUME_AUDIO = GUIDED "resumeAudio" "(Landroid/content/Context;)V";
     STOP_AUDIO = GUIDED "stopAudio" "(Landroid/content/Context;)V";

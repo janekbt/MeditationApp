@@ -21,8 +21,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -31,6 +33,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -39,6 +44,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
 import android.view.KeyEvent
 
 class MeditateSessionService : Service() {
@@ -61,7 +67,12 @@ class MeditateSessionService : Service() {
         const val MEDIA_SAVE = 2
         const val MEDIA_ADD = 3
         const val MEDIA_DISCARD = 4
+        const val TAG = "MeditateSession"
         const val MEDIA_HEADPHONES = 5
+        // After the gestures' 6 to 8 (Rust's detector): the audio left
+        // the headphones, and media plays on headphones again (#33).
+        const val MEDIA_HEADPHONES_GONE = 9
+        const val MEDIA_HEADPHONES_BACK = 10
         // A tap wakes the phone this long, so a paused session (no
         // session wake lock) still reaches the next Rust tick.
         const val TAP_WAKE_MS = 10_000L
@@ -262,6 +273,20 @@ class MeditateSessionService : Service() {
     private var art: Bitmap? = null
     // Held in a field: a collected lock is released early.
     private var tapWakeLock: PowerManager.WakeLock? = null
+    // Headphones going pause the session, coming back resume that pause
+    // (Rust decides). "Noisy" comes first but only while media plays or an
+    // app holds the audio; the device list also catches a silent Timer.
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = writeTap(MEDIA_HEADPHONES_GONE)
+    }
+    private val devices = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            if (removed.any(MeditateAudio::isHeadphones) && !MeditateAudio.anyHeadphones(this@MeditateSessionService)) writeTap(MEDIA_HEADPHONES_GONE)
+        }
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            if (added.any(MeditateAudio::isHeadphones)) writeTap(MEDIA_HEADPHONES_BACK)
+        }
+    }
 
     // Void-Controls: listening only while on during a session. A paused
     // session keeps the CPU awake while on, so turning face up still
@@ -336,6 +361,10 @@ class MeditateSessionService : Service() {
             })
             isActive = true
         }
+        runCatching {
+            registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+            getSystemService(AudioManager::class.java).registerAudioDeviceCallback(devices, wakeLockHandler)
+        }.onFailure { Log.w(TAG, "headphone watch failed: $it") }
     }
 
     // Hands the tap to the Rust tick (an event), which
@@ -512,6 +541,8 @@ class MeditateSessionService : Service() {
 
     override fun onDestroy() {
         setVoidControls(false)
+        runCatching { unregisterReceiver(noisy) }
+        runCatching { getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(devices) }
         releaseWakeLock()
         // MediaSession holds a system-side binder; leaking it shows
         // up as a ghost media control until the next reboot. release()
