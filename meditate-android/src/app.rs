@@ -4090,6 +4090,12 @@ mod tests {
         let duck = focus.find("AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->").expect("a beep ducks");
         assert!(focus[duck..].contains("setVolume("), "instead of pausing");
         assert!(focus.contains("AUDIOFOCUS_GAIN ->"), "and the volume comes back");
+        // Android files a request per AudioManager: a resume through the
+        // activity or a stop through the service left one behind, which
+        // cancelled the next start as a focus loss.
+        assert!(!kotlin.contains("getSystemService("), "only through the shared lookup");
+        let audio = std::fs::read_to_string(root.join("kotlin/MeditateAudio.kt")).unwrap();
+        assert!(audio.contains("context.applicationContext.getSystemService(Context.AUDIO_SERVICE)"), "one AudioManager");
     }
 
     #[test]

@@ -462,8 +462,10 @@ object MeditateAudio {
         }
     }
 
-    private fun audioManager(context: Context) =
-        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    // One instance: Android files audio focus per AudioManager, so a
+    // request made through one context can't be dropped through another.
+    fun audioManager(context: Context) =
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -170,8 +170,6 @@ object MeditateGuided {
     // deliberately, matching a meditation's flow.
     // A short sound (notification, navigation) only ducks the guide.
     private fun requestFocus(context: Context): Boolean {
-        val am = context.getSystemService(Context.AUDIO_SERVICE)
-            as? AudioManager ?: return true
         val req = focusRequest ?: AudioFocusRequest
             .Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(attrs)
@@ -186,7 +184,7 @@ object MeditateGuided {
             }
             .build()
         focusRequest = req
-        return am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return MeditateAudio.audioManager(context).requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
     private fun setVolume(v: Float) {
@@ -196,9 +194,7 @@ object MeditateGuided {
     private fun abandonFocus(context: Context) {
         val req = focusRequest ?: return
         focusRequest = null
-        val am = context.getSystemService(Context.AUDIO_SERVICE)
-            as? AudioManager ?: return
-        runCatching { am.abandonAudioFocusRequest(req) }
+        runCatching { MeditateAudio.audioManager(context).abandonAudioFocusRequest(req) }
     }
 
     private fun markFocusLoss() {
