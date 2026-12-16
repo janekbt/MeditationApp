@@ -363,10 +363,9 @@ Adw.NavigationPage session_page {
                 subtitle: _("Count up from zero");
               }
 
-              // Duration. Visible in both modes — Timer reads/writes
-              // countdown_target_secs, Box Breath reads/writes
-              // breathing_session_mins. Tap pops a mode-aware time
-              // dialog (Timer accepts H:M; Box Breath caps at 60 min).
+              // Duration, in every mode: Timer and Box Breath store
+              // theirs, Guided's starts at the file's length and is
+              // kept only while that file stays chosen.
               Adw.ActionRow duration_row {
                 title: _("Duration");
                 activatable: true;
@@ -412,8 +411,7 @@ Adw.NavigationPage session_page {
               // Guided (or vice versa) — Rust resolves the right key
               // (timer_keep_screen_awake / guided_keep_screen_awake /
               // boxbreath_keep_screen_awake) on visit and on toggle.
-              // Per mode; hidden while counting up (not for Guided,
-              // whose file always ends).
+              // Per mode; greyed out while counting up.
               Adw.SwitchRow auto_finish_row {
                 title: _("Auto-Finish");
                 subtitle: _("Saves the session without asking when the time is up");

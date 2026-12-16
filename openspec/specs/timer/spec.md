@@ -242,8 +242,8 @@ When Auto-Finish is on for a mode, a countdown in that mode SHALL, at its end, r
 - **TEST** `meditate-core/src/session/mod.rs::a_countdown_with_auto_finish_ends_at_its_length`
 
 #### Scenario: A guided file ends by itself
-- **WHEN** Auto-Finish is on for Guided and the file plays to its end, or its length is reached first
-- **THEN** a session of the file's stored length is saved, with no overtime
+- **WHEN** Auto-Finish is on for Guided at the file's length and the file plays to its end, or its length is reached first
+- **THEN** a session of the file's stored length is saved, with no overtime (with a longer Duration, at that Duration)
 - **TEST** `meditate-core/src/session/mod.rs::a_guided_file_with_auto_finish_ends_at_its_length`
 
 #### Scenario: A Box Breath countdown ends by itself
@@ -325,7 +325,7 @@ On the phone, a change of font size, bold text, screen size or keyboard during a
 - **TEST** `meditate-android/src/app.rs::startup_stops_what_an_old_screen_left_running`
 
 ### Requirement: A ring shows how far the session is
-The running page of a Timer countdown or a Guided session SHALL show a ring around the time that fills clockwise from the top in proportion to the elapsed part of the planned length, and stands still while paused.
+The running page of a Timer countdown or a Guided countdown SHALL show a ring around the time that fills clockwise from the top in proportion to the elapsed part of the planned length, and stands still while paused.
 
 #### Scenario: A quarter of a 20 minute timer has passed
 - **WHEN** a 20 minute Timer countdown has run for 5 minutes
@@ -338,7 +338,7 @@ The running page of a Timer countdown or a Guided session SHALL show a ring arou
 - **TEST** `meditate-core/src/session/mod.rs::the_ring_fills_with_the_session`
 
 #### Scenario: Stopwatch and Box Breath have no ring
-- **WHEN** a Timer stopwatch or a Box Breath session runs
+- **WHEN** a Timer stopwatch, a Guided stopwatch or a Box Breath session runs
 - **THEN** there is no ring
 - **TEST** `meditate-core/src/session/mod.rs::only_a_known_length_gets_a_ring`
 
@@ -544,12 +544,12 @@ During a session, the media control on the phone and on Linux SHALL show the tim
 - **TEST** `meditate-core/src/session/mod.rs::the_media_control_counts_down_a_timed_session`
 
 #### Scenario: A session that counts up but has an end
-- **WHEN** a 20 minute Box Breath with 4 second phases, and a Guided file of 20 minutes set to count up, have run 5 minutes 12 seconds
-- **THEN** both lines say "14:48 left", the bar stands at 5:12 of 20:00, and no breath phase shows
+- **WHEN** a 20 minute Box Breath with 4 second phases has run 5 minutes 12 seconds
+- **THEN** the line says "14:48 left", the bar stands at 5:12 of 20:00, and no breath phase shows
 - **TEST** `meditate-core/src/session/mod.rs::the_media_control_shows_the_time_left_when_the_app_counts_up`
 
 #### Scenario: A stopwatch without an end
-- **WHEN** a Timer stopwatch, and a Box Breath without an end, have run 12 minutes 34 seconds
+- **WHEN** a Timer stopwatch, a Box Breath without an end, and a Guided stopwatch have run 12 minutes 34 seconds
 - **THEN** the line says "12:34" and there is no bar
 - **TEST** `meditate-core/src/session/mod.rs::the_media_control_counts_up_without_an_end`
 
@@ -722,11 +722,11 @@ On both apps, a session SHALL save the mode, guided file, title and Local Folder
 - **TEST** `meditate-core/src/session/started.rs::the_save_and_the_backup_come_from_the_start`
 
 ### Requirement: Both apps start the same session shape
-Both apps SHALL take the session's shape from core: Timer and Box Breath count down from the set length or count up with Stopwatch Mode, a Box Breath countdown ends on a full cycle, Guided counts down the file's length or up with Stopwatch Mode, and a Timer or Box Breath countdown of 0 seconds or a Guided file of 0 seconds starts nothing.
+Both apps SHALL take the session's shape from core: Timer and Box Breath count down from the set length or count up with Stopwatch Mode, a Box Breath countdown ends on a full cycle, Guided counts down its Duration or up without an end with Stopwatch Mode, and a Timer or Box Breath countdown of 0 seconds or a Guided file of 0 seconds starts nothing.
 
 #### Scenario: Each mode
-- **WHEN** core builds the shape for Timer 10 min, Timer with Stopwatch Mode, Box Breath 60 s with a 16 s cycle, Box Breath with Stopwatch Mode, Guided of 900 s counting down and counting up, and Timer of 0 s counting down and Guided of 0 s counting down and up
-- **THEN** it gives a 600 s countdown, a stopwatch, a 64 s Box Breath countdown, a Box Breath stopwatch, a 900 s guided countdown and a 900 s guided count-up, and nothing for the three 0 s cases
+- **WHEN** core builds the shape for Timer 10 min, Timer with Stopwatch Mode, Box Breath 60 s with a 16 s cycle, Box Breath with Stopwatch Mode, a 900 s Guided file counting down at its length, at 1500 s, and with Stopwatch Mode, and Timer of 0 s counting down and Guided of 0 s counting down and up
+- **THEN** it gives a 600 s countdown, a stopwatch, a 64 s Box Breath countdown, a Box Breath stopwatch, a 900 s and a 1500 s guided countdown with a 900 s track, a guided stopwatch, and nothing for the three 0 s cases
 - **TEST** `meditate-core/src/session/settings.rs::each_mode_builds_its_shape`
 
 ### Requirement: The session's label is decided once

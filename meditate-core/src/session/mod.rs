@@ -437,13 +437,20 @@ impl Session {
     }
 
     /// The guided track ended before the tick reached its length: end
-    /// the countdown now. Only a running Guided session follows its
-    /// audio (a preview ending under a Timer is ignored); nothing
-    /// otherwise, so the app can call it on every track end. Paused,
-    /// the end waits for the tick after Resume.
+    /// the countdown now. Only a running Guided session at its track's
+    /// length follows its audio (a preview ending under a Timer is
+    /// ignored; a longer Duration or a stopwatch only drop the player);
+    /// nothing otherwise, so the app can call it on every track end.
+    /// Paused, the end waits for the tick after Resume.
     pub fn enter_overtime(&mut self, now: Duration) -> Vec<Effect> {
-        if self.phase != SessionPhase::Running || !matches!(self.settings.shape, SessionShape::Guided { .. }) {
+        let SessionShape::Guided { duration_secs, track_secs, stopwatch } = self.settings.shape else { return Vec::new() };
+        if self.phase != SessionPhase::Running {
             return Vec::new();
+        }
+        // Past its track the session runs on in silence; only the player
+        // goes, so a Resume can't play it again.
+        if stopwatch || duration_secs > track_secs {
+            return vec![Effect::StopGuidedAudio];
         }
         // The tick ends it: now, or after Resume when paused.
         self.track_ended = true;
@@ -518,7 +525,6 @@ impl Session {
     }
 
     fn tick_running(&mut self, elapsed: Duration) -> Vec<Effect> {
-        // Guided with count-up display still ends at its length.
         let end = self.settings.shape.target_secs().map(|t| Duration::from_secs(u64::from(t)));
         // Box Breath checks its end before the phase change, so the
         // end doesn't cue another inhale.
@@ -833,7 +839,7 @@ impl Session {
             SessionPhase::Prep => self.prep_remaining_secs(now).unwrap_or(0),
             SessionPhase::Running => match self.settings.shape {
                 SessionShape::TimerCountdown { target_secs }
-                | SessionShape::Guided { duration_secs: target_secs, count_up_display: false } => {
+                | SessionShape::Guided { duration_secs: target_secs, stopwatch: false, .. } => {
                     secs_left(u64::from(target_secs), elapsed)
                 }
                 _ => elapsed.as_secs(),
@@ -1626,10 +1632,9 @@ mod tests {
 
     #[test]
     fn display_secs_guided_stopwatch_shows_elapsed_even_with_target() {
-        // Guided + stopwatch toggle: file's probed duration is the
-        // target, but the user picked count-up display.
+        // A guided stopwatch counts up, whatever the file's length.
         let settings = SessionSettings {
-            shape: SessionShape::Guided { duration_secs: 600, count_up_display: true },
+            shape: SessionShape::Guided { duration_secs: 600, track_secs: 600, stopwatch: true },
             ..timer_countdown_settings(600)
         };
         let s = Session::start_running(settings, Duration::from_secs(100));
@@ -2277,20 +2282,18 @@ mod tests {
     #[test]
     fn the_media_control_shows_the_time_left_when_the_app_counts_up() {
         let breath = Session::start_running(box_breath_settings(Some(1200)), Duration::from_secs(100));
-        let guided = Session::start_running(guided_settings(1200, true), Duration::from_secs(100));
-        for s in [breath, guided] {
-            assert_eq!(
-                s.media_status(Duration::from_secs(412)),
-                Some(MediaStatus { line: MediaLine::Left(888), bar: bar(312_000, 1200), standing: false }),
-            );
-        }
+        assert_eq!(
+            breath.media_status(Duration::from_secs(412)),
+            Some(MediaStatus { line: MediaLine::Left(888), bar: bar(312_000, 1200), standing: false }),
+        );
     }
 
     #[test]
     fn the_media_control_counts_up_without_an_end() {
         let timer = Session::start_running(timer_stopwatch_settings(), Duration::from_secs(100));
         let breath = Session::start_running(box_breath_settings(None), Duration::from_secs(100));
-        for s in [timer, breath] {
+        let guided = Session::start_running(guided_settings(1200, true), Duration::from_secs(100));
+        for s in [timer, breath, guided] {
             assert_eq!(
                 s.media_status(Duration::from_millis(854_900)),
                 Some(MediaStatus { line: MediaLine::SoFar(754), bar: None, standing: false }),
@@ -2341,9 +2344,9 @@ mod tests {
 
     // ── Guided audio stops when the session enters Overtime ─────────
 
-    fn guided_settings(duration_secs: u32, count_up_display: bool) -> SessionSettings {
+    fn guided_settings(duration_secs: u32, stopwatch: bool) -> SessionSettings {
         SessionSettings {
-            shape: SessionShape::Guided { duration_secs, count_up_display },
+            shape: SessionShape::Guided { duration_secs, track_secs: duration_secs, stopwatch },
             end_bell: Some(cue_at(70.0)),
             ..timer_countdown_settings(duration_secs)
         }
@@ -2376,14 +2379,6 @@ mod tests {
     }
 
     #[test]
-    fn guided_counting_up_still_stops_the_track_at_its_length() {
-        let t0 = Duration::from_secs(100);
-        let (mut s, _) = Session::start(guided_settings(60, true), t0);
-        let effects = s.tick(t0 + Duration::from_secs(60));
-        assert_eq!(effects.first(), Some(&Effect::StopGuidedAudio), "{effects:?}");
-    }
-
-    #[test]
     fn guided_stops_the_track_only_once() {
         let t0 = Duration::from_secs(100);
         let (mut s, _) = Session::start(guided_settings(60, false), t0);
@@ -2391,6 +2386,42 @@ mod tests {
         let later = s.tick(t0 + Duration::from_secs(75));
         assert!(!later.contains(&Effect::StopGuidedAudio));
         assert!(s.enter_overtime(Duration::ZERO).is_empty(), "already in Overtime");
+    }
+
+    #[test]
+    fn a_longer_guided_session_runs_on_past_its_track() {
+        let t0 = Duration::from_secs(100);
+        let settings = SessionSettings {
+            shape: SessionShape::Guided { duration_secs: 1500, track_secs: 900, stopwatch: false },
+            auto_finish: true,
+            ..guided_settings(1500, false)
+        };
+        let (mut s, _) = Session::start(settings, t0);
+        let ended = |e: &Effect| matches!(e, Effect::Completed { .. } | Effect::Ended { .. } | Effect::Fire { channel: FireChannel::End, .. });
+        let at_track_end = s.enter_overtime(t0 + Duration::from_secs(900));
+        assert_eq!(at_track_end, [Effect::StopGuidedAudio], "the player goes, so a Resume can't play it again; the session runs on");
+        let silent = s.tick(t0 + Duration::from_secs(1499));
+        assert!(!silent.iter().any(ended), "{silent:?}");
+        assert_eq!(s.phase(), SessionPhase::Running);
+        let effects = s.tick(t0 + Duration::from_secs(1500));
+        assert!(effects.contains(&Effect::Completed { planned_secs: 1500 }), "{effects:?}");
+        assert!(effects.contains(&Effect::Ended { duration_secs: 1500, save_now: true }), "{effects:?}");
+        assert!(effects.iter().any(|e| matches!(e, Effect::Fire { channel: FireChannel::End, .. })));
+    }
+
+    #[test]
+    fn a_guided_stopwatch_runs_on_until_stopped() {
+        let t0 = Duration::from_secs(100);
+        let settings = SessionSettings { auto_finish: true, end_bell: None, ..guided_settings(900, true) };
+        let (mut s, _) = Session::start(settings, t0);
+        let ended = |e: &Effect| matches!(e, Effect::Completed { .. } | Effect::Ended { .. });
+        let at_track_end = s.enter_overtime(t0 + Duration::from_secs(900));
+        assert_eq!(at_track_end, [Effect::StopGuidedAudio], "only the player goes");
+        let later = s.tick(t0 + Duration::from_secs(1919));
+        assert!(!later.iter().any(ended), "no end at the track's length: {later:?}");
+        assert_eq!(s.display_secs(t0 + Duration::from_secs(1919)), 1919, "counts up");
+        let stopped = s.stop(t0 + Duration::from_secs(1920));
+        assert!(stopped.iter().any(|e| matches!(e, Effect::Ended { duration_secs: 1920, .. })), "{stopped:?}");
     }
 
     #[test]
@@ -2442,14 +2473,6 @@ mod tests {
         let (mut s, _) = Session::start(guided_settings(60, false), t0);
         let _ = s.tick(t0 + Duration::from_secs(60));
         assert_eq!(s.display_secs(t0 + Duration::from_secs(80)), 60);
-    }
-
-    #[test]
-    fn guided_counting_up_stops_counting_in_overtime() {
-        let t0 = Duration::from_secs(100);
-        let (mut s, _) = Session::start(guided_settings(60, true), t0);
-        let _ = s.tick(t0 + Duration::from_secs(60));
-        assert_eq!(s.display_secs(t0 + Duration::from_secs(80)), 60, "not 80");
     }
 
     #[test]
@@ -2638,6 +2661,8 @@ mod tests {
         let (s, _) = Session::start(box_breath_settings(Some(300)), Duration::ZERO);
         assert_eq!(s.bell_ring(at(60)), BellRing::default());
         let (s, _) = Session::start(guided_settings(600, true), Duration::ZERO);
+        assert_eq!(s.bell_ring(at(60)).ring, None, "a guided stopwatch");
+        let (s, _) = Session::start(guided_settings(600, false), Duration::ZERO);
         assert_eq!(
             s.bell_ring(at(150)).ring,
             Some(Ring { filled: 0.25, prep: None, start_filled: true, beads: Vec::new() })

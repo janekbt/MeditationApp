@@ -153,9 +153,31 @@ pub struct GuidedChoice {
     /// Shown, and Start and Import wait, while its length is read; the
     /// choice under it stays as it was (followed, remembered).
     reading: Option<Reading>,
+    /// The Duration set for the chosen file; any new choice drops it.
+    session_secs: u32,
 }
 
 impl GuidedChoice {
+    /// The session's length: the Duration set for this file, never below
+    /// its length; the file's length until one is set. None without a
+    /// file to play (none, still read, or 0 s): nothing to set then.
+    pub fn session_secs(&self) -> Option<u32> {
+        self.pick().filter(|p| p.duration_secs > 0).map(|p| self.session_secs.max(p.duration_secs))
+    }
+
+    /// Set the Duration for the chosen file.
+    pub fn set_session_secs(&mut self, secs: u32) {
+        self.session_secs = secs;
+    }
+
+    /// The Open File pick, now imported into the library as `pick`: the
+    /// same file, so it keeps its Duration.
+    pub fn imported(&mut self, pick: GuidedPick) {
+        let secs = self.session_secs;
+        self.select(Some(pick));
+        self.session_secs = secs;
+    }
+
     /// The file Start plays; none while an Open File pick is read.
     pub fn pick(&self) -> Option<&GuidedPick> {
         self.pick.as_ref().filter(|_| self.reading.is_none())
@@ -171,6 +193,8 @@ impl GuidedChoice {
         // A new choice: an Undo of an older delete no longer selects that file.
         self.cleared = None;
         self.reading = None;
+        // Every choice starts at the file's length; nothing is remembered.
+        self.session_secs = 0;
         self.pick = pick;
     }
 
@@ -216,6 +240,7 @@ impl GuidedChoice {
             }
             Follow::Clear => {
                 self.pick = None;
+                self.session_secs = 0;
                 self.cleared = selected;
                 true
             }
@@ -291,6 +316,54 @@ mod tests {
     use crate::db::test_helpers::unsent;
     use crate::db::Database;
     use crate::local_folder::StarredGuidedId;
+
+    #[test]
+    fn the_guided_duration_starts_at_the_file_and_never_goes_below() {
+        let mut choice = GuidedChoice::default();
+        assert_eq!(choice.session_secs(), None, "no file");
+        choice.select(Some(GuidedPick::from_open_file("a".into(), "/a.ogg".into(), 900)));
+        assert_eq!(choice.session_secs(), Some(900), "the file's length");
+        choice.set_session_secs(600);
+        assert_eq!(choice.session_secs(), Some(900), "never below the file");
+        choice.set_session_secs(1500);
+        assert_eq!(choice.session_secs(), Some(1500));
+        choice.select(Some(GuidedPick::from_open_file("empty".into(), "/e.ogg".into(), 0)));
+        choice.set_session_secs(600);
+        assert_eq!(choice.session_secs(), None, "a 0 s file has nothing to set");
+    }
+
+    #[test]
+    fn another_file_starts_at_its_own_length_and_a_rename_keeps_it() {
+        let dir = std::path::Path::new("/data/guided");
+        let db = Database::open_in_memory().unwrap();
+        db.insert_guided_file_with_uuid("gf-1", "Body Scan", "guided/gf-1.ogg", 900, true).unwrap();
+        let file = |db: &Database, uuid| GuidedPick::from_library(&crate::db::find_guided_file_by_uuid_from_db(db, uuid).unwrap().unwrap(), dir);
+        let mut choice = GuidedChoice::default();
+        choice.select(Some(file(&db, "gf-1")));
+        choice.set_session_secs(1500);
+        db.rename_guided_file("gf-1", "Long Body Scan").unwrap();
+        assert!(choice.follow(&db, dir), "the new name shows");
+        assert_eq!(choice.session_secs(), Some(1500), "a rename keeps it");
+        choice.select(Some(file(&db, "gf-1")));
+        assert_eq!(choice.session_secs(), Some(900), "chosen again (the widget too): nothing remembered");
+        choice.set_session_secs(1500);
+        let deleted = delete_for_undo(&db, "gf-1", dir).unwrap().unwrap();
+        assert!(choice.follow(&db, dir), "the delete clears it");
+        undo_delete(&db, &deleted).unwrap();
+        assert!(choice.follow(&db, dir), "Undo selects it again");
+        assert_eq!(choice.session_secs(), Some(900), "at its own length");
+        let ids = with_local(&db, &["a.ogg"]);
+        db.set_local_file_duration(ids[0], 1200).unwrap();
+        let local = crate::db::find_local_file_from_db(&db, ids[0]).unwrap().unwrap();
+        choice.select(GuidedPick::from_local(&local, Some("/music")));
+        assert_eq!(choice.session_secs(), Some(1200), "another file: its own length");
+        choice.set_session_secs(1800);
+        choice.select(Some(GuidedPick::from_open_file("b".into(), "/b.ogg".into(), 600)));
+        assert_eq!(choice.session_secs(), Some(600), "an Open File pick: its own length");
+        choice.set_session_secs(1200);
+        choice.imported(GuidedPick { uuid: Some("gf-2".into()), ..GuidedPick::from_open_file("b".into(), "/data/guided/gf-2.ogg".into(), 600) });
+        assert_eq!(choice.session_secs(), Some(1200), "imported, it is the same file");
+    }
 
     #[test]
     fn a_choice_read_back_whole_may_be_remembered() {

@@ -58,11 +58,11 @@ Session, Bells and Manage Bells SHALL show a start bar with the session's time a
 - **MANUAL** Janek on the FP5: layout at 360 px
 
 ### Requirement: Tapping the time sets the duration
-Tapping the time on the main screen or in the start bar SHALL open the Duration dialog in Timer and Box Breath unless Stopwatch is on.
+Tapping the time on the main screen or in the start bar SHALL open the Duration dialog in every mode unless Stopwatch is on.
 
 #### Scenario: Tap the time in Timer mode
 - **WHEN** the time is tapped on the main screen, and again in a start bar
-- **THEN** the Duration dialog opens each time; in Guided or with Stopwatch on, nothing opens
+- **THEN** the Duration dialog opens each time, in Guided too; with Stopwatch on, nothing opens
 - **MANUAL** Janek on laptop and FP5: a tap on a running page
 
 ### Requirement: The app opens in the mode used last

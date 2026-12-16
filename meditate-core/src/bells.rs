@@ -2057,8 +2057,8 @@ mod tests {
         use crate::session::SessionShape;
         let db = db_with_every_bell_on();
         for shape in [
-            SessionShape::Guided { duration_secs: 600, count_up_display: false },
-            SessionShape::Guided { duration_secs: 600, count_up_display: true },
+            SessionShape::Guided { duration_secs: 600, track_secs: 600, stopwatch: false },
+            SessionShape::Guided { duration_secs: 600, track_secs: 600, stopwatch: true },
             SessionShape::BoxBreathCountdown { pattern: BreathPattern::box_breath(), target_secs: 600 },
             SessionShape::BoxBreathStopwatch { pattern: BreathPattern::box_breath() },
         ] {

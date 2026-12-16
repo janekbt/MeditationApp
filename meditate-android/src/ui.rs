@@ -439,8 +439,7 @@ const TICK: Duration = Duration::from_millis(200);
 /// The setup hours / minutes properties drive both the Setup hero
 /// readout and the Start tap's shape.
 fn configured_duration(ui: &MainWindow) -> Duration {
-    // Guided has no duration stepper — the picked file's probed
-    // length IS the duration (idle hero + countdown target).
+    // Guided: the chosen file's Duration, at least its length.
     if setup_session_mode(ui) == meditate_core::SessionMode::Guided {
         return Duration::from_secs(
             ui.get_guided_duration_secs().max(0) as u64,
@@ -1016,10 +1015,10 @@ fn finish_import(
             refresh_bell_rows(ui);
         } else {
             // From what was just stored: no second database read to fail.
-            guided_sel.borrow_mut().select(Some(GuidedPick {
+            guided_sel.borrow_mut().imported(GuidedPick {
                 uuid: Some(uuid.to_string()),
                 ..GuidedPick::from_open_file(name.trim().to_string(), dest.to_string(), secs)
-            }));
+            });
             // Auto-starred: in both lists now (Manage Files may be
             // open through its Create row).
             guided_files_changed(ui);
@@ -2676,8 +2675,7 @@ fn session_start(
     if mode == meditate_core::SessionMode::Guided && pick.is_none() {
         return Ok(None);
     }
-    let secs = pick.as_ref().map_or(0, |g| g.duration_secs);
-    match lock_db().map(|db| meditate_core::session::SessionSettings::start_from_db(&db, mode, secs)) {
+    match lock_db().map(|db| meditate_core::session::SessionSettings::start_from_db(&db, mode, guided)) {
         Some(Ok(settings)) => Ok(settings.map(|settings| (settings, pick))),
         _ => {
             show_failure(ui, ui.global::<Tr>().invoke_session_not_started());
@@ -3519,7 +3517,7 @@ fn show_guided_sel(ui: &MainWindow, choice: &GuidedChoice) {
         write_ok(ui, "guided.remember", Some(res));
     }
     ui.set_guided_selected_key(key.clone().unwrap_or_default().into());
-    ui.set_guided_duration_secs(sel.map_or(0, |s| s.duration_secs as i32));
+    ui.set_guided_duration_secs(choice.session_secs().map_or(0, |s| s as i32));
     // Import is off for library files and for Local Folder files,
     // which are played in place.
     ui.set_guided_pick_in_library(key.is_some());
@@ -3816,10 +3814,15 @@ fn build_ui(startup: Startup) -> MainWindow {
                 open_duration(&ui, ui.get_edit_duration_hours(), ui.get_edit_duration_minutes(), max);
             } else {
                 // The stored length, never the page's copy; unreadable,
-                // said, no dialog.
+                // said, no dialog. Guided's is kept nowhere.
                 let mode = setup_session_mode(&ui);
-                let Some(secs) = setup_read(&ui, "setup.duration", |db| meditate_core::settings_keys::length_secs_from_db(db, mode)) else {
-                    return;
+                let secs = if mode == meditate_core::SessionMode::Guided {
+                    configured_duration(&ui).as_secs() as u32
+                } else {
+                    let Some(secs) = setup_read(&ui, "setup.duration", |db| meditate_core::settings_keys::length_secs_from_db(db, mode)) else {
+                        return;
+                    };
+                    secs
                 };
                 let max = meditate_core::format::duration_hours_max(None);
                 let (hours, minutes) = hours_minutes(secs);
@@ -5007,10 +5010,12 @@ fn build_ui(startup: Startup) -> MainWindow {
     // Duration dialog Set committed — route the new total
     // seconds to the active mode's stored length (Timer's
     // `timer_session_secs`, Box Breath's `breathing_session_secs`),
-    // matching GTK's `set_breathing_duration_secs`.
+    // matching GTK's `set_breathing_duration_secs`; Guided's goes to
+    // the chosen file only.
     {
         let weak = ui.as_weak();
         let current_mode = current_mode.clone();
+        let guided_sel = guided_sel.clone();
         ui.on_duration_set(move |hours, minutes| {
             let Some(ui) = weak.upgrade() else { return; };
             // Edit Session's Save reads its own pair.
@@ -5019,10 +5024,14 @@ fn build_ui(startup: Startup) -> MainWindow {
                 ui.set_edit_duration_minutes(minutes);
                 return;
             }
+            let total_secs = (hours.max(0) as u32) * 3600 + (minutes.max(0) as u32) * 60;
+            if current_mode.get() == meditate_core::SessionMode::Guided {
+                guided_sel.borrow_mut().set_session_secs(total_secs);
+                show_guided_sel(&ui, &guided_sel.borrow());
+                return;
+            }
             ui.set_setup_hours(hours);
             ui.set_setup_minutes(minutes);
-            let total_secs = (ui.get_setup_hours().max(0) as u32) * 3600
-                + (ui.get_setup_minutes().max(0) as u32) * 60;
             match current_mode.get() {
                 meditate_core::SessionMode::BoxBreath => {
                     if let Some((_, secs)) = write_breathing(&ui, |_, stored| *stored = total_secs) {

@@ -282,10 +282,11 @@ SessionShape + DB  ->  SessionSettings  ->  Session  ->  Effect
  (user's setup)          (frozen plan)    (decisions)   (output)
 ```
 
-The shell calls `SessionSettings::start_from_db(db, mode, guided_secs)`:
+The shell calls `SessionSettings::start_from_db(db, mode, guided)`:
 core builds the shape from what is stored (`SessionShape::from_db`: the
-mode's Stopwatch switch, length and breath pattern; Guided's length is
-its file's), `None` when there is nothing to count down, then reads the
+mode's Stopwatch switch, length and breath pattern; Guided's from its
+`GuidedChoice`: the file's length and the Duration set for it, never
+below), `None` when there is nothing to count down, then reads the
 rest (`SessionSettings::from_db`). The shell starts a `Session`, then calls
 `tick(now)` on a repeating timer (1 s on GTK, 200 ms for GTK Box Breath and on Android) and
 dispatches the effects that come back.
@@ -298,12 +299,12 @@ view mid-session affects only the next session.
 
 Fields: `shape` (one of `TimerCountdown`, `TimerStopwatch`,
 `BoxBreathCountdown`, `BoxBreathStopwatch`,
-`Guided { duration_secs, count_up_display }`, carrying the target and
+`Guided { duration_secs, track_secs, stopwatch }`, carrying the target and
 breath pattern), `prep_secs`, the interval-bell schedule `bells` with
 its `bell_rng_seed`, the per-mode `signal_mode_override`,
 `starting_bell`, `end_bell` and `box_breath_cues`.
 
-The shell hands over only the mode (and a Guided file's length); the
+The shell hands over only the mode (and the Guided choice); the
 Setup page is display only, so nothing on it decides what starts. Both
 shells call `start_from_db` exactly once (tests in each shell enforce
 that). A failed read is an error, and the shell starts nothing and says
@@ -339,8 +340,8 @@ button) and `toggle_action()` (the play key). The apps redraw from
 these after every call; effects only carry what can't be read back.
 A pause lives in the session's clock, never in its phase.
 
-A countdown's end (Timer, Guided length or track end, Box Breath
-target) skips every bell due by the planned length, emits
+A countdown's end (Timer, Guided Duration, or the track's end when the
+Duration is the file's length, Box Breath target) skips every bell due by the planned length, emits
 `Completed` and the end bell, and then goes to overtime, or ends at
 the planned length: Box Breath always, the others with
 `SessionSettings::auto_finish` on.

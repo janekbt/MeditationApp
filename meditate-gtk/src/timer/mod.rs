@@ -214,6 +214,43 @@ mod tests {
         });
     }
 
+    /// Guided gets a Duration from its file's length up, set like
+    /// Timer's; a stopwatch greys it out with Auto-Finish.
+    #[test]
+    fn a_longer_guided_duration_shows_and_starts() {
+        crate::gtk_test::run(|| {
+            let (_app, window, view) = timer_host();
+            let imp = view.imp();
+            imp.mode_toggle_group.set_active_name(Some("guided"));
+            assert!(!imp.duration_row.is_sensitive() && !imp.time_btn.can_target(), "no file, nothing to set");
+            let path = crate::data_dir().join("talk.ogg");
+            crate::gtk_test::write_file(&path, b"not audio at all, only some junk bytes");
+            imp.select_local_pick(crate::guided::GuidedPick::from_open_file("Talk".into(), path.to_string_lossy().into_owned(), 900));
+            assert!(imp.duration_row.is_visible() && imp.duration_row.is_sensitive());
+            assert_eq!(imp.duration_value_label.label(), "00:15", "the file's length");
+            let set = |h: f64, m: f64| {
+                imp.time_btn.emit_clicked();
+                let dialog = window.visible_dialog().expect("Duration").downcast::<adw::AlertDialog>().unwrap();
+                let spins: Vec<_> = widgets_in(&dialog).into_iter().filter_map(|w| w.downcast::<gtk::SpinButton>().ok()).collect();
+                spins[0].set_value(h);
+                spins[1].set_value(m);
+                dialog.emit_by_name::<()>("response", &[&"set"]);
+                dialog.force_close();
+                settle();
+            };
+            set(0.0, 10.0);
+            assert_eq!(imp.duration_value_label.label(), "00:15", "never below the file");
+            set(0.0, 25.0);
+            assert_eq!((imp.duration_value_label.label().as_str(), imp.big_time_label.label().as_str()), ("00:25", "00:25"));
+            imp.stopwatch_mode_row.set_active(true);
+            assert!(!imp.duration_row.is_sensitive() && !imp.auto_finish_row.is_sensitive() && !imp.end_bell_row.is_sensitive(), "a stopwatch has no end");
+            imp.stopwatch_mode_row.set_active(false);
+            imp.on_start();
+            assert!(crate::gtk_test::pump_until(|| imp.ui_state() != UiState::Idle), "started");
+            assert_eq!(imp.current_display_secs(), 1500, "counts down the Duration");
+        });
+    }
+
     /// Start and a mode switch close every toast: an Undo left up
     /// would change the running session, or put one mode's settings
     /// into another.

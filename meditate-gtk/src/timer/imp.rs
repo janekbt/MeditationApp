@@ -524,10 +524,13 @@ impl TimerView {
                         // (now with a uuid attached), so the user can
                         // hit Start without re-tapping anything.
                         let imp = this_for_done.imp();
-                        imp.guided.borrow_mut().select(Some(library_pick(&row)));
+                        imp.guided.borrow_mut().imported(library_pick(&row));
                         imp.rebuild_starred_guided_list();
                         imp.refresh_guided_selected_row();
-                        imp.refresh_hero_for_idle();
+                        // Under a session the running time stays.
+                        if imp.ui_state() == UiState::Idle {
+                            imp.refresh_hero_for_idle();
+                        }
                     },
                 );
             },
@@ -977,25 +980,17 @@ impl TimerView {
         self.boxbreath_phase_section.set_visible(v.boxbreath_phase);
         self.starting_bell_row.set_visible(v.starting_bell);
         self.interval_bells_enabled_row.set_visible(v.interval_bells);
-        self.duration_row.set_visible(v.duration);
         self.presets_section.set_visible(v.presets);
     }
 
-    /// Pull the right Cell into the shared Duration row's value label.
-    /// Both modes store seconds; divide by 60 here for the H:MM render.
+    /// The shared Duration row: the mode's length, as H:MM; greyed out
+    /// for a stopwatch, and in Guided until a file is chosen.
     fn refresh_duration_value_label(&self) {
-        let mins = match self.current_mode() {
-            SessionMode::Timer     => self.countdown_target_secs.get() / 60,
-            SessionMode::BoxBreath => self.breathing_session_secs.get() / 60,
-            // Duration row is hidden in Guided mode (the duration
-            // comes from the picked file's metadata, the user can't
-            // dial it in). The label would never render — read 0
-            // so a future flag-flip can't expose stale numbers.
-            SessionMode::Guided    => 0,
-        };
-        self.duration_value_label
-            .set_label(&meditate_core::format::format_hhmm(mins * 60));
-        self.refresh_start_sensitive(self.current_mode());
+        let mode = self.current_mode();
+        self.duration_value_label.set_label(&meditate_core::format::format_hhmm(self.setup_target_secs(mode)));
+        let file = mode != SessionMode::Guided || self.guided.borrow().session_secs().is_some();
+        self.duration_row.set_sensitive(file && !self.stopwatch_mode_row.is_active());
+        self.refresh_start_sensitive(mode);
     }
 
     /// Set the hero time display + subtitle to their idle-state values for
@@ -1011,7 +1006,8 @@ impl TimerView {
             self.setup_target_secs(self.current_mode()),
         );
         self.big_time_label.set_label(&label);
-        self.refresh_start_sensitive(self.current_mode());
+        // A new guided file changes the Duration too.
+        self.refresh_duration_value_label();
     }
 
     /// What follows the mode's Stopwatch: the hero shows 00:00 or the
@@ -1019,15 +1015,15 @@ impl TimerView {
     /// the switch too), and the summaries drop the bells counted from
     /// an end that a stopwatch doesn't have, the End Bell row with them.
     fn refresh_stopwatch_dependent_ui(&self) {
+        // The hero refresh takes the Duration row along.
         if self.ui_state() == UiState::Idle {
             self.refresh_hero_for_idle();
+        } else {
+            self.refresh_duration_value_label();
         }
-        let duration_active = !self.stopwatch_mode_row.is_active();
-        self.duration_row.set_sensitive(duration_active);
         self.refresh_setup_summaries();
         self.refresh_end_bell_dependent_ui();
-        // Guided's file always ends, so Auto-Finish stays.
-        self.auto_finish_row.set_sensitive(self.current_mode() == SessionMode::Guided || duration_active);
+        self.auto_finish_row.set_sensitive(!self.stopwatch_mode_row.is_active());
     }
 
     /// Mute / restore the End Bell row as a function of the
@@ -1085,9 +1081,8 @@ impl TimerView {
         // track: a start that can't read them starts nothing.
         // `CoreSession::start` opens in Prep when `prep_secs` is set.
         let pick = if mode == SessionMode::Guided { self.guided.borrow().pick().cloned() } else { None };
-        let guided_secs = pick.as_ref().map_or(0, |p| p.duration_secs);
         let Some(app) = self.get_app() else { return; };
-        let read = app.with_db(|db| CoreSessionSettings::start_from_db(db, mode, guided_secs));
+        let read = app.with_db(|db| CoreSessionSettings::start_from_db(db, mode, &self.guided.borrow()));
         let core_settings = match read {
             Some(Ok(Some(settings))) => settings,
             // Nothing to count down starts nothing; a file of 0 s says so.
@@ -1120,9 +1115,10 @@ impl TimerView {
             match crate::guided::GuidedPlayback::start(
                 &crate::guided::source_path(pick),
                 move |/* on_eos */| {
-                    // Nothing once the tick already reached the end.
-                    // The track drops itself here, from its own
-                    // callback, as StopGuidedAudio always did.
+                    // Core decides: the session's end, or only the
+                    // player's past a longer Duration (StopGuidedAudio drops
+                    // the track here, from its own callback); nothing once
+                    // the tick already reached the end.
                     let imp = obj_for_eos.imp();
                     let now = imp.elapsed_since_start();
                     let effects = imp.core_session.borrow_mut().as_mut()
@@ -1848,7 +1844,6 @@ impl TimerView {
         self.apply_setup_visibility(mode);
         // The hero, the Duration row, the summaries and the End Bell row.
         self.refresh_stopwatch_dependent_ui();
-        self.refresh_duration_value_label();
         self.refresh_bell_row_names();
         self.refresh_volume_rows();
         self.refresh_setup_label_chooser_subtitle();
@@ -2221,7 +2216,7 @@ impl TimerView {
         match mode {
             SessionMode::Timer => self.countdown_target_secs.get(),
             SessionMode::BoxBreath => self.breathing_session_secs.get(),
-            SessionMode::Guided => self.guided.borrow().pick().map_or(0, |p| p.duration_secs),
+            SessionMode::Guided => self.guided.borrow().session_secs().unwrap_or(0),
         }
     }
 
@@ -2401,22 +2396,27 @@ impl TimerView {
     /// spinner ranges.
     fn show_custom_time_dialog(&self) {
         let mode = self.current_mode();
-        // The Duration row, its only way in, is hidden in Guided.
-        if mode == SessionMode::Guided {
-            return;
-        }
-        // The stored length, never the page's copy; unreadable, said, no dialog.
-        let Some(app) = self.get_app() else { return; };
-        let Some(secs) = setup_read(&app, |db| meditate_core::settings_keys::length_secs_from_db(db, mode)) else { return; };
+        // Timer and Box Breath: the stored length, never the page's copy;
+        // unreadable, said, no dialog. Guided: the file's, kept nowhere.
+        let secs = if mode == SessionMode::Guided {
+            self.setup_target_secs(mode)
+        } else {
+            let Some(app) = self.get_app() else { return; };
+            let Some(secs) = setup_read(&app, |db| meditate_core::settings_keys::length_secs_from_db(db, mode)) else { return; };
+            secs
+        };
         let (dialog, hours_spin, minutes_spin) = custom_time_dialog(f64::from(secs / 3600), f64::from(secs % 3600 / 60));
         let obj = self.obj().clone();
         dialog.connect_response(None, move |_, response| {
             if response != "set" { return; }
             let Some(mins) = custom_time_minutes(&hours_spin, &minutes_spin) else { return; };
-            if mode == SessionMode::Timer {
-                obj.imp().set_countdown_target(mins * 60);
-            } else {
-                obj.imp().set_breathing_duration_secs(mins * 60);
+            match mode {
+                SessionMode::Timer => { obj.imp().set_countdown_target(mins * 60); }
+                SessionMode::BoxBreath => { obj.imp().set_breathing_duration_secs(mins * 60); }
+                SessionMode::Guided => {
+                    obj.imp().guided.borrow_mut().set_session_secs(mins * 60);
+                    obj.imp().refresh_hero_for_idle();
+                }
             }
         });
         dialog.present(Some(&*self.obj()));
@@ -2853,7 +2853,6 @@ impl TimerView {
             self.breathing_pattern.set(*p);
             self.breathing_session_secs.set(*secs);
             self.refresh_phase_tiles();
-            self.refresh_duration_value_label();
             if self.current_mode() == SessionMode::BoxBreath {
                 self.refresh_hero_for_idle();
             }
@@ -3807,6 +3806,23 @@ mod tests {
             // Back from Manage Files it follows too (the chooser's callback).
             let code = production("src/timer/imp.rs");
             assert!(method(&code, "self.manage_guided_files_btn.connect_clicked(").contains("follow_selected_guided_file()"));
+        });
+    }
+
+    #[test]
+    fn a_track_ending_before_a_longer_duration_lets_go_of_its_player() {
+        crate::gtk_test::run(|| {
+            let (_app, _window, view) = crate::gtk_test::timer_host();
+            let imp = view.imp();
+            imp.mode_toggle_group.set_active_name(Some("guided"));
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/sounds/woodblock.ogg");
+            imp.select_local_pick(crate::guided::GuidedPick::from_open_file("Knock".into(), path.into(), 1));
+            imp.guided.borrow_mut().set_session_secs(600);
+            imp.on_start();
+            assert!(crate::gtk_test::pump_until(|| imp.guided_playback.borrow().is_some()), "playing");
+            // So a Resume in the silence can't play it again.
+            assert!(crate::gtk_test::pump_until(|| imp.guided_playback.borrow().is_none()), "let go at its end");
+            assert_eq!(imp.ui_state(), meditate_core::session::UiState::Running, "the session runs on");
         });
     }
 

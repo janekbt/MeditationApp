@@ -1867,7 +1867,10 @@ mod tests {
             assert!(before[..open].ends_with(guard), "{row} is shown {guard}");
         };
         guarded("CuesRow {\n                    title: @tr(\"Cues\");", "if !root.breath-mode");
-        guarded("DurationRow {\n                    value-text: root.duration-text;", "if !root.guided-mode");
+        // Duration in every mode, set where the time is: not for a stopwatch,
+        // nor in Guided without a file or while Start opens it.
+        assert!(whole.contains("property <bool> time-tappable: !root.stopwatch-on && (!root.guided-mode || (root.guided-duration-secs > 0 && !root.guided-opening));"));
+        assert!(slint.contains("value-text: root.duration-text;\n                    enabled: root.time-tappable;"));
         guarded("ExpanderGroup {\n                    title: @tr(\"Starting Bell\");", "if root.timer-mode");
     }
 
@@ -2121,7 +2124,7 @@ mod tests {
     fn session_settings_come_from_core() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        assert!(lib.contains("meditate_core::session::SessionSettings::start_from_db(&db, mode, secs)"));
+        assert!(lib.contains("meditate_core::session::SessionSettings::start_from_db(&db, mode, guided)"));
         assert!(!lib.contains("fn build_session_settings("));
     }
 
@@ -4877,10 +4880,10 @@ mod tests {
     }
 
     #[test]
-    fn hero_label_in_guided_overtime_stops_counting_up() {
-        let shape = SessionShape::Guided { duration_secs: 60, count_up_display: true };
+    fn hero_label_of_a_guided_stopwatch_counts_on_past_its_track() {
+        let shape = SessionShape::Guided { duration_secs: 60, track_secs: 60, stopwatch: true };
         let s = start(shape, Duration::from_secs(100)).tick(Duration::from_secs(160));
-        assert_eq!(s.hero_label(Duration::ZERO, Duration::from_secs(190), true), "01:00");
+        assert_eq!(s.hero_label(Duration::ZERO, Duration::from_secs(190), true), "01:30");
     }
 
     #[test]
@@ -5069,7 +5072,7 @@ mod tests {
         // local text: Save, every snapshot and Discard use Start's.
         let at = Duration::from_secs;
         let started = Started::new("2026-05-13T10:00:00".into(), meditate_core::SessionMode::Guided, None);
-        let shape = SessionShape::Guided { duration_secs: 60, count_up_display: false };
+        let shape = SessionShape::Guided { duration_secs: 60, track_secs: 60, stopwatch: false };
         let mut state = AppState::default();
         state.start_session(SessionSettings { shape, ..Default::default() }, started, Duration::ZERO);
         state.enter_overtime(at(60));
@@ -5095,7 +5098,7 @@ mod tests {
             guided_name: Some("A".into()),
             local_file: Some(7),
         };
-        let shape = SessionShape::Guided { duration_secs: 60, count_up_display: false };
+        let shape = SessionShape::Guided { duration_secs: 60, track_secs: 60, stopwatch: false };
         let mut state = AppState::default();
         state.start_session(SessionSettings { shape, ..Default::default() }, a.clone(), Duration::ZERO);
         state.pause_or_resume(at(10));
@@ -5779,7 +5782,7 @@ mod tests {
         // A guided file ending first ends the session too.
         let guided = SessionSettings {
             auto_finish: true,
-            shape: SessionShape::Guided { duration_secs: 600, count_up_display: false },
+            shape: SessionShape::Guided { duration_secs: 600, track_secs: 600, stopwatch: false },
             ..Default::default()
         };
         assert!(start_with(guided, t0).enter_overtime(Duration::ZERO).is_finished());
@@ -5815,9 +5818,9 @@ mod tests {
         assert!(slint.contains("title: @tr(\"Auto-Finish\");"));
         assert!(slint.contains("subtitle: @tr(\"Saves the session without asking when the time is up\");"));
         // Greyed out for a stopwatch, like the Duration row, not hidden.
-        assert!(!slint.contains("if root.guided-mode || !root.stopwatch-on : SwitchRow"));
+        assert!(!slint.contains("if !root.stopwatch-on : SwitchRow"));
         let row = &slint[slint.find("title: @tr(\"Auto-Finish\");").unwrap()..];
-        assert!(row[..300].contains("enabled: root.guided-mode || !root.stopwatch-on;"));
+        assert!(row[..300].contains("enabled: !root.stopwatch-on;"));
         assert!(code.contains("auto_finish_key_for_mode(current_mode.get())"));
     }
 
@@ -6161,14 +6164,10 @@ mod tests {
         assert!(s.is_finished());
     }
 
-    /// Guided shape helper — `duration_secs` is the picked
-    /// file's probed length; `count_up` mirrors the per-mode
-    /// stopwatch flag.
-    fn guided(target: Duration, count_up: bool) -> SessionShape {
-        SessionShape::Guided {
-            duration_secs: target.as_secs() as u32,
-            count_up_display: count_up,
-        }
+    /// Guided shape helper: a Duration at the file's length.
+    fn guided(target: Duration, stopwatch: bool) -> SessionShape {
+        let secs = target.as_secs() as u32;
+        SessionShape::Guided { duration_secs: secs, track_secs: secs, stopwatch }
     }
 
     #[test]
@@ -6230,15 +6229,15 @@ mod tests {
     }
 
     #[test]
-    fn guided_count_up_display_does_not_change_the_state_machine() {
-        // The count_up flag is display-only; the session still
-        // ends at the file's duration either way.
+    fn a_guided_stopwatch_has_no_end() {
+        // Like Timer's: it runs until stopped, past its track.
         let s = start(
                 guided(Duration::from_secs(60), true),
                 Duration::from_secs(0),
             )
+            .enter_overtime(Duration::from_secs(60))
             .tick(Duration::from_secs(120));
-        assert!(s.is_overtime() && !s.is_finished());
+        assert!(s.is_running() && !s.is_overtime());
     }
 
     #[test]
@@ -6842,7 +6841,7 @@ mod tests {
         // The shape and settings as stored, in one read, never the page's
         // copy; unreadable, said; a track Kotlin already opened stops.
         let start = ui_fn(&code, "fn session_start(");
-        assert!(start.contains("SessionSettings::start_from_db(&db, mode, secs)") && start.contains("invoke_session_not_started()") && !start.contains("ui.get_"), "{start}");
+        assert!(start.contains("SessionSettings::start_from_db(&db, mode, guided)") && start.contains("invoke_session_not_started()") && !start.contains("ui.get_"), "{start}");
         assert!(handler(&code, "action_tap").contains("Err(()) => return,"));
         assert!(code.contains("                                other => {\n                                    if let Some(app) = android_app() {\n                                        guided::stop(app);"), "the opened track goes on any failure");
         let slint = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/main.slint")).unwrap();

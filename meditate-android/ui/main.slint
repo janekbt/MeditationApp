@@ -3065,8 +3065,10 @@ export component MainWindow inherits Window {
     property <bool> start-enabled: root.can-start(root.setup-mode, root.stopwatch-on,
         root.setup-hours * 3600 + root.setup-minutes * 60, root.guided-name != "" && !root.guided-opening);
     property <string> start-text: root.guided-opening ? @tr("Opening file") : Tr.start-session();
-    // The time opens the Duration dialog where the Duration row would.
-    property <bool> time-tappable: !root.guided-mode && !root.stopwatch-on;
+    // The time opens the Duration dialog where the Duration row would:
+    // not for a stopwatch, nor in Guided without a file or while Start
+    // opens it (the session's length is already read then).
+    property <bool> time-tappable: !root.stopwatch-on && (!root.guided-mode || (root.guided-duration-secs > 0 && !root.guided-opening));
     property <StartState> start-state: { time-text: root.remaining-text, time-enabled: root.time-tappable, start-enabled: root.start-enabled, start-text: root.start-text };
     // The list's Delete and its Create interval bell row, which opens
     // the editor. `ie-*` are the editor's working fields: Rust seeds
@@ -5091,8 +5093,7 @@ export component MainWindow inherits Window {
                 back => { root.close-page(Page.session); }
             }
 
-            // Today's Session group without Cues (core `setup_visibility`:
-            // no Duration row in Guided). The props are per-mode.
+            // Today's Session group without Cues. The props are per-mode.
             BoxedList {
                 SwitchRow {
                     title: @tr("Stopwatch Mode");
@@ -5103,13 +5104,13 @@ export component MainWindow inherits Window {
 
                 HorizontalDivider {}
 
-                if !root.guided-mode : DurationRow {
+                DurationRow {
                     value-text: root.duration-text;
-                    enabled: !root.stopwatch-on;
+                    enabled: root.time-tappable;
                     tapped => { root.duration-tap(); }
                 }
 
-                if !root.guided-mode : HorizontalDivider {}
+                HorizontalDivider {}
 
                 // Label expander — mirrors `setup_label_enabled_row`.
                 // Master switch toggles per-mode label tagging;
@@ -5126,12 +5127,11 @@ export component MainWindow inherits Window {
 
                 HorizontalDivider {}
 
-                // Auto-Finish: greyed out where the session has no end (a
-                // guided file always has one).
+                // Auto-Finish: greyed out where the session has no end.
                 SwitchRow {
                     title: @tr("Auto-Finish");
                     subtitle: @tr("Saves the session without asking when the time is up");
-                    enabled: root.guided-mode || !root.stopwatch-on;
+                    enabled: !root.stopwatch-on;
                     checked <=> root.auto-finish-on;
                     toggled(value) => { root.auto-finish-toggled(value); }
                 }

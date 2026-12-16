@@ -411,16 +411,14 @@ pub struct ModeSetupVisibility {
     pub boxbreath_phase: bool,
     pub starting_bell: bool,
     pub interval_bells: bool,
-    pub duration: bool,
     pub presets: bool,
 }
 
 pub fn setup_visibility(mode: SessionMode) -> ModeSetupVisibility {
     // Starting Bell + Interval Bells apply to Timer mode only —
     // Box Breath has its own start-cue model, Guided uses the
-    // audio file's natural opening. Duration / presets hide in
-    // Guided because the file's metadata supplies the duration and
-    // Guided has its own starred-files library.
+    // audio file's natural opening. Presets hide in Guided, which
+    // has its own starred-files library.
     let is_timer = matches!(mode, SessionMode::Timer);
     let is_breath = matches!(mode, SessionMode::BoxBreath);
     let is_guided = matches!(mode, SessionMode::Guided);
@@ -430,7 +428,6 @@ pub fn setup_visibility(mode: SessionMode) -> ModeSetupVisibility {
         boxbreath_phase: is_breath,
         starting_bell: is_timer,
         interval_bells: is_timer,
-        duration: !is_guided,
         presets: mode_supports_presets(mode),
     }
 }
@@ -510,7 +507,6 @@ pub fn setup_summaries(db: &Database, mode: SessionMode) -> crate::db::Result<Se
 
 fn session_summary(db: &Database, mode: SessionMode, stopwatch: bool) -> crate::db::Result<Vec<SessionSummaryPart>> {
     let mut parts = Vec::new();
-    let stopwatch = setup_visibility(mode).duration && stopwatch;
     if stopwatch {
         parts.push(SessionSummaryPart::Stopwatch);
     }
@@ -2103,6 +2099,16 @@ mod tests {
             setup_summaries(&db, SessionMode::Timer).unwrap().session,
             vec![SessionSummaryPart::Label("Walking".into()), SessionSummaryPart::AutoFinish],
         );
+    }
+
+    #[test]
+    fn the_guided_summary_follows_its_stopwatch() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_setting(crate::settings_keys::auto_finish_key_for_mode(SessionMode::Guided), "true").unwrap();
+        assert_eq!(setup_summaries(&db, SessionMode::Guided).unwrap().session, vec![SessionSummaryPart::AutoFinish]);
+        // A guided stopwatch has no end, as in Timer.
+        db.set_setting(crate::settings_keys::stopwatch_key_for_mode(SessionMode::Guided), "true").unwrap();
+        assert_eq!(setup_summaries(&db, SessionMode::Guided).unwrap().session, vec![SessionSummaryPart::Stopwatch]);
     }
 
     #[test]

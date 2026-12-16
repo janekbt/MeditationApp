@@ -21,16 +21,15 @@ use crate::db::{SessionMode, SignalMode};
 /// - `BoxBreathCountdown` shows elapsed (count-up) regardless of
 ///   target; the cycle-aligned end still fires off `target_secs`.
 /// - `TimerCountdown` shows ceiling-rounded remaining.
-/// - `Guided` carries an explicit `count_up_display` flag — the file
-///   always has a probed duration, but the user can flip the running
-///   readout between count-up and count-down independently.
+/// - `Guided` counts down its Duration, at least the track's length,
+///   or with `stopwatch` counts up with no end; the track plays either way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionShape {
     TimerCountdown { target_secs: u32 },
     TimerStopwatch,
     BoxBreathCountdown { pattern: BreathPattern, target_secs: u32 },
     BoxBreathStopwatch { pattern: BreathPattern },
-    Guided { duration_secs: u32, count_up_display: bool },
+    Guided { duration_secs: u32, track_secs: u32, stopwatch: bool },
 }
 
 impl SessionShape {
@@ -47,24 +46,33 @@ impl SessionShape {
                 pattern,
                 target_secs: u32::try_from(pattern.cycle_aligned_target_secs(u64::from(target_secs))).unwrap_or(u32::MAX),
             },
-            // The file has its length either way; the switch only flips the time.
-            (SessionMode::Guided, count_up_display) => Self::Guided { duration_secs: target_secs, count_up_display },
+            // A Duration at the file's length.
+            (SessionMode::Guided, stopwatch) => return Self::guided(stopwatch, target_secs, target_secs),
         };
         (shape.target_secs() != Some(0)).then_some(shape)
     }
 
+    /// A Guided session of `duration_secs` playing a `track_secs` file;
+    /// `None` for a 0 s file.
+    pub fn guided(stopwatch: bool, duration_secs: u32, track_secs: u32) -> Option<Self> {
+        (track_secs != 0).then_some(Self::Guided { duration_secs, track_secs, stopwatch })
+    }
+
     /// The shape a Start builds from what is stored for `mode` (its
-    /// Stopwatch switch, length and breath pattern; Guided: the file's
-    /// `guided_secs`), never from a page's copy. `Ok(None)` when there is
-    /// nothing to count down; a failed read is an error.
-    pub fn from_db(db: &crate::db::Database, mode: SessionMode, guided_secs: u32) -> crate::db::Result<Option<Self>> {
+    /// Stopwatch switch, length and breath pattern; Guided: the `guided`
+    /// file and its Duration), never from a page's copy. `Ok(None)` when
+    /// there is nothing to count down; a failed read is an error.
+    pub fn from_db(db: &crate::db::Database, mode: SessionMode, guided: &crate::guided::GuidedChoice) -> crate::db::Result<Option<Self>> {
         use crate::settings_keys::{breathing_from_db, stopwatch_from_db, timer_session_secs_from_db};
         let stopwatch = stopwatch_from_db(db, mode)?;
         // Only Box Breath has a pattern; the others pass a stand-in `new` drops.
         let (pattern, secs) = match mode {
             SessionMode::BoxBreath => breathing_from_db(db)?,
             SessionMode::Timer => (BreathPattern::box_breath(), timer_session_secs_from_db(db)?),
-            SessionMode::Guided => (BreathPattern::box_breath(), guided_secs),
+            // The choice keeps the Duration at least the file's length.
+            SessionMode::Guided => {
+                return Ok(guided.pick().zip(guided.session_secs()).and_then(|(p, secs)| Self::guided(stopwatch, secs, p.duration_secs)));
+            }
         };
         Ok(Self::new(mode, stopwatch, secs, pattern))
     }
@@ -99,7 +107,7 @@ impl SessionShape {
     pub fn stopwatch_on(&self) -> bool {
         match self {
             Self::TimerStopwatch | Self::BoxBreathStopwatch { .. } => true,
-            Self::Guided { count_up_display, .. } => *count_up_display,
+            Self::Guided { stopwatch, .. } => *stopwatch,
             Self::TimerCountdown { .. } | Self::BoxBreathCountdown { .. } => false,
         }
     }
@@ -111,8 +119,8 @@ impl SessionShape {
         match self {
             Self::TimerCountdown { target_secs }
             | Self::BoxBreathCountdown { target_secs, .. } => Some(*target_secs),
-            Self::Guided { duration_secs, .. } => Some(*duration_secs),
-            Self::TimerStopwatch | Self::BoxBreathStopwatch { .. } => None,
+            Self::Guided { duration_secs, stopwatch: false, .. } => Some(*duration_secs),
+            Self::TimerStopwatch | Self::BoxBreathStopwatch { .. } | Self::Guided { stopwatch: true, .. } => None,
         }
     }
 
@@ -176,8 +184,8 @@ impl SessionSettings {
     /// Box Breath's phase cues. Both shells start every session with it.
     /// A Start of `mode` as stored (`SessionShape::from_db`, then this):
     /// `Ok(None)` when there is nothing to start.
-    pub fn start_from_db(db: &crate::db::Database, mode: SessionMode, guided_secs: u32) -> crate::db::Result<Option<Self>> {
-        SessionShape::from_db(db, mode, guided_secs)?.map(|shape| Self::from_db(db, shape)).transpose()
+    pub fn start_from_db(db: &crate::db::Database, mode: SessionMode, guided: &crate::guided::GuidedChoice) -> crate::db::Result<Option<Self>> {
+        SessionShape::from_db(db, mode, guided)?.map(|shape| Self::from_db(db, shape)).transpose()
     }
 
     pub fn from_db(db: &crate::db::Database, shape: SessionShape) -> crate::db::Result<Self> {
@@ -255,8 +263,13 @@ mod tests {
         assert_eq!(new(Timer, true, 600), Some(SessionShape::TimerStopwatch));
         assert_eq!(new(BoxBreath, false, 60), Some(SessionShape::BoxBreathCountdown { pattern: p, target_secs: 64 }));
         assert_eq!(new(BoxBreath, true, 60), Some(SessionShape::BoxBreathStopwatch { pattern: p }));
-        assert_eq!(new(Guided, false, 900), Some(SessionShape::Guided { duration_secs: 900, count_up_display: false }));
-        assert_eq!(new(Guided, true, 900), Some(SessionShape::Guided { duration_secs: 900, count_up_display: true }));
+        assert_eq!(new(Guided, false, 900), Some(SessionShape::Guided { duration_secs: 900, track_secs: 900, stopwatch: false }));
+        let longer = SessionShape::guided(false, 1500, 900);
+        assert_eq!(longer, Some(SessionShape::Guided { duration_secs: 1500, track_secs: 900, stopwatch: false }));
+        assert_eq!(longer.and_then(|s| s.target_secs()), Some(1500), "counts down the Duration");
+        let stopwatch = new(Guided, true, 900);
+        assert_eq!(stopwatch, Some(SessionShape::Guided { duration_secs: 900, track_secs: 900, stopwatch: true }));
+        assert_eq!(stopwatch.and_then(|s| s.target_secs()), None, "a guided stopwatch has no end");
         assert_eq!(new(Timer, false, 0), None);
         assert_eq!(new(Guided, false, 0), None);
         assert_eq!(new(Guided, true, 0), None);
@@ -304,12 +317,18 @@ mod tests {
     fn a_start_takes_its_shape_from_what_is_stored() {
         let db = Database::open_in_memory().unwrap();
         crate::settings_keys::set_timer_session_secs(&db, 1500).unwrap();
-        assert_eq!(SessionShape::from_db(&db, SessionMode::Timer, 0).unwrap(), Some(SessionShape::TimerCountdown { target_secs: 1500 }));
+        let mut guided = crate::guided::GuidedChoice::default();
+        assert_eq!(SessionShape::from_db(&db, SessionMode::Timer, &guided).unwrap(), Some(SessionShape::TimerCountdown { target_secs: 1500 }));
+        assert_eq!(SessionShape::from_db(&db, SessionMode::Guided, &guided).unwrap(), None, "no file");
+        guided.select(Some(crate::guided::GuidedPick::from_open_file("a".into(), "/a.ogg".into(), 900)));
+        guided.set_session_secs(1500);
+        assert_eq!(SessionShape::from_db(&db, SessionMode::Guided, &guided).unwrap(), Some(SessionShape::Guided { duration_secs: 1500, track_secs: 900, stopwatch: false }));
         db.set_setting(crate::settings_keys::stopwatch_key_for_mode(SessionMode::Guided), "true").unwrap();
-        assert_eq!(SessionShape::from_db(&db, SessionMode::Guided, 900).unwrap(), Some(SessionShape::Guided { duration_secs: 900, count_up_display: true }));
-        assert_eq!(SessionShape::from_db(&db, SessionMode::Guided, 0).unwrap(), None, "nothing to count down");
+        assert_eq!(SessionShape::from_db(&db, SessionMode::Guided, &guided).unwrap(), Some(SessionShape::Guided { duration_secs: 1500, track_secs: 900, stopwatch: true }));
+        guided.select(Some(crate::guided::GuidedPick::from_open_file("b".into(), "/b.ogg".into(), 0)));
+        assert_eq!(SessionShape::from_db(&db, SessionMode::Guided, &guided).unwrap(), None, "nothing to count down");
         crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
-        assert!(SessionShape::from_db(&db, SessionMode::Timer, 0).is_err(), "never the page's 10 minutes");
+        assert!(SessionShape::from_db(&db, SessionMode::Timer, &guided).is_err(), "never the page's 10 minutes");
     }
 
     #[test]
@@ -339,7 +358,7 @@ mod tests {
         ).unwrap();
         assert!(breath.prep_secs.is_none(), "prep is Timer-only");
         assert!(breath.box_breath_cues.is_some());
-        let guided = SessionSettings::from_db(&db, SessionShape::Guided { duration_secs: 900, count_up_display: false }).unwrap();
+        let guided = SessionSettings::from_db(&db, SessionShape::Guided { duration_secs: 900, track_secs: 900, stopwatch: false }).unwrap();
         assert!(guided.starting_bell.is_none(), "the file is the start");
         let pattern = BreathPattern::default();
         for (shape, rings_at_the_end) in [
@@ -347,8 +366,8 @@ mod tests {
             (SessionShape::TimerStopwatch, false),
             (SessionShape::BoxBreathCountdown { pattern, target_secs: 320 }, true),
             (SessionShape::BoxBreathStopwatch { pattern }, false),
-            (SessionShape::Guided { duration_secs: 900, count_up_display: false }, true),
-            (SessionShape::Guided { duration_secs: 900, count_up_display: true }, false),
+            (SessionShape::Guided { duration_secs: 900, track_secs: 900, stopwatch: false }, true),
+            (SessionShape::Guided { duration_secs: 900, track_secs: 900, stopwatch: true }, false),
         ] {
             let end_bell = SessionSettings::from_db(&db, shape.clone()).unwrap().end_bell;
             assert_eq!(end_bell.is_some(), rings_at_the_end, "a stopwatch has no end to ring: {shape:?}");
