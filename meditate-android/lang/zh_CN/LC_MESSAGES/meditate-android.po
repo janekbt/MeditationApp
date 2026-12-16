@@ -1400,3 +1400,10 @@ msgstr "黑色会话屏幕"
 
 msgid "Off: the session screen follows the light or dark theme"
 msgstr "关闭：会话屏幕跟随浅色或深色主题"
+
+msgid "General"
+msgstr "常规"
+
+msgctxt "preferences page"
+msgid "Sound"
+msgstr "声音"

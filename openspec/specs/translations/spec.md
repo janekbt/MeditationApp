@@ -1,9 +1,9 @@
 # Translations
 
 ## Purpose
-Both apps show their text in the system language, or in the one picked
-under Preferences > Language, when a translation for it is bundled, and
-in English otherwise.
+Both apps show their text in the system language, or in the one
+picked under Preferences > General > Language, when a translation for
+it is bundled, and in English otherwise.
 
 ## Requirements
 
@@ -144,8 +144,8 @@ Each app SHALL show its text in the language picked in Preferences on that devic
 - **TEST** `meditate-android/src/app.rs::a_chosen_language_picks_its_translation`
 
 #### Scenario: Picking a language offers a restart on Linux, until the running language is picked again
-- **WHEN** Deutsch is picked in the Linux Language row, Preferences is closed and opened again, then System is picked
-- **THEN** Deutsch is stored and a banner "Restart Meditate to use the new language" with a "Restart" button shows at the top of Preferences; it shows again on the reopened Preferences, and picking System, the language Meditate runs in, takes it away
+- **WHEN** Deutsch is picked in the Linux Language row on the General page, Preferences is closed and opened again, then System is picked
+- **THEN** Deutsch is stored and a banner "Restart Meditate to use the new language" with a "Restart" button shows at the top of the General page of Preferences; it shows again on the reopened Preferences, and picking System, the language Meditate runs in, takes it away
 - **TEST** `meditate-gtk/src/preferences.rs::picking_a_language_offers_a_restart`
 
 #### Scenario: A Linux restart closes Preferences and quits

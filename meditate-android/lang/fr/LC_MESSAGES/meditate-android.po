@@ -1439,3 +1439,10 @@ msgstr "Écran de séance noir"
 
 msgid "Off: the session screen follows the light or dark theme"
 msgstr "Désactivé : l’écran de séance suit le thème clair ou sombre"
+
+msgid "General"
+msgstr "Général"
+
+msgctxt "preferences page"
+msgid "Sound"
+msgstr "Son"

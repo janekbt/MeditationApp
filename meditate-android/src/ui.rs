@@ -692,6 +692,7 @@ fn set_page_flag(ui: &MainWindow, page: Page, open: bool) {
         Page::GuidedManage => ui.set_guided_manage_page(open),
         Page::Local => ui.set_local_page(open),
         Page::Preferences => ui.set_preferences_page(open),
+        Page::PrefsSection => ui.set_prefs_section_page(open),
         Page::Diag => ui.set_diag_page(open),
         Page::Labels => ui.set_labels_page(open),
         Page::EditSession => ui.set_edit_session_page(open),
@@ -706,7 +707,9 @@ fn open_page(ui: &MainWindow, page: Page) {
     ui.invoke_let_go();
 }
 
+/// No preview outlives its page: its Stop goes with it.
 fn close_page(ui: &MainWindow, page: Page) {
+    stop_all_previews(ui);
     PAGES.with_borrow_mut(|p| p.close(page));
     set_page_flag(ui, page, false);
     ui.invoke_let_go();
@@ -730,6 +733,7 @@ fn back_page(ui: &MainWindow, page: Page) {
         Page::EditSession => ui.invoke_edit_cancel_tap(),
         Page::Diag => ui.invoke_diag_back(),
         Page::Preferences => ui.invoke_preferences_back(),
+        Page::PrefsSection => ui.invoke_prefs_section_back(),
         Page::GuidedManage => ui.invoke_guided_manage_back(),
         Page::Local => ui.invoke_local_back(),
         Page::PresetChooser => ui.invoke_preset_chooser_back(),
@@ -4597,9 +4601,6 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_guided_manage_back(move || {
             if let Some(ui) = weak.upgrade() {
-                // A guided track doesn't play on past the chooser (GTK's
-                // page.connect_hidden → stop_preview).
-                stop_guided_preview(&ui);
                 close_page(&ui, Page::GuidedManage);
             }
         });
@@ -5362,7 +5363,6 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_bell_chooser_back(move || {
             if let Some(ui) = weak.upgrade() {
-                stop_all_previews(&ui);
                 close_page(&ui, Page::BellChooser);
             }
         });
@@ -5428,7 +5428,6 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_pattern_chooser_back(move || {
             let Some(ui) = weak.upgrade() else { return; };
-            stop_all_previews(&ui);
             close_page(&ui, Page::PatternChooser);
         });
     }
@@ -5723,9 +5722,7 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_vibration_editor_cancel(move || {
             if let Some(ui) = weak.upgrade() {
-                // Every preview stops, as Back always did; the
-                // pattern chooser underneath stays open.
-                stop_all_previews(&ui);
+                // The pattern chooser underneath stays open.
                 close_page(&ui, Page::VibrationEditor);
             }
         });
@@ -5871,7 +5868,6 @@ fn build_ui(startup: Startup) -> MainWindow {
                 let saved = ve_with_shape(&ui, |shape| lock_db().map(|db| db.save_vibration_pattern(edit.as_deref(), &name, shape)));
                 match saved {
                     Some(Ok(_)) => {
-                        stop_preview(&ui, PreviewKind::Editor, None);
                         close_page(&ui, Page::VibrationEditor);
                         // The chooser underneath keeps its tick: saving a
                         // pattern doesn't pick it for the bell (as GTK).
@@ -6728,9 +6724,22 @@ fn build_ui(startup: Startup) -> MainWindow {
         let weak = ui.as_weak();
         ui.on_preferences_back(move || {
             if let Some(ui) = weak.upgrade() {
+                close_page(&ui, Page::Preferences);
+            }
+        });
+        let weak = ui.as_weak();
+        ui.on_prefs_section_tap(move |section| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_prefs_section(section);
+                open_page(&ui, Page::PrefsSection);
+            }
+        });
+        let weak = ui.as_weak();
+        ui.on_prefs_section_back(move || {
+            if let Some(ui) = weak.upgrade() {
                 // Drop any typed-but-unsaved password on leave.
                 ui.set_prefs_password(slint::SharedString::new());
-                close_page(&ui, Page::Preferences);
+                close_page(&ui, Page::PrefsSection);
             }
         });
     }
@@ -7196,6 +7205,7 @@ fn build_ui(startup: Startup) -> MainWindow {
             let Some(ui) = weak.upgrade() else { return; };
             close_modal(&ui, Modal::SyncStatus);
             ui.invoke_preferences_tap();
+            ui.invoke_prefs_section_tap(PrefsSection::Sync);
         });
     }
 

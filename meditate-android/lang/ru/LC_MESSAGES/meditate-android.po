@@ -1478,3 +1478,10 @@ msgstr "Чёрный экран сеанса"
 
 msgid "Off: the session screen follows the light or dark theme"
 msgstr "Выкл.: экран сеанса следует светлой или тёмной теме"
+
+msgid "General"
+msgstr "Общие"
+
+msgctxt "preferences page"
+msgid "Sound"
+msgstr "Звук"

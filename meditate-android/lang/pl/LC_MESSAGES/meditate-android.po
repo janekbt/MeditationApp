@@ -1478,3 +1478,10 @@ msgstr "Czarny ekran sesji"
 
 msgid "Off: the session screen follows the light or dark theme"
 msgstr "Wyłączone: ekran sesji podąża za jasnym lub ciemnym motywem"
+
+msgid "General"
+msgstr "Ogólne"
+
+msgctxt "preferences page"
+msgid "Sound"
+msgstr "Dźwięk"

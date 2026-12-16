@@ -22,12 +22,15 @@
 //!     .replace("{n}", &n.to_string());
 //! ```
 //!
+//! `pgettext("context", "…")` tells a word apart from the same word
+//! elsewhere ("Sound" the Preferences page, not a bell's sound).
+//!
 //! `xgettext` picks up both `gettext("…")` and `ngettext("…","…",…)`
 //! call sites automatically when scanning the files listed in
 //! `po/POTFILES.in` (`build-aux/update-translations.sh`). Call them
 //! unqualified, as above — see the tests below for why.
 
-pub use gettextrs::{gettext, ngettext};
+pub use gettextrs::{gettext, ngettext, pgettext};
 
 /// Guards the gettext catalogue against silent drift. The template is
 /// generated inside the GNOME SDK (`build-aux/update-translations.sh`),
@@ -93,10 +96,20 @@ mod tests {
         c.is_alphanumeric() || c == '_'
     }
 
-    /// Every `gettext("…")` / `ngettext("…", "…", n)` msgid in `code`.
+    /// A msgid as the catalogue keys it: after its context, if any, and
+    /// the EOT gettext puts between them.
+    fn with_context(context: Option<&str>, msgid: String) -> String {
+        match context {
+            Some(c) => format!("{c}\u{4}{msgid}"),
+            None => msgid,
+        }
+    }
+
+    /// Every `gettext("…")` / `ngettext("…", "…", n)` / `pgettext("context", "…")`
+    /// msgid in `code`, a context in front (`with_context`).
     fn msgids(code: &str) -> Vec<String> {
         let mut out = Vec::new();
-        for name in ["gettext(", "ngettext(", "date_pattern("] {
+        for name in ["gettext(", "ngettext(", "pgettext(", "date_pattern("] {
             for (at, _) in code.match_indices(name) {
                 if code[..at].chars().next_back().is_some_and(is_ident) {
                     continue;
@@ -105,10 +118,15 @@ mod tests {
                 if !rest.starts_with('"') {
                     continue; // `fn date_pattern(msgid: &str)` itself
                 }
-                let forms = if name == "ngettext(" { 2 } else { 1 };
-                for _ in 0..forms {
+                let forms = if name == "gettext(" || name == "date_pattern(" { 1 } else { 2 };
+                let mut context = None;
+                for form in 0..forms {
                     let (value, len) = string_literal(rest);
-                    out.push(value);
+                    if name == "pgettext(" && form == 0 {
+                        context = Some(value);
+                    } else {
+                        out.push(with_context(context.as_deref(), value));
+                    }
                     rest = rest[len..].trim_start().trim_start_matches(',').trim_start();
                 }
             }
@@ -157,14 +175,19 @@ mod tests {
         let pot = std::fs::read_to_string(crate_dir().join("po/meditate.pot")).unwrap();
         let mut out = BTreeSet::new();
         let mut current: Option<String> = None;
+        let mut context: Option<String> = None;
         for line in pot.lines() {
-            let quoted = if let Some(r) = line.strip_prefix("msgid_plural ") {
+            let quoted = if let Some(r) = line.strip_prefix("msgctxt ") {
+                out.extend(current.take());
+                context = Some(string_literal(r).0);
+                continue;
+            } else if let Some(r) = line.strip_prefix("msgid_plural ") {
                 out.extend(current.take());
                 current = Some(String::new());
                 r
             } else if let Some(r) = line.strip_prefix("msgid ") {
                 out.extend(current.take());
-                current = Some(String::new());
+                current = Some(with_context(context.take().as_deref(), String::new()));
                 r
             } else if line.starts_with('"') {
                 line
@@ -184,7 +207,7 @@ mod tests {
     fn scanner_reads_rust_literals_like_the_compiler() {
         let code = "x(gettext(\"a \\\"b\\\"\")); y = ngettext(\n    \"one \\\n     line\",\n    \"{n} lines\",\n    n);";
         assert_eq!(msgids(code), ["a \"b\"", "one line", "{n} lines"]);
-        assert!(msgids("pgettext(\"x\")").is_empty());
+        assert_eq!(msgids("pgettext(\"page\", \"x\")"), ["page\u{4}x"], "keyed with its context");
     }
 
     #[test]
@@ -215,7 +238,7 @@ mod tests {
             .iter()
             .filter(|(_, src)| {
                 let code = code_of(src);
-                code.contains("::gettext(") || code.contains("::ngettext(")
+                code.contains("::gettext(") || code.contains("::ngettext(") || code.contains("::pgettext(")
             })
             .map(|(path, _)| path.clone())
             .collect();
@@ -454,7 +477,10 @@ mod tests {
                     let strs: Vec<_> = f.iter().filter(|(k, _)| k.starts_with("msgstr")).collect();
                     !strs.is_empty() && strs.iter().all(|(_, v)| !v.is_empty())
                 })
-                .flat_map(|f| f.into_iter().filter(|(k, _)| k.starts_with("msgid")).map(|(_, v)| v))
+                .flat_map(|f| {
+                    let context = f.iter().find(|(k, _)| k == "msgctxt").map(|(_, v)| v.clone());
+                    f.into_iter().filter(|(k, _)| k.starts_with("msgid")).map(move |(_, v)| with_context(context.as_deref(), v))
+                })
                 .collect();
             for id in template.iter().filter(|id| !id.is_empty()) {
                 if !translated.contains(id) {

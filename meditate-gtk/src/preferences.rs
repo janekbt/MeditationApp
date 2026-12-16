@@ -3,7 +3,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::application::MeditateApplication;
-use crate::i18n::{gettext, ngettext};
+use crate::i18n::{gettext, ngettext, pgettext};
 use glib::clone;
 use meditate_core::goal::{
     daily_goal_mins_from_db, write_daily_goal_mins,
@@ -17,7 +17,7 @@ pub fn show_preferences(app: &MeditateApplication) {
     show_preferences_at(app, None);
 }
 
-/// Open Preferences; with a field, scrolled to Nextcloud Sync with that
+/// Open Preferences; with a field, on the Nextcloud Sync page with that
 /// field focused (the headerbar sync status).
 pub fn show_preferences_at(app: &MeditateApplication, sync_field: Option<SyncField>) {
     preferences_dialog(app, sync_field).present(app.active_window().as_ref());
@@ -38,16 +38,14 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
         .content_height(900)
         .build();
 
-    // One page: a single page hides the dialog's tab switcher.
-    let page = adw::PreferencesPage::new();
+    // The pages the list's rows open.
+    let [general, appearance, sound, sync, data] = std::array::from_fn(|_| adw::PreferencesPage::new());
 
-    page.add(&language_group(&app, &page));
+    general.add(&language_group(&app, &general));
 
     // ── Appearance group ──────────────────────────────────────────────────────
 
-    let appearance_group = adw::PreferencesGroup::builder()
-        .title(gettext("Appearance"))
-        .build();
+    let appearance_group = adw::PreferencesGroup::new();
     let black = app.with_db(meditate_core::settings_keys::black_session_screen_from_db).and_then(Result::ok);
     let black_switch = adw::SwitchRow::builder()
         .title(gettext("Black Session Screen"))
@@ -62,7 +60,7 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
         weak.upgrade()?.with_db(|db| db.set_setting(meditate_core::settings_keys::BLACK_SESSION_SCREEN_KEY, meditate_core::settings_keys::format_bool(on)))
     }, || {});
     appearance_group.add(&black_switch);
-    page.add(&appearance_group);
+    appearance.add(&appearance_group);
 
     // ── Statistics group ──────────────────────────────────────────────────────
 
@@ -107,7 +105,7 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     ));
     stats_group.add(&goal_row);
 
-    page.add(&stats_group);
+    general.add(&stats_group);
 
     // ── Bluetooth group ───────────────────────────────────────────────────────
     // The wake-up lead-in: a soft noise before each bell on a Bluetooth
@@ -200,7 +198,7 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     bluetooth_group.add(&lead_switch);
     bluetooth_group.add(&length_row);
     bluetooth_group.add(&test_row);
-    page.add(&bluetooth_group);
+    sound.add(&bluetooth_group);
 
     let backup_group = adw::PreferencesGroup::builder()
         .title(gettext("Backup"))
@@ -210,7 +208,7 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     let export_btn = file_row(&backup_group, &gettext("Export session log"), &gettext("Save every session to a CSV file"), "document-save-symbolic", &gettext("Export"));
     let import_btn = file_row(&backup_group, &gettext("Import from Meditate CSV"), &gettext("Restore sessions from a file exported above"), "document-open-symbolic", &gettext("Import"));
 
-    page.add(&backup_group);
+    data.add(&backup_group);
 
     let migrate_group = adw::PreferencesGroup::builder()
         .title(gettext("Migrate"))
@@ -220,7 +218,7 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     let it_btn = file_row(&migrate_group, &gettext("Import from Insight Timer"), &gettext("Upload an Insight Timer CSV export"), "document-open-symbolic", &gettext("Import Insight Timer CSV"));
     let ma_btn = file_row(&migrate_group, &gettext("Import from Meditation Assistant"), &gettext("Upload a Meditation Assistant CSV export"), "document-open-symbolic", &gettext("Import Meditation Assistant CSV"));
 
-    page.add(&migrate_group);
+    data.add(&migrate_group);
 
     // ── Nextcloud sync group ──────────────────────────────────────────────
     //
@@ -231,7 +229,6 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     // currently-stored password".
 
     let sync_group = adw::PreferencesGroup::builder()
-        .title(gettext("Nextcloud Sync"))
         .description(format!(
             "{} {}",
             gettext("Sync sessions, labels, and preferences between your devices via your own Nextcloud server."),
@@ -377,7 +374,7 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
         }
     });
 
-    page.add(&sync_group);
+    sync.add(&sync_group);
 
     let danger_group = adw::PreferencesGroup::builder()
         .title(gettext("Danger Zone"))
@@ -399,8 +396,18 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     delete_row.set_activatable_widget(Some(&delete_btn));
     danger_group.add(&delete_row);
 
-    page.add(&danger_group);
+    data.add(&danger_group);
 
+    // The list: one row per page, each opening it over the list.
+    let list = adw::PreferencesGroup::new();
+    page_row(&dialog, &list, &gettext("General"), &general);
+    page_row(&dialog, &list, &gettext("Appearance"), &appearance);
+    // The Test stops on Back, as on close: its Stop goes with the page.
+    page_row(&dialog, &list, &pgettext("preferences page", "Sound"), &sound).connect_hidden(|_| crate::sound::stop_preview());
+    let sync_page = page_row(&dialog, &list, &gettext("Nextcloud Sync"), &sync);
+    page_row(&dialog, &list, &gettext("Data"), &data);
+    let page = adw::PreferencesPage::new();
+    page.add(&list);
     dialog.add(&page);
 
     // Wire the data actions.
@@ -433,6 +440,7 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
     ));
 
     if let Some(field) = sync_field {
+        dialog.push_subpage(&sync_page);
         let row = match field { SyncField::Url => url_row, SyncField::Password => password_row.upcast() };
         // Idle: the page must be laid out for its viewport to scroll the
         // focused row into view. The dialog then keeps no cursor in the
@@ -446,6 +454,28 @@ fn preferences_dialog(app: &MeditateApplication, sync_field: Option<SyncField>) 
         });
     }
     dialog
+}
+
+/// A row of the Preferences list that opens `page`, titled `title`;
+/// the subpage it pushes.
+fn page_row(dialog: &adw::PreferencesDialog, list: &adw::PreferencesGroup, title: &str, page: &adw::PreferencesPage) -> adw::NavigationPage {
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(page));
+    let subpage = adw::NavigationPage::new(&view, title);
+    let row = adw::ActionRow::builder().title(title).activatable(true).build();
+    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    // A second activation while it slides in would push it twice; one
+    // while it slides out opens it again.
+    row.connect_activated(clone!(
+        #[weak] dialog,
+        #[strong] subpage,
+        move |_| if !crate::db::in_stack(subpage.upcast_ref()) {
+            dialog.push_subpage(&subpage);
+        }
+    ));
+    list.add(&row);
+    subpage
 }
 
 /// `work` on the blocking pool; a panic there is logged under `scope`
@@ -864,15 +894,113 @@ mod tests {
         (app, window, dialog)
     }
 
+    /// The page a Preferences row opens: activates the row and returns
+    /// the subpage now on top.
+    fn open_page(dialog: &adw::PreferencesDialog, title: &str) -> adw::NavigationPage {
+        crate::gtk_test::row_in(&dialog.visible_page().unwrap(), title).downcast::<adw::ActionRow>().unwrap().emit_by_name::<()>("activated", &[]);
+        shown_subpage(dialog).unwrap_or_else(|| panic!("{title} opened no page"))
+    }
+
+    /// The subpage on top of the dialog, if one is pushed.
+    fn shown_subpage(dialog: &adw::PreferencesDialog) -> Option<adw::NavigationPage> {
+        crate::gtk_test::widgets_in(dialog).into_iter()
+            .find_map(|w| w.downcast::<adw::NavigationView>().ok())
+            .filter(|nav| nav.navigation_stack().n_items() > 1)
+            .and_then(|nav| nav.visible_page())
+    }
+
+    fn group_titles(root: &impl IsA<gtk::Widget>) -> Vec<String> {
+        crate::gtk_test::widgets_in(root).into_iter()
+            .filter_map(|w| w.downcast::<adw::PreferencesGroup>().ok())
+            .map(|g| g.title().to_string())
+            .collect()
+    }
+
+    /// Preferences is one list of five rows, each opening its page with
+    /// today's groups; Back (pop) shows the list again.
+    #[test]
+    fn preferences_open_as_a_list_of_pages() {
+        crate::gtk_test::run(|| {
+            let (_app, window, dialog) = preferences();
+            let list = dialog.visible_page().unwrap();
+            let rows: Vec<String> = crate::gtk_test::widgets_in(&list).into_iter()
+                .filter_map(|w| w.downcast::<adw::PreferencesRow>().ok())
+                .map(|r| r.title().to_string())
+                .collect();
+            assert_eq!(rows, ["General", "Appearance", "Sound", "Nextcloud Sync", "Data"], "only the rows");
+            let pages = [
+                ("General", vec!["", "Statistics"]),
+                ("Appearance", vec![""]),
+                ("Sound", vec!["Bluetooth"]),
+                ("Nextcloud Sync", vec![""]),
+                ("Data", vec!["Backup", "Migrate", "Danger Zone"]),
+            ];
+            for (title, groups) in pages {
+                let page = open_page(&dialog, title);
+                assert_eq!(page.title(), title);
+                assert_eq!(group_titles(&page), groups, "{title}");
+                dialog.pop_subpage();
+                crate::gtk_test::settle();
+                assert!(shown_subpage(&dialog).is_none(), "Back shows the list after {title}");
+            }
+            let general = open_page(&dialog, "General");
+            assert!(crate::gtk_test::widgets_in(&general).into_iter().any(|w| w.downcast::<adw::ComboRow>().is_ok()), "the language choice");
+            dialog.pop_subpage();
+            crate::gtk_test::settle();
+            // A second activation while the page slides in opens it once,
+            // without libadwaita's "already in navigation stack" critical.
+            use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+            let criticals = std::sync::Arc::new(AtomicUsize::new(0));
+            let count = criticals.clone();
+            let handler = gtk::glib::log_set_handler(Some("Adwaita"), gtk::glib::LogLevels::LEVEL_CRITICAL, false, false, move |_, _, _| { count.fetch_add(1, Relaxed); });
+            open_page(&dialog, "Sound");
+            open_page(&dialog, "Sound");
+            gtk::glib::log_remove_handler(Some("Adwaita"), handler);
+            assert_eq!(criticals.load(Relaxed), 0, "pushed once");
+            dialog.pop_subpage();
+            crate::gtk_test::settle();
+            assert!(shown_subpage(&dialog).is_none(), "one Back shows the list");
+            dialog.close();
+            window.destroy();
+        });
+    }
+
+    /// The sync status opens Preferences on the Nextcloud Sync page.
+    #[test]
+    fn the_sync_status_opens_the_sync_page() {
+        crate::gtk_test::run(|| {
+            let (app, window) = crate::gtk_test::log_host();
+            for (field, title) in [(super::SyncField::Url, "WebDAV URL"), (super::SyncField::Password, "App password")] {
+                let dialog = super::preferences_dialog(&app, Some(field));
+                dialog.present(Some(&window));
+                crate::gtk_test::settle();
+                let page = shown_subpage(&dialog).expect("a page on top");
+                assert_eq!(page.title(), "Nextcloud Sync");
+                // The field is chosen, with no text selected.
+                let text = crate::gtk_test::widgets_in(&crate::gtk_test::row_in(&page, title)).into_iter()
+                    .find_map(|w| w.downcast::<gtk::Text>().ok()).unwrap();
+                assert!(text.is_focus(), "{title} is the chosen field");
+                assert!(text.selection_bounds().is_none(), "nothing selected in {title}");
+                dialog.pop_subpage();
+                crate::gtk_test::settle();
+                assert!(shown_subpage(&dialog).is_none(), "Back shows the list");
+                dialog.close();
+            }
+            window.destroy();
+        });
+    }
+
     /// Picking a language keeps it on this device and offers to restart
-    /// into it, in a banner that is up whenever Preferences shows a pick
-    /// Meditate doesn't run in.
+    /// into it, in a banner that is up whenever the General page shows a
+    /// pick Meditate doesn't run in.
     #[test]
     fn picking_a_language_offers_a_restart() {
         crate::gtk_test::run(|| {
             let (app, window, dialog) = preferences();
-            let banner = |dialog: &adw::PreferencesDialog| dialog.visible_page().unwrap().banner().unwrap();
-            let row = crate::gtk_test::row_in(&dialog, "Language").downcast::<adw::ComboRow>().unwrap();
+            // The banner sits on the General page, under the choice.
+            let banner = |dialog: &adw::PreferencesDialog| crate::gtk_test::widgets_in(&shown_subpage(dialog).unwrap()).into_iter()
+                .find_map(|w| w.downcast::<adw::PreferencesPage>().ok()).unwrap().banner().unwrap();
+            let row = crate::gtk_test::row_in(&open_page(&dialog, "General"), "Language").downcast::<adw::ComboRow>().unwrap();
             assert_eq!(row.selected(), 0, "System until picked");
             assert!(!banner(&dialog).is_revealed(), "nothing to restart for");
             row.set_selected(2);
@@ -884,8 +1012,9 @@ mod tests {
 
             let dialog = super::preferences_dialog(&app, None);
             dialog.present(Some(&window));
+            let general = open_page(&dialog, "General");
             assert!(banner(&dialog).is_revealed(), "offered again");
-            crate::gtk_test::row_in(&dialog, "Language").downcast::<adw::ComboRow>().unwrap().set_selected(0);
+            crate::gtk_test::row_in(&general, "Language").downcast::<adw::ComboRow>().unwrap().set_selected(0);
             assert!(!banner(&dialog).is_revealed(), "the running language needs no restart");
             dialog.close();
         });
@@ -908,8 +1037,8 @@ mod tests {
     }
 
     /// The Bluetooth Test's button.
-    fn test_button(dialog: &adw::PreferencesDialog) -> gtk::Button {
-        crate::gtk_test::widgets_in(&crate::gtk_test::row_in(dialog, "Test")).into_iter()
+    fn test_button(sound: &adw::NavigationPage) -> gtk::Button {
+        crate::gtk_test::widgets_in(&crate::gtk_test::row_in(sound, "Test")).into_iter()
             .find_map(|w| w.downcast::<gtk::Button>().ok())
             .unwrap()
     }
@@ -925,8 +1054,9 @@ mod tests {
             *app.imp().db.lock().unwrap() = None;
             let dialog = super::preferences_dialog(&app, None);
             dialog.present(Some(&window));
-            for title in ["Daily goal", "Wake-up Lead-in for Bluetooth"] {
-                assert!(!crate::gtk_test::row_in(&dialog, title).is_sensitive(), "{title}");
+            for (page, title) in [("General", "Daily goal"), ("Sound", "Wake-up Lead-in for Bluetooth")] {
+                assert!(!crate::gtk_test::row_in(&open_page(&dialog, page), title).is_sensitive(), "{title}");
+                dialog.pop_subpage();
             }
             dialog.close();
         });
@@ -947,10 +1077,8 @@ mod tests {
                 .collect::<Vec<_>>();
             let dialog = super::preferences_dialog(&app, None);
             dialog.present(Some(&window));
-            let spin = |title: &str| crate::gtk_test::widgets_in(&dialog).into_iter()
-                .find_map(|w| w.downcast::<adw::SpinRow>().ok().filter(|r| r.title() == title))
-                .unwrap_or_else(|| panic!("no {title}"));
-            let goal = spin("Daily goal");
+            let spin = |page: &adw::NavigationPage, title: &str| crate::gtk_test::row_in(page, title).downcast::<adw::SpinRow>().unwrap();
+            let goal = spin(&open_page(&dialog, "General"), "Daily goal");
             for v in 21..=40 {
                 goal.set_value(f64::from(v));
                 crate::gtk_test::settle();
@@ -961,16 +1089,14 @@ mod tests {
             assert_eq!(goal_writes.len(), 1, "{goal_writes:?}");
             assert!(goal_writes[0].contains("40"), "{goal_writes:?}");
 
-            let length = spin("Length (Seconds)");
+            dialog.pop_subpage();
+            let sound = open_page(&dialog, "Sound");
+            let length = spin(&sound, "Length (Seconds)");
             // Play reads the stored length: a waiting one is saved first.
-            let lead_switch = crate::gtk_test::widgets_in(&dialog).into_iter()
-                .find_map(|w| w.downcast::<adw::SwitchRow>().ok().filter(|r| r.title() == "Wake-up Lead-in for Bluetooth"))
-                .unwrap();
+            let lead_switch = crate::gtk_test::row_in(&sound, "Wake-up Lead-in for Bluetooth").downcast::<adw::SwitchRow>().unwrap();
             lead_switch.set_active(true);
             length.set_value(2.0);
-            let play = crate::gtk_test::widgets_in(&crate::gtk_test::row_in(&dialog, "Test")).into_iter()
-                .find_map(|w| w.downcast::<gtk::Button>().ok())
-                .unwrap();
+            let play = test_button(&sound);
             play.emit_clicked();
             assert_eq!(app.with_db(meditate_core::settings_keys::bluetooth_wake_lead_in_ms_from_db).map(Result::unwrap), Some(2000), "saved before it plays");
             crate::sound::stop_preview();
@@ -999,7 +1125,8 @@ mod tests {
             crate::gtk_test::add_session(&app, "2026-12-01T08:00:00", 600, None, None);
             let dialog = super::preferences_dialog(&app, None);
             dialog.present(Some(&window));
-            let button = |row: &str| crate::gtk_test::widgets_in(&crate::gtk_test::row_in(&dialog, row)).into_iter()
+            let data = open_page(&dialog, "Data");
+            let button = |row: &str| crate::gtk_test::widgets_in(&crate::gtk_test::row_in(&data, row)).into_iter()
                 .find_map(|w| w.downcast::<gtk::Button>().ok())
                 .unwrap_or_else(|| panic!("no button on {row}"));
             let buttons = ["Export session log", "Import from Meditate CSV", "Import from Insight Timer", "Import from Meditation Assistant", "Delete all sessions"].map(button);
@@ -1060,10 +1187,24 @@ mod tests {
     fn closing_preferences_stops_the_test_sound() {
         crate::gtk_test::run(|| {
             let (_app, window, dialog) = preferences();
-            test_button(&dialog).emit_clicked();
+            test_button(&open_page(&dialog, "Sound")).emit_clicked();
             assert!(crate::sound::previewing(), "the Test plays");
             dialog.close();
             assert!(!crate::sound::previewing());
+            window.destroy();
+        });
+    }
+
+    /// Back from the Sound page stops the Test: its Stop goes with it.
+    #[test]
+    fn leaving_the_sound_page_stops_the_test() {
+        crate::gtk_test::run(|| {
+            let (_app, window, dialog) = preferences();
+            test_button(&open_page(&dialog, "Sound")).emit_clicked();
+            assert!(crate::sound::previewing(), "the Test plays");
+            dialog.pop_subpage();
+            assert!(crate::gtk_test::pump_until(|| !crate::sound::previewing()), "stopped on Back");
+            dialog.close();
             window.destroy();
         });
     }
@@ -1072,11 +1213,8 @@ mod tests {
     fn the_appearance_group_holds_the_black_session_switch() {
         crate::gtk_test::run(|| {
             let (app, _window, dialog) = preferences();
-            let groups: Vec<adw::PreferencesGroup> = crate::gtk_test::widgets_in(&dialog).into_iter().filter_map(|w| w.downcast().ok()).collect();
-            let titles: Vec<String> = groups.iter().map(|g| g.title().to_string()).filter(|t| !t.is_empty()).collect();
-            assert_eq!(titles[..2], ["Appearance", "Statistics"], "{titles:?}");
-            let group = groups.iter().find(|g| g.title() == "Appearance").unwrap();
-            let switch = crate::gtk_test::row_in(group, "Black Session Screen").downcast::<adw::SwitchRow>().unwrap();
+            let group = open_page(&dialog, "Appearance");
+            let switch = crate::gtk_test::row_in(&group, "Black Session Screen").downcast::<adw::SwitchRow>().unwrap();
             assert_eq!(switch.subtitle().as_deref(), Some("Off: the session screen follows the light or dark theme"));
             assert!(switch.is_active(), "on until set");
             switch.set_active(false);
@@ -1096,11 +1234,9 @@ mod tests {
     fn the_bluetooth_group_holds_the_lead_in() {
         crate::gtk_test::run(|| {
             let (app, window, dialog) = preferences();
-            let groups: Vec<adw::PreferencesGroup> = crate::gtk_test::widgets_in(&dialog).into_iter().filter_map(|w| w.downcast().ok()).collect();
-            let titles: Vec<String> = groups.iter().map(|g| g.title().to_string()).collect();
-            let at = |t: &str| titles.iter().position(|x| x == t).unwrap_or_else(|| panic!("no group {t} in {titles:?}"));
-            assert_eq!((at("Statistics") + 1, at("Bluetooth") + 1), (at("Bluetooth"), at("Backup")), "{titles:?}");
-            let group = &groups[at("Bluetooth")];
+            let sound = open_page(&dialog, "Sound");
+            assert_eq!(group_titles(&sound), ["Bluetooth"], "the Sound page is the Bluetooth group");
+            let group = &crate::gtk_test::widgets_in(&sound).into_iter().find_map(|w| w.downcast::<adw::PreferencesGroup>().ok()).unwrap();
             assert!(group.description().unwrap().starts_with("Bluetooth devices fall asleep after 30 to 60 seconds of silence."));
 
             let switch = crate::gtk_test::row_in(group, "Wake-up Lead-in for Bluetooth").downcast::<adw::SwitchRow>().unwrap();
@@ -1120,7 +1256,7 @@ mod tests {
 
             // Play, then Stop, from its own state; it plays the woodblock.
             assert!(crate::test_src::production("src/preferences.rs").contains("crate::sound::play_bell_preview(&app, crate::db::BUNDLED_WOODBLOCK_UUID, meditate_core::bell_volume::BellVolume::default(), None)"));
-            let play = test_button(&dialog);
+            let play = test_button(&sound);
             assert_eq!(play.label().as_deref(), Some("Play"));
             play.emit_clicked();
             assert!(crate::sound::previewing());
@@ -1189,7 +1325,8 @@ mod tests {
     fn save_and_test_check_the_password_and_https_alike() {
         crate::gtk_test::run(|| {
             let (app, window, dialog) = preferences();
-            let entry = |title: &str, text: &str| crate::gtk_test::row_in(&dialog, title).downcast::<adw::EntryRow>().unwrap().set_text(text);
+            let sync = open_page(&dialog, "Nextcloud Sync");
+            let entry = |title: &str, text: &str| crate::gtk_test::row_in(&sync, title).downcast::<adw::EntryRow>().unwrap().set_text(text);
             entry("WebDAV URL", "http://example.invalid/remote.php/dav/files/me/");
             entry("Username", "me");
             let overlay = crate::db::first_overlay(dialog.upcast_ref()).unwrap();

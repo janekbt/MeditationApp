@@ -370,8 +370,8 @@ On Android, every bell and volume preview SHALL play as media, where music would
 - **TEST** `meditate-android/src/alarm_volume.rs::an_alarm_bell_plays_only_in_the_headphones`
 
 #### Scenario: The Bells group in Preferences
-- **WHEN** Preferences is opened on Android; the switch is turned on; the app is restarted
-- **THEN** a Bells group right after Stats shows the explanation under its heading and the switch off; on after the tap; still on after the restart; on Linux there is no such row
+- **WHEN** the Sound page of Preferences is opened on Android; the switch is turned on; the app is restarted
+- **THEN** a Bells group at the top of the page shows the explanation under its heading and the switch off; on after the tap; still on after the restart; on Linux there is no such row
 - **TEST** `meditate-android/src/app.rs::the_bells_group_holds_the_alarm_switch`; Android **MANUAL** on the FP5 for the layout at 360 px in German
 
 #### Scenario: Bells on the FP5, as media and as an alarm

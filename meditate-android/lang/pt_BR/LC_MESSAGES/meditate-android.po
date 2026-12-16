@@ -1439,3 +1439,10 @@ msgstr "Tela de sessão preta"
 
 msgid "Off: the session screen follows the light or dark theme"
 msgstr "Desligado: a tela de sessão segue o tema claro ou escuro"
+
+msgid "General"
+msgstr "Geral"
+
+msgctxt "preferences page"
+msgid "Sound"
+msgstr "Som"

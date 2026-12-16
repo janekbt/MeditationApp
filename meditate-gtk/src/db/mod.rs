@@ -268,7 +268,7 @@ pub fn page_overlay(widget: &impl gtk::glib::object::IsA<gtk::Widget>) -> Option
 /// under a page pushed over it (it shows the toast on the way back). A
 /// popped page is out of the stack at once but stays in the window for
 /// its slide, so a save as it closes goes to the page in view.
-fn in_stack(anchor: &gtk::Widget) -> bool {
+pub(crate) fn in_stack(anchor: &gtk::Widget) -> bool {
     let Some(page) = anchor.ancestor(adw::NavigationPage::static_type()) else { return true };
     // A page out of its view altogether is popped too.
     let Some(nav) = page.ancestor(adw::NavigationView::static_type()).and_downcast::<adw::NavigationView>() else { return false };

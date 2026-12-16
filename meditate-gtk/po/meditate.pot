@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meditate\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-16 22:37+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -87,7 +87,7 @@ msgstr ""
 msgid "Close"
 msgstr ""
 
-#: src/application.rs:419 src/preferences.rs:216
+#: src/application.rs:419 src/preferences.rs:208
 msgid "Export"
 msgstr ""
 
@@ -99,15 +99,20 @@ msgstr ""
 msgid "Create new interval bell…"
 msgstr ""
 
-#: src/bells.rs:245
+#: src/bells.rs:194 src/local_folder.rs:222
+#, rust-format
+msgid "{n}%"
+msgstr ""
+
+#: src/bells.rs:231
 msgid "Delete bell"
 msgstr ""
 
-#: src/bells.rs:292
+#: src/bells.rs:278
 msgid "Delete Bell?"
 msgstr ""
 
-#: src/bells.rs:293
+#: src/bells.rs:279
 msgid "This bell will no longer ring during sessions."
 msgstr ""
 
@@ -115,197 +120,198 @@ msgstr ""
 #. so we can't mark a mnemonic letter on AdwAlertDialog buttons
 #. without the underscore rendering literally. Return and Esc
 #. still cover the common activations.
-#: src/bells.rs:297 src/guided.rs:180 src/guided.rs:679 src/labels.rs:263
-#: src/name_dialog.rs:165 src/preferences.rs:687 src/preferences.rs:749
+#. ── Header ────────────────────────────────────────────────────────
+#: src/bells.rs:283 src/guided.rs:180 src/guided.rs:679 src/labels.rs:263
+#: src/name_dialog.rs:165 src/preferences.rs:706 src/preferences.rs:768
 #: src/presets.rs:430 src/presets.rs:479 src/recovery_dialog.rs:42
 #: src/recovery_dialog.rs:98 src/sounds.rs:395 src/sounds.rs:703
-#: src/timer/imp.rs:1517 src/timer/imp.rs:2982 src/vibration_editor.rs:133
+#: src/timer/imp.rs:1519 src/timer/imp.rs:2987 src/vibration_editor.rs:127
 #: src/vibrations.rs:383
 msgid "Cancel"
 msgstr ""
 
-#: src/bells.rs:298 src/guided.rs:680 src/labels.rs:264 src/presets.rs:431
+#: src/bells.rs:284 src/guided.rs:680 src/labels.rs:264 src/presets.rs:431
 #: src/sounds.rs:704 src/vibrations.rs:384
 msgid "Delete"
 msgstr ""
 
-#: src/bells.rs:318
+#: src/bells.rs:304
 msgid "No interval bells configured"
 msgstr ""
 
-#: src/bells.rs:319 src/guided.rs:606
+#: src/bells.rs:305 src/guided.rs:606
 msgid "Tap the row above to add one"
 msgstr ""
 
-#: src/bells.rs:339
+#: src/bells.rs:329
 #, rust-format
 msgid "Every 1 min"
 msgid_plural "Every {n} min"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bells.rs:341
+#: src/bells.rs:331
 #, rust-format
 msgid "Every 1 s"
 msgid_plural "Every {n} s"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bells.rs:343
+#: src/bells.rs:333
 #, rust-format
 msgid "At 1 min"
 msgid_plural "At {n} min"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bells.rs:345
+#: src/bells.rs:335
 #, rust-format
 msgid "At 1 s"
 msgid_plural "At {n} s"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bells.rs:347
+#: src/bells.rs:337
 #, rust-format
 msgid "1 min before end"
 msgid_plural "{n} min before end"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bells.rs:349
+#: src/bells.rs:339
 #, rust-format
 msgid "1 s before end"
 msgid_plural "{n} s before end"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bells.rs:354
+#: src/bells.rs:344
 #, rust-format
 msgid "{every} ±{jitter}"
 msgstr ""
 
-#: src/bells.rs:355
+#: src/bells.rs:345
 #, rust-format
 msgid "{every}, +{step}"
 msgstr ""
 
-#: src/bells.rs:356
+#: src/bells.rs:346
 #, rust-format
 msgid "{every} ±{jitter}, +{step}"
 msgstr ""
 
-#: src/bells.rs:367
+#: src/bells.rs:357
 #, rust-format
 msgid "{n} min"
 msgstr ""
 
-#: src/bells.rs:368
+#: src/bells.rs:358
 #, rust-format
 msgid "{n} s"
 msgstr ""
 
-#: src/bells.rs:382
+#: src/bells.rs:372
 msgid "Missing"
 msgstr ""
 
-#: src/bells.rs:429
+#: src/bells.rs:419
 msgid "s"
 msgstr ""
 
-#: src/bells.rs:429 src/vibration_editor.rs:178 data/ui/timer_view.blp:532
+#: src/bells.rs:419 src/vibration_editor.rs:171 data/ui/timer_view.blp:532
 msgid "Seconds"
 msgstr ""
 
 #. Lowercase in source; the .log-unit CSS class renders it uppercase
 #. (HIG forbids all-caps in source text).
-#: src/bells.rs:430 src/log/imp.rs:328
+#: src/bells.rs:420 src/log/imp.rs:328
 msgid "min"
 msgstr ""
 
-#: src/bells.rs:430 src/log/imp.rs:665 src/timer/imp.rs:2956
+#: src/bells.rs:420 src/log/imp.rs:665 src/timer/imp.rs:2961
 msgid "Minutes"
 msgstr ""
 
-#: src/bells.rs:494
+#: src/bells.rs:484
 msgid "Saved as a new bell, your presets keep the old one"
 msgstr ""
 
-#: src/bells.rs:531
+#: src/bells.rs:521
 msgid "Repeating"
 msgstr ""
 
-#: src/bells.rs:532
+#: src/bells.rs:522
 msgid "At time from start"
 msgstr ""
 
-#: src/bells.rs:533
+#: src/bells.rs:523
 msgid "Before end"
 msgstr ""
 
-#: src/bells.rs:537
+#: src/bells.rs:527
 msgid "Kind"
 msgstr ""
 
 #. Time — common to all kinds; its meaning shifts with kind.
-#: src/bells.rs:544
+#: src/bells.rs:534
 msgid "Time"
 msgstr ""
 
-#: src/bells.rs:550
+#: src/bells.rs:540
 msgid "Jitter"
 msgstr ""
 
-#: src/bells.rs:551
+#: src/bells.rs:541
 msgid "Random shift of each ring"
 msgstr ""
 
-#: src/bells.rs:558
+#: src/bells.rs:548
 msgid "Step"
 msgstr ""
 
-#: src/bells.rs:559
+#: src/bells.rs:549
 msgid "Added to the gap after each ring"
 msgstr ""
 
 #. Type, Sound, Volume and Pattern: the Setup bells' rows. The
 #. Volume row is wired below once the snapshot exists.
-#: src/bells.rs:568 src/timer/imp.rs:794 data/ui/bell_rows.blp:19
+#: src/bells.rs:558 src/timer/imp.rs:803 data/ui/bell_rows.blp:19
 #: data/ui/timer_view.blp:494
 msgid "Sound"
 msgstr ""
 
-#: src/bells.rs:582
+#: src/bells.rs:572
 msgid "Delete Bell"
 msgstr ""
 
-#: src/bells.rs:600
+#: src/bells.rs:590
 msgid "Edit Bell"
 msgstr ""
 
-#: src/db/mod.rs:63
+#: src/db/mod.rs:94
 #, rust-format
 msgid "«{name}» is already taken. Pick another name."
 msgstr ""
 
-#: src/db/mod.rs:69
+#: src/db/mod.rs:100
 msgid ""
 "Couldn't save. Try again in a moment; if it keeps failing, free up storage."
 msgstr ""
 
-#: src/db/mod.rs:70
+#: src/db/mod.rs:101
 msgid ""
 "Couldn't delete. Try again in a moment; if it keeps failing, free up storage."
 msgstr ""
 
 #. / What a failed read says. Rare: the page stays as it was.
 
-#: src/db/mod.rs:105
+#: src/db/mod.rs:136
 msgid ""
 "Meditate can't read its data right now. Try again in a moment; if it keeps "
 "happening, restart Meditate."
 msgstr ""
 
-#: src/db/mod.rs:173
+#: src/db/mod.rs:221
 msgid "Undo"
 msgstr ""
 
@@ -378,7 +384,7 @@ msgstr ""
 msgid "This file can't be opened from there. Copy it to this computer first."
 msgstr ""
 
-#: src/guided.rs:146 src/name_dialog.rs:103 src/preferences.rs:217
+#: src/guided.rs:146 src/name_dialog.rs:103 src/preferences.rs:209
 #: src/sounds.rs:359
 msgid "Import"
 msgstr ""
@@ -404,7 +410,7 @@ msgstr ""
 msgid "Over 100 MB, too large to sync. Pick a smaller file."
 msgstr ""
 
-#: src/guided.rs:364 data/ui/timer_view.blp:274
+#: src/guided.rs:364 data/ui/timer_view.blp:276
 msgid "Manage Imports"
 msgstr ""
 
@@ -412,7 +418,7 @@ msgstr ""
 msgid "Create new guided file…"
 msgstr ""
 
-#: src/guided.rs:469 src/timer/imp.rs:1058 src/timer/imp.rs:2149
+#: src/guided.rs:469 src/timer/imp.rs:1060 src/timer/imp.rs:2150
 msgid "Reading length"
 msgstr ""
 
@@ -424,7 +430,7 @@ msgstr ""
 msgid "Star: show in home list"
 msgstr ""
 
-#: src/guided.rs:542 src/vibration_editor.rs:523
+#: src/guided.rs:542 src/vibration_editor.rs:512
 msgid "Preview"
 msgstr ""
 
@@ -603,12 +609,7 @@ msgid_plural "{n} files"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/local_folder.rs:222
-#, rust-format
-msgid "{n}%"
-msgstr ""
-
-#: src/local_folder.rs:240 src/timer/imp.rs:2119
+#: src/local_folder.rs:240 src/timer/imp.rs:2120
 msgid "Unstar"
 msgstr ""
 
@@ -616,7 +617,7 @@ msgstr ""
 msgid "Star"
 msgstr ""
 
-#: src/local_folder.rs:307 src/local_folder.rs:336 data/ui/timer_view.blp:278
+#: src/local_folder.rs:307 src/local_folder.rs:336 data/ui/timer_view.blp:280
 msgid "Local Folder"
 msgstr ""
 
@@ -658,7 +659,7 @@ msgstr ""
 msgid "List"
 msgstr ""
 
-#: src/local_folder.rs:507 src/vibration_editor.rs:154
+#: src/local_folder.rs:507 src/vibration_editor.rs:147
 msgid "Name"
 msgstr ""
 
@@ -739,7 +740,7 @@ msgid_plural "{n} sessions deleted"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/log/imp.rs:652 src/timer/imp.rs:2949
+#: src/log/imp.rs:652 src/timer/imp.rs:2954
 msgid "Hours"
 msgstr ""
 
@@ -759,20 +760,20 @@ msgstr ""
 msgid "Minute"
 msgstr ""
 
-#: src/log/imp.rs:744 data/ui/timer_view.blp:393
+#: src/log/imp.rs:744 data/ui/timer_view.blp:394
 msgid "Selected"
 msgstr ""
 
-#: src/log/imp.rs:759 data/ui/timer_view.blp:387 data/ui/window.blp:103
+#: src/log/imp.rs:759 data/ui/timer_view.blp:388 data/ui/window.blp:103
 msgid "Label"
 msgstr ""
 
-#: src/log/imp.rs:760 data/ui/timer_view.blp:388
+#: src/log/imp.rs:760 data/ui/timer_view.blp:389
 msgid "Tag this session"
 msgstr ""
 
-#: src/log/imp.rs:817 src/timer/imp.rs:2905 src/vibration_editor.rs:177
-#: data/ui/timer_view.blp:36 data/ui/timer_view.blp:369
+#: src/log/imp.rs:817 src/timer/imp.rs:2910 src/vibration_editor.rs:170
+#: data/ui/timer_view.blp:36 data/ui/timer_view.blp:370
 #: data/ui/timer_view.blp:531
 msgid "Duration"
 msgstr ""
@@ -785,7 +786,7 @@ msgstr ""
 msgid "_Cancel"
 msgstr ""
 
-#: src/log/imp.rs:866 src/preferences.rs:355
+#: src/log/imp.rs:866 src/preferences.rs:346
 msgid "_Save"
 msgstr ""
 
@@ -793,16 +794,15 @@ msgstr ""
 msgid "_Add"
 msgstr ""
 
-#: src/log/imp.rs:910 src/log/imp.rs:917
+#: src/log/imp.rs:871
 msgid "Edit Session"
 msgstr ""
 
-#: src/log/imp.rs:910 src/log/imp.rs:917 data/ui/log_view.blp:18
-#: data/ui/window.blp:113
+#: src/log/imp.rs:871 data/ui/log_view.blp:18 data/ui/window.blp:113
 msgid "Add Session"
 msgstr ""
 
-#: src/log/imp.rs:938 src/timer/imp.rs:2441
+#: src/log/imp.rs:937 src/timer/imp.rs:2447
 msgid "(none, pick one)"
 msgstr ""
 
@@ -839,35 +839,31 @@ msgstr ""
 msgid "Preferences"
 msgstr ""
 
-#: src/preferences.rs:49
-msgid "Appearance"
-msgstr ""
-
-#: src/preferences.rs:53
+#: src/preferences.rs:51
 msgid "Black Session Screen"
 msgstr ""
 
-#: src/preferences.rs:54
+#: src/preferences.rs:52
 msgid "Off: the session screen follows the light or dark theme"
 msgstr ""
 
-#: src/preferences.rs:73
+#: src/preferences.rs:68
 msgid "Statistics"
 msgstr ""
 
-#: src/preferences.rs:81 data/ui/stats_view.blp:51
+#: src/preferences.rs:76 data/ui/stats_view.blp:51
 msgid "Daily goal"
 msgstr ""
 
-#: src/preferences.rs:82
+#: src/preferences.rs:77
 msgid "Minutes per day, shown as the ring on the Stats tab"
 msgstr ""
 
-#: src/preferences.rs:120
+#: src/preferences.rs:115
 msgid "Bluetooth"
 msgstr ""
 
-#: src/preferences.rs:121
+#: src/preferences.rs:116
 msgid ""
 "Bluetooth devices fall asleep after 30 to 60 seconds of silence. Waking up, "
 "they swallow the start of a bell, short bells even entirely. The lead-in "
@@ -878,252 +874,269 @@ msgid ""
 "Only the bell: just right."
 msgstr ""
 
-#: src/preferences.rs:135
+#: src/preferences.rs:130
 msgid "Wake-up Lead-in for Bluetooth"
 msgstr ""
 
-#: src/preferences.rs:149
+#: src/preferences.rs:141
 msgid "Length (Seconds)"
 msgstr ""
 
-#: src/preferences.rs:170 src/preferences.rs:196
+#: src/preferences.rs:162 src/preferences.rs:188
 msgid "Play"
 msgstr ""
 
-#: src/preferences.rs:189
+#: src/preferences.rs:181
 msgid "Stop"
 msgstr ""
 
-#: src/preferences.rs:203
+#: src/preferences.rs:195
 msgid "Test"
 msgstr ""
 
-#: src/preferences.rs:212
+#: src/preferences.rs:204
 msgid "Backup"
 msgstr ""
 
-#: src/preferences.rs:213
+#: src/preferences.rs:205
 msgid "Export your session log to a CSV file, or restore from one."
 msgstr ""
 
-#: src/preferences.rs:216
+#: src/preferences.rs:208
 msgid "Export session log"
 msgstr ""
 
-#: src/preferences.rs:216
+#: src/preferences.rs:208
 msgid "Save every session to a CSV file"
 msgstr ""
 
-#: src/preferences.rs:217
+#: src/preferences.rs:209
 msgid "Import from Meditate CSV"
 msgstr ""
 
-#: src/preferences.rs:217
+#: src/preferences.rs:209
 msgid "Restore sessions from a file exported above"
 msgstr ""
 
-#: src/preferences.rs:222
+#: src/preferences.rs:214
 msgid "Migrate"
 msgstr ""
 
-#: src/preferences.rs:223
+#: src/preferences.rs:215
 msgid "Import sessions from another meditation app."
 msgstr ""
 
-#: src/preferences.rs:226 src/preferences.rs:418
+#: src/preferences.rs:218 src/preferences.rs:418
 msgid "Import from Insight Timer"
 msgstr ""
 
-#: src/preferences.rs:226
+#: src/preferences.rs:218
 msgid "Upload an Insight Timer CSV export"
 msgstr ""
 
-#: src/preferences.rs:226
+#: src/preferences.rs:218
 msgid "Import Insight Timer CSV"
 msgstr ""
 
-#: src/preferences.rs:227 src/preferences.rs:419
+#: src/preferences.rs:219 src/preferences.rs:419
 msgid "Import from Meditation Assistant"
 msgstr ""
 
-#: src/preferences.rs:227
+#: src/preferences.rs:219
 msgid "Upload a Meditation Assistant CSV export"
 msgstr ""
 
-#: src/preferences.rs:227
+#: src/preferences.rs:219
 msgid "Import Meditation Assistant CSV"
 msgstr ""
 
-#: src/preferences.rs:240
-msgid "Nextcloud Sync"
-msgstr ""
-
-#: src/preferences.rs:243
+#: src/preferences.rs:234
 msgid ""
 "Sync sessions, labels, and preferences between your devices via your own "
 "Nextcloud server."
 msgstr ""
 
-#: src/preferences.rs:244
+#: src/preferences.rs:235
 msgid ""
 "Use the WebDAV address from Files → Files settings, and an app password from "
 "Personal settings → Security."
 msgstr ""
 
-#: src/preferences.rs:249
+#: src/preferences.rs:240
 msgid "WebDAV URL"
 msgstr ""
 
-#: src/preferences.rs:253
+#: src/preferences.rs:244
 msgid "Username"
 msgstr ""
 
-#: src/preferences.rs:256
+#: src/preferences.rs:247
 msgid "App password"
 msgstr ""
 
-#: src/preferences.rs:285
+#: src/preferences.rs:276
 msgid "Test connection"
 msgstr ""
 
-#: src/preferences.rs:286
+#: src/preferences.rs:277
 msgid "Verify the URL and credentials reach your Nextcloud."
 msgstr ""
 
-#: src/preferences.rs:290
+#: src/preferences.rs:281
 msgid "_Test"
 msgstr ""
 
-#: src/preferences.rs:316
+#: src/preferences.rs:307
 msgid "The test couldn't run. Restart Meditate."
 msgstr ""
 
-#: src/preferences.rs:336
+#: src/preferences.rs:327
 msgid "Connection OK"
 msgstr ""
 
-#: src/preferences.rs:350
+#: src/preferences.rs:341
 msgid "Save sync settings"
 msgstr ""
 
-#: src/preferences.rs:351
+#: src/preferences.rs:342
 msgid "Stores URL and username locally; password goes to your keyring."
 msgstr ""
 
-#: src/preferences.rs:378
+#: src/preferences.rs:369
 msgid "Sync settings saved"
 msgstr ""
 
-#: src/preferences.rs:389
+#: src/preferences.rs:380
 msgid "Danger Zone"
 msgstr ""
 
-#: src/preferences.rs:390
+#: src/preferences.rs:381
 msgid "These actions cannot be undone."
 msgstr ""
 
-#: src/preferences.rs:394
+#: src/preferences.rs:385
 msgid "Delete all sessions"
 msgstr ""
 
-#: src/preferences.rs:395
+#: src/preferences.rs:386
 msgid "Permanently remove every logged session"
 msgstr ""
 
-#: src/preferences.rs:399
+#: src/preferences.rs:390
 msgid "_Delete All"
+msgstr ""
+
+#: src/preferences.rs:403
+msgid "General"
+msgstr ""
+
+#: src/preferences.rs:404
+msgid "Appearance"
+msgstr ""
+
+#: src/preferences.rs:405
+msgctxt "preferences page"
+msgid "Sound"
+msgstr ""
+
+#: src/preferences.rs:406
+msgid "Nextcloud Sync"
+msgstr ""
+
+#: src/preferences.rs:407
+msgid "Data"
 msgstr ""
 
 #: src/preferences.rs:417
 msgid "Import Session Log"
 msgstr ""
 
-#: src/preferences.rs:508
+#: src/preferences.rs:527
 msgid ""
 "The password couldn't be saved in the keyring. Unlock your keyring and try "
 "again."
 msgstr ""
 
-#: src/preferences.rs:522
+#: src/preferences.rs:541
 msgid ""
 "No secret portal found to keep the password safe. Your desktop needs one for "
 "Meditate to sync."
 msgstr ""
 
-#: src/preferences.rs:524
+#: src/preferences.rs:543
 msgid ""
 "No keyring found to keep the password safe. Install a keyring service, then "
 "try again."
 msgstr ""
 
-#: src/preferences.rs:532
+#: src/preferences.rs:551
 msgid "Enter URL and username"
 msgstr ""
 
-#: src/preferences.rs:533
+#: src/preferences.rs:552
 msgid "Enter a password"
 msgstr ""
 
-#: src/preferences.rs:534
+#: src/preferences.rs:553
 msgid ""
 "The password couldn't be read from the keyring. Unlock your keyring and try "
 "again."
 msgstr ""
 
 #. Before sending anything: http would carry the password in the clear.
-#: src/preferences.rs:537
+#: src/preferences.rs:556
 msgid "URL must start with https://"
 msgstr ""
 
-#: src/preferences.rs:568
+#: src/preferences.rs:587
 #, rust-format
 msgid "Exported 1 session"
 msgid_plural "Exported {n} sessions"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.rs:574
+#: src/preferences.rs:593
 msgid "Couldn't export. Choose another place to save it, or free up storage."
 msgstr ""
 
-#: src/preferences.rs:582
+#: src/preferences.rs:601
 msgid "Export Session Log"
 msgstr ""
 
-#: src/preferences.rs:590
+#: src/preferences.rs:609
 msgid "CSV files"
 msgstr ""
 
-#: src/preferences.rs:682
+#: src/preferences.rs:701
 msgid "Delete Every Session?"
 msgstr ""
 
-#: src/preferences.rs:683
+#: src/preferences.rs:702
 msgid ""
 "This permanently removes every session in your log. Export a backup first if "
 "you want to keep any history."
 msgstr ""
 
-#: src/preferences.rs:688
+#: src/preferences.rs:707
 msgid "Delete All"
 msgstr ""
 
-#: src/preferences.rs:696
+#: src/preferences.rs:715
 #, rust-format
 msgid "Deleted 1 session"
 msgid_plural "Deleted {n} sessions"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.rs:744
+#: src/preferences.rs:763
 msgid "Some Lines Can't Be Read"
 msgstr ""
 
-#: src/preferences.rs:750
+#: src/preferences.rs:769
 msgid "Import the Rest"
 msgstr ""
 
-#: src/preferences.rs:760
+#: src/preferences.rs:779
 #, rust-format
 msgid "Imported 1 session"
 msgid_plural "Imported {n} sessions"
@@ -1132,51 +1145,51 @@ msgstr[1] ""
 
 #. / What a sessions file that can't be read says.
 
-#: src/preferences.rs:772
+#: src/preferences.rs:791
 msgid ""
 "Couldn't import this file. Check that it is a sessions export from Meditate, "
 "Insight Timer or Meditation Assistant."
 msgstr ""
 
-#: src/preferences.rs:782
+#: src/preferences.rs:801
 #, rust-format
 msgid "Line {line}: the start time can't be read."
 msgstr ""
 
-#: src/preferences.rs:783
+#: src/preferences.rs:802
 #, rust-format
 msgid "Line {line}: the duration can't be read."
 msgstr ""
 
-#: src/preferences.rs:787
+#: src/preferences.rs:806
 #, rust-format
 msgid "{n} more line can't be read either."
 msgid_plural "{n} more lines can't be read either."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.rs:792
+#: src/preferences.rs:811
 msgid ""
 "Nothing in this file can be imported. Check that you picked the right format."
 msgstr ""
 
-#: src/preferences.rs:804
+#: src/preferences.rs:823
 msgid "System"
 msgstr ""
 
-#: src/preferences.rs:807
+#: src/preferences.rs:826
 msgid "Language"
 msgstr ""
 
-#: src/preferences.rs:815
+#: src/preferences.rs:834
 msgid "Restart Meditate to use the new language"
 msgstr ""
 
-#: src/preferences.rs:816
+#: src/preferences.rs:835
 msgid "Restart"
 msgstr ""
 
-#: src/preset_subtitle.rs:18 src/timer/imp.rs:2699
+#: src/preset_subtitle.rs:18 src/timer/imp.rs:2705
 msgid "Stopwatch"
 msgstr ""
 
@@ -1198,7 +1211,7 @@ msgstr[1] ""
 msgid "Save Preset"
 msgstr ""
 
-#: src/presets.rs:65 data/ui/timer_view.blp:153
+#: src/presets.rs:65 data/ui/timer_view.blp:155
 msgid "Manage Presets"
 msgstr ""
 
@@ -1539,157 +1552,157 @@ msgstr ""
 msgid "{date}: {mins} minutes"
 msgstr ""
 
-#: src/timer/imp.rs:715
+#: src/timer/imp.rs:724
 msgid "Meditation session running"
 msgstr ""
 
-#: src/timer/imp.rs:718
+#: src/timer/imp.rs:727
 msgid ""
 "Couldn't keep the computer awake for the bells. Turn off automatic suspend "
 "while you meditate."
 msgstr ""
 
-#: src/timer/imp.rs:795
+#: src/timer/imp.rs:804
 msgid "Bell Sound"
 msgstr ""
 
-#: src/timer/imp.rs:928 src/vibration.rs:87
+#: src/timer/imp.rs:937 src/vibration.rs:87
 msgid "This device can't vibrate, so nothing plays"
 msgstr ""
 
-#: src/timer/imp.rs:929
+#: src/timer/imp.rs:938
 msgid "This device can't vibrate, so only the sound plays"
 msgstr ""
 
-#: src/timer/imp.rs:1098
+#: src/timer/imp.rs:1099
 msgid ""
 "The session didn't start: Meditate can't read its data right now. Try again "
 "in a moment."
 msgstr ""
 
-#: src/timer/imp.rs:1133
+#: src/timer/imp.rs:1135
 msgid ""
 "Guided audio stopped playing. Check the sound output, then start the session "
 "again."
 msgstr ""
 
-#: src/timer/imp.rs:1335
+#: src/timer/imp.rs:1337
 msgid "Pause"
 msgstr ""
 
-#: src/timer/imp.rs:1336
+#: src/timer/imp.rs:1338
 msgid "Resume"
 msgstr ""
 
-#: src/timer/imp.rs:1337 src/vibration_editor.rs:134
+#: src/timer/imp.rs:1339 src/vibration_editor.rs:128
 msgid "Save"
 msgstr ""
 
-#: src/timer/imp.rs:1382
+#: src/timer/imp.rs:1384
 msgid "Meditation Complete"
 msgstr ""
 
-#: src/timer/imp.rs:1383
+#: src/timer/imp.rs:1385
 #, rust-format
 msgid "Session: {duration}"
 msgstr ""
 
-#: src/timer/imp.rs:1447
+#: src/timer/imp.rs:1449
 msgid ""
 "Couldn't save the session. Try saving again in a moment; if it keeps "
 "failing, free up storage."
 msgstr ""
 
-#: src/timer/imp.rs:1448
+#: src/timer/imp.rs:1450
 msgid ""
 "Couldn't save the session. Restart Meditate: the session comes back to be "
 "saved."
 msgstr ""
 
-#: src/timer/imp.rs:1473
+#: src/timer/imp.rs:1475
 msgid "Session saved"
 msgstr ""
 
-#: src/timer/imp.rs:1508
+#: src/timer/imp.rs:1510
 msgid "Discard Session?"
 msgstr ""
 
-#: src/timer/imp.rs:1509
+#: src/timer/imp.rs:1511
 msgid "Your note will be lost."
 msgstr ""
 
-#: src/timer/imp.rs:1518 src/window/imp.rs:565
+#: src/timer/imp.rs:1520 src/window/imp.rs:565
 msgid "Discard"
 msgstr ""
 
-#: src/timer/imp.rs:1789
+#: src/timer/imp.rs:1791
 msgid "Start your streak today"
 msgstr ""
 
-#: src/timer/imp.rs:1791
+#: src/timer/imp.rs:1793
 #, rust-format
 msgid "1 day streak"
 msgid_plural "{n} day streak"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/timer/imp.rs:1917
+#: src/timer/imp.rs:1918
 msgid "Tap Save Settings to create your first preset"
 msgstr ""
 
-#: src/timer/imp.rs:1990
+#: src/timer/imp.rs:1991
 msgid "No starred files"
 msgstr ""
 
-#: src/timer/imp.rs:1992
+#: src/timer/imp.rs:1993
 msgid "Tap Open File then Import File, or star a file in Manage Imports"
 msgstr ""
 
-#: src/timer/imp.rs:2093
+#: src/timer/imp.rs:2094
 msgid "not found"
 msgstr ""
 
-#: src/timer/imp.rs:2098
+#: src/timer/imp.rs:2099
 msgid "Local file"
 msgstr ""
 
-#: src/timer/imp.rs:2154 src/timer/imp.rs:2155
+#: src/timer/imp.rs:2155 src/timer/imp.rs:2156
 msgid "Local folder"
 msgstr ""
 
-#: src/timer/imp.rs:2168 data/ui/timer_view.blp:228
+#: src/timer/imp.rs:2169 data/ui/timer_view.blp:230
 msgid "No file selected"
 msgstr ""
 
-#: src/timer/imp.rs:2170 data/ui/timer_view.blp:229
+#: src/timer/imp.rs:2171 data/ui/timer_view.blp:231
 msgid "Tap Open File or pick from list below"
 msgstr ""
 
-#: src/timer/imp.rs:2178
+#: src/timer/imp.rs:2179
 msgid "Open New File"
 msgstr ""
 
-#: src/timer/imp.rs:2180 data/ui/timer_view.blp:246
+#: src/timer/imp.rs:2181 data/ui/timer_view.blp:248
 msgid "Open File"
 msgstr ""
 
-#: src/timer/imp.rs:2335
+#: src/timer/imp.rs:2336
 msgid "This preset was made by a newer Meditate. Update Meditate to use it."
 msgstr ""
 
-#: src/timer/imp.rs:2366
+#: src/timer/imp.rs:2367
 #, rust-format
 msgid "'{name}' applied"
 msgstr ""
 
-#: src/timer/imp.rs:2443
+#: src/timer/imp.rs:2449
 msgid "Off"
 msgstr ""
 
 #. ── Helpers ───────────────────────────────────────────────────────────────────
 #. / What a guided file that doesn't start says.
 
-#: src/timer/imp.rs:2642
+#: src/timer/imp.rs:2648
 msgid ""
 "Couldn't start playback. Check the sound output and that the file still "
 "plays, then try again."
@@ -1705,82 +1718,82 @@ msgstr ""
 
 #. / this gettext template.
 
-#: src/timer/imp.rs:2691
+#: src/timer/imp.rs:2697
 #, rust-format
 msgid "+ {time} and Save"
 msgstr ""
 
-#: src/timer/imp.rs:2701 data/ui/timer_view.blp:416
+#: src/timer/imp.rs:2707 data/ui/timer_view.blp:416
 msgid "Auto-Finish"
 msgstr ""
 
-#: src/timer/imp.rs:2708
+#: src/timer/imp.rs:2714
 msgid "No bells"
 msgstr ""
 
-#: src/timer/imp.rs:2711 data/ui/timer_view.blp:519
+#: src/timer/imp.rs:2717 data/ui/timer_view.blp:519
 msgid "Starting Bell"
 msgstr ""
 
-#: src/timer/imp.rs:2712
+#: src/timer/imp.rs:2718
 #, rust-format
 msgid "1 interval bell"
 msgid_plural "{n} interval bells"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/timer/imp.rs:2714 data/ui/timer_view.blp:564
+#: src/timer/imp.rs:2720 data/ui/timer_view.blp:564
 msgid "End Bell"
 msgstr ""
 
-#: src/timer/imp.rs:2715 data/ui/timer_view.blp:594
+#: src/timer/imp.rs:2721 data/ui/timer_view.blp:594
 msgid "Cues during phases"
 msgstr ""
 
-#: src/timer/imp.rs:2726
+#: src/timer/imp.rs:2732
 msgid "None enabled"
 msgstr ""
 
-#: src/timer/imp.rs:2727
+#: src/timer/imp.rs:2733
 #, rust-format
 msgid "1 enabled"
 msgid_plural "{n} enabled"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/timer/imp.rs:2739 data/ui/timer_view.blp:600
+#: src/timer/imp.rs:2745 data/ui/timer_view.blp:600
 msgid "Inhale"
 msgstr ""
 
-#: src/timer/imp.rs:2740
+#: src/timer/imp.rs:2746
 msgid "Hold (full)"
 msgstr ""
 
-#: src/timer/imp.rs:2741 data/ui/timer_view.blp:612
+#: src/timer/imp.rs:2747 data/ui/timer_view.blp:612
 msgid "Exhale"
 msgstr ""
 
-#: src/timer/imp.rs:2742
+#: src/timer/imp.rs:2748
 msgid "Hold (empty)"
 msgstr ""
 
-#: src/timer/imp.rs:2804
+#: src/timer/imp.rs:2810
 msgid "Decrease"
 msgstr ""
 
-#: src/timer/imp.rs:2815
+#: src/timer/imp.rs:2821
 msgid "Increase"
 msgstr ""
 
-#: src/timer/imp.rs:2976
+#: src/timer/imp.rs:2981
 msgid "Custom Time"
 msgstr ""
 
-#: src/timer/imp.rs:2977
+#: src/timer/imp.rs:2982
 msgid "Hours : Minutes"
 msgstr ""
 
-#: src/timer/imp.rs:2983
+#: src/timer/imp.rs:2988
 msgid "Set"
 msgstr ""
 
@@ -1795,39 +1808,39 @@ msgstr ""
 msgid "{name} copy"
 msgstr ""
 
-#: src/vibration_editor.rs:173
-msgid "Shape"
-msgstr ""
-
-#: src/vibration_editor.rs:193
-msgid "Points"
-msgstr ""
-
-#: src/vibration_editor.rs:232 data/ui/bell_rows.blp:80
-msgid "Pattern"
-msgstr ""
-
-#: src/vibration_editor.rs:253
-msgid "Bar"
-msgstr ""
-
-#: src/vibration_editor.rs:259 data/ui/stats_view.blp:198
-msgid "Line"
-msgstr ""
-
-#: src/vibration_editor.rs:286
-msgid "This device doesn't support vibration. Patterns sync to phones."
-msgstr ""
-
-#: src/vibration_editor.rs:312 src/vibrations.rs:252
+#: src/vibration_editor.rs:131 src/vibrations.rs:252
 msgid "Edit pattern"
 msgstr ""
 
-#: src/vibration_editor.rs:314
+#: src/vibration_editor.rs:131
 msgid "New pattern"
 msgstr ""
 
-#: src/vibration_editor.rs:676
+#: src/vibration_editor.rs:166
+msgid "Shape"
+msgstr ""
+
+#: src/vibration_editor.rs:186
+msgid "Points"
+msgstr ""
+
+#: src/vibration_editor.rs:225 data/ui/bell_rows.blp:80
+msgid "Pattern"
+msgstr ""
+
+#: src/vibration_editor.rs:246
+msgid "Bar"
+msgstr ""
+
+#: src/vibration_editor.rs:252 data/ui/stats_view.blp:198
+msgid "Line"
+msgstr ""
+
+#: src/vibration_editor.rs:279
+msgid "This device doesn't support vibration. Patterns sync to phones."
+msgstr ""
+
+#: src/vibration_editor.rs:665
 #, rust-format
 msgid "Min 100 ms between points (up to {max} for this duration)"
 msgstr ""
@@ -1887,140 +1900,140 @@ msgstr ""
 msgid "Breathe out"
 msgstr ""
 
-#: src/window/imp.rs:895
+#: src/window/imp.rs:896
 msgid "Syncing with Nextcloud…"
 msgstr ""
 
-#: src/window/imp.rs:896
+#: src/window/imp.rs:897
 msgid "Last sync failed"
 msgstr ""
 
-#: src/window/imp.rs:897
+#: src/window/imp.rs:898
 msgid "Some files weren't synced"
 msgstr ""
 
-#: src/window/imp.rs:898
+#: src/window/imp.rs:899
 msgid "No password saved"
 msgstr ""
 
-#: src/window/imp.rs:900
+#: src/window/imp.rs:901
 msgid "Sync configured (waiting for first run)"
 msgstr ""
 
-#: src/window/imp.rs:907
+#: src/window/imp.rs:908
 msgid ""
 "No connection to the server. Check the internet connection, then sync again."
 msgstr ""
 
-#: src/window/imp.rs:908
+#: src/window/imp.rs:909
 msgid ""
 "The server refused the login. Check the username and app password in "
 "Preferences."
 msgstr ""
 
-#: src/window/imp.rs:909
+#: src/window/imp.rs:910
 msgid "The server had a problem. Sync again later."
 msgstr ""
 
-#: src/window/imp.rs:911
+#: src/window/imp.rs:912
 #, rust-format
 msgid "The server had a problem ({status}). Sync again later."
 msgstr ""
 
-#: src/window/imp.rs:913
+#: src/window/imp.rs:914
 msgid "The server redirected the address. Check the WebDAV URL in Preferences."
 msgstr ""
 
-#: src/window/imp.rs:914
+#: src/window/imp.rs:915
 msgid ""
 "The server's reply can't be read. Check the WebDAV URL in Preferences, or "
 "update Meditate."
 msgstr ""
 
-#: src/window/imp.rs:915
+#: src/window/imp.rs:916
 msgid ""
 "The synced data couldn't be stored on this device. Free up storage, then "
 "sync again."
 msgstr ""
 
-#: src/window/imp.rs:916
+#: src/window/imp.rs:917
 msgid ""
 "A synced file couldn't be saved on this device. Free up storage, then sync "
 "again."
 msgstr ""
 
-#: src/window/imp.rs:917
+#: src/window/imp.rs:918
 msgid "Not a WebDAV folder. Check the WebDAV URL."
 msgstr ""
 
-#: src/window/imp.rs:918
+#: src/window/imp.rs:919
 msgid "The password couldn't be read. Unlock your keyring, then sync again."
 msgstr ""
 
-#: src/window/imp.rs:935
+#: src/window/imp.rs:936
 #, rust-format
 msgid "{name}: too large to sync. Import a smaller copy of it."
 msgstr ""
 
-#: src/window/imp.rs:936
+#: src/window/imp.rs:937
 #, rust-format
 msgid ""
 "{name}: too large for the server. Ask its admin to raise the upload limit."
 msgstr ""
 
-#: src/window/imp.rs:937
+#: src/window/imp.rs:938
 #, rust-format
 msgid "{name}: the server is full. Free up space on the server."
 msgstr ""
 
-#: src/window/imp.rs:938
+#: src/window/imp.rs:939
 #, rust-format
 msgid "{name}: too large to download. Import it on this device instead."
 msgstr ""
 
-#: src/window/imp.rs:939
+#: src/window/imp.rs:940
 #, rust-format
 msgid "{name}: can't be read on this device. Import it again."
 msgstr ""
 
-#: src/window/imp.rs:940
+#: src/window/imp.rs:941
 #, rust-format
 msgid "{name}: couldn't be saved on this device. Free up storage."
 msgstr ""
 
-#: src/window/imp.rs:942
+#: src/window/imp.rs:943
 #, rust-format
 msgid ""
 "{name}: refused by the server ({status}). Check the folder's permissions on "
 "the server."
 msgstr ""
 
-#: src/window/imp.rs:955
+#: src/window/imp.rs:956
 msgid "Synced just now"
 msgstr ""
 
-#: src/window/imp.rs:957
+#: src/window/imp.rs:958
 #, rust-format
 msgid "Synced 1 minute ago"
 msgid_plural "Synced {n} minutes ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/window/imp.rs:960
+#: src/window/imp.rs:961
 #, rust-format
 msgid "Synced 1 hour ago"
 msgid_plural "Synced {n} hours ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/window/imp.rs:963
+#: src/window/imp.rs:964
 #, rust-format
 msgid "Synced 1 day ago"
 msgid_plural "Synced {n} days ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/window/imp.rs:1290
+#: src/window/imp.rs:1291
 #, rust-format
 msgid "{rung} of {total}"
 msgstr ""
@@ -2117,59 +2130,59 @@ msgstr ""
 msgid "Hours · Minutes"
 msgstr ""
 
-#: data/ui/timer_view.blp:74 data/ui/window.blp:131 data/ui/shortcuts.ui:10
+#: data/ui/timer_view.blp:76 data/ui/window.blp:131 data/ui/shortcuts.ui:10
 msgid "Timer"
 msgstr ""
 
-#: data/ui/timer_view.blp:79
+#: data/ui/timer_view.blp:81
 msgid "Guided"
 msgstr ""
 
-#: data/ui/timer_view.blp:84
+#: data/ui/timer_view.blp:86
 msgid "Box Breath"
 msgstr ""
 
-#: data/ui/timer_view.blp:106
+#: data/ui/timer_view.blp:108
 msgid "Start Session"
 msgstr ""
 
-#: data/ui/timer_view.blp:136
+#: data/ui/timer_view.blp:138
 msgid "Presets"
 msgstr ""
 
-#: data/ui/timer_view.blp:148
+#: data/ui/timer_view.blp:150
 msgid "Save Settings"
 msgstr ""
 
-#: data/ui/timer_view.blp:178
+#: data/ui/timer_view.blp:180
 msgid "Breath Phases"
 msgstr ""
 
-#: data/ui/timer_view.blp:225
+#: data/ui/timer_view.blp:227
 msgid "Current file"
 msgstr ""
 
-#: data/ui/timer_view.blp:251
+#: data/ui/timer_view.blp:253
 msgid "Import File"
 msgstr ""
 
-#: data/ui/timer_view.blp:260
+#: data/ui/timer_view.blp:262
 msgid "Starred Files"
 msgstr ""
 
-#: data/ui/timer_view.blp:293 data/ui/timer_view.blp:321
+#: data/ui/timer_view.blp:295 data/ui/timer_view.blp:323
 msgid "Session"
 msgstr ""
 
-#: data/ui/timer_view.blp:302 data/ui/timer_view.blp:438
+#: data/ui/timer_view.blp:304 data/ui/timer_view.blp:438
 msgid "Bells"
 msgstr ""
 
-#: data/ui/timer_view.blp:360
+#: data/ui/timer_view.blp:362
 msgid "Stopwatch Mode"
 msgstr ""
 
-#: data/ui/timer_view.blp:361
+#: data/ui/timer_view.blp:363
 msgid "Count up from zero"
 msgstr ""
 

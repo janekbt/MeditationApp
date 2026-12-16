@@ -1439,3 +1439,10 @@ msgstr "Zwart sessiescherm"
 
 msgid "Off: the session screen follows the light or dark theme"
 msgstr "Uit: het sessiescherm volgt het lichte of donkere thema"
+
+msgid "General"
+msgstr "Algemeen"
+
+msgctxt "preferences page"
+msgid "Sound"
+msgstr "Geluid"

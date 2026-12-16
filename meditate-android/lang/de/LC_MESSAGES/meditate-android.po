@@ -1439,3 +1439,10 @@ msgstr "Schwarzer Sitzungsbildschirm"
 
 msgid "Off: the session screen follows the light or dark theme"
 msgstr "Aus: Der Sitzungsbildschirm folgt dem hellen oder dunklen Design"
+
+msgid "General"
+msgstr "Allgemein"
+
+msgctxt "preferences page"
+msgid "Sound"
+msgstr "Ton"

@@ -2466,6 +2466,9 @@ export enum SyncTone {
     waiting,
 }
 
+// The pages Preferences lists.
+export enum PrefsSection { general, appearance, sound, sync, data, experimental, about }
+
 // The slide-in pages. Rust keeps the open ones as a stack (`ui.rs`
 // `PAGES`) and sets each page's flag from it.
 export enum Page {
@@ -2480,6 +2483,7 @@ export enum Page {
     guided-manage,
     local,
     preferences,
+    prefs-section,
     diag,
     labels,
     edit-session,
@@ -2643,6 +2647,20 @@ export component MainWindow inherits Window {
     in-out property <string> prefs-username: "";
     in-out property <string> prefs-password: "";
     callback preferences-back();
+    // The row picked in Preferences; its page slides in over the list.
+    in property <bool> prefs-section-page: false;
+    in property <PrefsSection> prefs-section;
+    callback prefs-section-tap(PrefsSection);
+    callback prefs-section-back();
+    pure function prefs-section-title(section: PrefsSection) -> string {
+        return section == PrefsSection.general ? @tr("General")
+            : section == PrefsSection.appearance ? @tr("Appearance")
+            : section == PrefsSection.sound ? @tr("preferences page" => "Sound")
+            : section == PrefsSection.sync ? @tr("Nextcloud Sync")
+            : section == PrefsSection.data ? @tr("Data")
+            : section == PrefsSection.experimental ? @tr("Experimental")
+            : @tr("About");
+    }
     callback prefs-save-tap();
     // Test connection (SY-3): one PROPFIND against the entered
     // credentials on a background thread; blank password falls
@@ -3494,6 +3512,14 @@ export component MainWindow inherits Window {
     // Preferences slide-in. Same symmetric push.
     property <length> preferences-offset: root.preferences-page ? root.width : 0px;
     animate preferences-offset { duration: 300ms; easing: ease-out; }
+    property <length> prefs-section-offset: root.prefs-section-page ? root.width : 0px;
+    // Each section opens at its top, not where the last one was scrolled.
+    changed prefs-section-page => {
+        if root.prefs-section-page {
+            section-flick.content-y = 0;
+        }
+    }
+    animate prefs-section-offset { duration: 300ms; easing: ease-out; }
     // Diagnostics slide-in (AB).
     property <length> diag-offset: root.diag-page ? root.width : 0px;
     animate diag-offset { duration: 300ms; easing: ease-out; }
@@ -6878,11 +6904,8 @@ export component MainWindow inherits Window {
                 back => { root.preferences-back(); }
             }
 
-            // Scrollable body (DP regression fix): the page grew
-            // past one screen when the Data + Danger Zone groups
-            // landed and the plain VerticalLayout just clipped the
-            // About group off the bottom — same Flickable wrapper
-            // the Setup page uses. Header stays pinned above.
+            // Scrollable: the rows can outgrow a landscape screen or
+            // large text. Header stays pinned above.
             Flickable {
                 vertical-stretch: 1;
                 content-width: self.width;
@@ -6892,316 +6915,378 @@ export component MainWindow inherits Window {
                 spacing: 16px;
                 alignment: start;
 
-            DropDownMenu {
-                label: @tr("Language");
-                enabled: root.language-readable;
-                items: root.language-items;
-                current-index <=> root.language-index;
-                selected(idx) => { root.language-picked(idx); }
-            }
-            if root.restart-needed : HorizontalLayout {
-                spacing: 8px;
-                WrapText {
-                    text: @tr("Restart Meditate to use the new language");
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
-                    horizontal-alignment: left;
-                }
-                TextButton {
-                    text: @tr("Restart");
-                    clicked => { root.restart-tap(); }
-                }
-            }
-
-            SectionHeading { text: @tr("Nextcloud Sync"); }
-            WrapText {
-                text: @tr("Sync sessions, labels, and preferences between your devices via your own Nextcloud server.");
-                font-size: 13px;
-                color: MaterialPalette.on-surface-variant;
-                horizontal-alignment: left;
-            }
-            WrapText {
-                text: @tr("Use the WebDAV address from Files > Files settings, and an app password from Personal settings > Security.");
-                font-size: 13px;
-                color: MaterialPalette.on-surface-variant;
-                horizontal-alignment: left;
-            }
-
-            TextField {
-                label: @tr("WebDAV URL");
-                text <=> root.prefs-url;
-            }
-            TextField {
-                label: @tr("Username");
-                text <=> root.prefs-username;
-            }
-            TextField {
-                label: @tr("App password");
-                input-type: InputType.password;
-                // Bundled one-glyph font: the mask dot (U+25CF)
-                // is the only character this field ever renders.
-                font-family: "Meditate Mask";
-                text <=> root.prefs-password;
-            }
-
-            WrapText {
-                text: @tr("Stores URL and username locally; password goes to the Android Keystore. Leave the password blank to keep the stored one.");
-                font-size: 13px;
-                color: MaterialPalette.on-surface-variant;
-                horizontal-alignment: left;
-            }
-
-            HorizontalLayout {
-                spacing: 8px;
-
-                // A button tap doesn't take the field's focus: let go
-                // first, so the keyboard drops (the message shows) and
-                // a word still being composed lands in the field.
-                FilledButton {
-                    text: @tr("Save");
-                    clicked => { root.let-go(); root.prefs-save-tap(); }
-                }
-                OutlineButton {
-                    text: root.prefs-test-busy
-                        ? @tr("Testing")
-                        : @tr("Test connection");
-                    enabled: !root.prefs-test-busy;
-                    clicked => { root.let-go(); root.prefs-test-tap(); }
-                }
-            }
-
-            SectionHeading { text: @tr("Stats"); }
-            WrapText {
-                text: @tr("Minutes per day: drives the ring on the Stats tab.");
-                font-size: 13px;
-                color: MaterialPalette.on-surface-variant;
-                horizontal-alignment: left;
-            }
             BoxedList {
-                DurationRow {
-                    label: @tr("Daily goal");
-                    value-text: Tr.n-mins(root.prefs-goal-mins);
-                    enabled: root.prefs-goal-readable;
-                    tapped => {
-                        root.goal-dialog-mins = root.prefs-goal-mins;
-                        root.modal = Modal.goal;
+                for section[i] in [PrefsSection.general, PrefsSection.appearance, PrefsSection.sound, PrefsSection.sync,
+                        PrefsSection.data, PrefsSection.experimental, PrefsSection.about] : VerticalLayout {
+                    if i > 0 : HorizontalDivider {}
+                    DurationRow {
+                        label: root.prefs-section-title(section);
+                        tapped => { root.prefs-section-tap(section); }
                     }
-                }
-            }
-
-            SectionHeading { text: @tr("Bells"); }
-            WrapText {
-                text: @tr("If you have trouble with bells not playing or vibrating, you can turn this option on. Bells then play and vibrate on the alarm channel, which is the most reliable option.");
-                font-size: 13px;
-                color: MaterialPalette.on-surface-variant;
-                horizontal-alignment: left;
-            }
-            BoxedList {
-                SwitchRow {
-                    title: @tr("Play Bells as Alarm");
-                    checked <=> root.prefs-bells-as-alarm;
-                    toggled(value) => { root.bells-as-alarm-toggled(value); }
-                }
-            }
-
-            SectionHeading { text: @tr("Bluetooth"); }
-            WrapText {
-                text: @tr("Bluetooth devices fall asleep after 30 to 60 seconds of silence. Waking up, they swallow the start of a bell, short bells even entirely. The lead-in wakes them first with a soft noise; each device needs a different time for this. Wait 30 to 60 seconds before each test:\nNo bell: increase the length.\nNoise, then bell: decrease the length.\nOnly the bell: just right.");
-                font-size: 13px;
-                color: MaterialPalette.on-surface-variant;
-                horizontal-alignment: left;
-            }
-            BoxedList {
-                SwitchRow {
-                    title: @tr("Wake-up Lead-in for Bluetooth");
-                    checked <=> root.prefs-lead-in-on;
-                    enabled: root.prefs-lead-in-readable;
-                    toggled(value) => { root.lead-in-toggled(value); }
-                }
-                RevealStepper {
-                    shown: root.prefs-lead-in-on && root.prefs-lead-in-readable;
-                    label: @tr("Length (Seconds)");
-                    value <=> root.prefs-lead-in-hundredths;
-                    min-value: root.lead-in-min-hundredths;
-                    max-value: root.lead-in-max-hundredths;
-                    hundredths: true;
-                    edited => { root.lead-in-length-changed(root.prefs-lead-in-hundredths); }
-                }
-                // The woodblock as a bell would ring, with the lead-in.
-                Rectangle {
-                    height: 64px;
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 12px;
-                        Text {
-                            text: @tr("Test");
-                            font-size: 16px;
-                            color: MaterialPalette.on-surface;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            PreviewPill {
-                                playing: root.volume-previewing == VolumeSlot.lead-in-test;
-                                clicked => { root.lead-in-test(); }
-                            }
-                        }
-                    }
-                }
-            }
-
-            SectionHeading { text: @tr("Data"); }
-            WrapText {
-                text: @tr("Export your session log to a CSV file, or restore from one.");
-                font-size: 13px;
-                color: MaterialPalette.on-surface-variant;
-                horizontal-alignment: left;
-            }
-            BoxedList {
-                DurationRow {
-                    label: @tr("Export session log");
-                    tapped => { root.data-export-tap(); }
-                }
-                HorizontalDivider {}
-                DurationRow {
-                    label: @tr("Import from Meditate CSV");
-                    tapped => { root.data-import-tap(); }
-                }
-                HorizontalDivider {}
-                DurationRow {
-                    label: @tr("Import from Insight Timer");
-                    tapped => { root.data-insight-tap(); }
-                }
-                HorizontalDivider {}
-                DurationRow {
-                    label: @tr("Import from Meditation Assistant");
-                    tapped => { root.data-meditation-assistant-tap(); }
-                }
-            }
-
-            SectionHeading { text: @tr("Appearance"); }
-            WrapText {
-                text: @tr("Accent colour: tinting for buttons, rings, and highlights.");
-                font-size: 13px;
-                color: MaterialPalette.on-surface-variant;
-                horizontal-alignment: left;
-            }
-            BoxedList {
-                Rectangle {
-                    height: 64px;
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 12px;
-                        alignment: center;
-
-                        // VerticalLayout wrapper = the codebase's
-                        // cross-axis centering idiom: a fixed-height
-                        // child in a HorizontalLayout otherwise pins
-                        // to the top edge.
-                        for c[i] in root.accent-swatches : VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 32px;
-                                height: 32px;
-                                border-radius: 16px;
-                                background: c.color;
-                                accessible-role: button;
-                                accessible-label: Tr.accent-name(c.key);
-                                accessible-checkable: true;
-                                accessible-checked: i == root.prefs-accent;
-                                accessible-action-default => { root.accent-picked(i); }
-                                if i == 0 && root.accent-has-system : Image {
-                                    source: @image-url("assets/auto_fix.svg");
-                                    width: 18px;
-                                    height: 18px;
-                                    colorize: #ffffff;
-                                }
-                                // Selected ring — outline in the
-                                // on-surface colour so it reads on
-                                // every accent + theme.
-                                border-width: i == root.prefs-accent ? 3px : 0px;
-                                border-color: MaterialPalette.on-surface;
-                                TouchArea {
-                                    clicked => { root.accent-picked(i); }
-                                }
-                            }
-                        }
-                    }
-                }
-                HorizontalDivider {}
-                SwitchRow {
-                    title: @tr("Black Session Screen");
-                    enabled: root.prefs-black-session-readable;
-                    subtitle: @tr("Off: the session screen follows the light or dark theme");
-                    checked <=> root.prefs-black-session;
-                    toggled(value) => { root.black-session-toggled(value); }
-                }
-            }
-
-            SectionHeading { text: @tr("Experimental"); }
-            WrapText {
-                text: @tr("Turn the phone face down to pause, face up to continue. Shaking it finishes and saves the session. Each recognised gesture vibrates briefly. Only for meditation sitting or lying down: movement, as in walking meditation, sets it off.");
-                font-size: 13px;
-                color: MaterialPalette.on-surface-variant;
-                horizontal-alignment: left;
-            }
-            BoxedList {
-                SwitchRow {
-                    title: "Void-Controls";
-                    checked <=> root.prefs-void-controls;
-                    toggled(value) => { root.void-controls-toggled(value); }
-                }
-            }
-
-            SectionHeading { text: @tr("About"); }
-            BoxedList {
-                Rectangle {
-                    height: 56px;
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        alignment: stretch;
-                        Text {
-                            text: @tr("Meditate");
-                            font-size: 16px;
-                            color: MaterialPalette.on-surface;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        Text {
-                            text: root.about-version;
-                            font-size: 14px;
-                            color: MaterialPalette.on-surface-variant;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-                HorizontalDivider {}
-                DurationRow {
-                    label: @tr("Report an issue");
-                    tapped => { root.about-issue-tap(); }
-                }
-                HorizontalDivider {}
-                DurationRow {
-                    label: @tr("Diagnostics");
-                    tapped => { root.diag-open-tap(); }
-                }
-            }
-
-            SectionHeading {
-                text: @tr("Danger Zone");
-                color: MaterialPalette.error;
-            }
-            BoxedList {
-                DurationRow {
-                    label: @tr("Delete all sessions");
-                    tapped => { root.modal = Modal.delete-all; }
                 }
             }
                 } // prefs-body
+            } // Flickable
+        }
+    }
+
+    // ── Preferences section page ────────────────────────────────
+    // One Preferences row's page, slid in over the list. Declared
+    // right after Preferences, so the database screen, Diagnostics and
+    // every dialog still cover it.
+    Rectangle {
+        visible: root.prefs-section-offset > 0px;
+        x: parent.width - root.prefs-section-offset;
+        width: parent.width;
+        height: parent.height;
+        background: MaterialPalette.surface;
+
+        // Swallow taps on empty areas so they never reach the
+        // page underneath (a background colour does not block input).
+        TouchArea {}
+
+        VerticalLayout {
+            padding-top: root.status-bar-inset + 24px;
+            padding-bottom: root.bottom-bar-inset + 24px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 16px;
+            alignment: start;
+
+            PageHeader {
+                title: root.prefs-section-title(root.prefs-section);
+                back => { root.prefs-section-back(); }
+            }
+
+            section-flick := Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: section-body.preferred-height;
+
+                section-body := VerticalLayout {
+                alignment: start;
+
+            if root.prefs-section == PrefsSection.general : VerticalLayout {
+                spacing: 16px;
+                    DropDownMenu {
+                        label: @tr("Language");
+                        enabled: root.language-readable;
+                        items: root.language-items;
+                        current-index <=> root.language-index;
+                        selected(idx) => { root.language-picked(idx); }
+                    }
+                    if root.restart-needed : HorizontalLayout {
+                        spacing: 8px;
+                        WrapText {
+                            text: @tr("Restart Meditate to use the new language");
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            horizontal-alignment: left;
+                        }
+                        TextButton {
+                            text: @tr("Restart");
+                            clicked => { root.restart-tap(); }
+                        }
+                    }
+
+
+                    SectionHeading { text: @tr("Stats"); }
+                    WrapText {
+                        text: @tr("Minutes per day: drives the ring on the Stats tab.");
+                        font-size: 13px;
+                        color: MaterialPalette.on-surface-variant;
+                        horizontal-alignment: left;
+                    }
+                    BoxedList {
+                        DurationRow {
+                            label: @tr("Daily goal");
+                            value-text: Tr.n-mins(root.prefs-goal-mins);
+                            enabled: root.prefs-goal-readable;
+                            tapped => {
+                                root.goal-dialog-mins = root.prefs-goal-mins;
+                                root.modal = Modal.goal;
+                            }
+                        }
+                    }
+            }
+            if root.prefs-section == PrefsSection.appearance : VerticalLayout {
+                spacing: 16px;
+                    WrapText {
+                        text: @tr("Accent colour: tinting for buttons, rings, and highlights.");
+                        font-size: 13px;
+                        color: MaterialPalette.on-surface-variant;
+                        horizontal-alignment: left;
+                    }
+                    BoxedList {
+                        Rectangle {
+                            height: 64px;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 12px;
+                                alignment: center;
+
+                                // VerticalLayout wrapper = the codebase's
+                                // cross-axis centering idiom: a fixed-height
+                                // child in a HorizontalLayout otherwise pins
+                                // to the top edge.
+                                for c[i] in root.accent-swatches : VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 32px;
+                                        height: 32px;
+                                        border-radius: 16px;
+                                        background: c.color;
+                                        accessible-role: button;
+                                        accessible-label: Tr.accent-name(c.key);
+                                        accessible-checkable: true;
+                                        accessible-checked: i == root.prefs-accent;
+                                        accessible-action-default => { root.accent-picked(i); }
+                                        if i == 0 && root.accent-has-system : Image {
+                                            source: @image-url("assets/auto_fix.svg");
+                                            width: 18px;
+                                            height: 18px;
+                                            colorize: #ffffff;
+                                        }
+                                        // Selected ring — outline in the
+                                        // on-surface colour so it reads on
+                                        // every accent + theme.
+                                        border-width: i == root.prefs-accent ? 3px : 0px;
+                                        border-color: MaterialPalette.on-surface;
+                                        TouchArea {
+                                            clicked => { root.accent-picked(i); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider {}
+                        SwitchRow {
+                            title: @tr("Black Session Screen");
+                            enabled: root.prefs-black-session-readable;
+                            subtitle: @tr("Off: the session screen follows the light or dark theme");
+                            checked <=> root.prefs-black-session;
+                            toggled(value) => { root.black-session-toggled(value); }
+                        }
+                    }
+            }
+            if root.prefs-section == PrefsSection.sound : VerticalLayout {
+                spacing: 16px;
+                    SectionHeading { text: @tr("Bells"); }
+                    WrapText {
+                        text: @tr("If you have trouble with bells not playing or vibrating, you can turn this option on. Bells then play and vibrate on the alarm channel, which is the most reliable option.");
+                        font-size: 13px;
+                        color: MaterialPalette.on-surface-variant;
+                        horizontal-alignment: left;
+                    }
+                    BoxedList {
+                        SwitchRow {
+                            title: @tr("Play Bells as Alarm");
+                            checked <=> root.prefs-bells-as-alarm;
+                            toggled(value) => { root.bells-as-alarm-toggled(value); }
+                        }
+                    }
+
+                    SectionHeading { text: @tr("Bluetooth"); }
+                    WrapText {
+                        text: @tr("Bluetooth devices fall asleep after 30 to 60 seconds of silence. Waking up, they swallow the start of a bell, short bells even entirely. The lead-in wakes them first with a soft noise; each device needs a different time for this. Wait 30 to 60 seconds before each test:\nNo bell: increase the length.\nNoise, then bell: decrease the length.\nOnly the bell: just right.");
+                        font-size: 13px;
+                        color: MaterialPalette.on-surface-variant;
+                        horizontal-alignment: left;
+                    }
+                    BoxedList {
+                        SwitchRow {
+                            title: @tr("Wake-up Lead-in for Bluetooth");
+                            checked <=> root.prefs-lead-in-on;
+                            enabled: root.prefs-lead-in-readable;
+                            toggled(value) => { root.lead-in-toggled(value); }
+                        }
+                        RevealStepper {
+                            shown: root.prefs-lead-in-on && root.prefs-lead-in-readable;
+                            label: @tr("Length (Seconds)");
+                            value <=> root.prefs-lead-in-hundredths;
+                            min-value: root.lead-in-min-hundredths;
+                            max-value: root.lead-in-max-hundredths;
+                            hundredths: true;
+                            edited => { root.lead-in-length-changed(root.prefs-lead-in-hundredths); }
+                        }
+                        // The woodblock as a bell would ring, with the lead-in.
+                        Rectangle {
+                            height: 64px;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 12px;
+                                Text {
+                                    text: @tr("Test");
+                                    font-size: 16px;
+                                    color: MaterialPalette.on-surface;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    PreviewPill {
+                                        playing: root.volume-previewing == VolumeSlot.lead-in-test;
+                                        clicked => { root.lead-in-test(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+            if root.prefs-section == PrefsSection.sync : VerticalLayout {
+                spacing: 16px;
+                    WrapText {
+                        text: @tr("Sync sessions, labels, and preferences between your devices via your own Nextcloud server.");
+                        font-size: 13px;
+                        color: MaterialPalette.on-surface-variant;
+                        horizontal-alignment: left;
+                    }
+                    WrapText {
+                        text: @tr("Use the WebDAV address from Files > Files settings, and an app password from Personal settings > Security.");
+                        font-size: 13px;
+                        color: MaterialPalette.on-surface-variant;
+                        horizontal-alignment: left;
+                    }
+
+                    TextField {
+                        label: @tr("WebDAV URL");
+                        text <=> root.prefs-url;
+                    }
+                    TextField {
+                        label: @tr("Username");
+                        text <=> root.prefs-username;
+                    }
+                    TextField {
+                        label: @tr("App password");
+                        input-type: InputType.password;
+                        // Bundled one-glyph font: the mask dot (U+25CF)
+                        // is the only character this field ever renders.
+                        font-family: "Meditate Mask";
+                        text <=> root.prefs-password;
+                    }
+
+                    WrapText {
+                        text: @tr("Stores URL and username locally; password goes to the Android Keystore. Leave the password blank to keep the stored one.");
+                        font-size: 13px;
+                        color: MaterialPalette.on-surface-variant;
+                        horizontal-alignment: left;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        // A button tap doesn't take the field's focus: let go
+                        // first, so the keyboard drops (the message shows) and
+                        // a word still being composed lands in the field.
+                        FilledButton {
+                            text: @tr("Save");
+                            clicked => { root.let-go(); root.prefs-save-tap(); }
+                        }
+                        OutlineButton {
+                            text: root.prefs-test-busy
+                                ? @tr("Testing")
+                                : @tr("Test connection");
+                            enabled: !root.prefs-test-busy;
+                            clicked => { root.let-go(); root.prefs-test-tap(); }
+                        }
+                    }
+            }
+            if root.prefs-section == PrefsSection.data : VerticalLayout {
+                spacing: 16px;
+                    WrapText {
+                        text: @tr("Export your session log to a CSV file, or restore from one.");
+                        font-size: 13px;
+                        color: MaterialPalette.on-surface-variant;
+                        horizontal-alignment: left;
+                    }
+                    BoxedList {
+                        DurationRow {
+                            label: @tr("Export session log");
+                            tapped => { root.data-export-tap(); }
+                        }
+                        HorizontalDivider {}
+                        DurationRow {
+                            label: @tr("Import from Meditate CSV");
+                            tapped => { root.data-import-tap(); }
+                        }
+                        HorizontalDivider {}
+                        DurationRow {
+                            label: @tr("Import from Insight Timer");
+                            tapped => { root.data-insight-tap(); }
+                        }
+                        HorizontalDivider {}
+                        DurationRow {
+                            label: @tr("Import from Meditation Assistant");
+                            tapped => { root.data-meditation-assistant-tap(); }
+                        }
+                    }
+
+                    SectionHeading {
+                        text: @tr("Danger Zone");
+                        color: MaterialPalette.error;
+                    }
+                    BoxedList {
+                        DurationRow {
+                            label: @tr("Delete all sessions");
+                            tapped => { root.modal = Modal.delete-all; }
+                        }
+                    }
+            }
+            if root.prefs-section == PrefsSection.experimental : VerticalLayout {
+                spacing: 16px;
+                    WrapText {
+                        text: @tr("Turn the phone face down to pause, face up to continue. Shaking it finishes and saves the session. Each recognised gesture vibrates briefly. Only for meditation sitting or lying down: movement, as in walking meditation, sets it off.");
+                        font-size: 13px;
+                        color: MaterialPalette.on-surface-variant;
+                        horizontal-alignment: left;
+                    }
+                    BoxedList {
+                        SwitchRow {
+                            title: "Void-Controls";
+                            checked <=> root.prefs-void-controls;
+                            toggled(value) => { root.void-controls-toggled(value); }
+                        }
+                    }
+            }
+            if root.prefs-section == PrefsSection.about : VerticalLayout {
+                spacing: 16px;
+                    BoxedList {
+                        Rectangle {
+                            height: 56px;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                alignment: stretch;
+                                Text {
+                                    text: @tr("Meditate");
+                                    font-size: 16px;
+                                    color: MaterialPalette.on-surface;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: root.about-version;
+                                    font-size: 14px;
+                                    color: MaterialPalette.on-surface-variant;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        HorizontalDivider {}
+                        DurationRow {
+                            label: @tr("Report an issue");
+                            tapped => { root.about-issue-tap(); }
+                        }
+                        HorizontalDivider {}
+                        DurationRow {
+                            label: @tr("Diagnostics");
+                            tapped => { root.diag-open-tap(); }
+                        }
+                    }
+            }
+                } // section-body
             } // Flickable
         }
     }

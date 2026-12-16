@@ -1772,18 +1772,17 @@ mod tests {
         assert!(!ui.contains("meditate-sessions") && !kotlin.contains("meditate-sessions"));
     }
 
-    /// Preferences has a Bluetooth group right after Bells: the
+    /// The Sound page has a Bluetooth group right after Bells: the
     /// explanation, the lead-in switch, its length in hundredths of a
     /// second revealed by the switch, and Test as a Play/Stop pill.
     #[test]
     fn the_bluetooth_group_holds_the_lead_in() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        let bells = slint.find("title: @tr(\"Play Bells as Alarm\");").unwrap();
-        let bt = bells + slint[bells..].find("text: @tr(\"Bluetooth\");").unwrap();
-        let data = slint.find("text: @tr(\"Data\");").unwrap();
-        assert!(bt < data, "right after Bells");
-        let group = &slint[bt..data];
+        let page = prefs_page(&slint, "sound");
+        let bt = page.find("SectionHeading { text: @tr(\"Bluetooth\"); }").unwrap();
+        assert!(page.find("title: @tr(\"Play Bells as Alarm\");").unwrap() < bt, "right after Bells");
+        let group = &page[bt..];
         assert!(group.contains("@tr(\"Bluetooth devices fall asleep after 30 to 60 seconds of silence."));
         assert!(group.contains("title: @tr(\"Wake-up Lead-in for Bluetooth\");"));
         assert!(group.contains("checked <=> root.prefs-lead-in-on;"));
@@ -1823,18 +1822,17 @@ mod tests {
         assert_eq!(super::parse_hundredths("inf"), None);
     }
 
-    /// #10: Preferences has a Bells group right after Stats with the
+    /// #10: the Sound page starts with a Bells group with the
     /// explanation under its heading and the switch, which loads the
     /// saved value on open and saves a tap through the synced settings.
     #[test]
     fn the_bells_group_holds_the_alarm_switch() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        let stats = slint.find("text: @tr(\"Stats\");").unwrap();
-        let bells = stats + slint[stats..].find("text: @tr(\"Bells\");").unwrap();
-        let data = slint.find("text: @tr(\"Data\");").unwrap();
-        assert!(bells < data, "right after Stats");
-        let group = &slint[bells..data];
+        let page = prefs_page(&slint, "sound");
+        let bells = page.find("SectionHeading { text: @tr(\"Bells\"); }").unwrap();
+        assert_eq!(page[..bells].matches("SectionHeading {").count(), 0, "first on the page");
+        let group = &page[bells..page.find("SectionHeading { text: @tr(\"Bluetooth\"); }").unwrap()];
         assert!(group.contains("@tr(\"If you have trouble with bells not playing or vibrating, you can turn this option on. Bells then play and vibrate on the alarm channel"));
         assert!(group.contains("title: @tr(\"Play Bells as Alarm\");"));
         assert!(group.contains("checked <=> root.prefs-bells-as-alarm;"));
@@ -2302,13 +2300,13 @@ mod tests {
         // "Muster bearbeiten" pushed Save off the screen.
         assert!(header.contains("WrapText {"), "a long title can't push Save away");
         for back in ["labels-back", "interval-bells-back", "bell-chooser-back", "pattern-chooser-back",
-            "preset-chooser-back", "guided-manage-back", "preferences-back", "diag-back", "local-back"] {
+            "preset-chooser-back", "guided-manage-back", "preferences-back", "prefs-section-back", "diag-back", "local-back"] {
             assert!(slint.contains(&format!("back => {{ root.{back}(); }}")), "{back}");
         }
         for cancel in ["edit-cancel-tap", "interval-editor-cancel", "vibration-editor-cancel"] {
             assert!(slint.contains(&format!("back => {{ root.{cancel}(); }}")), "{cancel}");
         }
-        assert_eq!(slint.matches("PageHeader {").count(), 15);
+        assert_eq!(slint.matches("PageHeader {").count(), 16);
         assert!(slint.contains("accessible-label: root.sync-indicator-tooltip;"));
     }
 
@@ -5799,8 +5797,7 @@ mod tests {
     fn the_appearance_group_holds_the_black_session_switch() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        let from = slint.find("SectionHeading { text: @tr(\"Appearance\"); }").expect("the group");
-        let group = &slint[from..from + slint[from..].find("SectionHeading { text: @tr(\"Experimental\"); }").unwrap()];
+        let group = prefs_page(&slint, "appearance");
         let switch = &group[group.find("SwitchRow {").expect("a switch in Appearance")..];
         assert!(group.find("root.accent-swatches").unwrap() < group.find("SwitchRow {").unwrap(), "below the accent colours");
         assert!(switch.contains("title: @tr(\"Black Session Screen\");"));
@@ -5826,11 +5823,7 @@ mod tests {
     fn the_experimental_group_holds_the_void_controls() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
-        let exp = slint.find("text: @tr(\"Experimental\");").expect("the group");
-        let about = slint.find("text: @tr(\"About\");").unwrap();
-        let group = &slint[exp..about];
-        assert_eq!(group.matches("SectionHeading {").count(), 1, "only About's own heading: no group between them");
-        assert!(slint[..exp].contains("text: @tr(\"Appearance\");"), "after Appearance, right before About");
+        let group = prefs_page(&slint, "experimental");
         assert!(group.contains("@tr(\"Turn the phone face down to pause, face up to continue. Shaking it finishes and saves the session. Each recognised gesture vibrates briefly. Only for meditation sitting or lying down: movement, as in walking meditation, sets it off.\")"));
         assert!(group.contains("title: \"Void-Controls\";"), "a name, never translated");
         assert!(group.contains("checked <=> root.prefs-void-controls;"));
@@ -6695,6 +6688,95 @@ mod tests {
         lib.split("#[cfg(test)]\nmod tests").next().unwrap().to_string()
     }
 
+    /// The Preferences page, the element after its marker comment.
+    fn prefs_list(slint: &str) -> &str {
+        block(slint, slint.find("// ── Preferences page").unwrap())
+    }
+
+    /// One Preferences section's content on the section page.
+    fn prefs_page<'a>(slint: &'a str, section: &str) -> &'a str {
+        let page = slint.find("// ── Preferences section page").unwrap();
+        let sig = format!("if root.prefs-section == PrefsSection.{section} :");
+        block(slint, page + slint[page..].find(&sig).unwrap_or_else(|| panic!("missing {sig}")))
+    }
+
+    /// Preferences is a list of seven rows, each opening its page over
+    /// the list; the pages hold today's groups, Danger Zone last on Data.
+    #[test]
+    fn preferences_open_as_a_list_of_pages() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let slint = std::fs::read_to_string(root.join("ui/main.slint")).unwrap();
+        let list = prefs_list(&slint);
+        let order = ["general", "appearance", "sound", "sync", "data", "experimental", "about"].map(|s| format!("PrefsSection.{s}"));
+        assert!(list.contains(&format!("for section[i] in [{},\n                        {}] : VerticalLayout {{", order[..4].join(", "), order[4..].join(", "))), "the seven rows in order");
+        assert!(list.contains("label: root.prefs-section-title(section);") && list.contains("tapped => { root.prefs-section-tap(section); }"), "each row opens its page");
+        assert_eq!(list.matches("DurationRow {").count(), 1, "only the rows");
+        // Each page is titled with its row's name.
+        let at = slint.find("pure function prefs-section-title(").unwrap();
+        let title = &slint[at..at + slint[at..].find("\n    }").unwrap()];
+        for (section, tr) in [("general", r#"@tr("General")"#), ("appearance", r#"@tr("Appearance")"#), ("sound", r#"@tr("preferences page" => "Sound")"#),
+            ("sync", r#"@tr("Nextcloud Sync")"#), ("data", r#"@tr("Data")"#), ("experimental", r#"@tr("Experimental")"#)] {
+            assert!(title.contains(&format!("PrefsSection.{section} ? {tr}")), "{section} title");
+        }
+        assert!(title.contains(r#": @tr("About");"#), "about title");
+        for setting in ["SwitchRow {", "DropDownMenu {", "SectionHeading {", "LineEdit", "TextField"] {
+            assert!(!list.contains(setting), "no setting on the list: {setting}");
+        }
+        assert!(prefs_page(&slint, "general").contains("label: @tr(\"Language\");") && prefs_page(&slint, "general").contains("SectionHeading { text: @tr(\"Stats\"); }"));
+        assert!(prefs_page(&slint, "general").contains("text: @tr(\"Restart Meditate to use the new language\");"));
+        assert!(prefs_page(&slint, "appearance").contains("root.accent-swatches"));
+        assert!(prefs_page(&slint, "sound").contains("SectionHeading { text: @tr(\"Bells\"); }"));
+        assert!(prefs_page(&slint, "sync").contains("root.prefs-save-tap()"));
+        let data = prefs_page(&slint, "data");
+        assert!(data.contains("root.data-export-tap()") && data.contains("root.data-meditation-assistant-tap()"));
+        assert!(data.find("text: @tr(\"Danger Zone\");").unwrap() > data.find("root.data-meditation-assistant-tap()").unwrap(), "Danger Zone last");
+        assert_eq!(data.matches("SectionHeading {").count(), 1, "only Danger Zone: the page title names the rest");
+        assert!(prefs_page(&slint, "experimental").contains("root.prefs-void-controls"));
+        assert!(prefs_page(&slint, "about").contains("root.diag-open-tap()"));
+        for one in ["appearance", "sync", "experimental", "about"] {
+            assert!(!prefs_page(&slint, one).contains("SectionHeading {"), "{one}: the page title is its heading");
+        }
+        // Each page opens at its top, not where the last one was scrolled.
+        assert!(slint.contains("changed prefs-section-page => {\n        if root.prefs-section-page {\n            section-flick.content-y = 0;"));
+        assert!(slint.contains("section-flick := Flickable {"));
+        // The database screen and Diagnostics (opened from About) cover the page.
+        let page = slint.find("// ── Preferences section page").unwrap();
+        assert!(page < slint.find("if root.db-failure != DbFailure.none").unwrap() && page < slint.find("// ── Diagnostics page").unwrap());
+        let ui = ui_code();
+        let tap = handler(&ui, "prefs_section_tap");
+        assert!(tap.contains("ui.set_prefs_section(section);") && tap.contains("open_page(&ui, Page::PrefsSection);"), "{tap}");
+        assert!(ui.contains("Page::PrefsSection => ui.set_prefs_section_page(open),"));
+        assert!(ui.contains("Page::PrefsSection => ui.invoke_prefs_section_back(),"));
+        assert!(handler(&ui, "prefs_section_back").contains("close_page(&ui, Page::PrefsSection);"));
+    }
+
+    /// The sync status's Preferences button opens Preferences with the
+    /// Nextcloud Sync page on top; Back from it shows the list.
+    #[test]
+    fn the_sync_status_opens_the_sync_page() {
+        let ui = ui_code();
+        let tap = handler(&ui, "sync_status_prefs_tap");
+        assert!(tap.contains("ui.invoke_preferences_tap();\n            ui.invoke_prefs_section_tap(PrefsSection::Sync);"), "{tap}");
+    }
+
+    /// A typed, unsaved password goes when the Sync page is left.
+    #[test]
+    fn leaving_the_sync_page_drops_a_typed_password() {
+        let ui = ui_code();
+        let back = handler(&ui, "prefs_section_back");
+        assert!(back.contains("ui.set_prefs_password(slint::SharedString::new());"), "{back}");
+        assert!(back.find("set_prefs_password").unwrap() < back.find("close_page(").unwrap());
+    }
+
+    /// The Sound page's Test stops when the page is left: its Stop
+    /// button goes with the page.
+    #[test]
+    fn leaving_the_sound_page_stops_the_test() {
+        let ui = ui_code();
+        assert!(handler(&ui, "prefs_section_back").contains("close_page(&ui, Page::PrefsSection);"));
+        assert!(ui_fn(&ui, "fn close_page(").contains("stop_all_previews(ui);"), "every page close stops the previews");
+    }
+
     /// `load_prefs`, which fills Preferences on open and again after a
     /// failed save (`reload_setup`).
     fn prefs_load(lib: &str) -> &str {
@@ -6907,7 +6989,7 @@ mod tests {
         let prefs = ui_fn(&code, "fn load_prefs(");
         assert!(prefs.contains("let goal = setup_read(ui, \"goal.read\", meditate_core::goal::daily_goal_mins_from_db);") && prefs.contains("ui.set_prefs_goal_readable(goal.is_some());"), "an unread goal says so, is left as shown and can't be changed");
         let slint = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/main.slint")).unwrap();
-        assert!(slint.contains("value-text: Tr.n-mins(root.prefs-goal-mins);\n                    enabled: root.prefs-goal-readable;"));
+        assert!(slint.contains("value-text: Tr.n-mins(root.prefs-goal-mins);\n                            enabled: root.prefs-goal-readable;"));
         assert!(ui_fn(&code, "fn load_lead_in(").contains("ui.set_prefs_lead_in_readable(read.is_some());"), "nor the lead-in");
         assert!(handler(&code, "preferences_tap").contains("db_read(&ui, \"sync.account\", meditate_core::sync::settings::nextcloud_account_from_db)"), "an unread account is no empty account");
         // One notice at a time, logged with it, as the names (#547).
@@ -7289,8 +7371,9 @@ mod tests {
         let slint = slint_code();
         assert!(!slint.contains("-page = true") && !slint.contains("-page = false"));
         assert!(!slint.contains("in-out property <bool> session-page") && !slint.contains("in-out property <bool> bells-page") && !slint.contains("in-out property <bool> interval-bells-page"));
-        // The vibration editor's Cancel stops every preview, as Back did.
-        assert!(handler(&code, "vibration_editor_cancel").contains("stop_all_previews(&ui);"));
+        // The vibration editor's Cancel stops every preview, as every close does.
+        assert!(handler(&code, "vibration_editor_cancel").contains("close_page(&ui, Page::VibrationEditor);"));
+        assert!(ui_fn(&code, "fn close_page(").contains("stop_all_previews(ui);"));
     }
 
     /// A closed page kept its focused field: the cursor handle and
@@ -7325,7 +7408,7 @@ mod tests {
     #[test]
     fn closed_pages_are_not_drawn() {
         let slint = slint_code();
-        assert_eq!(slint.matches("x: parent.width - root.").count(), 15, "fifteen slide-in pages");
+        assert_eq!(slint.matches("x: parent.width - root.").count(), 16, "sixteen slide-in pages");
         let mut at = 0;
         while let Some(i) = slint[at..].find("x: parent.width - root.") {
             at += i + 1;

@@ -68,8 +68,8 @@ Sync SHALL succeed against a server that refuses to create an existing folder, r
 Both apps SHALL label the address field "WebDAV URL" and say where Nextcloud shows that address and where to create an app password.
 
 #### Scenario: A Linux user opens the Nextcloud settings
-- **WHEN** Preferences is opened on Linux in German
-- **THEN** the Nextcloud Sync group names the WebDAV address under Files settings and the app password under Personal settings, Security, in German, and the first field reads "WebDAV-URL"
+- **WHEN** Preferences is opened on Linux in German and its Nextcloud Sync page opened
+- **THEN** the Nextcloud Sync page names the WebDAV address under Files settings and the app password under Personal settings, Security, in German, and the first field reads "WebDAV-URL"
 - **MANUAL** Janek on the laptop: the preferences dialog only renders in a running app
 
 #### Scenario: An Android user opens the Nextcloud settings on a narrow phone
