@@ -163,7 +163,10 @@ class MeditateFilePickerActivity : Activity() {
         val dropFile = if (target == "bell") "sound_pick" else "guided_pick"
         val dir = MeditateDropFile.file(this, subdir)
         dir.mkdirs()
-        val dest = File(dir, "transient" + extOf(name))
+        // A name of its own: the copy the selection plays stays as it is
+        // until this pick is taken, and the start-up sweep's folder list
+        // can't hold a copy that lands while the app starts.
+        val dest = File(dir, "transient." + System.nanoTime() + extOf(name))
         try {
             copyIn(uri, dest)
         } catch (e: Exception) {
@@ -174,6 +177,7 @@ class MeditateFilePickerActivity : Activity() {
             return
         }
         val (durSecs, noAudio) = MeditateGuidedImport.probeWith { it.setDataSource(dest.absolutePath) }
+        if (noAudio) dest.delete()
         // 4th line: the no-audio marker only when the probe opened
         // the file and found no audio stream (parsed by
         // meditate_core::sound::parse_pick).

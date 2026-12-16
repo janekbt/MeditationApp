@@ -26,7 +26,7 @@ From the audits of 2026-10-09 and the whole-repo sweep of 2026-11-10 (REFACTORIN
 | [ ] | HH. Timer engine and bells | #518 | bells and lengths that are off |
 | [x] | II. Linux audio and guided playback | #367, #383, #384, #385, #386, #364, #388, #389, #493 | freezes and silent audio errors |
 | [x] | JJ. Guided files and Local Folder | #446, #447, #413, #443, #250 | freezes and wrong lengths |
-| [ ] | KK. Android screen recreate and widget | #553 (done: #406 in android-tick-loop) | rotation, recreate and widget taps |
+| [ ] | KK. Android screen recreate and widget | #553, #564, #565 (done: #406 in android-tick-loop) | rotation, recreate and widget taps |
 | [ ] | T. Text that doesn't fit | #159, #452, #436 (done: #462 in guided-log-wrap, #463 in shared-rows, #434 in android-tick-loop) | information the user can't see |
 | [ ] | LL. Keyboard, touch and screen reader | #343, #345, #476, #511, #147 (done: #517, #477 in editors; #363 in gtk-window-prefs) | controls some users can't reach |
 | [ ] | MM. Linux small ones | #350 (waits for libadwaita 1.8) (done: #348, #492 in gtk-window-prefs; #393, #529 in gtk-keychain-and-small-ones) | stale screens, leaks, warnings |
@@ -141,6 +141,16 @@ What breaks when Android rebuilds the screen, and the home-screen widget. #445, 
 - Where: `try_widget_deep_link` (`ui.rs`) on a running or unsaved session calls `show_timer_tab`, whose `close_transient_overlays` dismisses the Name dialog through `invoke_name_dialog_cancel`, which removes the converted file. Found by android-tick-loop's review (2026-12-06); there before it.
 - Scenario: a Timer runs, the user imports a guided file and types its name, then taps a widget row: the dialog closes and the import must be repeated from the pick.
 - Fix: a widget tap leaves an open Name dialog alone (or keeps its converted file), and shows the session once it closes.
+
+### #564 A pick left with Back lands later and replaces the newer selection
+- Where: `copyAndProbe` (`MeditateFilePickerActivity.kt`) writes its drop file when the copy ends, also for a pick whose screen Back closed; `try_guided_pick` (`ui.rs`) then selects it. Found by picked-file-copies' review (2026-12-16); there before it.
+- Scenario: Open File on a large cloud MP3, Back during the copy, Open File on an OGG: the OGG is selected, then the MP3 copy ends and replaces it (from Manage Files it also opens an import dialog).
+- Fix: write the drop file only when this is still the latest pick (`mine == pick`, as `finishShown` checks), else delete the copy.
+
+### #565 A guided and a bell pick taken in the same tick lose the guided import
+- Where: `ui.rs`, the tick that runs `try_guided_pick` and then the `take_pending_sound_pick` arm; both set `guided_import_src` and open the same import dialog. Found by picked-file-copies' review (2026-12-16); there before it.
+- Scenario: both pickers finish while the app is in the background; on resume the bell's import dialog replaces the guided one, and the guided file is never imported.
+- Fix: take the bell pick only when this tick opened no import dialog, leaving its drop file for the next tick.
 
 ## T. Text that doesn't fit
 

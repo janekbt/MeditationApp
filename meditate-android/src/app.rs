@@ -291,6 +291,48 @@ impl ImportKind {
     }
 }
 
+/// The drop file of a guided pick (Open File, Manage Files' create):
+/// the copy's path, the display name, whole seconds and an optional
+/// no-audio marker, parsed by `meditate_core::sound::parse_pick`.
+pub const GUIDED_PICK: &str = "guided_pick";
+/// The same for a bell-sound pick, apart so the two import flows can't
+/// take each other's picks.
+pub const SOUND_PICK: &str = "sound_pick";
+/// The picker's drop files, each with the folder its copy lands in.
+const PICKS: [(&str, &str); 2] = [(GUIDED_PICK, "guided"), (SOUND_PICK, "sounds")];
+/// A copy changed this close to now may still be written: Android can
+/// start the screen under the translucent picker while it copies, and
+/// Back leaves a copy running when the next pick lands. Either way,
+/// since a clock set back makes a copy look written ahead.
+const FRESH: Duration = Duration::from_secs(600);
+
+/// At the process start: drop the copies earlier picks left in app
+/// storage, except in a folder whose pick still waits.
+pub fn remove_old_picked_copies(meditate_dir: &std::path::Path) {
+    for (drop_file, folder) in PICKS {
+        if !meditate_dir.join(drop_file).exists() {
+            remove_picked_copies(&meditate_dir.join(folder), None);
+        }
+    }
+}
+
+/// An accepted pick: drop the older copies in its folder.
+pub fn remove_other_picked_copies(pick: &std::path::Path) {
+    if let Some(folder) = pick.parent() {
+        remove_picked_copies(folder, Some(pick));
+    }
+}
+
+/// The picker names each copy `transient.<n>.<ext>`; older versions
+/// wrote `transient.<ext>` or a bare `transient`.
+fn remove_picked_copies(folder: &std::path::Path, keep: Option<&std::path::Path>) {
+    let fresh = |path: &std::path::Path| {
+        let distance = |t: std::time::SystemTime| t.elapsed().unwrap_or_else(|ahead| ahead.duration());
+        std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|t| distance(t) < FRESH)
+    };
+    meditate_core::audio_files::remove_starting_with(folder, "transient", |path| keep == Some(path) || fresh(path));
+}
+
 /// Where an imported file goes under the app's `meditate` folder.
 pub fn import_dest(meditate_dir: &std::path::Path, kind: ImportKind, uuid: &str, src: &std::path::Path) -> std::path::PathBuf {
     use meditate_core::audio_files::{custom_sound_path, guided_file_path};
@@ -2422,7 +2464,27 @@ mod tests {
         let rebuild = &rebuild[..rebuild.find("\n    }\n").unwrap()];
         assert!(rebuild.contains("meditate_core::startup::rescue(") && rebuild.contains("return Startup {"));
         assert!(open.find("DATABASE.get()") < open.find("open_for_app("));
+        // Copies of earlier picks go at the first open only: a rebuild
+        // keeps the Open File selection's copy.
+        let first = open.find("crate::app::remove_old_picked_copies(&dir)").expect("the first open drops old copies");
+        assert!(!rebuild.contains("remove_old_picked_copies") && first < open.find("open_for_app(").unwrap());
+    }
 
+    /// Only a pick the app takes drops the older copies: a refused one
+    /// leaves the selection and its copy as they were.
+    #[test]
+    fn only_an_accepted_pick_drops_older_copies() {
+        let lib = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui.rs")).unwrap();
+        let code = lib.split("#[cfg(test)]\nmod tests").next().unwrap();
+        assert_eq!(code.matches("crate::app::remove_other_picked_copies(").count(), 2);
+        let guided = &code[code.find("fn try_guided_pick(").unwrap()..];
+        let guided = &guided[..guided.find("\n}\n").unwrap()];
+        let after_match = guided.find("let (path, name, dur) =").unwrap();
+        assert!(guided[after_match..].contains("crate::app::remove_other_picked_copies(std::path::Path::new(&path))"));
+        let sound = &code[code.find("guided::take_pending_sound_pick(app)").unwrap()..];
+        let sound = &sound[..sound.find("Some(Err(e)) =>").unwrap()];
+        let accepted = &sound[..sound.find("} else {").unwrap()];
+        assert!(accepted.contains("crate::app::remove_other_picked_copies(std::path::Path::new(&pick.path))"));
     }
 
     /// A full disk showed as an unreadable server reply (#266).
@@ -2822,6 +2884,76 @@ mod tests {
 
     use super::*;
 
+    /// Picked files of three types, an import and an orphan-free name.
+    fn picked_dir(test: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("meditate-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let old = std::time::SystemTime::now() - Duration::from_secs(11 * 60);
+        for name in ["guided/transient.mp3", "guided/transient.ogg", "guided/transient", "guided/transient.4711.mp4", "guided/u1.ogg", "sounds/transient.wav", "sounds/u2.wav"] {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(&path).unwrap().set_modified(old).unwrap();
+        }
+        dir
+    }
+
+    fn names(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn picked_copies_go_at_startup() {
+        let dir = picked_dir("picked_copies_go_at_startup");
+        remove_old_picked_copies(&dir);
+        assert_eq!(names(&dir.join("guided")), ["u1.ogg"]);
+        assert_eq!(names(&dir.join("sounds")), ["u2.wav"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_waiting_pick_keeps_its_copy_at_startup() {
+        let dir = picked_dir("a_waiting_pick_keeps_its_copy_at_startup");
+        std::fs::write(dir.join("sound_pick"), "err:offline").unwrap();
+        remove_old_picked_copies(&dir);
+        assert_eq!(names(&dir.join("guided")), ["u1.ogg"]);
+        assert_eq!(names(&dir.join("sounds")), ["transient.wav", "u2.wav"]);
+        // A pick that landed: its folder keeps its copies.
+        std::fs::write(dir.join("guided/transient.ogg"), "").unwrap();
+        std::fs::File::options().write(true).open(dir.join("guided/transient.ogg")).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
+        std::fs::write(dir.join("guided_pick"), format!("{}\nTalk.ogg\n60\n", dir.join("guided/transient.ogg").display())).unwrap();
+        remove_old_picked_copies(&dir);
+        assert_eq!(names(&dir.join("guided")), ["transient.ogg", "u1.ogg"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_fresh_copy_stays_at_startup() {
+        let dir = picked_dir("a_fresh_copy_stays_at_startup");
+        std::fs::write(dir.join("guided/transient.m4a"), "still copying").unwrap();
+        // A clock set back a little while copying: the copy looks written
+        // in the near future and stays; one far ahead is stale.
+        let ahead = |secs| std::time::SystemTime::now() + Duration::from_secs(secs);
+        std::fs::File::create(dir.join("sounds/transient.ogg")).unwrap().set_modified(ahead(300)).unwrap();
+        std::fs::File::create(dir.join("sounds/transient.mp3")).unwrap().set_modified(ahead(3600)).unwrap();
+        remove_old_picked_copies(&dir);
+        assert_eq!(names(&dir.join("guided")), ["transient.m4a", "u1.ogg"]);
+        assert_eq!(names(&dir.join("sounds")), ["transient.ogg", "u2.wav"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_pick_drops_the_older_copies() {
+        let dir = picked_dir("a_new_pick_drops_the_older_copies");
+        // An earlier pick still copying (Back left its screen while it ran).
+        std::fs::write(dir.join("guided/transient.99.flac"), "still copying").unwrap();
+        remove_other_picked_copies(&dir.join("guided/transient.ogg"));
+        assert_eq!(names(&dir.join("guided")), ["transient.99.flac", "transient.ogg", "u1.ogg"]);
+        assert_eq!(names(&dir.join("sounds")), ["transient.wav", "u2.wav"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A bell keeps a WAV or OGG as what it is and converts the rest to
     /// OGG, as on Linux; a guided file is always `<uuid>.ogg`.
     #[test]
@@ -3079,6 +3211,12 @@ mod tests {
         let copy = &picker[at..at + picker[at..].find("\n    }\n").unwrap()];
         assert!(copy.contains("MeditateDropFile.write(this, dropFile, MeditateDropFile.err(e))"), "a failed guided or bell copy says so");
         assert!(copy.contains("dest.delete()"), "and leaves no partial copy");
+        // Each pick gets a name of its own, so it never writes over the
+        // selection's copy, and the start-up sweep's list can't hold it
+        // when it lands while the app starts.
+        assert!(copy.contains("val dest = File(dir, \"transient.\" + System.nanoTime() + extOf(name))"), "a copy of its own");
+        assert!(!copy.contains("renameTo") && !copy.contains("File(dir, \"transient\""));
+        assert!(copy.contains("if (noAudio) dest.delete()"), "a refused pick keeps no copy");
         // A copy closes only its own pick's screen, also after a rotation (#445).
         assert!(picker.contains("runOnUiThread { finishShown(mine) }") && picker.contains("if (mine != pick) return"));
 

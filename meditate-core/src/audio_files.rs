@@ -80,9 +80,10 @@ fn file_id(name: &str) -> &str {
 
 /// Delete what an interrupted import or download left behind: a file
 /// in the sounds or guided folder named by an id no row has, and any
-/// half-downloaded `*.part`. Files not named by an id (the guided
-/// player's `transient.<ext>`) stay. Run at startup, before the first
-/// sync. A failed row read deletes nothing. Returns how many went.
+/// half-downloaded `*.part`. Files not named by an id stay (the
+/// phone's picked-file copies, `transient.<n>.<ext>`, are its own to
+/// clear). Run at startup, before the first sync. A failed row read
+/// deletes nothing. Returns how many went.
 pub fn remove_orphan_files(
     db: &crate::db::Database,
     sounds_dir: &Path,
@@ -121,12 +122,18 @@ pub fn cached_file(dir: &Path, prefix: &str, name: &str, bytes: impl FnOnce() ->
     }
     std::fs::create_dir_all(dir)?;
     crate::data_io::write_atomically(&path, ".part", |f| f.write_all(&bytes()))?;
+    remove_starting_with(dir, prefix, |old| old == path);
+    Ok(path)
+}
+
+/// Delete the files in `dir` whose name starts with `prefix`, except
+/// those `keep` keeps. Best effort: a leftover only takes room.
+pub fn remove_starting_with(dir: &Path, prefix: &str, keep: impl Fn(&Path) -> bool) {
     for old in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
-        if old != path && old.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix)) {
+        if old.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix)) && !keep(&old) {
             let _ = std::fs::remove_file(old);
         }
     }
-    Ok(path)
 }
 
 #[cfg(test)]

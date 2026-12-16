@@ -110,7 +110,6 @@ So these aren't proposed again:
 - A run token on every drop file: only imports needed one (done).
 - Number fields that commit on every keystroke: intermediate values go stale or clamp mid-typing. (Since one-dialog-frame, 2026-11-11, the time dialogs' VerticalSpinBox does take the typed number at once, so Set can turn off at 0:00; the text is never rewritten while typing.)
 - #470, Prep Time and Daily Goal as inline steppers in the page like GTK: the maintainer keeps setting a time in a dialog (2026-11-11); the dialogs became − / + number fields instead (one-dialog-frame).
-- Removing the picker's `transient.<ext>` copies: one per extension, overwritten by the next pick, and the guided play-now selection plays the copy in place, so cleanup needs three separate paths for a few MB.
 - R13, one `session_payload()`: too little gain for touching the sync payload. (Its `hm_mins_key` half went in count-and-minutes.)
 - R7(b), a session record instead of loose session state: about -30 lines for about 54 rewritten test chains.
 - R15(c), one `SlidePage` frame for 13 pages: every page reaches into its own Flickable, so each needs rework and a retest, for a repeated frame and no bug. #460 found a reason: each page lets go of focus its own way.

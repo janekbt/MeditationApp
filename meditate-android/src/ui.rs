@@ -839,6 +839,7 @@ fn try_guided_pick(
     };
     let (path, name, dur) =
         (pick.path, pick.display_name, pick.duration_secs);
+    crate::app::remove_other_picked_copies(std::path::Path::new(&path));
     meditate_core::log(
         "guided",
         &format!("pick: {name} ({dur}s)"),
@@ -1388,6 +1389,7 @@ fn poll_drop_files(
             // sync never uploads a bigger bell sound.
             let size = std::fs::metadata(&pick.path).map_or(0, |m| m.len());
             if meditate_core::sound::is_within_size_limit(size) {
+                crate::app::remove_other_picked_copies(std::path::Path::new(&pick.path));
                 present_guided_import_dialog(ui, guided_import_src, &pick.path, &pick.display_name, pick.duration_secs, ImportKind::Bell);
             } else {
                 meditate_core::log("sound.import", &format!("pick refused: {size} bytes over the cap"));
@@ -8157,6 +8159,7 @@ fn open_database(android_app: &slint::android::AndroidApp) -> Startup {
     };
     // The diag log first, so the open's lines have a place to land.
     meditate_core::diag::init(&dir);
+    crate::app::remove_old_picked_copies(&dir);
     let extracted = sounds::extract(&dir);
     let db_path = dir.join("meditate.db");
     let sounds_dir = dir.join("sounds");

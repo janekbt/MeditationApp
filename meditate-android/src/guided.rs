@@ -17,14 +17,6 @@ use crate::kotlin;
 /// The chosen tree's address, from MeditateFilePickerActivity's
 /// "folder" route.
 const LOCAL_PICK_FILENAME: &str = "local_folder_pick";
-/// Drop-file the picker Activity writes: absolute path / display
-/// name / duration in whole seconds / optional no-audio marker —
-/// parsed by `meditate_core::sound::parse_pick`.
-const PICK_FILENAME: &str = "guided_pick";
-/// Same format, written when the picker was opened with
-/// target="bell" (BI custom-sound import) — separate file so the
-/// two import flows can't consume each other's picks.
-const SOUND_PICK_FILENAME: &str = "sound_pick";
 /// Written by the export CREATE_DOCUMENT flow: "ok" / "err:<msg>".
 const EXPORT_RESULT_FILENAME: &str = "export_result";
 /// Written by the CSV-import OPEN_DOCUMENT flow:
@@ -47,7 +39,7 @@ pub fn open_sound_picker(app: &AndroidApp) {
 /// Bell-import twin of `take_pending_pick` — reads + removes the
 /// `sound_pick` drop-file.
 pub fn take_pending_sound_pick(app: &AndroidApp) -> Option<PickResult> {
-    take_pick_file(app, SOUND_PICK_FILENAME)
+    take_pick_file(app, crate::app::SOUND_PICK)
 }
 
 /// Take the pending pick and delete the drop file, so it applies
@@ -55,7 +47,7 @@ pub fn take_pending_sound_pick(app: &AndroidApp) -> Option<PickResult> {
 /// when nothing is pending / the file is malformed / blank path;
 /// `Some(Err(NoAudioTrack))` when the picked file has no audio.
 pub fn take_pending_pick(app: &AndroidApp) -> Option<PickResult> {
-    take_pick_file(app, PICK_FILENAME)
+    take_pick_file(app, crate::app::GUIDED_PICK)
 }
 
 pub type PickResult = Result<

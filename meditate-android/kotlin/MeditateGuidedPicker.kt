@@ -5,8 +5,8 @@
 // the Rust tick loop reads (same channel as the widget launch).
 //
 // `openFor` parameterizes the flow (BI): "guided" (default)
-// lands the pick in guided/transient.<ext> + the guided_pick
-// drop-file; "bell" lands in sounds/transient.<ext> +
+// lands the pick in guided/transient.<n>.<ext> + the guided_pick
+// drop-file; "bell" lands in sounds/transient.<n>.<ext> +
 // sound_pick, so the bell-import route never races a guided
 // pick. `mimeTypes` (from meditate_core::sound::
 // ANDROID_PICKER_MIME_TYPES for the audio routes, empty for CSV)
