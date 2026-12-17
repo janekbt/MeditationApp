@@ -11,7 +11,7 @@ use gtk::prelude::*;
 
 use crate::i18n::gettext;
 
-use meditate_core::vibration::{build_master_envelope, split_into_chunks};
+use meditate_core::vibration::{build_master_envelope, split_into_chunks, MotorProfile};
 
 /// Probe whether the device exposes feedbackd's `Haptic` interface:
 /// `Vibrate(app_id, [])`, the documented stop, so it doesn't buzz. The
@@ -104,7 +104,9 @@ impl PatternPlayback {
         if !app.has_haptic() {
             return Self { cancel, cancel_on_drop: false };
         }
-        let master = build_master_envelope(shape);
+        // The kernel's machine name (the Flatpak sandbox reads it); none on a laptop.
+        let machine = std::fs::read_to_string("/sys/devices/soc0/machine").unwrap_or_default();
+        let master = build_master_envelope(shape, MotorProfile::for_machine(&machine));
         if master.is_empty() {
             // Dropped (session Stop, page left) it still stops the buzz
             // that played before it in its slot.
@@ -112,7 +114,7 @@ impl PatternPlayback {
         }
         // Each chunk fires at its start, shortly before the one before
         // it ends (equal deadlines run in order): feedbackd's per-app supersede swaps it in,
-        // and the 2-segment overlap plays the same amplitude at the
+        // and the 200 ms overlap plays the same amplitude at the
         // swap, so it can't be felt.
         for (offset_ms, segments) in split_into_chunks(&master) {
             let cancel = cancel.clone();

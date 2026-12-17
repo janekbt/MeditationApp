@@ -62,25 +62,19 @@ impl ChartKind {
 /// into chained calls; this is the per-call ceiling.
 const MAX_SEGMENTS_PER_CHUNK: u32 = 10;
 
-/// Adjacent chunks overlap by this many segments. Each chunk's
-/// last `CHUNK_OVERLAP_SEGMENTS` slots replay what the next chunk
-/// will start on, so the supersede-instant lands on matching
-/// amplitudes — no audible jump even with ~50 ms scheduling
-/// jitter.
-const CHUNK_OVERLAP_SEGMENTS: u32 = 2;
+/// Adjacent chunks overlap by the fewest last segments that last this
+/// long (at least one). They replay what the next chunk starts on, so
+/// the supersede lands on matching amplitudes, and a late timer (a busy
+/// main loop at a session's end bell) has this much in hand.
+const CHUNK_OVERLAP_MS: u32 = 200;
 
-/// Sampling tick for the Line-mode reference envelope (the
-/// envelope is sampled at this resolution and the resulting
-/// quantised amplitudes are run-length encoded). Matches the
-/// LRA's perception floor: amplitude transitions inside a 100 ms
-/// window blur into a single perceived step.
-const LINE_TICK_MS: u32 = 100;
+/// A Line pattern plays its line's exact value in pieces of this
+/// length. Measured on the Librem 5 (2026-12-17): its motor smooths
+/// anything shorter itself, 20 ms is no smoother, 100 ms shows steps.
+const LINE_TICK_MS: u32 = 40;
 
-/// Quantise an amplitude in `[0, 1]` to the nearest 0.10 (the LRA
-/// can render maybe 5–10 distinct intensity levels; finer
-/// authoring is wasted, and quantising lets RLE collapse held-
-/// amplitude stretches into single segments — editor's
-/// snap-to-decile is the same idea).
+/// A Bar's amplitude on the editor's 10 % grid, so a bar plays the
+/// strength the editor shows.
 ///
 /// The `+ 1e-6` bias snaps values that are *just barely* below a
 /// boundary up to the nearest decile. f32 inputs like 0.9499999
@@ -116,32 +110,51 @@ fn rle_consecutive(ticks: impl IntoIterator<Item = (f64, u32)>) -> Vec<(f64, u32
     out
 }
 
+/// How a strength reaches a phone's motor. Picked per device; nothing
+/// stored or synced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MotorProfile {
+    /// The strength as drawn.
+    Plain,
+    /// The Librem 5's motor does not turn below about 28 % (measured
+    /// 2026-12-17), so every strength above zero is laid on 28-100 %.
+    Librem5,
+}
+
+impl MotorProfile {
+    /// The profile for the machine name the kernel reports
+    /// (`/sys/devices/soc0/machine`, with its newline).
+    pub fn for_machine(name: &str) -> Self {
+        if name.trim().starts_with("Purism Librem 5") { MotorProfile::Librem5 } else { MotorProfile::Plain }
+    }
+
+    /// `v` (0..=1) as the motor gets it.
+    fn lift(self, v: f64) -> f64 {
+        match self {
+            MotorProfile::Librem5 if v > 0.0 => 0.28 + 0.72 * v,
+            _ => v,
+        }
+    }
+}
+
 /// Build the (amplitude, duration_ms) sequence we'll ship through
 /// feedbackd. Both shape modes:
 ///
-/// 1. Sample a fine reference envelope (Bar: bar-by-bar; Line:
-///    100 ms-tick centre sampling of the linearly-interpolated
-///    envelope).
-/// 2. Quantise each sample to 10% amplitude steps.
-/// 3. Run-length encode consecutive same-quantum runs into one
-///    segment with the summed duration.
+/// 1. Bar: each bar on the 10 % grid. Line: the line's exact value
+///    in the middle of every 40 ms piece.
+/// 2. Run-length encode equal neighbours into one segment, so a held
+///    strength is one segment however long it lasts.
 ///
-/// The win: a long held intensity collapses to a single segment
-/// regardless of duration, so a "ramp-then-hold" pattern (e.g.
-/// 0% → 100% over 1 s, then 50% held for 2 s) needs ~11 segments
-/// total and fits in 2 chunks, not 30 segments / 4 chunks.
-///
-/// Segment durations sum to `duration_ms` exactly (the
-/// remainder of the integer division lands on the last tick).
+/// Segment durations sum to `duration_ms` exactly.
 /// Returns an empty vec for empty / zero-duration inputs.
-pub fn build_master_envelope(shape: Shape) -> Vec<(f64, u32)> {
+pub fn build_master_envelope(shape: Shape, profile: MotorProfile) -> Vec<(f64, u32)> {
     if shape.plays_nothing() {
         return Vec::new();
     }
     let Shape { duration_ms, intensities, chart_kind } = shape;
     let n_in = intensities.len();
 
-    match chart_kind {
+    let mut master = match chart_kind {
         ChartKind::Bar => {
             let n = n_in as u32;
             let base = duration_ms / n;
@@ -154,29 +167,34 @@ pub fn build_master_envelope(shape: Shape) -> Vec<(f64, u32)> {
             rle_consecutive(ticks)
         }
         ChartKind::Line => {
-            let n_ticks = duration_ms.div_ceil(LINE_TICK_MS).max(1);
-            let base = duration_ms / n_ticks;
-            let last_dur = duration_ms - base * (n_ticks - 1);
-            let ticks = (0..n_ticks).map(|i| {
-                let t_ms = ((2 * i + 1) * duration_ms) / (2 * n_ticks);
-                let xf = (t_ms as f32 / duration_ms as f32) * (n_in - 1).max(1) as f32;
-                let amp = quantise_amplitude(lerp_at(intensities, xf));
-                let dur = if i == n_ticks - 1 { last_dur } else { base };
-                (amp, dur)
+            // Pieces of 39-40 ms that add up exactly, each playing the
+            // line at its own middle.
+            let n = ((duration_ms + LINE_TICK_MS / 2) / LINE_TICK_MS).max(1);
+            let edge = |i: u32| ((u64::from(duration_ms) * u64::from(i) + u64::from(n / 2)) / u64::from(n)) as u32;
+            let last = (n_in - 1).max(1) as f64;
+            let ticks = (0..n).map(|i| {
+                let (a, b) = (edge(i), edge(i + 1));
+                let xf = f64::from(a + b) / 2.0 / f64::from(duration_ms) * last;
+                let v = lerp_at(intensities, xf as f32);
+                // Off where a bar would round to 0 %.
+                (if decile(v) == 0 { 0.0 } else { f64::from(v.clamp(0.0, 1.0)) }, b - a)
             });
             rle_consecutive(ticks)
         }
+    };
+    for segment in &mut master {
+        segment.0 = profile.lift(segment.0);
     }
+    master
 }
 
 /// Slice `master` into chunks of at most `MAX_SEGMENTS_PER_CHUNK`
-/// segments each, with `CHUNK_OVERLAP_SEGMENTS` segments shared
-/// between adjacent chunks, each with the master time (ms) it
+/// segments each, adjacent chunks sharing the last `CHUNK_OVERLAP_MS`
+/// of segments, each with the master time (ms) it
 /// starts at. Returns one chunk for masters that already fit in a
 /// single Vibrate call.
 pub fn split_into_chunks(master: &[(f64, u32)]) -> Vec<(u32, Vec<(f64, u32)>)> {
     let chunk_len = MAX_SEGMENTS_PER_CHUNK as usize;
-    let stride = chunk_len - CHUNK_OVERLAP_SEGMENTS as usize;
     let mut out = Vec::new();
     let (mut start, mut offset_ms) = (0usize, 0u32);
     while start < master.len() {
@@ -185,8 +203,14 @@ pub fn split_into_chunks(master: &[(f64, u32)]) -> Vec<(u32, Vec<(f64, u32)>)> {
         if end == master.len() {
             break;
         }
-        offset_ms += master[start..start + stride].iter().map(|(_, d)| d).sum::<u32>();
-        start += stride;
+        let mut next = end - 1;
+        let mut held = master[next].1;
+        while held < CHUNK_OVERLAP_MS && next > start + 1 {
+            next -= 1;
+            held += master[next].1;
+        }
+        offset_ms += master[start..next].iter().map(|(_, d)| d).sum::<u32>();
+        start = next;
     }
     out
 }
@@ -428,7 +452,7 @@ pub fn nearest_point(
 }
 
 /// Snap an intensity to the 10 % grid and clamp to `[0, 1]`: the
-/// rounding playback uses, so authored == rendered.
+/// grid Bar plays on, so authored == rendered.
 pub fn snap_intensity(raw: f32) -> f32 {
     decile(raw) as f32 / 10.0
 }
@@ -503,20 +527,20 @@ mod tests {
         ] {
             let shape = Shape { duration_ms, intensities, chart_kind: kind };
             assert_eq!(shape.plays_nothing(), nothing, "{shape:?}");
-            assert_eq!(build_master_envelope(shape).is_empty(), nothing, "{shape:?}");
+            assert_eq!(build_master_envelope(shape, MotorProfile::Plain).is_empty(), nothing, "{shape:?}");
         }
     }
 
     #[test]
     fn master_envelope_empty_for_empty_intensities() {
         let p = pattern(1000, vec![], ChartKind::Line);
-        assert!(build_master_envelope(p.shape()).is_empty());
+        assert!(build_master_envelope(p.shape(), MotorProfile::Plain).is_empty());
     }
 
     #[test]
     fn master_envelope_empty_for_zero_duration() {
         let p = pattern(0, vec![0.5, 1.0], ChartKind::Line);
-        assert!(build_master_envelope(p.shape()).is_empty());
+        assert!(build_master_envelope(p.shape(), MotorProfile::Plain).is_empty());
     }
 
     // ── build_master_envelope: Bar mode + RLE ────────────────────────────
@@ -526,7 +550,7 @@ mod tests {
         // 5 bars × 200 ms each. Adjacent same-amp runs collapse via
         // RLE: [0.5, 0.5, 0.5, 1.0, 1.0] → [(0.5, 600), (1.0, 400)].
         let p = pattern(1000, vec![0.5, 0.5, 0.5, 1.0, 1.0], ChartKind::Bar);
-        let m = build_master_envelope(p.shape());
+        let m = build_master_envelope(p.shape(), MotorProfile::Plain);
         assert_eq!(m, vec![(0.5, 600), (1.0, 400)]);
     }
 
@@ -534,7 +558,7 @@ mod tests {
     fn master_envelope_bar_distinct_amplitudes_keep_their_segments() {
         // 1003 ms / 5 distinct bars = 200 base + 3 ms on the last.
         let p = pattern(1003, vec![0.2, 0.5, 1.0, 0.5, 0.2], ChartKind::Bar);
-        let m = build_master_envelope(p.shape());
+        let m = build_master_envelope(p.shape(), MotorProfile::Plain);
         assert_eq!(m.len(), 5);
         for s in &m[..4] { assert_eq!(s.1, 200); }
         assert_eq!(m[4].1, 203);
@@ -547,7 +571,7 @@ mod tests {
         // 0.05 rounds to 0.1, 0.04 to 0.0, 0.95 to 1.0. Editor will
         // snap to 10% in practice but the runtime guarantees it too.
         let p = pattern(400, vec![0.04, 0.05, 0.95, 0.96], ChartKind::Bar);
-        let m = build_master_envelope(p.shape());
+        let m = build_master_envelope(p.shape(), MotorProfile::Plain);
         let amps: Vec<f64> = m.iter().map(|s| (s.0 * 10.0).round() / 10.0).collect();
         // 0.04 → 0.0, 0.05 → 0.1, 0.95 → 1.0, 0.96 → 1.0 → 1.0+1.0 RLE-merge.
         assert_eq!(amps, vec![0.0, 0.1, 1.0]);
@@ -560,27 +584,24 @@ mod tests {
         // Constant 0.5 for 5 s → after RLE this is a single segment
         // (0.5, 5000). Major win for "buzz steady" patterns.
         let p = pattern(5000, vec![0.5; 7], ChartKind::Line);
-        let m = build_master_envelope(p.shape());
+        let m = build_master_envelope(p.shape(), MotorProfile::Plain);
         assert_eq!(m.len(), 1);
         assert!((m[0].0 - 0.5).abs() < 1e-9);
         assert_eq!(m[0].1, 5000);
     }
 
+    /// A slow rise plays the line's own value in the middle of every
+    /// 40 ms piece, not the 10 % grid (measured on the Librem 5: 40 ms
+    /// is as smooth as its motor goes).
     #[test]
-    fn master_envelope_line_ramp_quantises_to_ten_percent_steps() {
-        // 0 → 1 ramp over 1 s. Center sampling at 100 ms ticks lands
-        // values at 0.05, 0.15, 0.25, …, 0.95. Each rounds away-from-
-        // zero to 0.1, 0.2, 0.3, …, 1.0 — 10 distinct segments.
-        let p = pattern(1000, vec![0.0, 1.0], ChartKind::Line);
-        let m = build_master_envelope(p.shape());
-        assert_eq!(m.len(), 10);
-        let amps: Vec<f64> = m.iter().map(|s| s.0).collect();
-        for (i, &a) in amps.iter().enumerate() {
-            let expected = (i + 1) as f64 / 10.0;
-            assert!((a - expected).abs() < 1e-3,
-                "segment {i}: got {a}, expected {expected}");
+    fn a_line_plays_its_exact_value_every_40_ms() {
+        let p = pattern(10_000, vec![0.3, 1.0], ChartKind::Line);
+        let m = build_master_envelope(p.shape(), MotorProfile::Plain);
+        assert_eq!(m.len(), 250);
+        assert!(m.iter().all(|s| s.1 == 40), "{m:?}");
+        for (i, want) in [(0, 0.3014), (1, 0.3042), (100, 0.5814), (249, 0.9986)] {
+            assert!((m[i].0 - want).abs() < 1e-5, "piece {i}: {} not {want}", m[i].0);
         }
-        for s in m.iter() { assert_eq!(s.1, 100); }
     }
 
     #[test]
@@ -600,32 +621,71 @@ mod tests {
         // for ⅔ of the duration should RLE-collapse that ⅔ into a
         // single long segment.
         let p = pattern(3000, vec![0.5; 7], ChartKind::Line);
-        let m = build_master_envelope(p.shape());
+        let m = build_master_envelope(p.shape(), MotorProfile::Plain);
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].1, 3000);
     }
 
+    /// 950 ms is 24 pieces of 39 or 40 ms that add up exactly.
     #[test]
-    fn master_envelope_line_total_duration_preserved_after_rle() {
-        // 950 ms with a 0→1 ramp. Whatever segment count and durations
-        // RLE produces, the sum must equal 950 ms exactly.
+    fn a_line_keeps_its_exact_length() {
         let p = pattern(950, vec![0.0, 1.0], ChartKind::Line);
-        let m = build_master_envelope(p.shape());
-        let total: u32 = m.iter().map(|s| s.1).sum();
-        assert_eq!(total, 950);
+        let m = build_master_envelope(p.shape(), MotorProfile::Plain);
+        assert_eq!(m.len(), 24);
+        assert!(m.iter().all(|s| (39..=40).contains(&s.1)), "{m:?}");
+        assert_eq!(m.iter().map(|s| s.1).sum::<u32>(), 950);
+    }
+
+    /// On the Librem 5 a 10 % bar plays at 35.2 %, zero stays off, and a
+    /// strength past 100 % from an import never plays above 100 %.
+    #[test]
+    fn the_librem_lifts_every_strength_above_zero() {
+        let p = pattern(900, vec![0.1, 0.0, 1.0], ChartKind::Bar);
+        let m = build_master_envelope(p.shape(), MotorProfile::Librem5);
+        assert_eq!(m.len(), 3);
+        for (s, (amp, ms)) in m.iter().zip([(0.352, 300), (0.0, 300), (1.0, 300)]) {
+            assert!((s.0 - amp).abs() < 1e-9 && s.1 == ms, "{m:?}");
+        }
+        let past = pattern(400, vec![1.5, -0.2], ChartKind::Line);
+        let m = build_master_envelope(past.shape(), MotorProfile::Librem5);
+        assert!(m.iter().all(|s| (0.0..=1.0).contains(&s.0)), "{m:?}");
+        assert_eq!(m[0].0, 1.0);
+        // A Line rise too: its first piece (0-42 ms of 250, 8.4 % in its middle) plays at 34.048 %.
+        let rise = pattern(250, vec![0.0, 1.0], ChartKind::Line);
+        let m = build_master_envelope(rise.shape(), MotorProfile::Librem5);
+        assert!((m[0].0 - 0.34048).abs() < 1e-5, "{m:?}");
+    }
+
+    /// A line through 0 % is off around the dip, below half a step of
+    /// the editor's grid, as a 0 % bar is: a phone that can only buzz
+    /// fully (the FP5) still pauses there, and the Librem's lift
+    /// leaves it off.
+    #[test]
+    fn a_line_is_off_where_it_dips_to_zero() {
+        let p = pattern(10_000, vec![1.0, 0.0, 1.0], ChartKind::Line);
+        for profile in [MotorProfile::Plain, MotorProfile::Librem5] {
+            let m = build_master_envelope(p.shape(), profile);
+            assert!(m.contains(&(0.0, 480)), "{profile:?}: {m:?}");
+        }
+    }
+
+    /// Without a profile the same pattern plays as drawn.
+    #[test]
+    fn other_devices_play_the_strength_unchanged() {
+        let p = pattern(900, vec![0.1, 0.0, 1.0], ChartKind::Bar);
+        assert_eq!(build_master_envelope(p.shape(), MotorProfile::Plain), vec![(0.1, 300), (0.0, 300), (1.0, 300)]);
     }
 
     #[test]
-    fn master_envelope_line_long_sparse_pattern_collapses_aggressively() {
-        // 10 s pattern with 3 control points [0, 1, 0]. The slow
-        // up-and-down ramp visits each 10% level once on the way up
-        // and once on the way down → ~20 distinct segments via RLE,
-        // not 100 (the old 100 ms-tick count).
-        let p = pattern(10_000, vec![0.0, 1.0, 0.0], ChartKind::Line);
-        let m = build_master_envelope(p.shape());
-        assert!(m.len() <= 22, "RLE should collapse held quantisation runs: got {}", m.len());
-        let total: u32 = m.iter().map(|s| s.1).sum();
-        assert_eq!(total, 10_000);
+    fn the_librem_is_recognised_by_its_machine_name() {
+        for (name, want) in [
+            ("Purism Librem 5r4\n", MotorProfile::Librem5),
+            ("Purism Librem 5 Evergreen", MotorProfile::Librem5),
+            ("Pine64 PinePhone\n", MotorProfile::Plain),
+            ("", MotorProfile::Plain),
+        ] {
+            assert_eq!(MotorProfile::for_machine(name), want, "{name:?}");
+        }
     }
 
     // ── split_into_chunks and each chunk's start ────────────────────────
@@ -699,11 +759,34 @@ mod tests {
     #[test]
     fn chunk_start_offset_handles_variable_segment_durations() {
         // Bar-style master: first three at 200 ms, rest at 50 ms.
-        // Stride = 8. Chunk 1 starts at master[8].
+        // Chunk 0's last four 50 ms segments make the 200 ms overlap,
+        // so chunk 1 starts at master[6]: 3 × 200 + 3 × 50 = 750 ms.
         let mut m = vec![(0.5, 200u32); 3];
         m.extend(std::iter::repeat_n((0.5, 50u32), 20));
-        // master[0..8] = 3 × 200 + 5 × 50 = 850 ms.
-        assert_eq!(split_into_chunks(&m)[1].0, 850);
+        assert_eq!(split_into_chunks(&m)[1].0, 750);
+    }
+
+    /// Long bars overlap by one: it already holds the 200 ms.
+    #[test]
+    fn long_bars_overlap_by_one() {
+        let chunks = split_into_chunks(&flat_master(19, 500));
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[1].0, 4500);
+        assert_eq!(chunks[0].1[9], chunks[1].1[0]);
+    }
+
+    /// A slow 10 s Line rise hands over to each next feedbackd call with
+    /// 200 ms still playing: a late timer (a busy main loop at a
+    /// session's end bell) leaves no gap.
+    #[test]
+    fn a_long_line_hands_over_with_200_ms_to_spare() {
+        let p = pattern(10_000, vec![0.3, 1.0], ChartKind::Line);
+        let chunks = split_into_chunks(&build_master_envelope(p.shape(), MotorProfile::Plain));
+        for w in chunks.windows(2) {
+            let (prev, next) = (&w[0], &w[1]);
+            let prev_end = prev.0 + prev.1.iter().map(|s| s.1).sum::<u32>();
+            assert!(prev_end >= next.0 + 200, "chunk at {} ends {prev_end}", next.0);
+        }
     }
 
     // ── patterns_equivalent ──────────────────────────────────────────────
@@ -908,7 +991,7 @@ mod tests {
     fn the_editor_snaps_where_playback_plays() {
         assert!((snap_intensity(0.65) - 0.7).abs() < 1e-6, "65 % plays as 70 %");
         for v in [0.05_f32, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95] {
-            let played = build_master_envelope(Shape { duration_ms: 1000, intensities: &[v], chart_kind: ChartKind::Bar })[0].0;
+            let played = build_master_envelope(Shape { duration_ms: 1000, intensities: &[v], chart_kind: ChartKind::Bar }, MotorProfile::Plain)[0].0;
             assert!((f64::from(snap_intensity(v)) - played).abs() < 1e-6, "{v}");
         }
     }

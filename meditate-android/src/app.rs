@@ -7730,7 +7730,7 @@ mod tests {
         assert!(play.contains("Self::Editor => ve_with_shape(ui, motor),"));
         // So does one with nothing to buzz (no points, from a sync or an
         // import), and a phone that didn't buzz (no vibrator, #552).
-        assert!(ui_fn(&code, "fn vibrate_pattern(").contains("if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(shape), "));
+        assert!(ui_fn(&code, "fn vibrate_pattern(").contains("if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(shape, meditate_core::vibration::MotorProfile::Plain), "));
         let haptics = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/haptics.rs")).unwrap();
         assert!(haptics.contains("if segments.is_empty() {\n        return false;\n    }") && haptics.contains(".unwrap_or(false)"));
         let kt = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kotlin/MeditateHaptics.kt")).unwrap();

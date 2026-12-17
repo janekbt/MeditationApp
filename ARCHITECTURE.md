@@ -591,5 +591,6 @@ which is tested against `FakeWebDav` (`sync/fake.rs`).
 - `ENTITIES.md`: how to add a new synced kind of item.
 - `DECISIONS.md`: the standing design rules and why.
 - Vibration pipeline: `meditate-core/src/vibration.rs` (pattern math,
-  envelopes) and `meditate-gtk/src/vibration.rs` (feedbackd
-  playback).
+  envelopes, the motor profile per device) and
+  `meditate-gtk/src/vibration.rs` (feedbackd playback; picks the Librem 5
+  profile from `/sys/devices/soc0/machine`).

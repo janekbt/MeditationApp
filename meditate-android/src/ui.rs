@@ -8055,7 +8055,7 @@ fn stop_preview(ui: &MainWindow, kind: PreviewKind, only: Option<&str>) {
 fn vibrate_pattern(app: &slint::android::AndroidApp, shape: meditate_core::vibration::Shape) -> u32 {
     haptics::cancel(app);
     // Nothing to buzz (no points), or the phone didn't (no vibrator).
-    if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(shape), !bells_as_alarm()) {
+    if !haptics::vibrate_waveform(app, &meditate_core::vibration::build_master_envelope(shape, meditate_core::vibration::MotorProfile::Plain), !bells_as_alarm()) {
         return 0;
     }
     shape.duration_ms
