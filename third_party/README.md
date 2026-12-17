@@ -15,7 +15,7 @@ and `i-slint-core 1.19.1` with four fixes merged into Slint's master after
 - **A tap on the cursor handle shows the text menu** (#14843, merge
   d600063). Backend only.
 
-And two open pull requests, applied unchanged:
+And three open pull requests, applied unchanged unless noted:
 
 - **A text that changes after the start is measured again**
   (slint-ui/slint#15414 for issue #15205, Meditate #563). Core
@@ -25,6 +25,10 @@ And two open pull requests, applied unchanged:
 - **No cursor handle on a read-only field** (slint-ui/slint#15623 at
   adaf2ab6), such as the Material DropDownMenu's field while its list is
   open. Core `items/text.rs`; its test is left out.
+- **No blinking cursor in read-only text on Android** (slint-ui/slint#15625
+  at 947b9600), the same field. Core `items/text.rs`, written inline in
+  `visual_representation` instead of the PR's helper; its test is left
+  out.
 
 The Java helper is compiled into the APK (the crate's `build.rs` runs
 javac and d8), so a change here is a change to the shipped app: run the
@@ -34,7 +38,7 @@ copies shows only these fixes (`androidwindowadapter.rs`, `javahelper.rs`,
 `item_rendering.rs`, `properties.rs`, `items/text.rs`).
 
 Delete these directories and the `[patch.crates-io]` entries in the
-workspace `Cargo.toml` once a Slint release carries all six fixes; both
+workspace `Cargo.toml` once a Slint release carries all seven fixes; both
 crates must stay on the same version (the backend pins `=x.y.z` on core).
 
 ### Refreshing after a Slint upgrade
@@ -50,7 +54,7 @@ checkout: cherry-pick the merges onto the release tag, then `git diff
 <tag> -- internal/core internal/backends/android-activity` applied with
 `patch -p1` inside each copy; for the open #15414, apply the `internal/core`
 hunks of `gh pr diff 15414 -R slint-ui/slint` at d206b114 without its
-Skia test, and the `internal/core` hunk of `gh pr diff 15623`), and regenerate `build-aux/cargo-sources.json`.
+Skia test, and the `internal/core` hunks of `gh pr diff 15623` and `15625`), and regenerate `build-aux/cargo-sources.json`.
 
 ## meditate-android/material-1.0
 
