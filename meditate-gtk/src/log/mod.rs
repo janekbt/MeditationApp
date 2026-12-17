@@ -395,6 +395,119 @@ mod tests {
         });
     }
 
+    /// The day headers on the feed.
+    fn sections(log: &super::LogView) -> Vec<gtk::Widget> {
+        super::imp::children(&log.imp().feed_box).into_iter().filter(|w| !w.has_css_class("log-card")).collect()
+    }
+
+    /// Each day as its caption and its cards' notes, in feed order.
+    fn days(log: &super::LogView) -> Vec<String> {
+        let mut days: Vec<String> = Vec::new();
+        for w in super::imp::children(&log.imp().feed_box) {
+            let text = shown_text(&w);
+            if w.has_css_class("log-card") {
+                let day = days.last_mut().expect("a card under its day");
+                text.lines().filter(|l| l.starts_with('d')).for_each(|note| *day += &format!(" {note}"));
+            } else {
+                days.push(text.lines().nth(1).unwrap_or_default().to_owned());
+            }
+        }
+        days
+    }
+
+    /// How often `widgets` were taken out or put in: the freeze.
+    fn moves(widgets: &[gtk::Widget]) -> std::rc::Rc<std::cell::Cell<usize>> {
+        let moved = std::rc::Rc::<std::cell::Cell<usize>>::default();
+        for w in widgets {
+            let moved = moved.clone();
+            w.connect_notify_local(Some("parent"), move |_, _| moved.set(moved.get() + 1));
+        }
+        moved
+    }
+
+    /// Librem 5, ten pages: every change took all cards out and put them
+    /// under new day headers, a 0.7 s freeze. Only what changes moves now.
+    #[test]
+    fn a_log_change_keeps_the_cards_it_does_not_touch() {
+        crate::gtk_test::run(|| {
+            let (app, window) = log_host();
+            let log = window.log_view();
+            // Day 7 has one session, day 3 three: the first page (15) ends inside day 3.
+            let mut ids = std::collections::HashMap::new();
+            for day in 1..=10 {
+                let hours: &[u32] = match day { 7 => &[8], 3 => &[8, 18, 20], _ => &[8, 18] };
+                for h in hours {
+                    let note = format!("d{day}h{h}");
+                    ids.insert(note.clone(), add_session(&app, &format!("2025-05-{day:02}T{h:02}:00:00"), 600, Some(&note), None));
+                }
+            }
+            log.refresh();
+            let two = |d: u32| format!("2 sessions · 20m d{d}h18 d{d}h8");
+            let mut first: Vec<String> = [10, 9, 8].map(two).into();
+            first.push("1 session · 10m d7h8".into());
+            first.extend([6, 5, 4].map(two));
+            first.push("2 sessions · 20m d3h20 d3h18".into());
+            assert_eq!(days(&log), first);
+            let (s0, c0) = (sections(&log), cards(&log));
+            let without = |v: &[gtk::Widget], i: usize| { let mut v = v.to_vec(); v.remove(i); v };
+            // Every header and card but the ones deleted or edited below.
+            let moved = moves(&[without(&s0, 3), without(&without(&without(&c0, 6), 3), 1)].concat());
+
+            // A delete takes its card out; a day left empty goes. A kept
+            // day reads its header again ("Today" turns "Yesterday" at midnight).
+            let header = widgets_in(&s0[1]).into_iter().find_map(|w| w.downcast::<gtk::Label>().ok()).unwrap();
+            let date = header.text();
+            header.set_text("stale");
+            log.imp().on_delete_clicked(ids["d10h8"]);
+            assert_eq!(header.text(), date);
+            log.imp().on_delete_clicked(ids["d7h8"]);
+            assert_eq!(days(&log)[0], "1 session · 10m d10h18");
+            assert_eq!(sections(&log), without(&s0, 3));
+            assert_eq!(cards(&log), without(&without(&c0, 6), 1));
+
+            // Undo puts them back; only the emptied day is built again.
+            crate::gtk_test::button_in(&window, "Undo").emit_clicked();
+            assert_eq!(days(&log), first);
+            let s1 = sections(&log);
+            assert_eq!(without(&s1, 3), without(&s0, 3));
+            assert_eq!(cards(&log), c0);
+
+            // A delete that goes through.
+            log.imp().on_delete_clicked(ids["d10h8"]);
+            log.commit_all_pending();
+            assert_eq!(days(&log)[0], "1 session · 10m d10h18");
+            assert_eq!(sections(&log), s1);
+            assert_eq!(cards(&log), without(&c0, 1));
+
+            // Load more: the split day grows under its one header.
+            log.imp().load_more();
+            assert_eq!(days(&log)[7..], ["3 sessions · 30m d3h20 d3h18 d3h8".to_owned(), two(2), two(1)]);
+            assert_eq!(sections(&log)[..8], s1[..]);
+            let c2 = cards(&log);
+            assert_eq!(c2[..14], without(&c0, 1)[..]);
+
+            // A save swaps the edited card only.
+            crate::gtk_test::save_note(&window, ids["d9h8"], "d9h8x");
+            assert_eq!(days(&log)[1], "2 sessions · 20m d9h18 d9h8x");
+            assert_eq!(sections(&log)[..8], s1[..]);
+            let c3 = cards(&log);
+            assert_eq!(without(&c3, 2), without(&c2, 2));
+            assert_ne!(c3[2], c2[2]);
+
+            // Add: a new day on top, the others stay.
+            log.show_add_dialog();
+            let dialog = window.visible_dialog().expect("the editor");
+            crate::gtk_test::row_in(&dialog, "Minutes").downcast::<adw::SpinRow>().unwrap().set_value(10.0);
+            crate::gtk_test::button_in(&dialog, "_Add").emit_clicked();
+            settle();
+            assert_eq!(sections(&log)[1..9], s1[..]);
+            assert_eq!(cards(&log)[1..], c3[..c3.len() - 1], "as many loaded as before: the oldest drops off");
+            assert_eq!(moved.get(), 0, "none of the others left the feed");
+
+            window.destroy();
+        });
+    }
+
     /// The sections are core's days, which leave out a session waiting
     /// for Undo (#35, #329); every change to the cards lays them out again.
     #[test]

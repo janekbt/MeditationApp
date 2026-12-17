@@ -294,6 +294,8 @@ fn log_card_total_secs(duration_secs: i64) -> i64 {
 /// One Log day: the positions of its shown rows and what their cards add up to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogDay {
+    /// The local date, which tells two days apart.
+    pub key: String,
     /// When the day's first shown row started; its header shows this date.
     pub start_unix: i64,
     pub rows: Vec<usize>,
@@ -304,18 +306,18 @@ pub struct LogDay {
 /// days: neighbouring shown rows of one local day are one day. A hidden
 /// row (waiting for Undo) counts nowhere.
 pub fn log_days(rows: impl IntoIterator<Item = (i64, i64, bool)>) -> Vec<LogDay> {
-    let mut days: Vec<(String, LogDay)> = Vec::new();
+    let mut days: Vec<LogDay> = Vec::new();
     for (i, (start_unix, secs, hidden)) in rows.into_iter().enumerate() {
         if hidden { continue; }
         let key = date_group_key(start_unix);
-        if days.last().is_none_or(|(k, _)| *k != key) {
-            days.push((key, LogDay { start_unix, rows: Vec::new(), total_secs: 0 }));
+        if days.last().is_none_or(|d| d.key != key) {
+            days.push(LogDay { key, start_unix, rows: Vec::new(), total_secs: 0 });
         }
-        let (_, day) = days.last_mut().expect("pushed above");
+        let day = days.last_mut().expect("pushed above");
         day.rows.push(i);
         day.total_secs += log_card_total_secs(secs);
     }
-    days.into_iter().map(|(_, day)| day).collect()
+    days
 }
 
 /// Custom Time's hours limit: 23, or an edited session's own longer

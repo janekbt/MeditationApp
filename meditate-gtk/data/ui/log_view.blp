@@ -51,12 +51,11 @@ template $LogView : Gtk.Widget {
             orientation: vertical;
             spacing: 12;
 
-            // Card feed — sessions grouped by date. Sections + cards are
-            // built in Rust; the BLP only supplies the container so
-            // pagination can append into it without rebuilding.
+            // Card feed: each day's header, then its cards, built in Rust;
+            // a change moves only what changed.
             Gtk.Box feed_box {
               orientation: vertical;
-              spacing: 14;
+              spacing: 8;
             }
 
             Gtk.Button load_more_btn {

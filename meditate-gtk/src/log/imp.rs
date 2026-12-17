@@ -40,6 +40,9 @@ pub struct LogView {
     /// session_id → card widget, built once per loaded session; `layout`
     /// puts the shown ones under their day.
     cards_by_id: RefCell<std::collections::HashMap<i64, gtk::Box>>,
+    /// Day key → its header on the feed; `layout` keeps headers and cards,
+    /// so a change moves only what changed.
+    sections: RefCell<std::collections::HashMap<String, Header>>,
 
     /// Sessions whose card is hidden but whose DB row still exists, waiting
     /// on a coalesced undo-toast to either restore them (Undo) or commit
@@ -191,6 +194,8 @@ impl LogView {
 
     /// Lay the loaded cards out under core's days: a card waiting for
     /// Undo stays off the feed, and a day with none left has no header.
+    /// Sections and cards already in place stay: moving them all froze a
+    /// long Log on the phone.
     fn layout(&self) {
         let days = {
             let pending = self.pending_deletes.borrow();
@@ -198,16 +203,36 @@ impl LogView {
                 (s.start_time, s.duration_secs, pending.contains(&s.id))
             }))
         };
-        while let Some(child) = self.feed_box.first_child() {
-            self.feed_box.remove(&child);
-        }
         let (sessions, cards) = (self.sessions.borrow(), self.cards_by_id.borrow());
+        let mut old = self.sections.take();
+        let mut kept = std::collections::HashMap::new();
+        let mut shown: Vec<gtk::Widget> = Vec::new();
         for day in &days {
-            let cards_box = build_section(day.start_unix, &section_caption_text(day.rows.len() as u32, day.total_secs), &self.feed_box);
-            for card in day.rows.iter().filter_map(|&i| cards.get(&sessions[i].id)) {
-                card.unparent();
-                cards_box.append(card);
+            let header = old.remove(&day.key).unwrap_or_else(build_header);
+            header.date.set_label(&date_group_display(day.start_unix));
+            header.caption.set_label(&section_caption_text(day.rows.len() as u32, day.total_secs));
+            header.outer.set_margin_top(if shown.is_empty() { 0 } else { 6 });
+            shown.push(header.outer.clone().upcast());
+            shown.extend(day.rows.iter().filter_map(|&i| cards.get(&sessions[i].id)).map(|c| c.clone().upcast()));
+            kept.insert(day.key.clone(), header);
+        }
+        *self.sections.borrow_mut() = kept;
+        // What leaves goes first, so what stays is already in order and
+        // nothing after it moves.
+        let keep: std::collections::HashSet<&gtk::Widget> = shown.iter().collect();
+        for child in children(&self.feed_box) {
+            if !keep.contains(&child) {
+                self.feed_box.remove(&child);
             }
+        }
+        let mut last: Option<gtk::Widget> = None;
+        for widget in &shown {
+            if widget.parent().is_none() {
+                self.feed_box.insert_child_after(widget, last.as_ref());
+            } else if widget.prev_sibling() != last {
+                self.feed_box.reorder_child_after(widget, last.as_ref());
+            }
+            last = Some(widget.clone());
         }
         let page = if !days.is_empty() || self.load_more_btn.get_visible() {
             "list"
@@ -246,41 +271,38 @@ impl LogView {
 
 // ── Pure builders (no `self`) ─────────────────────────────────────────────────
 
-/// A day section in `feed`: the header (date + caption) over an
-/// empty box the day's cards go into, which it returns.
-fn build_section(unix_secs: i64, caption: &str, feed: &gtk::Box) -> gtk::Box {
-    let outer = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .build();
+/// `parent`'s children, in order.
+pub(super) fn children(parent: &gtk::Box) -> Vec<gtk::Widget> {
+    std::iter::successors(parent.first_child(), |w| w.next_sibling()).collect()
+}
 
-    let header = gtk::Box::builder()
+/// A day's header on the feed: its date and caption; the day's cards
+/// follow it.
+#[derive(Debug)]
+struct Header {
+    outer: gtk::Box,
+    date: gtk::Label,
+    caption: gtk::Label,
+}
+
+/// An empty day header; the caller sets its texts.
+fn build_header() -> Header {
+    let outer = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(8)
         .margin_start(2)
         .build();
-    let date_label = gtk::Label::builder()
-        .label(date_group_display(unix_secs))
+    let date = gtk::Label::builder()
         .css_classes(["heading"])
         .halign(gtk::Align::Start)
         .build();
     let caption = gtk::Label::builder()
-        .label(caption)
         .css_classes(["caption", "dimmed"])
         .halign(gtk::Align::Start)
         .build();
-    header.append(&date_label);
-    header.append(&caption);
-
-    let cards_box = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .build();
-
-    outer.append(&header);
-    outer.append(&cards_box);
-    feed.append(&outer);
-    cards_box
+    outer.append(&date);
+    outer.append(&caption);
+    Header { outer, date, caption }
 }
 
 /// The Log a card's widget is shown in.
