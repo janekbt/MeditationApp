@@ -453,13 +453,17 @@ fn configured_duration(ui: &MainWindow) -> Duration {
     Duration::from_secs(hours * 3600 + minutes * 60)
 }
 
-fn refresh(ui: &MainWindow, state: &AppState, now: Duration) {
-    let target = configured_duration(ui);
-    let stopwatch_on = ui.get_stopwatch_on();
-    ui.set_remaining_text(state.hero_label(target, now, stopwatch_on).into());
+/// The running ring's pixels on this screen.
+fn ring_pixels_of(ui: &MainWindow) -> meditate_core::session::RingPixels {
+    meditate_core::session::RingPixels::of(f64::from(ui.get_ring_width()), f64::from(ui.window().scale_factor()))
+}
+
+/// The bell ring and its counters; how long until its next pixel.
+fn refresh_ring(ui: &MainWindow, state: &AppState, now: Duration) -> Option<Duration> {
     // Built again only when core's quick check changed: a long ring with
     // many bells would otherwise rebuild hundreds of beads each tick.
-    if let Some(bells) = state.bell_ring_if_changed(now) {
+    let (changed, next) = state.look_at_ring(now, ring_pixels_of(ui));
+    if let Some(bells) = changed {
         ui.set_ring_on(bells.ring.is_some());
         if let Some(ring) = &bells.ring {
             ui.set_ring_filled(ring.filled as f32);
@@ -475,6 +479,34 @@ fn refresh(ui: &MainWindow, state: &AppState, now: Duration) {
             .collect();
         app::put_rows(ui.get_bell_counts(), counts, |m| ui.set_bell_counts(m));
     }
+    next
+}
+
+/// Wake the ring when its `next` pixel is due, and again after it while
+/// its steps stay shorter than a tick (the tick looks anyway). In the
+/// background nobody sees it: the first tick after Resume sets it.
+fn arm_ring(ui: &MainWindow, state: &Rc<RefCell<AppState>>, next: Option<Duration>) {
+    let next = next.filter(|&after| after < TICK && APP_IN_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed));
+    RING_TIMER.with(|timer| match next {
+        None => timer.stop(),
+        Some(after) => {
+            let (weak, state) = (ui.as_weak(), state.clone());
+            timer.start(slint::TimerMode::SingleShot, after, move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let now = meditate_core::time::boot_time_now();
+                let next = refresh_ring(&ui, &state.borrow(), now);
+                arm_ring(&ui, &state, next);
+            });
+        }
+    });
+}
+
+/// The page from the state; how long until the ring's next pixel.
+fn refresh(ui: &MainWindow, state: &AppState, now: Duration) -> Option<Duration> {
+    let target = configured_duration(ui);
+    let stopwatch_on = ui.get_stopwatch_on();
+    ui.set_remaining_text(state.hero_label(target, now, stopwatch_on).into());
+    let next = refresh_ring(ui, state, now);
     // Duration-row value suffix: always shows the configured target
     // in HH:MM (mirrors the GTK Adw.ActionRow value label). On Setup
     // it matches the hero; while Running the row is hidden, so it's
@@ -495,6 +527,7 @@ fn refresh(ui: &MainWindow, state: &AppState, now: Duration) {
     if let Some(over) = state.overtime(now) {
         ui.set_overtime_add_label(ui.global::<Tr>().invoke_add_overtime(meditate_core::format::format_time(over).into()));
     }
+    next
 }
 
 /// Whether this session silences the phone: the mode's switch, if
@@ -2703,6 +2736,8 @@ thread_local! {
     static SNAPSHOT_TIMER: slint::Timer = slint::Timer::default();
     /// The tick loop (`TICK`), started by `build_ui`.
     static TICK_TIMER: slint::Timer = slint::Timer::default();
+    /// The ring's next pixel (`arm_ring`).
+    static RING_TIMER: slint::Timer = slint::Timer::default();
     /// Auto-Finish ended the session: its save says "Session saved"
     /// with Undo.
     static AUTO_FINISHED: Cell<bool> = const { Cell::new(false) };
@@ -2786,7 +2821,8 @@ fn apply(ui: &MainWindow, state: &Rc<RefCell<AppState>>, f: impl FnOnce(&mut App
         }
         wake_follows_pause(app, &s, mode);
     }
-    refresh(ui, &s, now);
+    let next = refresh(ui, &s, now);
+    arm_ring(ui, state, next);
 }
 
 fn start_snapshot_heartbeat(state: Rc<RefCell<AppState>>) {
@@ -7454,7 +7490,8 @@ fn build_ui(startup: Startup) -> MainWindow {
         }
     });
 
-    refresh(&ui, &state.borrow(), meditate_core::time::boot_time_now());
+    let next = refresh(&ui, &state.borrow(), meditate_core::time::boot_time_now());
+    arm_ring(&ui, &state, next);
     ui
 }
 

@@ -873,12 +873,6 @@ component BellRingView inherits Rectangle {
     // Room outside the track for the preparation's ring.
     property <length> inset: 22px;
     property <length> r: self.width / 2 - self.inset;
-    // The ticks come every 200 ms; the arcs glide between them like Box
-    // Breath's dot. Preparation's -1 ("none") must not glide through a
-    // negative arc.
-    property <float> shown-filled: root.filled;
-    property <float> shown-prep: max(0, root.prep);
-    animate shown-filled, shown-prep { duration: 200ms; easing: linear; }
 
     Rectangle {
         x: root.inset - 2px;
@@ -892,7 +886,7 @@ component BellRingView inherits Rectangle {
     if root.filled > 0 : Path {
         // A Path fits its viewbox into its size less the stroke width.
         property <float> rr: 100 * root.r / (root.width - 4px);
-        property <float> to: min(root.shown-filled, 0.9999);
+        property <float> to: min(root.filled, 0.9999);
         width: root.width;
         height: root.height;
         viewbox-width: 100;
@@ -912,12 +906,8 @@ component BellRingView inherits Rectangle {
     }
     for bead in root.beads : Rectangle {
         property <length> size: bead.large ? 14px : 10px;
-        // Glides like the arc, so a bead riding the fill's front keeps
-        // pace with it instead of jumping on every tick.
-        property <float> at: bead.at;
-        animate at { duration: 200ms; easing: linear; }
-        x: root.width / 2 + root.r * sin(self.at * 360deg) - self.size / 2;
-        y: root.height / 2 - root.r * cos(self.at * 360deg) - self.size / 2;
+        x: root.width / 2 + root.r * sin(bead.at * 360deg) - self.size / 2;
+        y: root.height / 2 - root.r * cos(bead.at * 360deg) - self.size / 2;
         width: self.size;
         height: self.size;
         border-radius: self.size / 2;
@@ -936,7 +926,7 @@ component BellRingView inherits Rectangle {
         border-color: root.track;
     }
     if root.prep >= 0 : Path {
-        property <float> to: min(root.shown-prep, 0.9999);
+        property <float> to: min(root.prep, 0.9999);
         property <float> pr: 18 * 40 / 38;
         x: root.width / 2 - 20px;
         y: root.inset - 20px;
@@ -2886,6 +2876,8 @@ export component MainWindow inherits Window {
     // `ring-on` false for the stopwatch, `ring-prep` -1 outside the
     // preparation.
     in property <bool> ring-on: false;
+    // The ring's width, also read by Rust for its pixels before it shows.
+    out property <length> ring-width: min(running-canvas.short ? 220px : 320px, running-stack.width - 48px);
     in property <float> ring-filled: 0;
     in property <float> ring-prep: -1;
     in property <bool> ring-start-filled: false;
@@ -5558,7 +5550,7 @@ export component MainWindow inherits Window {
                     if !root.bb-running-active && root.ring-on : HorizontalLayout {
                         alignment: center;
                         BellRingView {
-                            width: min(running-canvas.short ? 220px : 320px, running-stack.width - 48px);
+                            width: root.ring-width;
                             height: self.width;
                             page: running-canvas.background;
                             accent: running-canvas.accent;

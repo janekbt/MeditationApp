@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(bells::interval_bells_count(&db).unwrap(), 1);
         let settings = SessionSettings::from_db(&db, SessionShape::TimerCountdown { target_secs: 600 }).unwrap();
         let (s, _) = crate::session::Session::start(settings, std::time::Duration::ZERO);
-        let ring = s.bell_ring(std::time::Duration::ZERO);
+        let ring = s.bell_ring(std::time::Duration::ZERO, crate::session::RingPixels { ring: 2000.0, prep: 200.0 });
         assert_eq!(ring.ring.map(|r| r.beads.len()), Some(1));
         assert_eq!(ring.counters, [crate::session::BellCounter { rung: 0, total: Some(1) }]);
     }

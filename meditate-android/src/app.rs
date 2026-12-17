@@ -8,7 +8,7 @@
 // overtime and the end.
 
 use meditate_core::format::{format_time, ClockFormat, MarkerAt};
-use meditate_core::session::{Effect, RingKey, Session, SessionSettings, UiState};
+use meditate_core::session::{Effect, RingKey, RingPixels, Session, SessionSettings, UiState};
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -586,12 +586,13 @@ impl AppState {
         self.with(|s| s.save_end(now))
     }
 
-    /// The bell ring and counters when they changed since the last look.
-    /// The last look is kept with the session, so a new one starts fresh.
-    pub fn bell_ring_if_changed(&self, now: Duration) -> Option<meditate_core::session::BellRing> {
+    /// The bell ring and counters when they changed since the last look,
+    /// and how long until the ring's next pixel. The last look is kept
+    /// with the session, so a new one starts fresh.
+    pub fn look_at_ring(&self, now: Duration, px: RingPixels) -> (Option<meditate_core::session::BellRing>, Option<Duration>) {
         match self.0.as_deref() {
-            Some(live) => live.session.bell_ring_if_changed(now, &live.ring_seen),
-            None => Some(Default::default()),
+            Some(live) => live.session.look_at_ring(now, px, &live.ring_seen),
+            None => (Some(Default::default()), None),
         }
     }
 
@@ -5318,7 +5319,7 @@ mod tests {
         let run = run.save_end(at(130));
         assert!(run.is_finished());
         assert_eq!(run.hero_label(Duration::ZERO, at(200), false), "02:00");
-        let ring = run.bell_ring_if_changed(at(200)).expect("the first look");
+        let ring = run.look_at_ring(at(200), RingPixels::of(320.0, 2.0)).0.expect("the first look");
         assert_eq!(ring.ring.map(|r| r.filled), Some(1.0));
         assert_eq!(ring.counters.first().map(|c| c.rung), Some(3), "at 30, 60 and 90 s");
     }
@@ -5329,19 +5330,19 @@ mod tests {
         let t = Duration::from_millis(500);
         let mut state = AppState::default();
         let _ = state.start_session(settings(30), started(), Duration::ZERO);
-        let first = state.bell_ring_if_changed(t).expect("the first look builds the ring");
+        let first = state.look_at_ring(t, RingPixels::of(320.0, 2.0)).0.expect("the first look builds the ring");
         assert_eq!(first.ring.map(|r| r.beads.len()), Some(3), "at 30, 60 and 90 s");
-        assert_eq!(state.bell_ring_if_changed(t), None, "unchanged");
+        assert_eq!(state.look_at_ring(t, RingPixels::of(320.0, 2.0)).0, None, "unchanged");
         // Discarded within its first second, another starts at the same moment.
         let _ = state.stop(t);
         let _ = state.dismiss();
         let _ = state.start_session(settings(60), started(), Duration::ZERO);
-        let second = state.bell_ring_if_changed(t).expect("its own ring");
+        let second = state.look_at_ring(t, RingPixels::of(320.0, 2.0)).0.expect("its own ring");
         assert_eq!(second.ring.map(|r| r.beads.len()), Some(1), "at 60 s");
         // Without a session the page gets the empty ring, so nothing old stays.
         let _ = state.stop(t);
         let _ = state.dismiss();
-        assert_eq!(state.bell_ring_if_changed(t), Some(meditate_core::session::BellRing::default()));
+        assert_eq!(state.look_at_ring(t, RingPixels::of(320.0, 2.0)).0, Some(meditate_core::session::BellRing::default()));
     }
 
     #[test]
@@ -6162,17 +6163,36 @@ mod tests {
         slint[..element(slint, at).0].trim_end().ends_with("WrapText")
     }
 
-    /// The ring jumped five times a second while Box Breath's dot glides.
+    /// The phone draws its ring with the sizes core counts its pixels by.
     #[test]
-    fn the_ring_glides_between_ticks() {
+    fn the_ring_counts_its_pixels() {
+        use meditate_core::session::{PREP_RADIUS, RING_INSET};
         let slint = slint_code();
         let ring = component(&slint, "BellRingView");
-        assert!(ring.contains("property <float> shown-filled: root.filled;"));
-        assert!(ring.contains("property <float> shown-prep: max(0, root.prep);"), "no negative arc from -1");
-        assert!(ring.contains("animate shown-filled, shown-prep { duration: 200ms; easing: linear; }"));
-        // Both arcs draw the gliding copies; the `if`s keep the raw values.
-        assert!(ring.contains("min(root.shown-filled, 0.9999)") && ring.contains("min(root.shown-prep, 0.9999)"));
-        assert!(ring.contains("if root.filled > 0 : Path") && ring.contains("if root.prep >= 0 : Path"));
+        assert!(ring.contains(&format!("property <length> inset: {RING_INSET}px;")));
+        assert!(ring.contains(&format!("property <float> pr: {PREP_RADIUS} * 40 / 38;")), "18 px once the stroke is taken off");
+        assert!(ui_code().contains("RingPixels::of(f64::from(ui.get_ring_width()), f64::from(ui.window().scale_factor()))"));
+    }
+
+    /// The ring glided in a 200 ms animation after each step, which on
+    /// the FP5 redrew every frame; a step is one pixel now, so the ring
+    /// wakes at core's next step and draws only then.
+    #[test]
+    fn the_ring_sleeps_between_its_steps() {
+        let slint = slint_code();
+        let ring = component(&slint, "BellRingView");
+        assert!(!ring.contains("animate"), "no glide");
+        assert!(slint.contains("out property <length> ring-width: min(running-canvas.short ? 220px : 320px, running-stack.width - 48px);"), "known before the ring shows");
+        assert!(slint.contains("BellRingView {\n                            width: root.ring-width;"));
+        let ui = ui_code();
+        let arm = &ui[ui.find("fn arm_ring(").expect("one place sets the wake")..];
+        let arm = &arm[..arm.find("\n}\n").unwrap()];
+        assert!(arm.contains("after < TICK && APP_IN_FOREGROUND.load("), "before the next tick only, and none in the background");
+        assert!(arm.contains("slint::TimerMode::SingleShot"));
+        assert!(arm.contains("let next = refresh_ring(&ui, &state.borrow(), now);") && arm.contains("arm_ring(&ui, &state, next);"), "only the ring, again while it moves");
+        let apply = &ui[ui.find("fn apply(").unwrap()..];
+        let apply = &apply[..apply.find("\n}\n").unwrap()];
+        assert!(apply.contains("let next = refresh(ui, &s, now);") && apply.contains("arm_ring(ui, state, next);"), "every tick and transition sets it");
     }
 
     /// Pausing used to move Discard and lift the whole column.

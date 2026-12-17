@@ -518,17 +518,42 @@ On the phone, the streak above the timer SHALL sit in a pill like the laptop's: 
 - **MANUAL** on the FP5: the first frames after start need a device.
 
 ### Requirement: The ring moves smoothly
-The session ring and the preparation ring SHALL move in a steady motion instead of jumping with each tick: on Android they glide between the 200 ms ticks like Box Breath's dot, on Linux they are redrawn every frame.
+The session ring and the preparation ring SHALL move one device pixel at a time, as smoothly as the screen can show, and the app SHALL wake up for the ring only when it reaches its next pixel: core counts one step per device pixel of each ring's circumference and says how long it is until the next step; between two steps the app neither draws the ring nor looks at it.
 
-#### Scenario: Both rings glide between ticks
-- **WHEN** a Timer countdown with preparation runs on the phone
-- **THEN** the small preparation ring and then the big ring fill in a steady motion, not in steps five times a second
-- **TEST** `meditate-android/src/app.rs::the_ring_glides_between_ticks`
+#### Scenario: The ring wakes at its next pixel
+- **WHEN** a 10 minute Timer runs with a ring of 1600 device pixels and 10 seconds of preparation with a small ring of 200 pixels
+- **THEN** 4 s into the preparation the next wake is in 50 ms; at 10 s, before the tick moves the session on, it is when the session's first step is due (375 ms), and none once a late tick let that pass too; a full ring waits for its tick without a wake; 1 s into the session (11 s in all) it is in 125 ms; with a ring of 1606 pixels every wake lands on a new step (rounded up to whole milliseconds, never 0); a 1 s preparation wakes no faster than every 16 ms; paused, overtime, stopped and in a stopwatch there is none
+- **TEST** `meditate-core/src/session/mod.rs::the_ring_wakes_at_its_next_pixel`
 
-#### Scenario: The ring follows every frame on the laptop
+#### Scenario: A sharper screen gets more steps
+- **WHEN** the same 10 minute Timer is 1 s into the session, once with a ring of 1600 device pixels and once with 3200
+- **THEN** the ring is filled to 2/1600 and to 5/3200 of its length
+- **TEST** `meditate-core/src/session/mod.rs::the_ring_has_a_step_per_pixel`
+
+#### Scenario: Each screen measures its ring
+- **WHEN** the laptop's 300 px ring is drawn at a scale of 1, 1.5 and 2, and the phone's ring is 320 px wide at a scale factor of 2.625 and 220 px at 2
+- **THEN** the laptop's ring has about 804, 1206 and 1608 device pixels and its preparation ring about 113, 170 and 226; the phone's about 2276 and 1106, its preparation ring about 297 and 226
+- **TEST** `meditate-core/src/session/mod.rs::the_ring_counts_its_pixels`
+
+#### Scenario: The phone draws the ring core measures
+- **WHEN** the phone's ring is drawn
+- **THEN** its track sits core's 22 px inside the ring and its preparation ring has core's 18 px radius, and the app counts its pixels from the ring's own width and the screen's scale factor
+- **TEST** `meditate-android/src/app.rs::the_ring_counts_its_pixels`
+
+#### Scenario: The laptop sleeps between steps
 - **WHEN** a Timer countdown runs on the laptop
-- **THEN** the ring is redrawn from the session on every frame, not every quarter second
-- **TEST** `meditate-gtk/src/window/imp.rs::the_ring_follows_every_frame`
+- **THEN** a step due before the next quarter-second look wakes the ring on a timer set to core's next step (later steps that look catches), never on the frame clock; no wake before the page shows, and none once it is hidden
+- **TEST** `meditate-gtk/src/window/imp.rs::the_ring_sleeps_between_its_steps`
+
+#### Scenario: The phone sleeps between steps
+- **WHEN** a Timer countdown runs on the phone
+- **THEN** a step due before the next 200 ms tick wakes a one-shot timer set to core's next step that updates only the ring (later steps the tick catches), none while the app is in the background, and the ring, its preparation ring and its beads have no animation
+- **TEST** `meditate-android/src/app.rs::the_ring_sleeps_between_its_steps`
+
+#### Scenario: Less work on the Librem 5
+- **WHEN** a 10 minute Timer runs on the Librem 5
+- **THEN** the frame clock runs only for the frames that draw (`GDK_DEBUG=frames`), and the app takes about half of the 9 % of a core it took before
+- **MANUAL** CPU and frames need the real phone
 
 #### Scenario: How it looks
 - **WHEN** a 2 minute Timer with 10 seconds of preparation runs on the FP5 and on the laptop
@@ -751,15 +776,15 @@ The running page's counter SHALL count the starting and end bell as heard only o
 - **TEST** `meditate-core/src/session/mod.rs::a_starting_bell_skipped_by_a_suspend_is_not_counted`
 
 ### Requirement: The ring moves in steps too small to see
-The ring's fill, its preparation ring and a bead riding the fill (once the fill reached the bead's time) SHALL move in steps, one two-thousandth of the circle for the ring and one two-hundredth for the small preparation ring, rounded down, and both apps SHALL build and draw the ring and its counters again only when a step, a bell, a pause or the phase changed them.
+The ring's fill, its preparation ring and a bead riding the fill (once the fill reached the bead's time) SHALL move in steps of one device pixel of their circumference, rounded down, and both apps SHALL build and draw the ring and its counters again only when a step, a bell, a pause or the phase changed them.
 
 #### Scenario: A 1 hour ring holds still between steps
-- **WHEN** a 1 hour Timer countdown with a bell every 5 seconds has run 15:00, then 15:01, then 15:02
+- **WHEN** a 1 hour Timer countdown with a bell every 5 seconds and a ring of 2000 device pixels has run 15:00, then 15:01, then 15:02
 - **THEN** at 15:00 and 15:01 the ring is the same, filled 500 of 2000 steps; at 15:02 it is filled 501 of 2000
 - **TEST** `meditate-core/src/session/mod.rs::a_long_ring_holds_still_between_steps`
 
 #### Scenario: A random bell's bead rides the stepped fill
-- **WHEN** a 1 hour Timer has a bell every 10 minutes give or take 1 minute, and 9:10 has passed without its first ring; and a 50 minute Timer has a bell whose earliest first ring is at 16:41, seen at 16:40.5, 16:41.1 and 16:43
+- **WHEN** a ring of 2000 device pixels: a 1 hour Timer has a bell every 10 minutes give or take 1 minute, and 9:10 has passed without its first ring; and a 50 minute Timer has a bell whose earliest first ring is at 16:41, seen at 16:40.5, 16:41.1 and 16:43
 - **THEN** in the first its bead sits exactly at the front of the fill; in the second it stays at 16:41 while the fill's step is still below that time (16:40.5 and 16:41.1), never earlier, and at 16:43 it sits at the front of the fill
 - **AND** a 2 hour Timer stopped a second before its end shows a ring one step short of full, not a complete one
 - **TEST** `meditate-core/src/session/mod.rs::a_long_ring_holds_still_between_steps`
@@ -776,7 +801,7 @@ The ring's fill, its preparation ring and a bead riding the fill (once the fill 
 
 #### Scenario: A long session costs little on the Librem 5
 - **WHEN** a 1 hour Timer countdown runs on the Librem 5, once with a bell every 5 seconds and once without bells, and Meditate is measured with `top` for 30 seconds
-- **THEN** both stay far below the 60 % and 98 % of one core measured before, and a 1 minute ring still glides
+- **THEN** both stay far below the 60 % and 98 % of one core measured before, and a 1 minute ring still moves smoothly
 - **MANUAL** load and smoothness on the device; Claude reads `top` over SSH, Janek watches the ring
 
 ### Requirement: The Linux app ticks on the session's whole seconds
@@ -810,8 +835,8 @@ The ring's faint track SHALL look the same all the way round, also where a hollo
 - **THEN** the unfilled ring shows no brighter spots beside the hollow beads, the beads' outlines have the track's shade, and their inside is black like the page
 - **TEST** MANUAL on the Fairphone 5 (the Slint ring cannot be drawn on the host)
 
-### Requirement: On the phone a riding bead glides with the fill
-On Android a random bell's hollow bead riding the front of the fill SHALL move as smoothly as the fill's arc, not jump on each tick.
+### Requirement: On the phone a riding bead keeps pace with the fill
+On Android a random bell's hollow bead riding the front of the fill SHALL move with the fill's arc, one pixel step at a time, not jump on each tick.
 
 #### Scenario: The riding bead keeps pace with the arc
 - **WHEN** a session with a bell every 5 seconds, spread on, runs on the Fairphone 5 and a bead rides the fill

@@ -95,18 +95,51 @@ pub struct BellRing {
     pub counters: Vec<BellCounter>,
 }
 
-/// `secs` of `of` as a part of a ring in `steps`: about a pixel each, and a
-/// long ring stays the same between two, so it isn't built again each frame.
-/// The ring has 2000; preparation's small ring 200, so a short preparation
-/// doesn't rebuild every bead each frame either.
-fn step(secs: f64, of: f64, steps: f64) -> f64 {
-    // Down, so a ring stopped a second early never looks complete; times
-    // the steps first, so a whole second right on a step lands on it.
-    ((secs * steps / of).floor() / steps).min(1.0)
+/// The ring's steps: one per pixel of its circumference, at least one.
+fn steps(px: f64) -> u64 {
+    px.round().max(1.0) as u64
+}
+
+/// Whole steps of `steps` that `elapsed` of `of` reached. Down, so a ring
+/// stopped a second early never looks complete; in nanoseconds, so a wake
+/// set by `next_step` lands on its step.
+fn step_index(elapsed: Duration, of: Duration, steps: u64) -> u64 {
+    (elapsed.as_nanos() * u128::from(steps) / of.as_nanos().max(1)).min(u128::from(steps)) as u64
+}
+
+/// When the step after `elapsed`'s begins.
+fn next_step(elapsed: Duration, of: Duration, steps: u64) -> Duration {
+    let k = u128::from(step_index(elapsed, of, steps) + 1);
+    Duration::from_nanos((k * of.as_nanos()).div_ceil(u128::from(steps)) as u64)
+}
+
+/// The ring wakes no faster than a frame.
+const FRAME: Duration = Duration::from_millis(16);
+
+/// Each ring's circumference in the device's pixels: one step per pixel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RingPixels {
+    pub ring: f64,
+    /// The preparation's small ring.
+    pub prep: f64,
+}
+
+/// Room outside the ring's track for the preparation's ring, in px.
+pub const RING_INSET: f64 = 22.0;
+/// The preparation's ring round the start point, in px.
+pub const PREP_RADIUS: f64 = 18.0;
+
+impl RingPixels {
+    /// The track and the preparation's ring of a ring drawing `size` px
+    /// wide, on a screen of `scale`.
+    pub fn of(size: f64, scale: f64) -> Self {
+        let round = |radius: f64| 2.0 * std::f64::consts::PI * radius * scale;
+        RingPixels { ring: round(size / 2.0 - RING_INSET), prep: round(PREP_RADIUS) }
+    }
 }
 
 /// What the ring and its counters change with while a session runs;
-/// the same with 720 beads as with none, so it can be taken each frame.
+/// the same with 720 beads as with none, so it is cheap to take often.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RingKey {
     phase: SessionPhase,
@@ -115,13 +148,6 @@ pub struct RingKey {
     filled: f64,
     prep: Option<f64>,
     bells: u32,
-}
-
-impl RingKey {
-    /// The ring moves by itself: there is one, running or preparing, not paused.
-    pub fn moving(&self) -> bool {
-        self.ring && !self.paused && matches!(self.phase, SessionPhase::Prep | SessionPhase::Running)
-    }
 }
 
 /// Positions are parts of the planned length, 0 at the top, 1 back
@@ -676,12 +702,12 @@ impl Session {
     }
 
     /// The ring and the bell counters for the running page right now.
-    pub(crate) fn bell_ring(&self, now: Duration) -> BellRing {
+    pub(crate) fn bell_ring(&self, now: Duration, px: RingPixels) -> BellRing {
         let end = self.ring_end();
         let preparing = self.phase == SessionPhase::Prep;
         let past_end = self.reached_end();
         let part = |secs: f64| end.map_or(0.0, |end| (secs / end as f64).min(1.0));
-        let (filled, prep) = self.ring_steps(now);
+        let (filled, prep) = self.ring_steps(now, px);
         let mut beads = Vec::new();
         // One count for every bell heard; none without bells between start and end.
         let (mut rung, mut total, mut counted) = (0u32, 0u32, false);
@@ -750,8 +776,8 @@ impl Session {
 
     /// A cheap check of what the ring and its counters change with:
     /// build them again only when it changed.
-    fn ring_key(&self, now: Duration) -> RingKey {
-        let (filled, prep) = self.ring_steps(now);
+    fn ring_key(&self, now: Duration, px: RingPixels) -> RingKey {
+        let (filled, prep) = self.ring_steps(now, px);
         // Grows with every bell heard or passed (`gaps` counts both).
         let bells = self.bells.iter().map(|bell| match &bell.schedule {
             BellSchedule::Fixed { fired, .. } => u32::from(fired.is_some()),
@@ -761,11 +787,40 @@ impl Session {
         RingKey { phase: self.phase, paused: self.is_paused(), ring: self.ring_end().is_some(), filled, prep, bells }
     }
 
+    /// One look at the ring: the ring and counters when they changed
+    /// since `seen` last looked, and how long until its next pixel.
+    pub fn look_at_ring(&self, now: Duration, px: RingPixels, seen: &std::cell::Cell<Option<RingKey>>) -> (Option<BellRing>, Option<Duration>) {
+        (self.bell_ring_if_changed(now, px, seen), self.until_next_ring_step(now, px))
+    }
+
     /// The ring and counters when the quick check changed since `seen`
     /// last saw it, from one look at the clock.
-    pub fn bell_ring_if_changed(&self, now: Duration, seen: &std::cell::Cell<Option<RingKey>>) -> Option<BellRing> {
-        let key = Some(self.ring_key(now));
-        (seen.replace(key) != key).then(|| self.bell_ring(now))
+    fn bell_ring_if_changed(&self, now: Duration, px: RingPixels, seen: &std::cell::Cell<Option<RingKey>>) -> Option<BellRing> {
+        let key = Some(self.ring_key(now, px));
+        (seen.replace(key) != key).then(|| self.bell_ring(now, px))
+    }
+
+    /// How long until the ring reaches its next pixel, in whole
+    /// milliseconds and at least a frame; `None` while it rests, and once
+    /// it is full until the tick moves the session on.
+    fn until_next_ring_step(&self, now: Duration, px: RingPixels) -> Option<Duration> {
+        // The ring moves by itself only running or preparing, not paused.
+        if self.is_paused() || !matches!(self.phase, SessionPhase::Prep | SessionPhase::Running) {
+            return None;
+        }
+        let (end, prep) = (Duration::from_secs(self.ring_end()?), self.prep_length());
+        let clock = self.phase_clock.elapsed(now);
+        let next = match self.phase {
+            SessionPhase::Prep if clock < prep => next_step(clock, prep, steps(px.prep)),
+            // Full, until the tick moves the session on: its first step.
+            SessionPhase::Prep => prep + next_step(Duration::ZERO, end, steps(px.ring)),
+            // Full: nothing moves until the tick ends it.
+            _ if clock >= end => return None,
+            _ => next_step(clock, end, steps(px.ring)),
+        };
+        // A late tick: past that step too, the tick moves it on.
+        let wait = next.checked_sub(clock)?.as_nanos().div_ceil(1_000_000) as u64;
+        Some(Duration::from_millis(wait).max(FRAME))
     }
 
     /// How long until the session's clock reaches its next whole second:
@@ -783,18 +838,24 @@ impl Session {
         }
     }
 
-    /// The ring's fill and preparation ring, in steps.
-    fn ring_steps(&self, now: Duration) -> (f64, Option<f64>) {
+    /// The preparation's length the small ring is drawn against.
+    fn prep_length(&self) -> Duration {
+        Duration::from_secs(u64::from(self.settings.prep_secs.unwrap_or(1).max(1)))
+    }
+
+    /// The ring's fill and preparation ring, in whole steps of `px`.
+    fn ring_steps(&self, now: Duration, px: RingPixels) -> (f64, Option<f64>) {
+        let part = |elapsed, of, px| {
+            let steps = steps(px);
+            step_index(elapsed, of, steps) as f64 / steps as f64
+        };
         let filled = match self.ring_end() {
             _ if self.reached_end() => 1.0,
             // Ended: the length it saves, as the time shows.
-            Some(end) => step(self.meditated(now).as_secs_f64(), end as f64, 2000.0),
+            Some(end) => part(self.meditated(now), Duration::from_secs(end), px.ring),
             None => 0.0,
         };
-        let prep = (self.phase == SessionPhase::Prep).then(|| {
-            let prep = f64::from(self.settings.prep_secs.unwrap_or(1).max(1));
-            step(self.phase_clock.elapsed(now).as_secs_f64(), prep, 200.0)
-        });
+        let prep = (self.phase == SessionPhase::Prep).then(|| part(self.phase_clock.elapsed(now), self.prep_length(), px.prep));
         (filled, prep)
     }
 
@@ -2628,6 +2689,9 @@ mod tests {
         ActiveBell { schedule, ..interval_bell(1, "sound") }
     }
 
+    /// The fixed steps the ring had before it counted pixels.
+    const PX: RingPixels = RingPixels { ring: 2000.0, prep: 200.0 };
+
     fn timer_with(target_secs: u32, bells: Vec<ActiveBell>) -> Session {
         Session::start(SessionSettings { bells, ..timer_countdown_settings(target_secs) }, Duration::ZERO).0
     }
@@ -2641,7 +2705,7 @@ mod tests {
     }
 
     fn ring_of(s: &Session, now: u64) -> Ring {
-        s.bell_ring(at(now)).ring.expect("a ring")
+        s.bell_ring(at(now), PX).ring.expect("a ring")
     }
 
     #[test]
@@ -2657,14 +2721,14 @@ mod tests {
     fn only_a_known_length_gets_a_ring() {
         let stopwatch = SessionSettings { shape: SessionShape::TimerStopwatch, ..timer_countdown_settings(600) };
         let (s, _) = Session::start(stopwatch, Duration::ZERO);
-        assert_eq!(s.bell_ring(at(60)).ring, None);
+        assert_eq!(s.bell_ring(at(60), PX).ring, None);
         let (s, _) = Session::start(box_breath_settings(Some(300)), Duration::ZERO);
-        assert_eq!(s.bell_ring(at(60)), BellRing::default());
+        assert_eq!(s.bell_ring(at(60), PX), BellRing::default());
         let (s, _) = Session::start(guided_settings(600, true), Duration::ZERO);
-        assert_eq!(s.bell_ring(at(60)).ring, None, "a guided stopwatch");
+        assert_eq!(s.bell_ring(at(60), PX).ring, None, "a guided stopwatch");
         let (s, _) = Session::start(guided_settings(600, false), Duration::ZERO);
         assert_eq!(
-            s.bell_ring(at(150)).ring,
+            s.bell_ring(at(150), PX).ring,
             Some(Ring { filled: 0.25, prep: None, start_filled: true, beads: Vec::new() })
         );
     }
@@ -2680,7 +2744,7 @@ mod tests {
                 Bead { at: 1680.0 / 1800.0, large: true, rung: false },
             ]
         );
-        assert_eq!(s.bell_ring(at(600)).counters, [BellCounter { rung: 1, total: Some(2) }], "one-off bells count too");
+        assert_eq!(s.bell_ring(at(600), PX).counters, [BellCounter { rung: 1, total: Some(2) }], "one-off bells count too");
     }
 
     #[test]
@@ -2703,18 +2767,18 @@ mod tests {
             s.tick(at(t));
         }
         assert_eq!(ring_of(&s, 720).beads, five(2));
-        assert_eq!(s.bell_ring(at(720)).counters, [BellCounter { rung: 2, total: Some(5) }]);
+        assert_eq!(s.bell_ring(at(720), PX).counters, [BellCounter { rung: 2, total: Some(5) }]);
         for t in [900, 1200, 1500, 1799] {
             s.tick(at(t));
         }
-        assert_eq!(s.bell_ring(at(1799)).counters, [BellCounter { rung: 5, total: Some(5) }]);
+        assert_eq!(s.bell_ring(at(1799), PX).counters, [BellCounter { rung: 5, total: Some(5) }]);
         // 30:00 is the end bell's: no sixth ring is counted.
         s.tick(at(1800));
-        assert_eq!(s.bell_ring(at(1800)).counters, [BellCounter { rung: 5, total: None }]);
+        assert_eq!(s.bell_ring(at(1800), PX).counters, [BellCounter { rung: 5, total: None }]);
 
         // A bell with no time rings each second but is not drawn.
         let s0 = timer_with(1800, vec![every(0, 0, 0, Some(1800), 1)]);
-        assert_eq!(s0.bell_ring(at(0)), BellRing { ring: Some(ring_of(&s0, 0)), counters: Vec::new() });
+        assert_eq!(s0.bell_ring(at(0), PX), BellRing { ring: Some(ring_of(&s0, 0)), counters: Vec::new() });
         assert_eq!(ring_of(&s0, 0).beads, []);
 
         // Growing by a minute: 5, 11, 18 and 26 minutes.
@@ -2731,7 +2795,7 @@ mod tests {
             [small(300.0, 1800.0, false), small(720.0, 1800.0, true), small(900.0, 1800.0, false),
              small(1200.0, 1800.0, false), small(1500.0, 1800.0, false)]
         );
-        assert_eq!(s.bell_ring(at(720)).counters, [BellCounter { rung: 1, total: Some(5) }]);
+        assert_eq!(s.bell_ring(at(720), PX).counters, [BellCounter { rung: 1, total: Some(5) }]);
     }
 
     #[test]
@@ -2760,7 +2824,7 @@ mod tests {
         for t in (5..=900).step_by(5) {
             s.tick(at(t));
         }
-        let ms = |ms| s.bell_ring(Duration::from_millis(ms)).ring.expect("a ring");
+        let ms = |ms| s.bell_ring(Duration::from_millis(ms), PX).ring.expect("a ring");
         assert_eq!(ms(900_000).filled, 500.0 / 2000.0);
         assert_eq!(ms(900_000), ms(901_000), "within one step: 500.56 steps");
         assert_eq!(ms(902_000).filled, 501.0 / 2000.0);
@@ -2772,12 +2836,12 @@ mod tests {
         // It waits at its time until the fill reaches it, then rides on the
         // fill's step: 1001 s of 50 minutes is 667.33 steps.
         let s = timer_with(3000, vec![every(1061, 60, 0, Some(3000), 1050)]);
-        let ring = s.bell_ring(Duration::from_millis(1_000_500)).ring.unwrap();
+        let ring = s.bell_ring(Duration::from_millis(1_000_500), PX).ring.unwrap();
         assert_eq!(ring.filled, 667.0 / 2000.0);
         assert_eq!(ring.beads[0].at, 1001.0 / 3000.0, "not before its time");
-        let ring = s.bell_ring(Duration::from_millis(1_001_100)).ring.unwrap();
+        let ring = s.bell_ring(Duration::from_millis(1_001_100), PX).ring.unwrap();
         assert_eq!(ring.beads[0].at, 1001.0 / 3000.0, "the fill (667) has not reached it");
-        let ring = s.bell_ring(at(1003)).ring.unwrap();
+        let ring = s.bell_ring(at(1003), PX).ring.unwrap();
         assert_eq!((ring.filled, ring.beads[0].at), (668.0 / 2000.0, 668.0 / 2000.0), "on the fill");
         // Stopped a second before its end, two hours never look complete: 1999.72 steps.
         let mut s = timer_with(7200, Vec::new());
@@ -2810,6 +2874,85 @@ mod tests {
         assert_eq!(s.until_next_second(ms(20_000)), ms(700), "after a pause at 6.3 s");
     }
 
+    /// One step per device pixel: the track (22 px inside the drawing) and
+    /// the preparation's ring (18 px) round, on the laptop's 300 px ring at
+    /// scale 1, 1.5 and 2 and on the phone's 320 px at 2.625 and 220 px at 2.
+    #[test]
+    fn the_ring_counts_its_pixels() {
+        let px = |size, scale| {
+            let p = RingPixels::of(size, scale);
+            (p.ring.round(), p.prep.round())
+        };
+        assert_eq!(px(300.0, 1.0), (804.0, 113.0));
+        assert_eq!(px(300.0, 1.5), (1206.0, 170.0));
+        assert_eq!(px(300.0, 2.0), (1608.0, 226.0));
+        assert_eq!(px(320.0, 2.625), (2276.0, 297.0));
+        assert_eq!(px(220.0, 2.0), (1106.0, 226.0));
+    }
+
+    /// The ring has one step per device pixel of its circumference, so a
+    /// sharper screen fills in finer steps.
+    #[test]
+    fn the_ring_has_a_step_per_pixel() {
+        let s = timer_with(600, Vec::new());
+        let fill = |ring| s.bell_ring(at(1), RingPixels { ring, prep: 200.0 }).ring.expect("a ring").filled;
+        // 1 s of 600 s is 2.67 steps of 1600 and 5.33 of 3200.
+        assert_eq!(fill(1600.0), 2.0 / 1600.0);
+        assert_eq!(fill(3200.0), 5.0 / 3200.0);
+        assert_eq!(fill(1599.6), 2.0 / 1600.0, "whole pixels");
+        assert_eq!(fill(0.0), 0.0, "at least one step");
+    }
+
+    /// The app wakes for the ring only when its next pixel is due.
+    #[test]
+    fn the_ring_wakes_at_its_next_pixel() {
+        let ms = Duration::from_millis;
+        let px = RingPixels { ring: 1600.0, prep: 200.0 };
+        let (mut s, _) = Session::start(timer_prep_settings(10, 600), Duration::ZERO);
+        // Preparing: 200 steps of 10 s are 50 ms each.
+        assert_eq!(s.until_next_ring_step(ms(4000), px), Some(ms(50)));
+        // The preparation is full but no tick moved the session on yet:
+        // the session's first step, 600 s / 1600, is 375 ms away.
+        assert_eq!(s.until_next_ring_step(ms(10_000), px), Some(ms(375)));
+        let _ = s.tick(ms(10_000));
+        // 1 s in is step 2.67; step 3 comes at 1.125 s.
+        assert_eq!(s.until_next_ring_step(ms(11_000), px), Some(ms(125)));
+        // An odd size: each wake is whole milliseconds, the first one on a
+        // new step, so a timer never fires just before its pixel.
+        let odd = RingPixels { ring: 1606.0, prep: 200.0 };
+        let mut t = ms(11_000);
+        // Every one of its 1606 steps, up to the end at 610 s; full, it
+        // waits for the tick.
+        while let Some(wait) = s.until_next_ring_step(t, odd) {
+            assert_eq!(wait.subsec_nanos() % 1_000_000, 0, "whole ms");
+            assert_eq!(s.ring_key(t, odd), s.ring_key(t + wait - ms(1), odd), "not later than needed, at {t:?}");
+            assert_ne!(s.ring_key(t, odd), s.ring_key(t + wait, odd), "at {t:?}");
+            t += wait;
+        }
+        assert_eq!(t, ms(610_000), "the last wake is the end");
+        assert_eq!(s.until_next_ring_step(ms(610_400), odd), None, "a late tick: full, nothing to wake for");
+        // A tick late after the preparation: past its first step, nothing
+        // to wake for until the tick moves the session on.
+        let (late, _) = Session::start(timer_prep_settings(10, 600), Duration::ZERO);
+        assert_eq!(late.until_next_ring_step(ms(10_300), px), Some(ms(75)));
+        assert_eq!(late.until_next_ring_step(ms(10_400), px), None);
+        // A 1 s preparation has 5 ms steps: no faster than a frame.
+        let (short, _) = Session::start(timer_prep_settings(1, 600), Duration::ZERO);
+        assert_eq!(short.until_next_ring_step(ms(100), px), Some(ms(16)));
+        // At rest nothing wakes.
+        let _ = s.pause(t);
+        assert_eq!(s.until_next_ring_step(t, px), None, "paused");
+        let mut over = timer_with(60, Vec::new());
+        let _ = over.tick(at(60));
+        assert_eq!(over.phase(), SessionPhase::Overtime);
+        assert_eq!(over.until_next_ring_step(at(61), px), None, "overtime");
+        let mut stopped = timer_with(600, Vec::new());
+        let _ = stopped.stop(at(100));
+        assert_eq!(stopped.until_next_ring_step(at(101), px), None, "stopped");
+        let (watch, _) = Session::start(timer_stopwatch_settings(), Duration::ZERO);
+        assert_eq!(watch.until_next_ring_step(at(1), px), None, "a stopwatch");
+    }
+
     #[test]
     fn the_ring_check_changes_with_the_ring() {
         let ms = Duration::from_millis;
@@ -2820,47 +2963,47 @@ mod tests {
         };
         let (mut s, _) = Session::start(settings, Duration::ZERO);
         // Preparing: its small ring has 200 steps, 50 ms of a 10 s preparation.
-        assert!(s.ring_key(ms(2000)).moving());
-        assert_eq!(s.ring_key(ms(2000)), s.ring_key(ms(2040)));
-        assert_ne!(s.ring_key(ms(2000)), s.ring_key(ms(2060)));
+        assert!(s.until_next_ring_step(ms(2000), PX).is_some());
+        assert_eq!(s.ring_key(ms(2000), PX), s.ring_key(ms(2040), PX));
+        assert_ne!(s.ring_key(ms(2000), PX), s.ring_key(ms(2060), PX));
         // Each event changes it at the same instant.
         let changes = |s: &mut Session, t: Duration, event: &dyn Fn(&mut Session, Duration)| {
-            let before = s.ring_key(t);
+            let before = s.ring_key(t, PX);
             event(s, t);
-            assert_ne!(before, s.ring_key(t), "at {t:?}");
+            assert_ne!(before, s.ring_key(t, PX), "at {t:?}");
         };
         changes(&mut s, ms(10_000), &|s, t| drop(s.tick(t)));
-        assert!(s.ring_key(ms(10_000)).moving(), "running");
+        assert!(s.until_next_ring_step(ms(10_000), PX).is_some(), "running");
         // A step of the hour is 1.8 s: 2.0 and 2.5 s in are on step 1, 4.0 s on step 2.
-        assert_eq!(s.ring_key(ms(12_000)), s.ring_key(ms(12_500)));
-        assert_ne!(s.ring_key(ms(12_000)), s.ring_key(ms(14_000)));
+        assert_eq!(s.ring_key(ms(12_000), PX), s.ring_key(ms(12_500), PX));
+        assert_ne!(s.ring_key(ms(12_000), PX), s.ring_key(ms(14_000), PX));
         changes(&mut s, ms(15_000), &|s, t| drop(s.tick(t)));
         changes(&mut s, ms(16_000), &|s, t| drop(s.pause(t)));
-        assert!(!s.ring_key(ms(16_000)).moving(), "paused");
-        assert_eq!(s.ring_key(ms(16_000)), s.ring_key(ms(19_000)));
+        assert_eq!(s.until_next_ring_step(ms(16_000), PX), None, "paused");
+        assert_eq!(s.ring_key(ms(16_000), PX), s.ring_key(ms(19_000), PX));
         s.resume(ms(20_000));
         // The end, 4 s later for the pause.
         changes(&mut s, ms(3_614_000), &|s, t| drop(s.tick(t)));
         assert_eq!(s.phase(), SessionPhase::Overtime);
-        assert!(!s.ring_key(ms(3_614_000)).moving(), "overtime");
+        assert_eq!(s.until_next_ring_step(ms(3_614_000), PX), None, "overtime");
         // A bell with no time (old data) rings each second but has no bead:
         // its rings change nothing on the ring.
         let mut s = timer_with(3600, vec![every(0, 0, 0, Some(3600), 1)]);
         let _ = s.tick(ms(10_000));
-        let before = s.ring_key(ms(11_000));
+        let before = s.ring_key(ms(11_000), PX);
         let _ = s.tick(ms(11_000));
-        assert_eq!(before, s.ring_key(ms(11_000)));
+        assert_eq!(before, s.ring_key(ms(11_000), PX));
         // A one-off bell, when nothing else changes.
         let mut s = timer_with(3600, vec![fixed_bell(30, "a")]);
         changes(&mut s, ms(30_000), &|s, t| drop(s.tick(t)));
         // Without a ring nothing moves, though the stopwatch runs.
         let stopwatch = SessionSettings { shape: SessionShape::TimerStopwatch, ..timer_countdown_settings(600) };
         let (s, _) = Session::start(stopwatch, Duration::ZERO);
-        assert!(!s.ring_key(ms(1000)).moving(), "a stopwatch");
+        assert_eq!(s.until_next_ring_step(ms(1000), PX), None, "a stopwatch");
         // Stopped early.
         let mut s = timer_with(3600, Vec::new());
         changes(&mut s, ms(100_000), &|s, t| drop(s.stop(t)));
-        assert!(!s.ring_key(ms(100_000)).moving(), "stopped");
+        assert_eq!(s.until_next_ring_step(ms(100_000), PX), None, "stopped");
     }
 
     /// #280: a bell the mode's signal setting mutes never rang, so it
@@ -2877,11 +3020,11 @@ mod tests {
             ..timer_countdown_settings(1800)
         };
         let (mut s, _) = Session::start(settings, Duration::ZERO);
-        assert_eq!(s.bell_ring(at(0)).counters, [BellCounter { rung: 0, total: Some(1) }]);
+        assert_eq!(s.bell_ring(at(0), PX).counters, [BellCounter { rung: 0, total: Some(1) }]);
         s.tick(at(720));
-        assert_eq!(s.bell_ring(at(720)).counters, [BellCounter { rung: 1, total: Some(1) }]);
+        assert_eq!(s.bell_ring(at(720), PX).counters, [BellCounter { rung: 1, total: Some(1) }]);
         s.tick(at(1800));
-        assert_eq!(s.bell_ring(at(1800)).counters, [BellCounter { rung: 1, total: None }]);
+        assert_eq!(s.bell_ring(at(1800), PX).counters, [BellCounter { rung: 1, total: None }]);
     }
 
     /// #280: a suspend through preparation past the end skips the
@@ -2903,7 +3046,7 @@ mod tests {
             _ => None,
         }).collect();
         assert_eq!(channels, [FireChannel::End], "only the end bell rings");
-        assert_eq!(s.bell_ring(at(186)).counters, [BellCounter { rung: 1, total: None }]);
+        assert_eq!(s.bell_ring(at(186), PX).counters, [BellCounter { rung: 1, total: None }]);
     }
 
     /// #279: woken past three fixed bells, only the latest rings.
@@ -2916,7 +3059,7 @@ mod tests {
             _ => None,
         }).collect();
         assert_eq!(rang, ["30"]);
-        let ring = s.bell_ring(at(2100));
+        let ring = s.bell_ring(at(2100), PX);
         let heard: Vec<bool> = ring.ring.unwrap().beads.iter().map(|b| b.rung).collect();
         assert_eq!(heard, [false, false, true]);
         assert_eq!(ring.counters, [BellCounter { rung: 1, total: Some(3) }]);
@@ -2930,7 +3073,7 @@ mod tests {
         for t in [300, 420, 600, 720] {
             s.tick(at(t));
         }
-        assert_eq!(s.bell_ring(at(720)).counters, counter(3, 9));
+        assert_eq!(s.bell_ring(at(720), PX).counters, counter(3, 9));
 
         // Starting bell, a one-off at 3:00, every 5 min, end bell: 4 of 8 at 12:00.
         let settings = SessionSettings {
@@ -2940,15 +3083,15 @@ mod tests {
             ..timer_countdown_settings(1800)
         };
         let (mut s, _) = Session::start(settings.clone(), Duration::ZERO);
-        assert_eq!(s.bell_ring(at(0)).counters, counter(1, 8), "the starting bell rang");
+        assert_eq!(s.bell_ring(at(0), PX).counters, counter(1, 8), "the starting bell rang");
         for t in [180, 300, 600, 720] {
             s.tick(at(t));
         }
-        assert_eq!(s.bell_ring(at(720)).counters, counter(4, 8));
+        assert_eq!(s.bell_ring(at(720), PX).counters, counter(4, 8));
         for t in [900, 1200, 1500, 1800] {
             s.tick(at(t));
         }
-        assert_eq!(s.bell_ring(at(1800)).counters, [BellCounter { rung: 8, total: None }], "the end bell rang");
+        assert_eq!(s.bell_ring(at(1800), PX).counters, [BellCounter { rung: 8, total: None }], "the end bell rang");
 
         // Saved early, at 10:00: the end bell never rings, however long the page stays.
         let (mut early, _) = Session::start(settings.clone(), Duration::ZERO);
@@ -2956,15 +3099,15 @@ mod tests {
             early.tick(at(t));
         }
         let _ = early.stop(at(600));
-        assert_eq!(early.bell_ring(at(1900)).counters[0].rung, 4, "start, 3:00, 5:00, 10:00");
+        assert_eq!(early.bell_ring(at(1900), PX).counters[0].rung, 4, "start, 3:00, 5:00, 10:00");
 
         // Preparation: the starting bell has not rung yet.
         let (s, _) = Session::start(SessionSettings { prep_secs: Some(10), ..settings }, Duration::ZERO);
-        assert_eq!(s.bell_ring(at(5)).counters, counter(0, 8));
+        assert_eq!(s.bell_ring(at(5), PX).counters, counter(0, 8));
 
         // Only starting and end bells: nothing to count between them.
         let plain = SessionSettings { starting_bell: Some(cue_at(70.0)), end_bell: Some(cue_at(70.0)), ..timer_countdown_settings(1800) };
-        assert_eq!(Session::start(plain, Duration::ZERO).0.bell_ring(at(60)).counters, []);
+        assert_eq!(Session::start(plain, Duration::ZERO).0.bell_ring(at(60), PX).counters, []);
     }
 
     #[test]
@@ -2980,14 +3123,14 @@ mod tests {
             s.tick(at(t));
         }
         // The starting bell and two rings.
-        assert_eq!(s.bell_ring(at(720)), BellRing { ring: None, counters: vec![BellCounter { rung: 3, total: None }] });
+        assert_eq!(s.bell_ring(at(720), PX), BellRing { ring: None, counters: vec![BellCounter { rung: 3, total: None }] });
     }
 
     #[test]
     fn preparation_fills_the_small_ring() {
         let (mut s, _) = Session::start(timer_prep_settings(10, 600), Duration::ZERO);
         assert_eq!(
-            s.bell_ring(at(5)).ring,
+            s.bell_ring(at(5), PX).ring,
             Some(Ring { filled: 0.0, prep: Some(0.5), start_filled: false, beads: Vec::new() })
         );
         s.tick(at(10));
@@ -3007,11 +3150,11 @@ mod tests {
         }
         s.tick(at(1800));
         assert_eq!(s.phase(), SessionPhase::Overtime);
-        let ring = s.bell_ring(at(1810));
+        let ring = s.bell_ring(at(1810), PX);
         assert_eq!(ring.ring.map(|r| r.filled), Some(1.0));
         assert_eq!(ring.counters, [BellCounter { rung: 6, total: None }]);
         s.tick(at(next(&s)));
-        assert_eq!(s.bell_ring(at(2200)).counters, [BellCounter { rung: 7, total: None }]);
+        assert_eq!(s.bell_ring(at(2200), PX).counters, [BellCounter { rung: 7, total: None }]);
     }
 
     // ── one-session-end ─────────────────────────────────────────────
@@ -3133,7 +3276,7 @@ mod tests {
         let _ = s.tick(t0 + Duration::from_secs(301));
         let _ = s.enter_overtime(Duration::ZERO);
         let _ = s.add_overtime_and_finish(t0 + Duration::from_millis(899_600));
-        let ring = s.bell_ring(t0 + Duration::from_secs(950));
+        let ring = s.bell_ring(t0 + Duration::from_secs(950), PX);
         assert_eq!(ring.ring.unwrap().filled, 1.0);
         assert_eq!(ring.counters, [BellCounter { rung: 3, total: None }]);
     }
@@ -3160,7 +3303,7 @@ mod tests {
         let _ = s.stop(at(420));
         assert_eq!(s.display_secs(at(500)), 420);
         // The ring shows the same: 7 of 45 minutes, not a full circle.
-        let ring = s.bell_ring(at(900)).ring.unwrap();
+        let ring = s.bell_ring(at(900), PX).ring.unwrap();
         // 311.1 steps of 2000.
         assert_eq!(ring.filled, 311.0 / 2000.0);
     }

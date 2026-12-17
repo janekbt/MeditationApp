@@ -58,13 +58,13 @@ impl TimerView {
         self.imp().current_display_secs()
     }
 
-    /// The ring and counters when core's quick check changed since `seen`
-    /// last saw it; `seen` then holds the new check (`None` without a session).
-    pub fn bell_ring_if_changed(
+    /// The ring when it changed, and when its next pixel is due.
+    pub fn look_at_ring(
         &self,
+        px: meditate_core::session::RingPixels,
         seen: &std::cell::Cell<Option<meditate_core::session::RingKey>>,
-    ) -> Option<meditate_core::session::BellRing> {
-        self.imp().bell_ring_if_changed(seen)
+    ) -> (Option<meditate_core::session::BellRing>, Option<std::time::Duration>) {
+        self.imp().look_at_ring(px, seen)
     }
 
     /// Store a reference to the running-page time label so tick updates it.

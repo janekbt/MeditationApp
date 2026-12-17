@@ -220,27 +220,36 @@ impl MeditateWindow {
     }
 
     /// The running time inside the bell ring (Timer countdown, Guided),
-    /// with the session's bell counter under it. While the ring moves the
-    /// frame clock looks every frame, so the arc glides; the counter is
-    /// looked at every quarter second too, so it moves with each bell. Both
-    /// are built again only when core's quick check changed.
+    /// with the session's bell counter under it. The ring wakes only when
+    /// it reaches its next pixel (core says when); the counter is looked
+    /// at every quarter second too, so it moves with each bell. Both are
+    /// built again only when core's quick check changed.
     fn bell_ring(&self, time_label: &gtk::Label) -> gtk::Box {
+        use meditate_core::session::RingPixels;
         use std::{cell::{Cell, RefCell}, rc::Rc};
         let block = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).build();
         let counters = gtk::Box::builder().spacing(20).halign(gtk::Align::Center).visible(false).build();
+        let area = gtk::DrawingArea::builder().content_width(300).content_height(300).halign(gtk::Align::Center).build();
+        // Before the page shows, the window's scale.
+        let pixels = clone!(
+            #[weak(rename_to = window)] self.obj(),
+            // Held here: in the stopwatch it is on no page.
+            #[strong] area,
+            #[upgrade_or] RingPixels::of(300.0, 1.0),
+            move || RingPixels::of(f64::from(area.content_width()), scale_of(if area.native().is_some() { area.upcast_ref() } else { window.upcast_ref() }))
+        );
         let seen = Cell::new(None);
-        let now = self.timer_view.bell_ring_if_changed(&seen).unwrap_or_default();
+        let now = self.timer_view.look_at_ring(pixels(), &seen).0.unwrap_or_default();
         if now.ring.is_none() && now.counters.is_empty() {
             block.append(time_label);
             return block;
         }
         let has_ring = now.ring.is_some();
         let ring = Rc::new(RefCell::new(now.ring));
-        let area = gtk::DrawingArea::builder().content_width(300).content_height(300).halign(gtk::Align::Center).build();
         let shown = Rc::new(RefCell::new(None::<Vec<meditate_core::session::BellCounter>>));
-        // Builds what changed, draws a changed ring, and says whether it
-        // moves; `None` once the page is gone.
-        let sync = Rc::new(clone!(
+        // Builds what changed, draws a changed ring, and says when its next
+        // pixel is due (`Some(None)` at rest); `None` once the page is gone.
+        let sync: Rc<dyn Fn() -> Option<Option<Duration>>> = Rc::new(clone!(
             #[weak(rename_to = timer_view)] self.timer_view,
             #[weak] area,
             #[weak] counters,
@@ -248,36 +257,18 @@ impl MeditateWindow {
             #[strong] shown,
             #[upgrade_or] None,
             move || {
-                if let Some(now) = timer_view.bell_ring_if_changed(&seen) {
+                let (now, next) = timer_view.look_at_ring(pixels(), &seen);
+                if let Some(now) = now {
                     *ring.borrow_mut() = now.ring;
                     area.queue_draw();
                     show_counters(&counters, &shown, now.counters);
                 }
-                Some(seen.get().is_some_and(|k| k.moving()))
+                Some(next)
             }
         ));
-        // A ring at rest (paused, ended) lets the frame clock rest until the
-        // quarter-second refresh below sees it move again.
-        let ticking = Rc::new(Cell::new(false));
-        let follow = clone!(
-            #[strong] sync,
-            move |area: &gtk::DrawingArea| {
-                if ticking.replace(true) {
-                    return;
-                }
-                area.add_tick_callback(clone!(
-                    #[strong] sync,
-                    #[strong] ticking,
-                    move |_, _| {
-                        if sync() == Some(true) {
-                            return glib::ControlFlow::Continue;
-                        }
-                        ticking.set(false);
-                        glib::ControlFlow::Break
-                    }
-                ));
-            }
-        );
+        // A wake for a pixel due before the next quarter-second look;
+        // later ones that look catches. At rest (paused, ended) none.
+        let wake = Rc::new(RefCell::new(None::<glib::SourceId>));
         if has_ring {
             area.set_draw_func(clone!(
                 #[strong] ring,
@@ -307,20 +298,16 @@ impl MeditateWindow {
         block.append(&counters);
         show_counters(&counters, &shown, now.counters);
         let refresh = clone!(
-            // Held here: in the stopwatch it is on no page.
-            #[strong] area,
+            #[strong] wake,
             move || {
-                let Some(moving) = sync() else {
+                let Some(next) = sync() else {
                     return glib::ControlFlow::Break;
                 };
-                if moving {
-                    follow(&area);
-                }
+                wake_at_next_step(&wake, next, &sync);
                 glib::ControlFlow::Continue
             }
         );
-        refresh();
-        // Only while it shows: unmapped, nothing looks (#338).
+        // Only while it shows: unmapped, nothing looks or wakes (#338).
         let refresh = Rc::new(refresh);
         let looking = Rc::new(Cell::new(None::<glib::SourceId>));
         block.connect_map(clone!(
@@ -331,7 +318,7 @@ impl MeditateWindow {
                     return;
                 }
                 let (refresh, ended) = (refresh.clone(), looking.clone());
-                looking.set(Some(glib::timeout_add_local(Duration::from_millis(250), move || {
+                looking.set(Some(glib::timeout_add_local(LOOK, move || {
                     let flow = refresh();
                     if flow.is_break() {
                         ended.set(None);
@@ -341,7 +328,7 @@ impl MeditateWindow {
             }
         ));
         block.connect_unmap(move |_| {
-            if let Some(id) = looking.take() {
+            for id in [looking.take(), wake.borrow_mut().take()].into_iter().flatten() {
                 id.remove();
             }
         });
@@ -1189,24 +1176,28 @@ mod tests {
         assert!(reload.contains("data_changed(Refresh::ALL)"), "every page, the Timer's streak too");
     }
 
-    /// The ring jumped every quarter second; it follows the frame clock now,
-    /// but builds and draws it only when core's quick check changed.
+    /// On the Librem 5 the ring looked at the frame clock 58 times a second
+    /// and changed 3.5 times; it wakes on a timer set to core's next pixel
+    /// now. Source text: whether the frame clock runs needs a shown window.
     #[test]
-    fn the_ring_follows_every_frame() {
+    fn the_ring_sleeps_between_its_steps() {
         let src = production("src/window/imp.rs");
         let ring = method(&src, "fn bell_ring(&self");
-        let sync = &ring[ring.find("let sync = Rc::new(clone!(").expect("one place builds what changed")..];
+        assert!(!ring.contains("add_tick_callback"), "never the frame clock");
+        let sync = &ring[ring.find("let sync: Rc<dyn Fn()").expect("one place builds what changed")..];
         let sync = &sync[..sync.find("\n        ));").unwrap()];
-        let build = sync.find("timer_view.bell_ring_if_changed(&seen)").expect("only on a change");
-        assert!(build < sync.find("area.queue_draw()").unwrap() && sync.contains("show_counters("));
-        // A ring at rest (paused, ended) lets the frame clock rest, after its
-        // last change is drawn; the refresh starts it again.
-        let tick = &ring[ring.find("area.add_tick_callback(").expect("looks with the frame clock")..];
-        let rest = tick.find("if sync() == Some(true) {").expect("keeps ticking while it moves");
-        let stop = rest + tick[rest..].find("glib::ControlFlow::Break").unwrap();
-        assert!(tick[rest..stop].contains("ticking.set(false)"));
+        let look = sync.find("timer_view.look_at_ring(pixels(), &seen)").expect("core says what changed and when next, from one clock");
+        assert!(look < sync.find("if let Some(now) = now {").unwrap() && sync.contains("area.queue_draw()") && sync.contains("show_counters("));
         let refresh = &ring[ring.find("let refresh = clone!(").unwrap()..];
-        assert!(refresh.contains("sync()") && refresh.contains("follow(&area)"), "starts the frame clock again");
+        assert!(refresh.contains("wake_at_next_step(&wake, next, &sync)"));
+        let shown = ring.find("block.connect_map(").expect("looks while shown");
+        assert!(!ring[..shown].contains("refresh();"), "no wake before the page shows");
+        let unmap = &ring[ring.find("block.connect_unmap(").unwrap()..];
+        assert!(unmap.contains("wake.borrow_mut().take()"), "gone once hidden");
+        let all = crate::test_src::source("src/window/imp.rs");
+        let wake = crate::test_src::fn_body(&all, "fn wake_at_next_step(");
+        assert!(wake.contains("after < LOOK && wake.borrow().is_none()"), "one wake, only before the next look");
+        assert!(wake.contains("glib::timeout_add_local_once(after + Duration::from_millis(5),") && wake.contains("wake_at_next_step(&again, sync().flatten(), &sync)"), "again while it moves");
     }
 
     /// Pausing used to move Discard and lift the whole column.
@@ -1306,14 +1297,38 @@ fn show_counters(
     *shown.borrow_mut() = Some(now);
 }
 
+/// How often the running ring and its counters are looked at anyway.
+const LOOK: Duration = Duration::from_millis(250);
+
+/// Wake when the ring's `next` pixel is due, unless one is pending or the
+/// next look comes first; again after it while the steps stay that short.
+fn wake_at_next_step(
+    wake: &std::rc::Rc<std::cell::RefCell<Option<glib::SourceId>>>,
+    next: Option<Duration>,
+    sync: &std::rc::Rc<dyn Fn() -> Option<Option<Duration>>>,
+) {
+    let Some(after) = next.filter(|&after| after < LOOK && wake.borrow().is_none()) else { return };
+    let (again, sync) = (wake.clone(), sync.clone());
+    // GLib cuts a wait to whole ms from its cached loop time: 5 ms more, so
+    // it never fires just before the pixel (as `tick_wait`).
+    *wake.borrow_mut() = Some(glib::timeout_add_local_once(after + Duration::from_millis(5), move || {
+        again.borrow_mut().take();
+        wake_at_next_step(&again, sync().flatten(), &sync);
+    }));
+}
+
+/// The scale `widget` is drawn at, fractional too.
+fn scale_of(widget: &gtk::Widget) -> f64 {
+    widget.native().and_then(|n| n.surface()).map_or(f64::from(widget.scale_factor()), |s| s.scale())
+}
+
 /// The bell ring round the running time: a faint track, the filled
 /// part in the accent colour from the top clockwise, the start point,
 /// the preparation's small ring round it, and a bead per bell.
 fn draw_bell_ring(cr: &gtk::cairo::Context, w: i32, h: i32, ring: &meditate_core::session::Ring, (ar, ag, ab): (f64, f64, f64)) {
     use std::f64::consts::PI;
     let (cx, cy) = (f64::from(w) / 2.0, f64::from(h) / 2.0);
-    // Room outside the track for the preparation's ring.
-    let r = f64::from(w.min(h)) / 2.0 - 22.0;
+    let r = f64::from(w.min(h)) / 2.0 - meditate_core::session::RING_INSET;
     let angle = |at: f64| -PI / 2.0 + 2.0 * PI * at;
     // The faint colour: the accent at 25 % over the page, black or the
     // theme's.
@@ -1365,7 +1380,7 @@ fn draw_bell_ring(cr: &gtk::cairo::Context, w: i32, h: i32, ring: &meditate_core
         cr.set_source_rgb(ar, ag, ab);
         cr.set_line_width(2.0);
         cr.new_sub_path();
-        cr.arc(cx, cy - r, 18.0, angle(0.0), angle(prep));
+        cr.arc(cx, cy - r, meditate_core::session::PREP_RADIUS, angle(0.0), angle(prep));
         let _ = cr.stroke();
     }
 }

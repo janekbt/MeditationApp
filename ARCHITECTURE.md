@@ -537,7 +537,12 @@ worth knowing before reading it:
 - **Foreground service + wake lock.** `MeditateSessionService`
   (mediaPlayback foreground service, MediaSession, partial wake lock)
   keeps the process alive and the CPU awake for the session, so bells
-  ring on time under Doze. The Rust tick loop stays the only timer.
+  ring on time under Doze. The Rust tick loop stays the only timer that
+  moves the session; the bell ring has its own one-shot timer that only
+  redraws it, set to core's next pixel (`look_at_ring`) when that comes
+  before the next tick, in front only. The Linux app wakes its ring the
+  same way, with a GLib timeout instead of the frame clock, for pixels
+  due before its quarter-second look, while the page shows.
   The Linux app does the same with a GTK suspend inhibit (plus an
   idle inhibit with "Keep screen awake"). On both, a pause releases
   the lock and the screen-on hold, and resume takes them back.

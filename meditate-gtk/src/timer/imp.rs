@@ -2472,16 +2472,18 @@ impl TimerView {
             .map_or(0, |s| s.display_secs(now))
     }
 
-    /// The ring and counters when core's check changed; without a session
-    /// the empty ring once, so the page doesn't keep the last one.
-    pub fn bell_ring_if_changed(
+    /// The ring and counters when core's check changed (without a session
+    /// the empty ring once, so the page doesn't keep the last one), and
+    /// when its next pixel is due; one look at the clock for both.
+    pub fn look_at_ring(
         &self,
+        px: meditate_core::session::RingPixels,
         seen: &std::cell::Cell<Option<meditate_core::session::RingKey>>,
-    ) -> Option<meditate_core::session::BellRing> {
+    ) -> (Option<meditate_core::session::BellRing>, Option<Duration>) {
         let now = self.elapsed_since_start();
         match self.core_session.borrow().as_ref() {
-            Some(s) => s.bell_ring_if_changed(now, seen),
-            None => seen.replace(None).map(|_| Default::default()),
+            Some(s) => s.look_at_ring(now, px, seen),
+            None => (seen.replace(None).map(|_| Default::default()), None),
         }
     }
 
