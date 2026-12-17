@@ -63,7 +63,7 @@ How to add or update a translation: [BUILDING.md](BUILDING.md#translations)
 - **Import and backup**: Insight Timer and Meditation Assistant import, CSV export and import
 - **Sync between all your devices** through your own Nextcloud, offline-first, never losing a session
 - **Session controls on the lock screen** with the time left and a progress bar, on Android and on Linux (GNOME, Phosh)
-- **On Android**: a home-screen widget that starts your starred presets and guided files, and experimental Void-Controls: turn the phone face down to pause, shake it to save
+- **On Android**: Do Not Disturb during a session (Android 10+), a home-screen widget that starts your starred presets and guided files, and experimental Void-Controls: turn the phone face down to pause, shake it to save
 - **Follows your system colours** on Linux and Android, with a black session screen for low light (or one in your light or dark theme)
 - **Private**: everything stays on your device, no tracking, open source under GPLv3
 

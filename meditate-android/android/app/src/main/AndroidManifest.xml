@@ -29,6 +29,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Do Not Disturb during a session (#35); the user grants it in the system settings. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Partial wake lock while a session runs so the 200 ms tick
          keeps firing under Doze and bells ring on time; released
@@ -87,6 +89,16 @@
             android:name=".MeditateFilePickerActivity"
             android:exported="false"
             android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- A tap on the "Meditate" rule in Android's Do Not Disturb
+             settings (#35): brings the running app forward instead of
+             starting a second screen. Settings starts it as the system. -->
+        <activity
+            android:name=".MeditateDndRuleActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- Starred-preset home-screen widget (W-series).

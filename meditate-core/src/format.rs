@@ -993,6 +993,7 @@ mod tests {
             cues_signal_mode: crate::bells::SignalMode::Both,
             keep_screen_awake: false,
             auto_finish: false,
+            do_not_disturb: false,
             box_breath_cues: PresetBoxBreathCues::default(),
         }
     }
@@ -1021,6 +1022,7 @@ mod tests {
             cues_signal_mode: crate::bells::SignalMode::Both,
             keep_screen_awake: false,
             auto_finish: false,
+            do_not_disturb: false,
             box_breath_cues: PresetBoxBreathCues::default(),
         }
     }

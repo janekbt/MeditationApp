@@ -223,6 +223,7 @@ fn on_state_changed(
                 let tr = ui.global::<Tr>();
                 let (running, channel, about) = (tr.invoke_notif_running(), tr.invoke_notif_channel_session(), tr.invoke_notif_channel_session_desc());
                 service::start(app, &running, &channel, &about);
+                session_dnd(ui, app, mode);
                 void_controls_follow();
                 MEDIA_SENT.take();
                 // Keep the screen awake for the running session
@@ -237,7 +238,9 @@ fn on_state_changed(
             }
         } else if was_active && !is_active
             && let Some(app) = android_app() {
+            service::set_dnd(app, false);
             service::stop(app);
+            DND_MISSED.set(false);
             // Every session-end path (Stop / Finish / Add /
             // tick-finish) routes through here, so this is
             // the one place that guarantees the guided track
@@ -494,6 +497,45 @@ fn refresh(ui: &MainWindow, state: &AppState, now: Duration) {
     }
 }
 
+/// Whether this session silences the phone: the mode's switch, if
+/// Android still allows it. Without access it says so (#35).
+fn session_dnd(ui: &MainWindow, app: &slint::android::AndroidApp, mode: meditate_core::SessionMode) {
+    if !service::dnd_supported() || !lock_db().is_some_and(|db| meditate_core::settings_keys::do_not_disturb_from_db(&db, mode).unwrap_or(false)) {
+        return;
+    }
+    if service::dnd_access(app) {
+        service::set_dnd(app, true);
+        return;
+    }
+    // At every start until granted or turned off; a choice synced from
+    // a phone with access stays there.
+    DND_MISSED.set(true);
+    let tr = ui.global::<Tr>();
+    show_failure_with(ui, tr.invoke_dnd_access(), tr.invoke_allow(), allow_dnd);
+}
+
+/// The access page, or why not: the start message's Allow and the switch.
+fn allow_dnd(ui: &MainWindow) {
+    if !android_app().is_some_and(service::ask_dnd_access) {
+        show_failure(ui, ui.global::<Tr>().invoke_dnd_access());
+    }
+}
+
+thread_local! {
+    /// The running session wanted Do Not Disturb but had no access. Per
+    /// screen like the session: no session survives a new screen.
+    static DND_MISSED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Back in the app with the access granted: a session that started
+/// without it is silenced for the rest (#35).
+fn dnd_after_resume() {
+    if DND_MISSED.get() && let Some(app) = android_app().filter(|app| service::dnd_access(app)) {
+        DND_MISSED.set(false);
+        service::set_dnd(app, true);
+    }
+}
+
 fn read_keep_awake_for_mode(mode: meditate_core::SessionMode) -> bool {
     lock_db().is_some_and(|db| meditate_core::settings_keys::keep_screen_awake_from_db(&db, mode).unwrap_or(false))
 }
@@ -523,7 +565,7 @@ fn preset_items(ui: &MainWindow, mode: meditate_core::SessionMode, list: PresetL
             PresetList::Setup | PresetList::Widget => meditate_core::db::list_starred_presets_for_mode_from_db(db, mode)?,
         };
         let active = match list {
-            PresetList::Setup => meditate_core::preset_config::active_presets(db, mode, &presets)?,
+            PresetList::Setup => meditate_core::preset_config::active_presets(db, mode, &presets, service::dnd_supported())?,
             PresetList::Chooser | PresetList::Widget => Default::default(),
         };
         Ok::<_, meditate_core::db::DbError>((presets, meditate_core::db::label_names_from_db(db)?, active))
@@ -1609,7 +1651,7 @@ fn apply_preset_json(
 fn apply_preset(ui: &MainWindow, cfg: &meditate_core::preset_config::PresetConfig, mode: meditate_core::SessionMode) -> bool {
     // Core stores all of it, the length included, or nothing; the
     // reload shows what is stored.
-    let outcome = lock_db().map(|db| meditate_core::preset_config::apply(&db, cfg, mode));
+    let outcome = lock_db().map(|db| meditate_core::preset_config::apply(&db, cfg, mode, service::dnd_supported()));
     if !setting_saved(ui, "preset.apply", outcome) {
         return false;
     }
@@ -2392,6 +2434,7 @@ fn load_setup_for_mode(
         return;
     };
     ui.set_keep_awake_on(v.keep_awake);
+    ui.set_dnd_on(v.do_not_disturb);
     ui.set_auto_finish_on(v.auto_finish);
     ui.set_cues_mode(chip_index(&SIGNAL_CHIPS, v.signal_override));
     ui.set_stopwatch_on(v.stopwatch);
@@ -3547,6 +3590,7 @@ fn show_guided_sel(ui: &MainWindow, choice: &GuidedChoice) {
 
 fn build_ui(startup: Startup) -> MainWindow {
     let ui = MainWindow::new().unwrap();
+    ui.set_dnd_supported(service::dnd_supported());
 
     // i18n (P8): select the bundled translation FIRST — the
     // component above registered the bundle (before it,
@@ -3859,7 +3903,8 @@ fn build_ui(startup: Startup) -> MainWindow {
                 let events = android_app().map(guided::take_events).unwrap_or_default();
                 // Drop files outlive the process: read after each resume
                 // (the launch too) and after Kotlin says one was written.
-                let folder_pick = if DROPS_DUE.swap(false, std::sync::atomic::Ordering::Relaxed) || events.contains(&app::Event::Drop) {
+                let resumed = DROPS_DUE.swap(false, std::sync::atomic::Ordering::Relaxed);
+                let folder_pick = if resumed || events.contains(&app::Event::Drop) {
                     poll_drop_files(&ui, &state, &guided_sel, &guided_create_import, &guided_import_src_tick)
                 } else {
                     None
@@ -3867,6 +3912,9 @@ fn build_ui(startup: Startup) -> MainWindow {
                 // Local Folder: a chosen folder, a finished walk,
                 // lengths read.
                 poll_local_folder(&ui, &events, folder_pick);
+                if resumed {
+                    dnd_after_resume();
+                }
                 // A crash backup write or clear that failed, again.
                 // ponytail: an attempt runs on the UI thread and can wait out the busy timeout while a sync holds the lock.
                 let now = meditate_core::time::boot_time_now();
@@ -5055,6 +5103,20 @@ fn build_ui(startup: Startup) -> MainWindow {
         ui.on_keep_awake_toggled(move |value| {
             let Some(ui) = weak.upgrade() else { return; };
             write_setting(&ui, meditate_core::settings_keys::keep_screen_awake_key_for_mode(current_mode.get()), meditate_core::format_bool(value));
+        });
+    }
+    // Do Not Disturb: needs Android's access, which only its own page grants.
+    {
+        let current_mode = current_mode.clone();
+        let weak = ui.as_weak();
+        ui.on_dnd_toggled(move |value| {
+            let Some(ui) = weak.upgrade() else { return; };
+            // Stored at once: without access every start asks until granted or off.
+            if !write_setting(&ui, meditate_core::settings_keys::do_not_disturb_key_for_mode(current_mode.get()), meditate_core::format_bool(value)) {
+                ui.set_dnd_on(!value);
+            } else if value && !android_app().is_some_and(service::dnd_access) {
+                allow_dnd(&ui);
+            }
         });
     }
     {
@@ -6417,9 +6479,13 @@ fn build_ui(startup: Startup) -> MainWindow {
             let Some(ui) = weak.upgrade() else { return; };
             NOTICE_TIMER.with(slint::Timer::stop);
             ui.set_snackbar_visible(false);
-            // Only Undo has a pending undo; the other action is Refresh, as
-            // the Local Folder page's button.
-            let Some(undo) = NOTICE.with_borrow_mut(app::Notice::take) else { return ui.invoke_local_refresh() };
+            // Only Undo has a pending undo; another action is the notice's own.
+            let Some(undo) = NOTICE.with_borrow_mut(app::Notice::take) else {
+                if let Some(act) = NOTICE_ACTION.get() {
+                    act(&ui);
+                }
+                return;
+            };
             let mode = current_mode.get();
             use app::PendingUndo as U;
             match undo {
@@ -7704,6 +7770,7 @@ fn show_notice(
     secs: u64,
 ) {
     let action = if undo.is_some() { ui.global::<Tr>().invoke_undo() } else { Default::default() };
+    NOTICE_ACTION.set(None);
     if let Some(old) = NOTICE.with_borrow_mut(|n| n.show(undo)) {
         commit_undo(ui, old);
     }
@@ -7724,11 +7791,20 @@ fn show_notice(
 /// "File not found in the local folder" with Refresh, which walks
 /// the folder as the page's refresh button does.
 fn show_file_missing(ui: &MainWindow) {
-    show_failure(ui, ui.global::<Tr>().invoke_file_not_found());
-    ui.set_snackbar_action(ui.global::<Tr>().invoke_refresh());
+    let tr = ui.global::<Tr>();
+    show_failure_with(ui, tr.invoke_file_not_found(), tr.invoke_refresh(), |ui| ui.invoke_local_refresh());
+}
+
+/// A failure with a button other than Undo: `label`, `act` on its tap.
+fn show_failure_with(ui: &MainWindow, text: slint::SharedString, label: slint::SharedString, act: fn(&MainWindow)) {
+    show_failure(ui, text);
+    ui.set_snackbar_action(label);
+    NOTICE_ACTION.set(Some(act));
 }
 
 thread_local! {
+    /// What the button of a `show_failure_with` notice does.
+    static NOTICE_ACTION: Cell<Option<fn(&MainWindow)>> = const { Cell::new(None) };
     /// Texts waiting for a free snackbar: one of each at a time.
     static QUEUED_NOTICES: RefCell<Vec<slint::SharedString>> = RefCell::default();
 }

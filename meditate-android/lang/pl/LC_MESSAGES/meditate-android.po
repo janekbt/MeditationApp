@@ -10,6 +10,12 @@ msgstr ""
 msgid "1 day · keep going"
 msgstr "1 dzień · tak trzymaj"
 
+msgid "Allow"
+msgstr "Zezwól"
+
+msgid "Allow Meditate to use Do Not Disturb"
+msgstr "Zezwól aplikacji Meditate na używanie trybu Nie przeszkadzać"
+
 msgid "Amber"
 msgstr "Bursztynowy"
 
@@ -60,6 +66,9 @@ msgstr "Usuń wszystkie sesje"
 
 msgid "Discard"
 msgstr "Odrzuć"
+
+msgid "Do Not Disturb"
+msgstr "Nie przeszkadzać"
 
 msgid "Duration"
 msgstr "Czas trwania"
@@ -174,6 +183,9 @@ msgstr "Sesja"
 
 msgid "Set"
 msgstr "Ustaw"
+
+msgid "Silence notifications during a session"
+msgstr "Wycisza powiadomienia podczas sesji"
 
 msgid "Sound"
 msgstr "Dźwięk"

@@ -2182,7 +2182,7 @@ mod tests {
         assert!(slint.contains("color: item.selected ? MaterialPalette.on-secondary-container : MaterialPalette.on-surface;"));
         assert!(slint.contains("checkable: true;\n                            selected: item.selected;"));
         let starred = &lib[lib.find("fn preset_items(").unwrap()..];
-        assert!(starred[..starred.find("\n}\n").unwrap()].contains("PresetList::Setup => meditate_core::preset_config::active_presets(db, mode, &presets)?,"));
+        assert!(starred[..starred.find("\n}\n").unwrap()].contains("PresetList::Setup => meditate_core::preset_config::active_presets(db, mode, &presets, service::dnd_supported())?,"));
         let watch = lib.find("if local_watch.as_mut().is_some_and(|w| w.take_new()) {").unwrap();
         assert!(lib[watch..watch + 300].contains("refresh_preset_list(&ui, current_mode.get());"));
     }
@@ -4586,7 +4586,10 @@ mod tests {
 
     fn kotlin_fn<'a>(kt: &'a str, sig: &str) -> &'a str {
         let at = kt.find(sig).unwrap_or_else(|| panic!("{sig} missing"));
-        &kt[at..at + kt[at..].find("\n    }\n").unwrap()]
+        // Ends at the brace on the function's own indent (companion functions sit deeper).
+        let line = kt[..at].rfind('\n').map_or(0, |n| n + 1);
+        let end = format!("\n{}}}\n", &kt[line..line + kt[line..].len() - kt[line..].trim_start().len()]);
+        &kt[at..at + kt[at..].find(&end).unwrap()]
     }
 
     #[test]
@@ -4753,6 +4756,158 @@ mod tests {
         let body = &kt[at..at + kt[at..].find("\n    }\n").unwrap()];
         assert!(body.contains("MeditateGuided.stopAudio(this)"));
         assert!(body.contains("MeditateAudio.stop(this)"));
+    }
+
+    /// #35: without Android's Do Not Disturb access the switch can't
+    /// work yet, so turning it on stores it and opens the access page;
+    /// nothing waits for the way back (every start asks until granted).
+    #[test]
+    fn turning_do_not_disturb_on_without_access_asks_for_it() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let slint = slint_code();
+        let row = &slint[slint.find("title: @tr(\"Do Not Disturb\");").expect("the switch")..];
+        assert!(row[..300].contains("subtitle: @tr(\"Silence notifications during a session\");"));
+        assert!(row[..300].contains("checked <=> root.dnd-on;"));
+        assert!(row[..300].contains("toggled(value) => { root.dnd-toggled(value); }"));
+        assert!(slint.contains("return @tr(\"Allow Meditate to use Do Not Disturb\");"));
+        let ui = ui_code();
+        let toggle = handler(&ui, "dnd_toggled");
+        assert!(toggle.contains("if !write_setting(&ui, meditate_core::settings_keys::do_not_disturb_key_for_mode(current_mode.get()), meditate_core::format_bool(value)) {\n                ui.set_dnd_on(!value);"), "stored first; a failed save springs back");
+        assert!(toggle.contains("} else if value && !android_app().is_some_and(service::dnd_access) {\n                allow_dnd(&ui);"), "the same way as the start's Allow");
+        let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
+        assert!(kotlin_fn(&kt, "fun dndAccess(").contains(".isNotificationPolicyAccessGranted"));
+        assert!(kotlin_fn(&kt, "fun askDndAccess(").contains("Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS"));
+        let manifest = std::fs::read_to_string(root.join("android/app/src/main/AndroidManifest.xml")).unwrap();
+        assert!(manifest.contains("<uses-permission android:name=\"android.permission.ACCESS_NOTIFICATION_POLICY\" />"));
+    }
+
+    /// #35: some low-memory phones have no access page; the tap must
+    /// not just spring back without a word. The switch and the start's
+    /// Allow both go through allow_dnd, which says so without the button.
+    #[test]
+    fn a_missing_access_page_says_so() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(ui_fn(&ui_code(), "fn allow_dnd(").contains("if !android_app().is_some_and(service::ask_dnd_access) {\n        show_failure(ui, ui.global::<Tr>().invoke_dnd_access());"));
+        let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
+        let ask = kotlin_fn(&kt, "fun askDndAccess(");
+        assert!(ask.contains("): Boolean"), "says whether the page opened");
+        assert!(ask.contains("runCatching {"));
+        let service = std::fs::read_to_string(root.join("src/service.rs")).unwrap();
+        assert!(service.contains("call::<bool>(app, &kotlin::ASK_DND_ACCESS, &[Arg::Ctx]).unwrap_or(false)"));
+        assert!(std::fs::read_to_string(root.join("src/kotlin.rs")).unwrap().contains("ASK_DND_ACCESS = SERVICE \"askDndAccess\" \"(Landroid/content/Context;)Z\";"));
+    }
+
+    /// #35: no access is what this phone shows, not what is stored: a
+    /// choice synced from a phone with access stays on for that one.
+    #[test]
+    fn a_session_without_do_not_disturb_access_runs_without_it() {
+        let ui = ui_code();
+        // Shown as stored, so it can be turned off here (the maintainer, 2026-12-17).
+        assert!(ui_fn(&ui, "fn load_setup_for_mode(").contains("ui.set_dnd_on(v.do_not_disturb);"));
+        assert!(ui_fn(&ui, "fn on_state_changed(").contains("service::start(app, &running, &channel, &about);\n                session_dnd(ui, app, mode);"));
+        let dnd = ui_fn(&ui, "fn session_dnd(");
+        assert!(dnd.contains("do_not_disturb_from_db(&db, mode)"));
+        assert!(dnd.contains("if service::dnd_access(app) {\n        service::set_dnd(app, true);\n        return;"));
+        let refused = &dnd[dnd.find("service::set_dnd(app, true);\n        return;").unwrap() + 40..];
+        assert!(!refused.contains("write_setting") && !refused.contains("set_dnd_on"), "the stored choice stays: asked at every start until granted or off");
+        assert!(refused.contains("show_failure_with(ui, tr.invoke_dnd_access(), tr.invoke_allow(), allow_dnd);"));
+        assert!(!refused.contains("set_dnd("), "the session runs without it");
+    }
+
+    /// #35: the start's message carries Allow, which opens the access
+    /// page; granted during the session, the rest of it is silenced.
+    #[test]
+    fn the_do_not_disturb_message_opens_the_access_page() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ui = ui_code();
+        assert!(ui_fn(&ui, "fn session_dnd(").contains("DND_MISSED.set(true);"));
+        let with = ui_fn(&ui, "fn show_failure_with(");
+        assert!(with.contains("ui.set_snackbar_action(label);") && with.contains("NOTICE_ACTION.set(Some(act));"));
+        // Every other notice drops the last one's action.
+        assert!(ui_fn(&ui, "fn show_notice(").contains("NOTICE_ACTION.set(None);"));
+        let tap = handler(&ui, "snackbar_action_tap");
+        assert!(tap.contains("let Some(undo) = NOTICE.with_borrow_mut(app::Notice::take) else {\n                if let Some(act) = NOTICE_ACTION.get() {\n                    act(&ui);"));
+        // Back from the page: the resume that reads the drop files looks once.
+        assert!(ui.contains("let resumed = DROPS_DUE.swap(false, std::sync::atomic::Ordering::Relaxed);") && ui.contains("if resumed {\n                    dnd_after_resume();"));
+        // Only a session that missed it: one the user silenced off by hand stays off.
+        assert!(ui_fn(&ui, "fn dnd_after_resume(").contains("if DND_MISSED.get() && let Some(app) = android_app().filter(|app| service::dnd_access(app)) {\n        DND_MISSED.set(false);\n        service::set_dnd(app, true);"));
+        let end = ui_fn(&ui, "fn on_state_changed(");
+        let end = &end[end.find("} else if was_active && !is_active").unwrap()..];
+        assert!(end.contains("DND_MISSED.set(false);"), "a later grant doesn't silence the next hours");
+        assert!(slint_code().contains("public pure function allow() -> string { return @tr(\"Allow\"); }"));
+        let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
+        assert!(kt.contains("@JvmStatic\n        fun setDnd(context: Context, on: Boolean)"));
+        let service = std::fs::read_to_string(root.join("src/service.rs")).unwrap();
+        assert!(service.contains("call::<()>(app, &kotlin::SET_DND, &[Arg::Ctx, Arg::Bool(on)]);"));
+        assert!(std::fs::read_to_string(root.join("src/kotlin.rs")).unwrap().contains("SET_DND = SERVICE \"setDnd\" \"(Landroid/content/Context;Z)V\";"));
+    }
+
+    /// #35: Rust turns Meditate's rule on and off on its own thread,
+    /// in order: a late off from the last session's service can't
+    /// undo the next one's on. The service keeps only the swipe; the
+    /// next app start ends a killed session's.
+    #[test]
+    fn do_not_disturb_turns_on_and_off_in_order() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ui = ui_code();
+        let end = ui_fn(&ui, "fn on_state_changed(");
+        let end = &end[end.find("} else if was_active && !is_active").unwrap()..];
+        assert!(end.contains("service::set_dnd(app, false);\n            service::stop(app);"));
+        // Per screen like the session: no session survives a new screen,
+        // so a grant after one opens can't silence the phone.
+        assert!(ui.contains("static DND_MISSED: Cell<bool> = const { Cell::new(false) };"));
+        let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
+        let stop = &kt[kt.find("ACTION_STOP_SESSION -> {").unwrap()..];
+        assert!(!stop[..stop.find("stopSelf()").unwrap()].contains("setDnd"));
+        assert!(!kotlin_fn(&kt, "override fun onDestroy(").contains("setDnd"));
+        assert!(kotlin_fn(&kt, "override fun onTaskRemoved(").contains("setDnd(this, false)"));
+        assert!(kotlin_fn(&kt, "fun stopLeftover(").contains("setDnd(context, false)"));
+        // Found by its condition, not a stored id: cleared app data leaves no second rule.
+        let set = kotlin_fn(&kt, "fun setDnd(");
+        assert!(set.contains("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !dndAccess(context)) return"));
+        assert!(set.contains("nm.automaticZenRules.entries.firstOrNull { it.value.conditionId == DND_CONDITION }?.key"));
+    }
+
+    /// #35: a tap on the "Meditate" rule in Android's settings opens the
+    /// running app; aimed at NativeActivity it started a second screen,
+    /// which ended the running session (seen on the emulator).
+    #[test]
+    fn the_rule_opens_the_running_app() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let kt = std::fs::read_to_string(root.join("kotlin/MeditateSessionService.kt")).unwrap();
+        assert!(kotlin_fn(&kt, "fun setDnd(").contains("ComponentName(context, MeditateDndRuleActivity::class.java)"));
+        let rule = std::fs::read_to_string(root.join("kotlin/MeditateDndRuleActivity.kt")).unwrap();
+        let create = kotlin_fn(&rule, "override fun onCreate(");
+        // As the notification tap: the app's own task comes forward (not
+        // Settings' task, where Android 11 started a second screen), its
+        // running screen kept.
+        assert!(create.contains("MeditateSessionService.appLaunch(this, Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)?.let { startActivity(it) }") && create.contains("finish()"));
+        let manifest = std::fs::read_to_string(root.join("android/app/src/main/AndroidManifest.xml")).unwrap();
+        assert!(manifest.contains("android:name=\".MeditateDndRuleActivity\"\n            android:exported=\"false\""));
+    }
+
+    /// #35: Meditate's rule lets media and alarms through, so its own
+    /// bells and recordings sound whatever the user's policy mutes
+    /// (the maintainer, 2026-12-17); the rest follows that policy.
+    #[test]
+    fn do_not_disturb_keeps_the_bells() {
+        let kt = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kotlin/MeditateSessionService.kt")).unwrap();
+        assert!(kotlin_fn(&kt, "fun setDnd(").contains("ZenPolicy.Builder().allowMedia(true).allowAlarms(true).build()"));
+    }
+
+    /// #35: Meditate's own rule needs Android 10; before it there is
+    /// no switch, and a choice synced from a newer phone is ignored.
+    #[test]
+    fn the_do_not_disturb_switch_needs_android_10() {
+        let slint = slint_code();
+        let row = &slint[..slint.find("title: @tr(\"Do Not Disturb\");").expect("the switch")];
+        assert!(row[row.len() - 200..].contains("if root.dnd-supported : VerticalLayout {"));
+        assert!(slint.contains("in property <bool> dnd-supported: false;"));
+        let ui = ui_code();
+        assert!(ui.contains("ui.set_dnd_supported(service::dnd_supported());"));
+        assert!(ui_fn(&ui, "fn session_dnd(").contains("if !service::dnd_supported() || !lock_db()"), "nothing to say where there is no switch");
+        let service = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/service.rs")).unwrap();
+        assert!(service.contains("AndroidApp::sdk_version() >= 29"));
     }
 
     #[test]
@@ -5789,7 +5944,7 @@ mod tests {
         let stop = &svc[svc.find("pub fn stop(").unwrap()..];
         assert!(stop[..stop.find("\n}").unwrap()].contains("LIVE.store(false, Ordering::Relaxed)"));
         let ui = std::fs::read_to_string(root.join("src/ui.rs")).unwrap();
-        assert!(ui.contains("service::start(app, &running, &channel, &about);\n                void_controls_follow();"));
+        assert!(ui.contains("service::start(app, &running, &channel, &about);\n                session_dnd(ui, app, mode);\n                void_controls_follow();"));
         assert_eq!(ui.matches("void_controls_follow();").count(), 3, "the start, the toggle and reload_setup (a failed save)");
     }
 
@@ -5944,8 +6099,8 @@ mod tests {
         let err = save.find("Err(kind) =>").unwrap();
         assert!(save[err..].find("return;") < save[err..].find("AppState::dismiss"), "a failed auto-save stays on the running page");
         let undo = handler(&code, "snackbar_action_tap");
-        assert!(undo.contains("let Some(undo) = NOTICE.with_borrow_mut(app::Notice::take) else { return ui.invoke_local_refresh() };"),
-            "the action without an Undo is Refresh");
+        assert!(undo.contains("let Some(undo) = NOTICE.with_borrow_mut(app::Notice::take) else {"), "the action without an Undo is the notice's own");
+        assert!(ui_fn(&code, "fn show_file_missing(").contains("show_failure_with(ui, tr.invoke_file_not_found(), tr.invoke_refresh(), |ui| ui.invoke_local_refresh());"));
         let rec = &undo[undo.find("U::Recovery(uuid, local_file) =>").unwrap()..];
         assert!(rec[..300].contains("delete_ok(&ui, \"session.recovery.undo\""), "a failed Undo says Delete failed");
         let rec = &rec[..rec[1..].find("U::").unwrap()];
@@ -6825,7 +6980,8 @@ mod tests {
         }
         let call = code.find("poll_drop_files(&ui").expect("the tick calls it");
         let guard = &code[code[..call].rfind("if ").unwrap()..call];
-        assert!(guard.contains("app::Event::Drop") && guard.contains("DROPS_DUE.swap(false"), "only on a drop event or after a resume: {guard}");
+        assert!(guard.contains("app::Event::Drop") && guard.contains("resumed ||"), "only on a drop event or after a resume: {guard}");
+        assert!(code.contains("let resumed = DROPS_DUE.swap(false, std::sync::atomic::Ordering::Relaxed);"));
         let resume = &code[code.find("PollEvent::Main(MainEvent::Resume").unwrap()..];
         assert!(resume[..resume.find("PollEvent::Main(MainEvent::Pause)").unwrap()].contains("DROPS_DUE.store(true"), "a lost event can't strand a file");
     }

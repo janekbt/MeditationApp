@@ -16,12 +16,14 @@ package io.github.janekbt.Meditate
 
 import android.Manifest
 import android.app.Activity
+import android.app.AutomaticZenRule
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -39,11 +41,15 @@ import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
+import android.service.notification.Condition
+import android.service.notification.ZenPolicy
 import android.util.Log
 import android.view.KeyEvent
 
@@ -99,6 +105,9 @@ class MeditateSessionService : Service() {
         const val EXTRA_RUNNING = "running"
         const val EXTRA_CHANNEL = "channel"
         const val EXTRA_CHANNEL_ABOUT = "channel_about"
+
+        // Meditate's own Do Not Disturb rule (#35), found by its condition.
+        val DND_CONDITION: Uri = Uri.parse("condition://io.github.janekbt.Meditate/session")
 
         // requestPermissions request code. Value is arbitrary — we
         // never read the callback (no override of
@@ -213,10 +222,43 @@ class MeditateSessionService : Service() {
         @JvmStatic
         fun stop(context: Context) = send(context, ACTION_STOP_SESSION)
 
+        @JvmStatic
+        fun dndAccess(context: Context): Boolean =
+            context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
+
+        @JvmStatic
+        fun askDndAccess(context: Context): Boolean =
+            runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }.isSuccess
+
+        /// Meditate's own Do Not Disturb rule on or off: the user's own
+        /// Do Not Disturb and schedules stay as they are. Created on first
+        /// use, again when the user or Android removed it. Rust turns it
+        /// on and off in order on its own thread; a swipe and the next app
+        /// start (after a kill) turn it off here.
+        @JvmStatic
+        fun setDnd(context: Context, on: Boolean) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !dndAccess(context)) return
+            val nm = context.getSystemService(NotificationManager::class.java)
+            runCatching {
+                var id = nm.automaticZenRules.entries.firstOrNull { it.value.conditionId == DND_CONDITION }?.key
+                if (id == null) {
+                    if (!on) return
+                    id = nm.addAutomaticZenRule(AutomaticZenRule(
+                        "Meditate", null, ComponentName(context, MeditateDndRuleActivity::class.java), DND_CONDITION,
+                        // The session's own bells and recordings sound whatever the user's policy mutes.
+                        ZenPolicy.Builder().allowMedia(true).allowAlarms(true).build(),
+                        NotificationManager.INTERRUPTION_FILTER_PRIORITY, true,
+                    ))
+                }
+                nm.setAutomaticZenRuleState(id, Condition(DND_CONDITION, "Meditate", if (on) Condition.STATE_TRUE else Condition.STATE_FALSE))
+            }.onFailure { Log.w(TAG, "Do Not Disturb rule: $it") }
+        }
+
         /// Stop a service an earlier screen left running. stopService
         /// never creates one, so a cold start shows no media control.
         @JvmStatic
         fun stopLeftover(context: Context) {
+            setDnd(context, false)
             context.stopService(Intent(context, MeditateSessionService::class.java))
         }
 
@@ -534,6 +576,7 @@ class MeditateSessionService : Service() {
         setVoidControls(false)
         MeditateGuided.stopAudio(this)
         MeditateAudio.stop(this)
+        setDnd(this, false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
         super.onTaskRemoved(rootIntent)

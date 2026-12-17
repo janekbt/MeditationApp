@@ -10,6 +10,12 @@ msgstr ""
 msgid "1 day · keep going"
 msgstr "1 día · sigue así"
 
+msgid "Allow"
+msgstr "Permitir"
+
+msgid "Allow Meditate to use Do Not Disturb"
+msgstr "Permite que Meditate use No molestar"
+
 msgid "Amber"
 msgstr "Ámbar"
 
@@ -60,6 +66,9 @@ msgstr "Eliminar todas las sesiones"
 
 msgid "Discard"
 msgstr "Descartar"
+
+msgid "Do Not Disturb"
+msgstr "No molestar"
 
 msgid "Duration"
 msgstr "Duración"
@@ -174,6 +183,9 @@ msgstr "Sesión"
 
 msgid "Set"
 msgstr "Definir"
+
+msgid "Silence notifications during a session"
+msgstr "Silencia las notificaciones durante la sesión"
 
 msgid "Sound"
 msgstr "Sonido"

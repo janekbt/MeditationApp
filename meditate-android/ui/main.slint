@@ -94,6 +94,7 @@ export global Tr {
     public pure function enter-url-and-username() -> string { return @tr("Enter URL and username"); }
     public pure function url-must-be-https() -> string { return @tr("URL must start with https://"); }
     public pure function keystore-write-failed() -> string { return @tr("The password couldn't be saved. Try again; if it keeps failing, restart the phone."); }
+    public pure function dnd-access() -> string { return @tr("Allow Meditate to use Do Not Disturb"); }
     public pure function save-failed() -> string { return @tr("Couldn't save. Try again in a moment; if it keeps failing, free up storage."); }
     public pure function bell-saved-as-new() -> string { return @tr("Saved as a new bell, your presets keep the old one"); }
     public pure function read-failed() -> string { return @tr("Meditate can't read its data right now. Try again in a moment; if it keeps happening, restart Meditate."); }
@@ -272,6 +273,7 @@ export global Tr {
     public pure function folder-not-reachable() -> string { return @tr("Folder not reachable. Check that it still exists, or choose it again."); }
     public pure function undo() -> string { return @tr("Undo"); }
     public pure function refresh() -> string { return @tr("Refresh"); }
+    public pure function allow() -> string { return @tr("Allow"); }
     public pure function never-played() -> string { return @tr("never played"); }
     public pure function played-n(n: int) -> string { return @tr("played {n} time" | "played {n} times" % n); }
     public pure function n-folders(n: int) -> string { return @tr("{n} folder" | "{n} folders" % n); }
@@ -2790,6 +2792,9 @@ export component MainWindow inherits Window {
     // Keep Screen Awake, per mode (the .blp `keep_screen_awake_row`),
     // stored under `settings_keys::keep_screen_awake_key_for_mode`.
     in-out property <bool> keep-awake-on: false;
+    // Do Not Disturb, per mode (phone only: Linux has no way to set it).
+    in-out property <bool> dnd-on: false;
+    in property <bool> dnd-supported: false;
     // Per-mode Auto-Finish (`settings_keys::auto_finish_key_for_mode`).
     in-out property <bool> auto-finish-on: false;
 
@@ -2926,6 +2931,7 @@ export component MainWindow inherits Window {
     callback discard-confirm();
     callback mode-changed(int);
     callback keep-awake-toggled(bool);
+    callback dnd-toggled(bool);
     callback auto-finish-toggled(bool);
     callback cues-changed(int);
 
@@ -5171,6 +5177,17 @@ export component MainWindow inherits Window {
                     subtitle: @tr("Prevent display sleep during a session");
                     checked <=> root.keep-awake-on;
                     toggled(value) => { root.keep-awake-toggled(value); }
+                }
+
+                if root.dnd-supported : VerticalLayout {
+                    HorizontalDivider {}
+
+                    SwitchRow {
+                        title: @tr("Do Not Disturb");
+                        subtitle: @tr("Silence notifications during a session");
+                        checked <=> root.dnd-on;
+                        toggled(value) => { root.dnd-toggled(value); }
+                    }
                 }
             }
             }

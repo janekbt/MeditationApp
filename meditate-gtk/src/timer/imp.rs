@@ -1896,7 +1896,7 @@ impl TimerView {
                 let presets = meditate_core::db::list_starred_presets_for_mode_from_db(db, session_mode)?;
                 // Once per rebuild, so each row's subtitle lookup is O(1).
                 let label_names = meditate_core::db::label_names_from_db(db)?;
-                let active = meditate_core::preset_config::active_presets(db, session_mode, &presets)?;
+                let active = meditate_core::preset_config::active_presets(db, session_mode, &presets, false)?;
                 Ok((presets, label_names, active))
             }) else {
                 return;
@@ -2302,7 +2302,7 @@ impl TimerView {
         let Some(app) = self.get_app() else { return false; };
         let mode = self.current_mode();
 
-        if !setting_saved(&*self.obj(), "preset.apply", app.with_db(|db| apply(db, cfg, mode))) {
+        if !setting_saved(&*self.obj(), "preset.apply", app.with_db(|db| apply(db, cfg, mode, false))) {
             return false;
         }
         // Core stored all of it, the length included; the reload shows it.

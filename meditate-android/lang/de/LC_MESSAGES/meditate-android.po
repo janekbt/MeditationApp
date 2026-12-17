@@ -25,6 +25,12 @@ msgstr "Etwa {}"
 msgid "Accent colour: tinting for buttons, rings, and highlights."
 msgstr "Akzentfarbe – Färbung für Knöpfe, Ringe und Hervorhebungen."
 
+msgid "Allow"
+msgstr "Erlauben"
+
+msgid "Allow Meditate to use Do Not Disturb"
+msgstr "Erlaube Meditate, „Bitte nicht stören“ zu nutzen"
+
 msgid "Amber"
 msgstr "Bernstein"
 
@@ -55,6 +61,9 @@ msgstr "Glocken"
 msgid "Blue"
 msgstr "Blau"
 
+msgid "Do Not Disturb"
+msgstr "Bitte nicht stören"
+
 msgid "Green"
 msgstr "Grün"
 
@@ -69,6 +78,9 @@ msgstr "Lila"
 
 msgid "Rose"
 msgstr "Rosa"
+
+msgid "Silence notifications during a session"
+msgstr "Benachrichtigungen während einer Sitzung stummschalten"
 
 msgid "System colours"
 msgstr "Systemfarben"

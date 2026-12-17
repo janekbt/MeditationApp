@@ -36,6 +36,15 @@ pub fn keep_screen_awake_key_for_mode(mode: SessionMode) -> &'static str {
     by_mode(mode, ["timer_keep_screen_awake", "guided_keep_screen_awake", "boxbreath_keep_screen_awake"])
 }
 
+/// Per-mode Do Not Disturb (phone only): the session turns the phone's on.
+pub fn do_not_disturb_key_for_mode(mode: SessionMode) -> &'static str {
+    by_mode(mode, ["timer_do_not_disturb", "guided_do_not_disturb", "boxbreath_do_not_disturb"])
+}
+
+pub fn do_not_disturb_from_db(db: &Database, mode: SessionMode) -> crate::db::Result<bool> {
+    read_bool(db, do_not_disturb_key_for_mode(mode), false)
+}
+
 /// Per-mode Auto-Finish: a countdown saves itself at its end.
 pub fn auto_finish_key_for_mode(mode: SessionMode) -> &'static str {
     by_mode(mode, ["timer_auto_finish", "guided_auto_finish", "boxbreath_auto_finish"])
@@ -522,9 +531,10 @@ mod tests {
         // A key two settings share would make one switch flip the other
         // (a Timer stopwatch flipping Guided's, the end bell of one mode
         // ringing in all); the dead flat `end_bell_*` keys stay unused.
-        let per_mode: [fn(SessionMode) -> &'static str; 10] = [
+        let per_mode: [fn(SessionMode) -> &'static str; 11] = [
             signal_mode_key_for_mode,
             keep_screen_awake_key_for_mode,
+            do_not_disturb_key_for_mode,
             auto_finish_key_for_mode,
             end_bell_active_key_for_mode,
             end_bell_sound_key_for_mode,
@@ -702,6 +712,21 @@ mod tests {
         db.set_setting(keep_screen_awake_key_for_mode(SessionMode::Timer), "true").unwrap();
         assert!(keep_screen_awake_from_db(&db, SessionMode::Timer).unwrap());
         assert!(!keep_screen_awake_from_db(&db, SessionMode::Guided).unwrap());
+    }
+
+    #[test]
+    fn do_not_disturb_is_remembered_per_mode() {
+        let db = Database::open_in_memory().unwrap();
+        for mode in [SessionMode::Timer, SessionMode::Guided, SessionMode::BoxBreath] {
+            assert!(!do_not_disturb_from_db(&db, mode).unwrap(), "off by default");
+        }
+        db.set_setting("timer_do_not_disturb", "true").unwrap();
+        assert!(do_not_disturb_from_db(&db, SessionMode::Timer).unwrap());
+        assert!(!do_not_disturb_from_db(&db, SessionMode::Guided).unwrap());
+        assert!(!do_not_disturb_from_db(&db, SessionMode::BoxBreath).unwrap());
+        // What Setup shows reads the same.
+        let setup = |m| crate::preset_config::SetupValues::from_db(&db, m).unwrap().do_not_disturb;
+        assert!(setup(SessionMode::Timer) && !setup(SessionMode::Guided));
     }
 
     #[test]

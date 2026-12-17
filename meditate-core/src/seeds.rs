@@ -206,6 +206,7 @@ pub fn default_presets() -> [(&'static str, &'static str, SessionMode, PresetCon
         cues_signal_mode: crate::bells::SignalMode::Both,
         keep_screen_awake: false,
         auto_finish: false,
+        do_not_disturb: false,
         box_breath_cues: PresetBoxBreathCues::default(),
     };
     let box_4444 = PresetConfig {
@@ -227,6 +228,7 @@ pub fn default_presets() -> [(&'static str, &'static str, SessionMode, PresetCon
         cues_signal_mode: crate::bells::SignalMode::Both,
         keep_screen_awake: false,
         auto_finish: false,
+        do_not_disturb: false,
         box_breath_cues: PresetBoxBreathCues::default(),
     };
     let box_4780 = PresetConfig {

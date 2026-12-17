@@ -26,6 +26,27 @@ pub fn start(app: &AndroidApp, running: &str, channel: &str, channel_about: &str
     call::<()>(app, &kotlin::SERVICE_START, &[Arg::Ctx, Arg::Str(running), Arg::Str(channel), Arg::Str(channel_about)]);
 }
 
+/// Meditate's own Do Not Disturb rule on or off.
+pub fn set_dnd(app: &AndroidApp, on: bool) {
+    call::<()>(app, &kotlin::SET_DND, &[Arg::Ctx, Arg::Bool(on)]);
+}
+
+/// May the app turn Do Not Disturb on? False when the call fails.
+pub fn dnd_access(app: &AndroidApp) -> bool {
+    call::<bool>(app, &kotlin::DND_ACCESS, &[Arg::Ctx]).unwrap_or(false)
+}
+
+/// Open Android's page that grants Do Not Disturb access; false when
+/// this phone has none.
+pub fn ask_dnd_access(app: &AndroidApp) -> bool {
+    call::<bool>(app, &kotlin::ASK_DND_ACCESS, &[Arg::Ctx]).unwrap_or(false)
+}
+
+/// Meditate's own Do Not Disturb rule needs Android 10.
+pub fn dnd_supported() -> bool {
+    AndroidApp::sdk_version() >= 29
+}
+
 /// Stop the foreground service. Called when AppState transitions
 /// Active → Idle or Active → Finished.
 pub fn stop(app: &AndroidApp) {

@@ -10,6 +10,12 @@ msgstr ""
 msgid "1 day · keep going"
 msgstr "1 天 · 继续保持"
 
+msgid "Allow"
+msgstr "允许"
+
+msgid "Allow Meditate to use Do Not Disturb"
+msgstr "请允许 Meditate 使用勿扰模式"
+
 msgid "Amber"
 msgstr "琥珀色"
 
@@ -60,6 +66,9 @@ msgstr "删除所有会话"
 
 msgid "Discard"
 msgstr "放弃"
+
+msgid "Do Not Disturb"
+msgstr "勿扰"
 
 msgid "Duration"
 msgstr "时长"
@@ -174,6 +183,9 @@ msgstr "会话"
 
 msgid "Set"
 msgstr "设置"
+
+msgid "Silence notifications during a session"
+msgstr "会话期间将通知静音"
 
 msgid "Sound"
 msgstr "声音"

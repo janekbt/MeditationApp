@@ -36,6 +36,11 @@ pub struct PresetConfig {
     /// existed: those apply it as off.
     #[serde(default)]
     pub auto_finish: bool,
+    /// Per-mode Do Not Disturb (the phone's own rule; Linux carries it).
+    /// Missing in presets saved before it existed: those apply it as off.
+    /// Written only when on, so other presets keep their stored words.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub do_not_disturb: bool,
 }
 
 /// Mode-specific timing. Variant must match the column-level `mode`
@@ -441,6 +446,7 @@ pub struct SetupValues {
     pub breath_secs: u32,
     pub stopwatch: bool,
     pub keep_awake: bool,
+    pub do_not_disturb: bool,
     pub auto_finish: bool,
     pub signal_override: crate::db::SignalMode,
     pub label_active: bool,
@@ -463,6 +469,7 @@ impl SetupValues {
             breath_secs,
             stopwatch: keys::stopwatch_from_db(db, mode)?,
             keep_awake: keys::keep_screen_awake_from_db(db, mode)?,
+            do_not_disturb: keys::do_not_disturb_from_db(db, mode)?,
             auto_finish: keys::auto_finish_from_db(db, mode)?,
             signal_override: crate::bells::signal_mode_override_from_db(db, mode)?,
             label_active: crate::labels::label_active_from_db(db, mode)?,
@@ -562,8 +569,9 @@ fn bells_summary(db: &Database, mode: SessionMode, stopwatch: bool, intervals: u
 /// as stored: the ones Setup shows as active. Only what Setup shows
 /// for the mode counts (a Timer preset's saved Box Breath cues don't).
 /// Derived, never stored, so it follows every change, local or synced.
-/// `starred` is the caller's list of the mode's starred presets.
-pub fn active_presets(db: &Database, mode: SessionMode, starred: &[crate::db::Preset]) -> crate::db::Result<std::collections::HashSet<String>> {
+/// `starred` is the caller's list of the mode's starred presets;
+/// `dnd_shown` whether this device shows the Do Not Disturb switch.
+pub fn active_presets(db: &Database, mode: SessionMode, starred: &[crate::db::Preset], dnd_shown: bool) -> crate::db::Result<std::collections::HashSet<String>> {
     let current = current_setup(db, mode)?;
     let stopwatch = current.timing.stopwatch();
     let shown = |mut c: PresetConfig| {
@@ -572,6 +580,7 @@ pub fn active_presets(db: &Database, mode: SessionMode, starred: &[crate::db::Pr
             // Setup hides Auto-Finish while counting up.
             c.auto_finish = false;
         }
+        c.do_not_disturb &= dnd_shown;
         c.label.uuid = c.label_shown().map(crate::db::LabelUuid::new);
         if !vis.starting_bell {
             c.starting_bell = PresetStartingBell::default();
@@ -690,6 +699,7 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
         cues_signal_mode,
         keep_screen_awake,
         auto_finish,
+        do_not_disturb: crate::settings_keys::do_not_disturb_from_db(db, mode)?,
         box_breath_cues,
     })
 }
@@ -709,11 +719,12 @@ pub fn snapshot(db: &Database, mode: SessionMode, timing: PresetTiming) -> crate
 /// widget tap. `cfg.timing` is of that mode.
 ///
 /// All of it is stored, the length included, or nothing; the shell
-/// then reloads its Setup from the DB.
-pub fn apply(db: &Database, cfg: &PresetConfig, mode: SessionMode) -> crate::db::Result<()> {
+/// then reloads its Setup from the DB. `dnd_shown` as for
+/// [`active_presets`].
+pub fn apply(db: &Database, cfg: &PresetConfig, mode: SessionMode, dnd_shown: bool) -> crate::db::Result<()> {
     // Already stored (a tap on the applied preset): no write, so no
     // wait for a sync's lock.
-    db.write_if(|| ApplyPlan::read(db, cfg, mode).map(|plan| (!plan.is_empty()).then_some(plan)), |_, plan| plan.write(db))
+    db.write_if(|| ApplyPlan::read(db, cfg, mode, dnd_shown).map(|plan| (!plan.is_empty()).then_some(plan)), |_, plan| plan.write(db))
         .map(drop)
 }
 
@@ -731,8 +742,9 @@ impl<'a> ApplyPlan<'a> {
     /// The per-mode and bell settings; for a Timer preset the starting
     /// bell, preparation and interval bells; for a Box Breath preset
     /// its phase rows. Timer presets carry the seed phases: stamping
-    /// them would wipe the user's Box Breath authoring.
-    fn read(db: &Database, cfg: &'a PresetConfig, mode: SessionMode) -> crate::db::Result<Self> {
+    /// them would wipe the user's Box Breath authoring. Do Not Disturb
+    /// only where the switch is shown: elsewhere it stays the phone's.
+    fn read(db: &Database, cfg: &'a PresetConfig, mode: SessionMode, dnd_shown: bool) -> crate::db::Result<Self> {
         use crate::settings_keys as keys;
         let on = |b: bool| keys::format_bool(b).to_owned();
         let mut settings = vec![(label_active_key_for_mode(mode), on(cfg.label.enabled))];
@@ -763,6 +775,9 @@ impl<'a> ApplyPlan<'a> {
         settings.push((signal_mode_key_for_mode(mode), cfg.cues_signal_mode.as_db_str().to_owned()));
         settings.push((keep_screen_awake_key_for_mode(mode), on(cfg.keep_screen_awake)));
         settings.push((keys::auto_finish_key_for_mode(mode), on(cfg.auto_finish)));
+        if dnd_shown {
+            settings.push((keys::do_not_disturb_key_for_mode(mode), on(cfg.do_not_disturb)));
+        }
         let changed: Vec<String> = db.changed_settings(&settings)?.into_iter().map(|(key, _)| key.to_owned()).collect();
         settings.retain(|(key, _)| changed.iter().any(|c| c == key));
 
@@ -965,6 +980,7 @@ mod tests {
             cues_signal_mode: crate::bells::SignalMode::Both,
             keep_screen_awake: true,
             auto_finish: false,
+            do_not_disturb: false,
             box_breath_cues: PresetBoxBreathCues::default(),
         }
     }
@@ -1060,6 +1076,7 @@ mod tests {
             cues_signal_mode: crate::bells::SignalMode::Vibration,
             keep_screen_awake: false,
             auto_finish: false,
+            do_not_disturb: false,
             box_breath_cues: PresetBoxBreathCues {
                 master_enabled: true,
                 phases: vec![
@@ -1143,6 +1160,7 @@ mod tests {
             cues_signal_mode: SignalMode::default(),
             keep_screen_awake: false,
             auto_finish: false,
+            do_not_disturb: false,
             box_breath_cues: PresetBoxBreathCues::default(),
         };
         let back = PresetConfig::from_json(&cfg.to_json()).unwrap();
@@ -1225,6 +1243,7 @@ mod tests {
             cues_signal_mode: crate::bells::SignalMode::Both,
             keep_screen_awake: true,
             auto_finish: false,
+            do_not_disturb: false,
             box_breath_cues: PresetBoxBreathCues::default(),
         }
     }
@@ -1238,7 +1257,7 @@ mod tests {
             &pattern,
         );
 
-        apply(&db, &cfg, SessionMode::Timer).expect("apply succeeds");
+        apply(&db, &cfg, SessionMode::Timer, true).expect("apply succeeds");
 
         // Per-mode keys land at the Timer-keyed setting names.
         assert_eq!(
@@ -1280,7 +1299,7 @@ mod tests {
             "deleted-sound",
             "deleted-pattern",
         );
-        apply(&db, &cfg, SessionMode::Timer).expect("apply succeeds");
+        apply(&db, &cfg, SessionMode::Timer, true).expect("apply succeeds");
         assert_eq!(db.get_setting(end_bell_sound_key_for_mode(SessionMode::Timer), "").unwrap(), "deleted-sound");
         assert_eq!(db.get_setting("starting_bell_pattern", "").unwrap(), "deleted-pattern");
     }
@@ -1295,11 +1314,11 @@ mod tests {
             &sound,
             &pattern,
         );
-        apply(&db, &timer, SessionMode::Timer).unwrap();
+        apply(&db, &timer, SessionMode::Timer, true).unwrap();
         let before = snapshot(&db, SessionMode::Timer, timer.timing.clone()).unwrap();
         let [.., (_, _, mode, box_breath)] = crate::seeds::default_presets();
         assert_eq!(mode, SessionMode::BoxBreath);
-        apply(&db, &box_breath, SessionMode::BoxBreath).unwrap();
+        apply(&db, &box_breath, SessionMode::BoxBreath, true).unwrap();
         let after = snapshot(&db, SessionMode::Timer, timer.timing.clone()).unwrap();
         assert_eq!(after.starting_bell, before.starting_bell);
         assert_eq!(after.interval_bells, before.interval_bells);
@@ -1323,7 +1342,7 @@ mod tests {
             &sound,
             &pattern,
         );
-        apply(&db, &cfg, SessionMode::Timer).expect("apply succeeds");
+        apply(&db, &cfg, SessionMode::Timer, true).expect("apply succeeds");
 
         // The phase row must still hold our pre-applied state. Apply
         // wrote no box-breath phases because cfg.timing is Timer.
@@ -1341,7 +1360,7 @@ mod tests {
         let mut cfg = current_setup(&db, SessionMode::BoxBreath).unwrap();
         let inhale = cfg.box_breath_cues.phases.iter().find(|p| p.phase == Phase::In).unwrap().clone();
         cfg.box_breath_cues.phases.push(PresetBoxBreathPhase { sound_uuid: "other-sound".into(), ..inhale });
-        apply(&db, &cfg, SessionMode::BoxBreath).unwrap();
+        apply(&db, &cfg, SessionMode::BoxBreath, true).unwrap();
         assert_eq!(db.get_box_breath_phase(Phase::In).unwrap().unwrap().sound_uuid.as_str(), "other-sound");
     }
 
@@ -1365,6 +1384,7 @@ mod tests {
             cues_signal_mode: crate::bells::SignalMode::Sound,
             keep_screen_awake: false,
             auto_finish: false,
+            do_not_disturb: false,
             box_breath_cues: PresetBoxBreathCues {
                 master_enabled: true,
                 phases: vec![PresetBoxBreathPhase {
@@ -1378,7 +1398,7 @@ mod tests {
             },
         };
 
-        apply(&db, &cfg, SessionMode::BoxBreath).expect("apply succeeds");
+        apply(&db, &cfg, SessionMode::BoxBreath, true).expect("apply succeeds");
 
         let phase = db.get_box_breath_phase(Phase::In).unwrap().unwrap();
         assert!(phase.enabled);
@@ -1421,27 +1441,27 @@ mod tests {
         // Deleting the other bells lost the ones set up for other
         // presets, and two devices applying offline doubled them.
         let db = Database::open_in_memory().unwrap();
-        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer).unwrap();
-        apply(&db, &with_bells(vec![bell(10, true)]), SessionMode::Timer).unwrap();
+        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer, true).unwrap();
+        apply(&db, &with_bells(vec![bell(10, true)]), SessionMode::Timer, true).unwrap();
         assert_eq!(bell_rows(&db), [(5, false), (10, true)], "the other preset's bell stays, switched off");
-        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer).unwrap();
+        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer, true).unwrap();
         assert_eq!(bell_rows(&db), [(5, true), (10, false)], "and is found again, not added twice");
     }
 
     #[test]
     fn a_preset_finds_its_own_bell_after_the_bell_was_edited() {
         let db = Database::open_in_memory().unwrap();
-        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer).unwrap();
+        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer, true).unwrap();
         let saved = snapshot(&db, SessionMode::Timer, PresetTiming::default()).unwrap();
         let row = db.list_interval_bells().unwrap().remove(0);
         db.update_interval_bell(&IntervalBell { time: BellTime::new(7, TimeUnit::Min), enabled: false, ..row }).unwrap();
-        apply(&db, &saved, SessionMode::Timer).unwrap();
+        apply(&db, &saved, SessionMode::Timer, true).unwrap();
         assert_eq!(bell_rows(&db), [(7, true)]);
     }
 
     /// Apply `bells`, save them as a starred Timer preset, return it.
     fn saved_preset(db: &Database, bells: Vec<PresetIntervalBell>) -> PresetConfig {
-        apply(db, &with_bells(bells), SessionMode::Timer).unwrap();
+        apply(db, &with_bells(bells), SessionMode::Timer, true).unwrap();
         let saved = snapshot(db, SessionMode::Timer, PresetTiming::default()).unwrap();
         db.insert_preset("P", SessionMode::Timer, &saved.to_json()).unwrap();
         saved
@@ -1472,7 +1492,7 @@ mod tests {
         assert_ne!(new, old.uuid);
         assert_eq!(sorted_rows(&db), [(5, false), (7, true)]);
         assert_eq!((row_at(&db, 7).uuid, row_at(&db, 7).sound_uuid.as_str(), row_at(&db, 7).volume.percent()), (new, "t", 80));
-        apply(&db, &preset, SessionMode::Timer).unwrap();
+        apply(&db, &preset, SessionMode::Timer, true).unwrap();
         assert_eq!(sorted_rows(&db), [(5, true), (7, false)]);
         assert_eq!((row_at(&db, 5).sound_uuid.as_str(), row_at(&db, 5).volume.percent()), ("s", 30));
     }
@@ -1480,7 +1500,7 @@ mod tests {
     #[test]
     fn an_unreadable_preset_keeps_every_bell() {
         let db = Database::open_in_memory().unwrap();
-        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer).unwrap();
+        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer, true).unwrap();
         let unknown = LAST_RELEASE_PRESET.replace("\"kind\": \"fixed_from_end\"", "\"kind\": \"random_from_end\"");
         db.insert_preset("From a newer version", SessionMode::Timer, &unknown).unwrap();
         let old = row_at(&db, 5);
@@ -1493,7 +1513,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let loud = PresetIntervalBell { volume: crate::bell_volume::BellVolume::from_percent(80.0), ..bell(5, true) };
         let preset = with_bells(vec![loud]);
-        apply(&db, &preset, SessionMode::Timer).unwrap();
+        apply(&db, &preset, SessionMode::Timer, true).unwrap();
         let bells = db.list_interval_bells().unwrap();
         assert_eq!(bells.len(), 1);
         assert_eq!(bells[0].volume.percent(), 80);
@@ -1512,7 +1532,7 @@ mod tests {
     #[test]
     fn only_bells_a_preset_rings_are_copied() {
         let db = Database::open_in_memory().unwrap();
-        apply(&db, &with_bells(vec![bell(10, true)]), SessionMode::Timer).unwrap();
+        apply(&db, &with_bells(vec![bell(10, true)]), SessionMode::Timer, true).unwrap();
         saved_preset(&db, vec![bell(5, true)]);
         let mut bells_off = snapshot(&db, SessionMode::Timer, PresetTiming::default()).unwrap();
         bells_off.interval_bells.enabled = false;
@@ -1542,7 +1562,7 @@ mod tests {
     #[test]
     fn a_bell_no_preset_uses_is_edited_in_place() {
         let db = Database::open_in_memory().unwrap();
-        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer).unwrap();
+        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer, true).unwrap();
         assert_eq!(edit_interval_bell(&db, &at(7, row_at(&db, 5))).unwrap(), BellEdit::InPlace);
         assert_eq!(bell_rows(&db), [(7, true)]);
     }
@@ -1606,9 +1626,9 @@ mod tests {
         let b = snapshot(&db, SessionMode::Timer, PresetTiming::default()).unwrap();
         db.insert_preset("B", SessionMode::Timer, &b.to_json()).unwrap();
         db.delete_interval_bell(row_at(&db, 7).uuid.as_str()).unwrap();
-        apply(&db, &a, SessionMode::Timer).unwrap();
+        apply(&db, &a, SessionMode::Timer, true).unwrap();
         edit_interval_bell(&db, &at(12, row_at(&db, 5))).unwrap();
-        apply(&db, &b, SessionMode::Timer).unwrap();
+        apply(&db, &b, SessionMode::Timer, true).unwrap();
         assert_eq!(sorted_rows(&db), [(5, false), (7, true), (12, false)]);
     }
 
@@ -1617,7 +1637,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let preset = saved_preset(&db, vec![bell(5, true)]);
         db.delete_interval_bell(row_at(&db, 5).uuid.as_str()).unwrap();
-        apply(&db, &preset, SessionMode::Timer).unwrap();
+        apply(&db, &preset, SessionMode::Timer, true).unwrap();
         assert!(matches!(edit_interval_bell(&db, &at(7, row_at(&db, 5))).unwrap(), BellEdit::Copied(_)));
         assert_eq!(sorted_rows(&db), [(5, false), (7, true)]);
     }
@@ -1625,7 +1645,7 @@ mod tests {
     #[test]
     fn an_old_preset_keeps_its_bell_too() {
         let db = Database::open_in_memory().unwrap();
-        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer).unwrap();
+        apply(&db, &with_bells(vec![bell(5, true)]), SessionMode::Timer, true).unwrap();
         let mut old = snapshot(&db, SessionMode::Timer, PresetTiming::default()).unwrap();
         old.interval_bells.bells[0].uuid = Default::default();
         db.insert_preset("Old", SessionMode::Timer, &old.to_json()).unwrap();
@@ -1637,11 +1657,11 @@ mod tests {
     fn a_deleted_bell_comes_back_when_a_preset_rings_it() {
         let db = Database::open_in_memory().unwrap();
         let preset = with_bells(vec![bell(5, true), bell(10, false)]);
-        apply(&db, &preset, SessionMode::Timer).unwrap();
+        apply(&db, &preset, SessionMode::Timer, true).unwrap();
         assert_eq!(bell_rows(&db), [(5, true)], "a bell the preset keeps off is not added");
         let row = db.list_interval_bells().unwrap().remove(0);
         db.delete_interval_bell(row.uuid.as_str()).unwrap();
-        apply(&db, &preset, SessionMode::Timer).unwrap();
+        apply(&db, &preset, SessionMode::Timer, true).unwrap();
         assert_eq!(bell_rows(&db), [(5, true)]);
     }
 
@@ -1652,9 +1672,9 @@ mod tests {
             db.all_events().unwrap().iter().filter(|e| e.kind.starts_with("interval_bell")).count()
         };
         let preset = with_bells(vec![bell(5, true), bell(10, true)]);
-        apply(&db, &preset, SessionMode::Timer).unwrap();
+        apply(&db, &preset, SessionMode::Timer, true).unwrap();
         let after_first = bell_events(&db);
-        apply(&db, &preset, SessionMode::Timer).unwrap();
+        apply(&db, &preset, SessionMode::Timer, true).unwrap();
         assert_eq!(bell_events(&db), after_first);
     }
 
@@ -1662,7 +1682,7 @@ mod tests {
     fn switched_off_bells_and_their_order_do_not_change_the_active_preset() {
         let db = Database::open_in_memory().unwrap();
         db.set_setting("timer_session_secs", "600").unwrap();
-        apply(&db, &with_bells(vec![bell(5, true), bell(10, true)]), SessionMode::Timer).unwrap();
+        apply(&db, &with_bells(vec![bell(5, true), bell(10, true)]), SessionMode::Timer, true).unwrap();
         let mut saved = snapshot(&db, SessionMode::Timer, PresetTiming::default()).unwrap();
         saved.interval_bells.bells.reverse();
         db.insert_preset("Two bells", SessionMode::Timer, &saved.to_json()).unwrap();
@@ -1675,7 +1695,7 @@ mod tests {
     }
 
     fn active(db: &Database, mode: SessionMode) -> std::collections::HashSet<String> {
-        active_presets(db, mode, &crate::db::list_starred_presets_for_mode_from_db(db, mode).unwrap()).unwrap()
+        active_presets(db, mode, &crate::db::list_starred_presets_for_mode_from_db(db, mode).unwrap(), true).unwrap()
     }
 
     /// The names of the presets that show their check, sorted.
@@ -1696,7 +1716,7 @@ mod tests {
         let (db, sound, pattern) = fresh_db();
         let timing = PresetTiming::Timer { stopwatch: false, duration_secs: 1200 };
         let config = cfg_with_known_uuids(timing.clone(), &sound, &pattern);
-        apply(&db, &config, SessionMode::Timer).unwrap();
+        apply(&db, &config, SessionMode::Timer, true).unwrap();
         db.set_setting("timer_session_secs", "1200").unwrap();
         let quiet = snapshot(&db, SessionMode::Timer, timing.clone()).unwrap();
         db.insert_preset("Quiet", SessionMode::Timer, &quiet.to_json()).unwrap();
@@ -1726,8 +1746,8 @@ mod tests {
         db.insert_preset("A", SessionMode::Timer, &plain.to_json()).unwrap();
         db.insert_preset("B", SessionMode::Timer, &labelled.to_json()).unwrap();
         db.set_setting("timer_session_secs", "1200").unwrap();
-        apply(&db, &labelled, SessionMode::Timer).unwrap();
-        apply(&db, &plain, SessionMode::Timer).unwrap();
+        apply(&db, &labelled, SessionMode::Timer, true).unwrap();
+        apply(&db, &plain, SessionMode::Timer, true).unwrap();
         assert_eq!(active_names(&db, SessionMode::Timer), ["A"], "A, applied last, shows its check");
     }
 
@@ -1738,7 +1758,7 @@ mod tests {
         // Box Breath presets carry no phase cues at all.
         let (db, sound, pattern) = fresh_db();
         let timing = PresetTiming::Timer { stopwatch: false, duration_secs: 1200 };
-        apply(&db, &cfg_with_known_uuids(timing.clone(), &sound, &pattern), SessionMode::Timer).unwrap();
+        apply(&db, &cfg_with_known_uuids(timing.clone(), &sound, &pattern), SessionMode::Timer, true).unwrap();
         db.set_setting("timer_session_secs", "1200").unwrap();
         let timer = snapshot(&db, SessionMode::Timer, timing).unwrap();
         db.insert_preset("Sit", SessionMode::Timer, &timer.to_json()).unwrap();
@@ -1770,7 +1790,7 @@ mod tests {
             &pattern,
         );
         // Step 1: apply original to the DB.
-        apply(&db, &original, SessionMode::Timer).expect("apply succeeds");
+        apply(&db, &original, SessionMode::Timer, true).expect("apply succeeds");
 
         // Step 2: snapshot back. Pass the same timing — the shell
         // would build it from its widget state at this moment.
@@ -1881,8 +1901,8 @@ mod tests {
     fn applying_a_preset_sets_every_bells_volume() {
         let (db, sound, pattern) = fresh_db();
         let (timer, box_breath) = presets_with_volumes(&sound, &pattern);
-        apply(&db, &timer, SessionMode::Timer).unwrap();
-        apply(&db, &box_breath, SessionMode::BoxBreath).unwrap();
+        apply(&db, &timer, SessionMode::Timer, true).unwrap();
+        apply(&db, &box_breath, SessionMode::BoxBreath, true).unwrap();
 
         let starting = crate::bells::starting_bell_cue_from_db(&db, SessionMode::Timer).unwrap().unwrap();
         assert_eq!(starting.volume, BellVolume::from_percent(15.0));
@@ -1905,9 +1925,9 @@ mod tests {
     fn a_switched_off_bell_keeps_its_volume_through_a_preset() {
         let (db, sound, pattern) = fresh_db();
         let (mut timer, _) = presets_with_volumes(&sound, &pattern);
-        apply(&db, &timer, SessionMode::Timer).unwrap();
+        apply(&db, &timer, SessionMode::Timer, true).unwrap();
         timer.interval_bells.bells[1].enabled = false;
-        apply(&db, &timer, SessionMode::Timer).unwrap();
+        apply(&db, &timer, SessionMode::Timer, true).unwrap();
         let rows = db.list_interval_bells().unwrap();
         assert!(!rows[1].enabled);
         assert_eq!(rows[1].volume, BellVolume::from_percent(70.0));
@@ -1917,14 +1937,14 @@ mod tests {
     fn a_preset_snapshot_saves_every_bells_volume() {
         let (db, sound, pattern) = fresh_db();
         let (timer, box_breath) = presets_with_volumes(&sound, &pattern);
-        apply(&db, &timer, SessionMode::Timer).unwrap();
+        apply(&db, &timer, SessionMode::Timer, true).unwrap();
         let saved = snapshot(&db, SessionMode::Timer, timer.timing.clone()).unwrap();
         assert_eq!(saved.starting_bell.volume, BellVolume::from_percent(15.0));
         assert_eq!(saved.end_bell.volume, BellVolume::from_percent(85.0));
         let bells: Vec<BellVolume> = saved.interval_bells.bells.iter().map(|b| b.volume).collect();
         assert_eq!(bells, vec![BellVolume::from_percent(25.0), BellVolume::from_percent(70.0)]);
 
-        apply(&db, &box_breath, SessionMode::BoxBreath).unwrap();
+        apply(&db, &box_breath, SessionMode::BoxBreath, true).unwrap();
         let saved = snapshot(&db, SessionMode::BoxBreath, box_breath.timing.clone()).unwrap();
         assert_eq!(saved.end_bell.volume, BellVolume::from_percent(35.0));
         let phases: Vec<BellVolume> =
@@ -1932,18 +1952,22 @@ mod tests {
         assert_eq!(phases, [10.0, 30.0, 60.0, 90.0].map(BellVolume::from_percent));
     }
 
-    #[test]
-    fn a_preset_keeps_auto_finish() {
+    /// A Timer switch saved on comes back on, through the JSON too.
+    fn a_preset_keeps(key: &str, field: fn(&PresetConfig) -> bool) {
         let (db, sound, pattern) = fresh_db();
         let timing = PresetTiming::Timer { stopwatch: false, duration_secs: 1200 };
-        apply(&db, &cfg_with_known_uuids(timing.clone(), &sound, &pattern), SessionMode::Timer).unwrap();
-        db.set_setting("timer_auto_finish", "true").unwrap();
+        apply(&db, &cfg_with_known_uuids(timing.clone(), &sound, &pattern), SessionMode::Timer, true).unwrap();
+        db.set_setting(key, "true").unwrap();
         let saved = snapshot(&db, SessionMode::Timer, timing).unwrap();
-        db.set_setting("timer_auto_finish", "false").unwrap();
-        apply(&db, &saved, SessionMode::Timer).unwrap();
-        assert_eq!(db.get_setting("timer_auto_finish", "").unwrap(), "true");
-        let back = PresetConfig::from_json(&saved.to_json()).unwrap();
-        assert!(back.auto_finish, "it survives the JSON");
+        db.set_setting(key, "false").unwrap();
+        apply(&db, &saved, SessionMode::Timer, true).unwrap();
+        assert_eq!(db.get_setting(key, "").unwrap(), "true");
+        assert!(field(&PresetConfig::from_json(&saved.to_json()).unwrap()), "it survives the JSON");
+    }
+
+    #[test]
+    fn a_preset_keeps_auto_finish() {
+        a_preset_keeps("timer_auto_finish", |c| c.auto_finish);
     }
 
     #[test]
@@ -1966,8 +1990,34 @@ mod tests {
         let cfg = PresetConfig::from_json(json).expect("old presets still load");
         let db = Database::open_in_memory().unwrap();
         db.set_setting("timer_auto_finish", "true").unwrap();
-        apply(&db, &cfg, SessionMode::Timer).unwrap();
+        apply(&db, &cfg, SessionMode::Timer, true).unwrap();
         assert_eq!(db.get_setting("timer_auto_finish", "").unwrap(), "false");
+    }
+
+    #[test]
+    fn a_preset_keeps_do_not_disturb() {
+        a_preset_keeps("timer_do_not_disturb", |c| c.do_not_disturb);
+    }
+
+    #[test]
+    fn a_hidden_do_not_disturb_is_left_alone_by_a_preset() {
+        let db = Database::open_in_memory().unwrap();
+        let cfg = snapshot(&db, SessionMode::Timer, PresetTiming::Timer { stopwatch: false, duration_secs: 600 }).unwrap();
+        db.set_setting("timer_do_not_disturb", "true").unwrap();
+        apply(&db, &cfg, SessionMode::Timer, false).unwrap();
+        assert_eq!(db.get_setting("timer_do_not_disturb", "").unwrap(), "true", "not shown here: the phone's choice stays");
+        apply(&db, &cfg, SessionMode::Timer, true).unwrap();
+        assert_eq!(db.get_setting("timer_do_not_disturb", "").unwrap(), "false", "shown: the preset sets it");
+    }
+
+    #[test]
+    fn a_preset_from_before_do_not_disturb_applies_it_off() {
+        assert!(!LAST_RELEASE_PRESET.contains("do_not_disturb"));
+        let cfg = PresetConfig::from_json(LAST_RELEASE_PRESET).expect("old presets still load");
+        let db = Database::open_in_memory().unwrap();
+        db.set_setting("timer_do_not_disturb", "true").unwrap();
+        apply(&db, &cfg, SessionMode::Timer, true).unwrap();
+        assert_eq!(db.get_setting("timer_do_not_disturb", "").unwrap(), "false");
     }
 
     #[test]
@@ -1984,6 +2034,17 @@ mod tests {
         db.insert_preset("Countdown", SessionMode::Timer, &saved.to_json()).unwrap();
         db.set_setting("timer_auto_finish", "false").unwrap();
         assert!(active(&db, SessionMode::Timer).is_empty(), "shown for a countdown, it counts");
+    }
+
+    #[test]
+    fn a_hidden_do_not_disturb_does_not_change_the_active_preset() {
+        let db = Database::open_in_memory().unwrap();
+        let saved = snapshot(&db, SessionMode::Timer, PresetTiming::Timer { stopwatch: false, duration_secs: 600 }).unwrap();
+        db.insert_preset("Quiet", SessionMode::Timer, &saved.to_json()).unwrap();
+        db.set_setting("timer_do_not_disturb", "true").unwrap();
+        let starred = crate::db::list_starred_presets_for_mode_from_db(&db, SessionMode::Timer).unwrap();
+        assert_eq!(active_presets(&db, SessionMode::Timer, &starred, false).unwrap().len(), 1, "not shown here: ignored");
+        assert!(active_presets(&db, SessionMode::Timer, &starred, true).unwrap().is_empty(), "shown: it counts");
     }
 
     #[test]
@@ -2034,7 +2095,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.insert_interval_bell(&crate::db::IntervalBell { kind: IntervalBellKind::Interval, time: b.time, jitter: b.jitter, step: b.step, sound_uuid: crate::db::BellSoundUuid::new("s"), vibration_pattern_uuid: crate::db::VibrationPatternUuid::new("p"), ..crate::db::IntervalBell::new_default() })
         .unwrap();
-        apply(&db, &cfg, SessionMode::Timer).unwrap();
+        apply(&db, &cfg, SessionMode::Timer, true).unwrap();
         assert_eq!(db.list_interval_bells().unwrap().len(), 1);
 
         // Saved now, it still carries what 26.10.1 reads.
@@ -2194,7 +2255,7 @@ mod tests {
             timing: PresetTiming::Timer { stopwatch: false, duration_secs: 1500 },
             ..with_bells(vec![bell(5, true), bell(7, true)])
         };
-        assert!(apply(&db, &cfg, SessionMode::Timer).is_err());
+        assert!(apply(&db, &cfg, SessionMode::Timer, true).is_err());
         assert_eq!(bell_rows(&db), vec![]);
         assert_eq!(db.get_setting("interval_bells_active", "unset").unwrap(), "unset");
         assert_eq!(db.get_setting(label_uuid_key_for_mode(SessionMode::Timer), "unset").unwrap(), "unset");
@@ -2209,7 +2270,7 @@ mod tests {
             timing: PresetTiming::Timer { stopwatch: false, duration_secs: 1500 },
             ..PresetConfig::default()
         };
-        apply(&db, &timer, SessionMode::Timer).unwrap();
+        apply(&db, &timer, SessionMode::Timer, true).unwrap();
         assert_eq!(crate::settings_keys::timer_session_secs_from_db(&db).unwrap(), 1500);
 
         let breath = PresetConfig {
@@ -2220,7 +2281,7 @@ mod tests {
             },
             ..PresetConfig::default()
         };
-        apply(&db, &breath, SessionMode::BoxBreath).unwrap();
+        apply(&db, &breath, SessionMode::BoxBreath, true).unwrap();
         assert_eq!(db.get_setting("breathing_in", "").unwrap(), "4");
         assert_eq!(db.get_setting("breathing_hold_in", "").unwrap(), "7");
         assert_eq!(db.get_setting("breathing_out", "").unwrap(), "8");
@@ -2236,7 +2297,7 @@ mod tests {
             },
             ..PresetConfig::default()
         };
-        apply(&db, &long, SessionMode::BoxBreath).unwrap();
+        apply(&db, &long, SessionMode::BoxBreath, true).unwrap();
         assert_eq!(db.get_setting("breathing_session_secs", "").unwrap(), "60");
     }
 
@@ -2249,23 +2310,23 @@ mod tests {
         // A ringing bell saved before bells carried their row: found by its settings.
         let ringing = PresetIntervalBell { uuid: Default::default(), ..PresetIntervalBell::from(IntervalBell::new_default()) };
         let cfg = PresetConfig { interval_bells: PresetIntervalBells { enabled: true, bells: vec![ringing] }, ..timer_config() };
-        apply(&app, &cfg, SessionMode::Timer).unwrap();
+        apply(&app, &cfg, SessionMode::Timer, true).unwrap();
         let saved = current_setup(&app, SessionMode::Timer).unwrap();
         assert!(saved.interval_bells.bells.iter().any(|b| b.enabled), "the bell rings");
         // Another preset's bell, switched off: no change for this one.
         app.insert_interval_bell(&IntervalBell { enabled: false, ..IntervalBell::new_default() }).unwrap();
         // A Box Breath preset with its phase cues, applied once.
         crate::bells::edit_slot_bell(&app, BellSlot::BoxBreathCue(Phase::In), &crate::bells::SlotEdit { on: Some(true), ..Default::default() }).unwrap();
-        apply(&app, &current_setup(&app, SessionMode::BoxBreath).unwrap(), SessionMode::BoxBreath).unwrap();
+        apply(&app, &current_setup(&app, SessionMode::BoxBreath).unwrap(), SessionMode::BoxBreath, true).unwrap();
         let breath = current_setup(&app, SessionMode::BoxBreath).unwrap();
         assert_eq!(breath.box_breath_cues.phases.len(), 4);
         let events = app.pending_event_count().unwrap();
         let sync = Database::open(&path).unwrap();
         crate::db::test_helpers::sql(&sync, "BEGIN IMMEDIATE; INSERT INTO sync_state (key, value) VALUES ('busy', '1');");
         app.set_busy_timeout(std::time::Duration::ZERO).unwrap();
-        apply(&app, &saved, SessionMode::Timer).expect("nothing to change takes no lock");
-        apply(&app, &cfg, SessionMode::Timer).expect("nor the same bell found by its settings");
-        apply(&app, &breath, SessionMode::BoxBreath).expect("a Box Breath preset neither");
+        apply(&app, &saved, SessionMode::Timer, true).expect("nothing to change takes no lock");
+        apply(&app, &cfg, SessionMode::Timer, true).expect("nor the same bell found by its settings");
+        apply(&app, &breath, SessionMode::BoxBreath, true).expect("a Box Breath preset neither");
         crate::db::test_helpers::sql(&sync, "COMMIT;");
         assert_eq!(app.pending_event_count().unwrap(), events, "no event");
     }
@@ -2275,10 +2336,10 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         crate::labels::persist_uuid_for_mode(&db, SessionMode::Timer, "walking-uuid").unwrap();
         let off = PresetConfig { label: PresetLabel { enabled: false, uuid: Some("sitting-uuid".into()) }, ..timer_config() };
-        apply(&db, &PresetConfig { label: PresetLabel { enabled: false, uuid: Some("walking-uuid".into()) }, ..off.clone() }, SessionMode::Timer).unwrap();
+        apply(&db, &PresetConfig { label: PresetLabel { enabled: false, uuid: Some("walking-uuid".into()) }, ..off.clone() }, SessionMode::Timer, true).unwrap();
         db.insert_preset("Off", SessionMode::Timer, &off.to_json()).unwrap();
         assert_eq!(active(&db, SessionMode::Timer).len(), 1, "shows as active");
-        apply(&db, &off, SessionMode::Timer).unwrap();
+        apply(&db, &off, SessionMode::Timer, true).unwrap();
         assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap(), "sitting-uuid");
     }
 
@@ -2295,7 +2356,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let saved = current_setup(&db, SessionMode::Timer).unwrap();
         crate::labels::persist_uuid_for_mode(&db, SessionMode::Timer, "walking-uuid").unwrap();
-        apply(&db, &saved, SessionMode::Timer).unwrap();
+        apply(&db, &saved, SessionMode::Timer, true).unwrap();
         assert!(!crate::labels::label_active_from_db(&db, SessionMode::Timer).unwrap());
         assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap(), crate::seeds::DEFAULT_TIMER_LABEL_UUID);
     }
@@ -2310,7 +2371,7 @@ mod tests {
             ..timer_config()
         };
         db.insert_preset("No label", SessionMode::Timer, &cfg.to_json()).unwrap();
-        apply(&db, &cfg, SessionMode::Timer).unwrap();
+        apply(&db, &cfg, SessionMode::Timer, true).unwrap();
         assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap(), crate::seeds::DEFAULT_TIMER_LABEL_UUID, "the mode default");
         assert_eq!(active(&db, SessionMode::Timer).len(), 1, "the preset shows as active");
     }
@@ -2332,7 +2393,7 @@ mod tests {
         db.merge_labels(default_id, sitting).unwrap();
         crate::labels::persist_uuid_for_mode(&db, SessionMode::Timer, "walking-uuid").unwrap();
         let stored = crate::db::list_presets_from_db(&db).unwrap().remove(0);
-        apply(&db, &PresetConfig::from_json(&stored.config_json).unwrap(), SessionMode::Timer).unwrap();
+        apply(&db, &PresetConfig::from_json(&stored.config_json).unwrap(), SessionMode::Timer, true).unwrap();
         assert_eq!(crate::labels::resolve_label_for_mode(&db, SessionMode::Timer).unwrap().map(|l| l.name).as_deref(), Some("Sitting"));
         assert_eq!(active(&db, SessionMode::Timer).len(), 1, "the preset shows as active");
     }
@@ -2347,7 +2408,7 @@ mod tests {
         crate::labels::persist_uuid_for_mode(&db, SessionMode::Timer, "walking-uuid").unwrap();
         let cfg = PresetConfig { label: PresetLabel { enabled: true, uuid: None }, ..timer_config() };
         db.insert_preset("Default label", SessionMode::Timer, &cfg.to_json()).unwrap();
-        apply(&db, &cfg, SessionMode::Timer).unwrap();
+        apply(&db, &cfg, SessionMode::Timer, true).unwrap();
         assert!(crate::labels::label_active_from_db(&db, SessionMode::Timer).unwrap());
         assert_eq!(crate::labels::resolve_label_for_mode(&db, SessionMode::Timer).unwrap(), None, "none picked");
         assert_eq!(active(&db, SessionMode::Timer).len(), 1, "the preset shows as active");
@@ -2366,7 +2427,7 @@ mod tests {
             label: PresetLabel { enabled: true, uuid: None },
             ..timer_config()
         };
-        apply(&db, &cfg, SessionMode::Timer).unwrap();
+        apply(&db, &cfg, SessionMode::Timer, true).unwrap();
         assert_eq!(crate::labels::resolve_label_for_mode(&db, SessionMode::Timer).unwrap(), None, "none picked");
     }
 
@@ -2405,7 +2466,7 @@ mod tests {
             label: PresetLabel { enabled: false, uuid: None },
             ..PresetConfig::default()
         };
-        apply(&db, &cfg, SessionMode::Timer).unwrap();
+        apply(&db, &cfg, SessionMode::Timer, true).unwrap();
         assert_eq!(db.get_setting(label_active_key_for_mode(SessionMode::Timer), "").unwrap(), "false");
         assert_eq!(crate::labels::label_uuid_from_db(&db, SessionMode::Timer).unwrap(), "walking-uuid");
     }
@@ -2459,7 +2520,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         db.seed_all_non_audio().unwrap();
         crate::db::test_helpers::sql(&db, "ALTER TABLE settings RENAME TO gone");
-        assert!(active_presets(&db, SessionMode::Timer, &[]).is_err());
+        assert!(active_presets(&db, SessionMode::Timer, &[], true).is_err());
     }
 
     #[test]
@@ -2490,7 +2551,7 @@ mod tests {
         let mut cfg = timer_config();
         cfg.starting_bell.sound_uuid = Default::default();
         cfg.end_bell.sound_uuid = Default::default();
-        apply(&db, &cfg, SessionMode::Timer).unwrap();
+        apply(&db, &cfg, SessionMode::Timer, true).unwrap();
         assert_eq!(db.get_setting("starting_bell_sound", "").unwrap(), "mine");
         assert_eq!(db.get_setting(end_bell_sound_key_for_mode(SessionMode::Timer), "").unwrap(), "mine-too");
         assert_eq!(db.get_setting("starting_bell_pattern", "").unwrap(), "pulse-uuid");

@@ -10,6 +10,12 @@ msgstr ""
 msgid "1 day · keep going"
 msgstr "1 день · продолжайте"
 
+msgid "Allow"
+msgstr "Разрешить"
+
+msgid "Allow Meditate to use Do Not Disturb"
+msgstr "Разрешите Meditate использовать режим «Не беспокоить»"
+
 msgid "Amber"
 msgstr "Янтарный"
 
@@ -60,6 +66,9 @@ msgstr "Удалить все сессии"
 
 msgid "Discard"
 msgstr "Удалить"
+
+msgid "Do Not Disturb"
+msgstr "Не беспокоить"
 
 msgid "Duration"
 msgstr "Длительность"
@@ -174,6 +183,9 @@ msgstr "Сессия"
 
 msgid "Set"
 msgstr "Задать"
+
+msgid "Silence notifications during a session"
+msgstr "Отключает уведомления во время сессии"
 
 msgid "Sound"
 msgstr "Звук"

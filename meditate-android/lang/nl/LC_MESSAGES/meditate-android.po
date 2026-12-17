@@ -10,6 +10,12 @@ msgstr ""
 msgid "1 day · keep going"
 msgstr "1 dag · ga zo door"
 
+msgid "Allow"
+msgstr "Toestaan"
+
+msgid "Allow Meditate to use Do Not Disturb"
+msgstr "Sta Meditate toe om Niet storen te gebruiken"
+
 msgid "Amber"
 msgstr "Amber"
 
@@ -60,6 +66,9 @@ msgstr "Alle sessies verwijderen"
 
 msgid "Discard"
 msgstr "Verwijderen"
+
+msgid "Do Not Disturb"
+msgstr "Niet storen"
 
 msgid "Duration"
 msgstr "Duur"
@@ -174,6 +183,9 @@ msgstr "Sessie"
 
 msgid "Set"
 msgstr "Instellen"
+
+msgid "Silence notifications during a session"
+msgstr "Dempt meldingen tijdens een sessie"
 
 msgid "Sound"
 msgstr "Geluid"

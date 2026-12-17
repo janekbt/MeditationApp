@@ -101,6 +101,9 @@ methods! {
     SYSTEM_COLORS = SCREEN "systemColors" "(Landroid/content/Context;[Ljava/lang/String;)[I";
     WIDGET_REFRESH = WIDGET "refresh" "(Landroid/content/Context;)V";
     SERVICE_START = SERVICE "start" "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V";
+    SET_DND = SERVICE "setDnd" "(Landroid/content/Context;Z)V";
+    DND_ACCESS = SERVICE "dndAccess" "(Landroid/content/Context;)Z";
+    ASK_DND_ACCESS = SERVICE "askDndAccess" "(Landroid/content/Context;)Z";
     SERVICE_STOP = SERVICE "stop" "(Landroid/content/Context;)V";
     SERVICE_STOP_LEFTOVER = SERVICE "stopLeftover" "(Landroid/content/Context;)V";
     SERVICE_PAUSE = SERVICE "pause" "(Landroid/content/Context;)V";
