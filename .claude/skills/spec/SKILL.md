@@ -142,6 +142,11 @@ For each scenario, in the order of `tasks.md`:
    not report is a false report.
 5. Tick the task in `tasks.md`.
 
+No APK and no GTK app build before step 6. The test suites are the
+only builds in steps 3 to 5. Android-only code (`src/ui.rs`, which
+host tests and host clippy never compile) is checked with clippy for
+the Android target (BUILDING.md), never with Gradle.
+
 The spec is a hypothesis that building tests. A case the plan missed
 (found while building, by a review or on the device) goes into the
 deltas as a scenario with its test before its code, like every other.
@@ -176,6 +181,13 @@ skill while it runs. The reviewer checks the change against our specs
 and rules; `/code-review` looks for bugs in the diff itself. Both are
 the review, so a review step is done only when both are done, and the
 rules below apply to the findings of both.
+
+The first review round also runs `/simplify` (Skill tool, `simplify`)
+in parallel, started after the other two, to catch convoluted code
+before fixes are built on it. Apply its fixes only after both
+reviewers are done, so they read unchanged code, and handle them as
+described for `/simplify` below. The fix reviews after it don't run
+it; the last `/simplify` below still does.
 
 For each finding: check it against the code yourself. Fix what holds,
 one at a time, with a test where it is behaviour. A finding you reject
@@ -223,11 +235,23 @@ Claim nothing you have not just seen:
 | Fixed | the original symptom, reproduced and now gone | the test passing |
 | Works on the device | the human said so | the build succeeding |
 
-Build what the human tests on (APK, GTK build) and give them test steps:
-what to do, what they should see, for each scenario that only a person
-can check. Write the test steps, the artifact paths and the proposed
-commit message into `tasks.md` too, so a new session can ship once the
-human approves.
+Before the hand-over, test everything you can yourself, so the human
+has nothing or almost nothing left to test. The Android app runs in
+the emulator (`./build.sh android --debug --mcp`, BUILDING.md; never on
+a phone). The GTK app runs off screen: widget tests through
+`gtk_test`, broadway for how it looks. Go through every scenario that
+has no automatic test, every changed screen at 360 px width and in a
+long language, every tap and flow the change adds or touches. Write
+what you checked and how into `tasks.md`; fix what you find before
+handing over.
+
+Build what the human tests on (APK, GTK build), once, here, and give
+them test steps: what to do, what they should see, only for what needs
+the real device or a person's judgement (sound, vibration, the home
+screen widget, background behaviour on the phone, how it feels).
+Write the test steps, the artifact paths and the proposed commit
+message into `tasks.md` too, so a new session can ship once the human
+approves.
 
 ```
 HARD GATE: no commit, not even a local one, before the human tested
@@ -274,9 +298,11 @@ the simulated tests and the maintainer's go on the commit message.
 | "The other app can follow later." | Both apps, in the same change, or a written reason the human approved. |
 | "The test passed first time, good." | Either it tests nothing or the behaviour existed. Find out which. |
 | "It built." | Stat the artifact. |
+| "The maintainer will see that on the phone." | Only what needs the real device or taste. The rest you test in the emulator first. |
+| "A quick APK shows ui.rs compiles." | Android-target clippy shows that. The APK is built once, in step 6. |
 | "They tested (or said ship), so now the optimised build." | Every build is the debug build. Only the maintainer asking for an optimised build builds one. |
 | "Our reviewer covers it, /code-review can be skipped." | Both run, every review round, fix reviews too. |
-| "The review was clean, /simplify can be skipped." | It runs after every last review. Unskippable. |
+| "The review was clean, /simplify can be skipped." | It runs with the first review and after every last review. Unskippable. |
 | "That refactor is too big for now, I'll put it on the list." | Do it now, a behaviour change too unless it makes the UX worse (then ask). Only a plainly wrong one is skipped; the list only shrinks. |
 | "The reviewer found nothing, so it's right." | The review is one check of several; step 6 still applies. |
 | "They said go earlier." | Approval covers what you showed. New scope needs a new go. |
